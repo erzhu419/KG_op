@@ -2,10 +2,10 @@
 \centering
 \caption{Exploratory $86$-task four-domain prior-informed posterior shape accuracy panel (Panel~A) and shift-scale calibration sensitivity across $\text{shift}\in\{1.0,1.3,1.6\}$ on the $72$ unseen DES tasks (Panel~B).}\label{tab:ec_full_prop}
 \scriptsize
-\resizebox{\textwidth}{!}{%
+\setlength{\tabcolsep}{3.8pt}
 \begin{tabular}{llcccccc}
 \toprule
-\multicolumn{8}{l}{\textbf{Panel A: Exploratory 86-Task Four-Domain Panel (post-probe $n=9$)}} \\
+\multicolumn{8}{l}{\textbf{Panel A: Exploratory 86-Task Four-Domain Panel ($4$ reps/probe, post-probe $n=9$)}} \\
 \textbf{Domain ($n$)} & \textbf{Head} & \textbf{Full ($8\to 9$)} & \textbf{Iso $-$ Diag} & \textbf{Iso $-$ Full} & \textbf{Diag $-$ Full} & \textbf{Perm.\ $-$ Full} & \textbf{Online Weak $-$ Full} \\
 \midrule
 \multirow{2}{*}{Inventory (24)} & Obj. & $0.845\!\to\!0.764$ & $+0.079$ ($0.012$) & $+0.072$ ($0.034$) & $-0.007$ ($0.534$) & $+0.036$ ($0.534$) & $+0.201$ ($<10^{-4}$) \\
@@ -22,13 +22,63 @@
 \cmidrule(lr){1-8}
 \multirow{2}{*}{Pooled DES (72)} & Obj. & $0.753\!\to\!0.681$ & $+0.089$ ($<10^{-4}$) & $+0.093$ ($0.0001$) & $+0.004$ ($0.544$) & $+0.118$ ($<10^{-4}$) & $+0.198$ ($<10^{-4}$) \\
  & Con. & $1.156\!\to\!1.082$ & $+0.167$ ($<10^{-4}$) & $+0.177$ ($<10^{-4}$) & $+0.010$ ($0.196$) & $+0.136$ ($<10^{-4}$) & $+0.408$ ($<10^{-4}$) \\
+\bottomrule
+\end{tabular}\par\smallskip
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{lccccccc}
+\toprule
+\multicolumn{8}{l}{\textbf{Panel B: Shift-Scale Sensitivity on 72 Unseen DES Tasks ($400$-Draw PlugIn Gate RMSE, \texttt{ColdPsi-GP} $-$ \textbf{Online-FullSURE})}} \\
+\textbf{Shift Scale} & \textbf{Tasks} & \textbf{FullSURE RMSE} & \textbf{ColdPsi RMSE} & \textbf{RMSE Diff.\ [95\% CI]} & \textbf{Gate $p$} & \textbf{FullSURE Con.} & \textbf{ColdPsi Con.} \\
 \midrule
-\multicolumn{8}{l}{\textbf{Panel B: Target Shift-Scale Sensitivity Across 72 Unseen DES Tasks ($400$-Draw Audit-PlugIn Gate RMSE, \texttt{ColdPsi-GP} $-$ \textbf{Online-FullSURE})}} \\
-\textbf{Shift Scale} & \textbf{Tasks} & \textbf{FullSURE PlugIn RMSE} & \textbf{ColdPsi PlugIn RMSE} & \textbf{Gate Diff.\ [95\% CI]} & \textbf{Gate $p$} & \textbf{FullSURE Con.\ NRMSE} & \textbf{ColdPsi Con.\ NRMSE} \\
+$1.0\times$ (mild) & $72$ & $0.233$ & $0.239$ & $+0.0069\,[0.0026,0.0111]$ & $0.002$ & $0.884$ & $0.953$ \\
+$1.3\times$ (default) & $72$ & $0.237$ & $0.244$ & $+0.0066\,[0.0017,0.0116]$ & $0.010$ & $1.245$ & $1.357$ \\
+$1.6\times$ (severe) & $72$ & $0.199$ & $0.204$ & $+0.0049\,[0.0000,0.0099]$ & $0.051$ & $1.072$ & $1.125$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Complete $16$-variant calibration, implementation-component ablation, forecast-noise, and exact-$\omega_M = p/(M_{\mathrm{src}}+p)$ archive-scaling breakdown on the $72$ unseen DES tasks ($2$ replications/probe, $160$-candidate source-basis pool). Single-model `Gate SE vs.\ $\widehat{C}_U$' includes common audit-reference variance $\operatorname{Var}(\widehat{C}_U)$, which cancels identically in `Unbiased Paired $\Delta\mathrm{MSE}$'. `Audit Pos.-Part Slot-0 Impr.' reports $\max\{\hat{J}_{\mathrm{SQ}}-\hat{J}_{\mathrm{sel}},0\}\widehat{C}_U$ (auxiliary positive-part selection metric, not an unbiased saving estimator).}\label{tab:ec_calib_ext}
+\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\multicolumn{8}{l}{\textbf{Panel A: All 16 Shared-$\psi$ Controls, Implementation-Component Ablations, and $\psi$ / Forecast Variants ($n=72$)}} \\
+\textbf{Surrogate / Variant} & \textbf{Gate SE vs.\ $\widehat{C}_U$ ($\times 10^{-3}$)} & \textbf{Unbiased Paired $\Delta\mathrm{MSE}$ ($p$ / Holm)} & \textbf{PlugIn RMSE} & \textbf{Feas.\ Brier} & \textbf{AUROC ($52$)} & \textbf{Audit Pos.-Part Slot-0 Impr.} & \textbf{Obj.\ NRMSE} \\
 \midrule
-$1.0\times$ (mild) & $72$ & $0.233$ & $0.239$ & $+0.0069\ [0.0026,\,0.0111]$ & $0.002$ & $0.884$ & $0.953$ \\
-$1.3\times$ (default) & $72$ & $0.237$ & $0.244$ & $+0.0066\ [0.0017,\,0.0116]$ & $0.010$ & $1.245$ & $1.357$ \\
-$1.6\times$ (severe) & $72$ & $0.199$ & $0.204$ & $+0.0049\ [0.0000,\,0.0099]$ & $0.051$ & $1.072$ & $1.125$ \\
+\textbf{Online-FullSURE ($M_{\mathrm{src}}\!=\!6$)} & $103.8\pm18.2$ & --- & $0.237$ & $0.109$ & $0.900$ & $0.0952$ & $0.577$ \\
+\texttt{Online-DiagSURE} & $103.8\pm18.2$ & $+0.02$ & $0.237$ & $0.109$ & $0.901$ & $0.0948$ & $0.576$ \\
+\texttt{ColdPsi-GP} (target-only) & $109.4\pm19.2$ & $+5.58$ ($0.008$ / $0.042$) & $0.244$ & $0.115$ & $0.905$ & $0.1023$ & $0.558$ \\
+\texttt{Online-SameBasisWeak} & $110.0\pm18.3$ & $+6.22$ ($0.009$ / $0.042$) & $0.250$ & $0.118$ & $0.866$ & $0.1095$ & $0.710$ \\
+\texttt{EB-LinearDict-on-Psi} & $99.9\pm17.1$ & $-3.90$ ($0.308$ / $0.582$) & $0.236$ & $0.105$ & $0.827$ & $0.1200$ & $0.552$ \\
+\texttt{PooledSourceResGP-on-Psi} & $109.4\pm19.0$ & $+5.65$ ($0.210$ / $0.582$) & $0.247$ & $0.111$ & $0.838$ & $0.0666$ & $0.762$ \\
+\texttt{RGPE-BootstrapRank-on-Psi} & $118.5\pm22.1$ & $+14.76$ ($0.194$ / $0.582$) & $0.241$ & $0.132$ & $0.854$ & $0.1086$ & $0.396$ \\
+\texttt{Fixed50-Ensemble-on-Psi} (aux.\ 50/50) & $109.6\pm21.2$ & $+5.82$ ($0.427$) & $0.231$ & $0.127$ & $0.844$ & $0.0957$ & $0.442$ \\
+\cmidrule(lr){1-8}
+\texttt{Comp-NoLowPass} & $106.0\pm17.9$ & $+2.19$ ($0.168$ / $0.430$) & $0.242$ & $0.107$ & $0.892$ & $0.0993$ & $0.566$ \\
+\texttt{Comp-NoDebias} & $102.9\pm17.9$ & $-0.89$ ($0.559$ / $0.559$) & $0.237$ & $0.106$ & $0.896$ & $0.0964$ & $0.583$ \\
+\texttt{Comp-NoOrtho} & $106.1\pm18.7$ & $+2.31$ ($0.093$ / $0.371$) & $0.239$ & $0.110$ & $0.909$ & $0.1080$ & $0.544$ \\
+\texttt{Comp-NoSparse} & $99.0\pm16.0$ & $-4.75$ ($0.143$ / $0.430$) & $0.239$ & $0.103$ & $0.888$ & $0.1063$ & $0.557$ \\
+\cmidrule(lr){1-8}
+\texttt{Psi-DropVol7D} ($7$-coord $\psi$) & $110.8\pm19.3$ & $+6.97$ ($0.004$ / $0.008$) & $0.243$ & $0.115$ & $0.920$ & $0.0976$ & $0.560$ \\
+\texttt{Psi-GenericPhysOnly} (forecast+HVD) & $131.1\pm17.8$ & $+27.30$ ($<10^{-4}$ / $<10^{-4}$) & $0.291$ & $0.139$ & $0.897$ & $0.0665$ & $0.860$ \\
+\texttt{Psi-GenericForecastFull} & $184.4\pm24.4$ & $+80.58$ ($<10^{-4}$ / $<10^{-4}$) & $0.344$ & $0.171$ & $0.891$ & $0.0653$ & $0.868$ \\
+\texttt{ForecastNoise-15\%} & $108.8\pm19.2$ & $+5.06$ ($0.094$ / $0.094$) & $0.242$ & $0.113$ & $0.924$ & $0.1050$ & $0.573$ \\
+\bottomrule
+\end{tabular}%
+}\par\smallskip
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\multicolumn{7}{l}{\textbf{Panel B: Exact-$\omega_M = p/(M_{\mathrm{src}}+p)$ Source-Archive Scaling Across Stratified and Horizon-Balanced Archives ($n=72$)}} \\
+\textbf{Archive Size \& Support} & \textbf{Online Gate SE vs.\ $\widehat{C}_U$} & \textbf{Cold $-$ Online $\Delta\mathrm{MSE}$ ($p$)} & \textbf{PlugIn RMSE} & \textbf{Kernel Iso $-$ Full Con.\ ($p$)} & \textbf{Kernel Diag $-$ Full Con.\ ($p$)} & \textbf{Kernel Diag $-$ Full Obj.\ ($p$)} \\
+\midrule
+$M_{\mathrm{src}}=3$ ($\omega_3\!=\!0.75$, unstratified) & $105.0$ & $+4.35$ ($0.041$) & $0.241$ & --- & $-0.045$ ($0.145$) & $-0.009$ ($0.043$) \\
+$M_{\mathrm{src}}=3$ ($\omega_3\!=\!0.75$, $2\!+\!1$ strat.) & $106.4$ & $+3.01$ ($0.098$) & $0.242$ & --- & $-0.019$ ($0.544$) & $+0.007$ ($0.251$) \\
+$M_{\mathrm{src}}=4$ ($\omega_4\!=\!0.69$, $2\!+\!2$ bal.) & $106.2$ & $+3.17$ ($0.095$) & $0.243$ & $+0.069$ ($<10^{-4}$) & $-0.026$ ($0.0008$) & $-0.006$ ($0.239$) \\
+$M_{\mathrm{src}}=6$ ($\omega_6\!=\!0.60$, $3\!+\!3$ baseline) & $103.8$ & $+5.58$ ($0.008$) & $0.237$ & $+0.141$ ($<10^{-4}$) & $-0.013$ ($0.446$) & $+0.001$ ($0.874$) \\
+$M_{\mathrm{src}}=12$ ($\omega_{12}\!=\!0.43$, $6\!+\!6$ bal.) & $105.8$ & $+3.61$ ($0.079$) & $0.241$ & $+0.095$ ($<10^{-4}$) & $+0.017$ ($0.119$) & $+0.007$ ($0.165$) \\
 \bottomrule
 \end{tabular}%
 }

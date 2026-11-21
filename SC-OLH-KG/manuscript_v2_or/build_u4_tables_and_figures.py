@@ -546,13 +546,14 @@ def build_table_contract_and_gates(rev7_cl: dict[str, Any], rev8_ro: dict[str, A
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Single-factor terminal counterfactuals on frozen \textbf{GP-FTA-ECKG} states $\mathcal{F}_N$, closed-loop contract variants, and exact binomial gate stringency with sequential curtailment (definitions in Section~\ref{sec:independent_design}). Panel~A reports domain results for pure single-factor \texttt{TermOnly-AllowUnvisited}, pure unthresholded \texttt{TermOnly-UnthreshMaxU}, and \texttt{GP-FTA-LongSearch-k0}, plus all five pooled DES contrasts including joint closed-loop \texttt{Unvisited+Slot0KG} and \texttt{RestrictedMaxU}. Panel~B reports $k^\star\in\{0,1,2,3\}$ gates ($0$ verification-law exceedances $>5\%$ across all $16$ cells), replay-curtailed calls, and live streaming verification wall-clock time at default $k^\star=1$ ($172/172$ identical decisions).}\label{tab:contract_gates}",
+        r"\caption{Single-factor terminal counterfactuals on frozen \textbf{GP-FTA-ECKG} states $\mathcal{F}_N$, closed-loop contract variants, and exact binomial gate stringency with sequential curtailment (Section~\ref{sec:independent_design}). In Panel~A, `Unvis.\ S0' reports Slot-0 unvisited nominations (any-slot count in parentheses), and \texttt{TermOnly-UnthreshMaxU} scores all ordered triples within the top-$14$ evaluated candidates. In Panel~B ($0$ verification-law exceedances $>5\%$ across all $16$ cells), Replay Curt.\ / Saving counts curtailed calls on the archived runs, whereas Serial Time compares coupled draw-by-draw serial \texttt{FixedLoop-k1} (run first) vs.\ \texttt{Streaming-Curtailed-k1} ($172/172$ identical decisions).}\label{tab:contract_gates}",
         r"\scriptsize",
-        r"\resizebox{\textwidth}{!}{%",
+        r"\renewcommand{\arraystretch}{0.90}",
+        r"\setlength{\tabcolsep}{2.2pt}",
         r"\begin{tabular}{llccccccc}",
         r"\toprule",
         r"\multicolumn{9}{l}{\textbf{Panel A: Pure Frozen-$\mathcal{F}_N$ Single-Factor Counterfactuals and Closed-Loop Contract Variants}} \\",
-        r"\textbf{Domain} & \textbf{Counterfactual Arm} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$} & \textbf{Calls (Verif.)} & \textbf{Cert./runs} & \textbf{Unvis.\ S0 (Any)} & \textbf{Arm $-$ ECKG [95\% CI]} & \textbf{W/L/T} & \textbf{Raw / Holm $p$} \\",
+        r"\textbf{Domain} & \textbf{Variant} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$} & \textbf{Calls (Ver.)} & \textbf{Cert.} & \textbf{Unvis.\ S0} & \textbf{$\Delta\mathcal{L}_{\mathrm{SQ}}$ [95\% CI]} & \textbf{W/L/T} & \textbf{Raw/Holm $p$} \\",
     ]
     for fam in fams:
         lines.append(r"\midrule")
@@ -573,8 +574,8 @@ def build_table_contract_and_gates(rev7_cl: dict[str, Any], rev8_ro: dict[str, A
         ]
         for idx, (m_key, md, st, unv_s, hp) in enumerate(dom_rows):
             f_col = rf"\multirow{{3}}{{*}}{{{fam_disp}}}" if idx == 0 else ""
-            diff_s = rf"${_fmt_num(st['mean_diff'], 4, signed=True)}\ [{_fmt_num(st['ci95_lo'], 4)},\,{_fmt_num(st['ci95_hi'], 4)}]$"
-            p_pair = f"{_fmt_p(st['p_two_sided'])} / {_fmt_p(hp)}"
+            diff_s = rf"${_fmt_num(st['mean_diff'], 4, signed=True)}\,[{_fmt_num(st['ci95_lo'], 4)},{_fmt_num(st['ci95_hi'], 4)}]$"
+            p_pair = f"{_fmt_p(st['p_two_sided'])}/{_fmt_p(hp)}"
             lines.append(
                 f"{f_col} & {_disp_method(m_key)} & ${_fmt_num(md['mean_sq_loss'], 4)}$ & "
                 f"{md['mean_total_calls']:.1f} ({md['mean_verif_calls']:.1f}) & {md['cert_count']}/{md['n_runs']} & "
@@ -595,18 +596,22 @@ def build_table_contract_and_gates(rev7_cl: dict[str, Any], rev8_ro: dict[str, A
         ("GP-FTA-LongSearch-k0", pool_c["GP-FTA-LongSearch-k0"], pool_c["GP-FTA-LongSearch-k0"]["p_holm_3contract"]),
     ]
     for idx, (m_key, st, hp) in enumerate(pool_rows):
-        f_col = r"\multirow{5}{*}{Pooled DES ($72$)}" if idx == 0 else ""
-        diff_s = rf"${_fmt_num(st['mean_diff'], 4, signed=True)}\ [{_fmt_num(st['ci95_lo'], 4)},\,{_fmt_num(st['ci95_hi'], 4)}]$"
-        p_pair = f"{_fmt_p(st['p_two_sided'])} / {_fmt_p(hp)}"
+        f_col = r"\multirow{5}{*}{Pooled ($72$)}" if idx == 0 else ""
+        diff_s = rf"${_fmt_num(st['mean_diff'], 4, signed=True)}\,[{_fmt_num(st['ci95_lo'], 4)},{_fmt_num(st['ci95_hi'], 4)}]$"
+        p_pair = f"{_fmt_p(st['p_two_sided'])}/{_fmt_p(hp)}"
         lines.append(
             f"{f_col} & {_disp_method(m_key)} & --- & --- & --- & --- & "
             f"{diff_s} & {st['wins']}/{st['losses']}/{st['ties']} & {p_pair} \\\\"
         )
 
     lines.extend([
-        r"\midrule",
-        r"\multicolumn{9}{l}{\textbf{Panel B: Exact Binomial Gate Stringency ($k^\star\in\{0,1,2,3\}$), Replay Curtailment, and Live Streaming Timing ($172$ runs/level)}} \\",
-        r"\textbf{Domain} & \textbf{Gate $(K_0,K_1,K_2)$} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$} & \textbf{Fixed Verif.} & \textbf{Cert./runs} & \textbf{Replay Curt.} & \textbf{Replay Saving} & \textbf{Live Stream Wall ($k^\star\!=\!1$)} & \textbf{Oper.\ $p_t(X_t^{\mathrm{op}})$} \\",
+        r"\bottomrule",
+        r"\end{tabular}\par\smallskip",
+        r"\setlength{\tabcolsep}{2.7pt}",
+        r"\begin{tabular}{llccccccc}",
+        r"\toprule",
+        r"\multicolumn{9}{l}{\textbf{Panel B: Exact Binomial Gate Stringency ($k^\star\in\{0,1,2,3\}$), Replay Curtailment, and Serial Streaming Timing ($172$ runs/level)}} \\",
+        r"\textbf{Domain} & \textbf{Gate $(K_0,K_1,K_2)$} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$} & \textbf{Fixed Ver.} & \textbf{Cert.} & \textbf{Replay Curt.} & \textbf{Replay Saving} & \textbf{Serial Time ($k^\star\!=\!1$)} & \textbf{Oper.\ Viol.} \\",
     ])
     gate_labels = (
         ("Gate-k0", r"$k^\star\!=\!0\ (72,82,90)$"),
@@ -637,7 +642,7 @@ def build_table_contract_and_gates(rev7_cl: dict[str, Any], rev8_ro: dict[str, A
                 f"{sav_s} & {live_s} & {100.0*gr['mean_operating_viol_prob']:.2f}\\% \\\\"
             )
 
-    lines.extend([r"\bottomrule", r"\end{tabular}%", r"}", r"\end{table}"])
+    lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
     return "\n".join(lines) + "\n"
 
 
@@ -645,12 +650,13 @@ def build_table_direct_propagation(dprop_conf: dict[str, Any], rev8_ro: dict[str
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Confirmation on $72$ newly generated unseen DES tasks ($32$ disjoint held-out policies with $400$ audit draws each, four $8\to 9$ probes per task; Panels~A and~B share the same $72$ tasks). Panel~A tests zero-mean trace-matched kernel shape accuracy (four-way Holm $p$-values). Panel~B reports exact unbiased hypergeometric $\widehat{C}_U$ MSE, $400$-draw audit-plug-in RMSE, feasibility Brier and AUROC ($52/72$ two-class tasks), unbiased Slot-0 gain, component/$\psi$ ablations, and exact-$\omega_M$ archive scaling.}\label{tab:direct_prop}",
+        r"\caption{Confirmation studies on $72$ unseen DES tasks ($32$ disjoint held-out policies with $400$ audit draws each; Panels~A and~B share the same $72$ task instances under separately specified designs: Panel~A uses $4$ replications/probe on a $128$-policy target-only pool; Panel~B uses $2$ replications/probe on a $160$-policy source-basis pool). In Panel~B ($\times 10^{-3}$ for Gate SE and $\Delta\mathrm{MSE}$), single-model `Gate SE vs.\ $\widehat{C}_U$' includes common audit-reference variance $\operatorname{Var}(\widehat{C}_U)$, which cancels identically in `Unbiased Paired $\Delta\mathrm{MSE}$' (five-comparator Holm $p$ across $^{\star}$-marked primary controls; four-way $\psi$ Holm $p$ on $\psi$ rows; AUROC on $52/72$ two-class tasks; \texttt{Psi-GenericPhysOnly} includes forecast summaries and HVD; full $16$-variant, component, auxiliary Slot-0 improvement, and exact-$\omega_M$ scaling tables in Electronic Companion Table~\ref*{tab:ec_calib_ext}).}\label{tab:direct_prop}",
         r"\scriptsize",
-        r"\resizebox{\textwidth}{!}{%",
+        r"\renewcommand{\arraystretch}{0.90}",
+        r"\setlength{\tabcolsep}{3.8pt}",
         r"\begin{tabular}{llcccccc}",
         r"\toprule",
-        r"\multicolumn{8}{l}{\textbf{Panel A: Pure-Kernel Prior-Informed Posterior Shape Accuracy on 72 Unseen DES Tasks (post-probe $n=9$)}} \\",
+        r"\multicolumn{8}{l}{\textbf{Panel A: Controlled Zero-Mean Trace-Matched Kernel Shape Accuracy ($4$ reps/probe, post-probe $n=9$)}} \\",
         r"\textbf{Domain ($n$)} & \textbf{Head} & \textbf{Full ($8\to 9$)} & \textbf{Iso $-$ Diag} & \textbf{Iso $-$ Full} & \textbf{Diag $-$ Full} & \textbf{Perm.\ $-$ Full} & \textbf{Online Weak $-$ Full} \\",
         r"\midrule",
     ]
@@ -689,88 +695,63 @@ def build_table_direct_propagation(dprop_conf: dict[str, Any], rev8_ro: dict[str
             lines.append(r"\cmidrule(lr){1-8}")
 
     lines.extend([
-        r"\midrule",
-        r"\multicolumn{8}{l}{\textbf{Panel B: Unbiased ($\widehat{C}_U$) \& Audit-PlugIn Calibration, Shared-$\psi$ Controls, Component Ablations, and Exact-$\omega_M$ Scaling}} \\",
-        r"\textbf{Category} & \textbf{Surrogate / Variant} & \textbf{Unb.\ MSE ($\times 10^{-3}\downarrow$)} & \textbf{MSE Diff.\ (Raw / Holm $p$)} & \textbf{PlugIn RMSE ($\downarrow$)} & \textbf{Brier ($\downarrow$)} & \textbf{AUROC ($52$, $\uparrow$)} & \textbf{Unb.\ S0 Gain ($\uparrow$)} \\",
+        r"\bottomrule",
+        r"\end{tabular}\par\smallskip",
+        r"\setlength{\tabcolsep}{3.0pt}",
+        r"\begin{tabular}{lccccc}",
+        r"\toprule",
+        r"\multicolumn{6}{l}{\textbf{Panel B: Core Full-Model Gate-Power Calibration \& Key $\psi$ Contrasts ($2$ reps/probe, $n=72$; $\times 10^{-3}$ for SE \& $\Delta\mathrm{MSE}$)}} \\",
+        r"\textbf{Surrogate / Variant} & \textbf{Gate SE vs.\ $\widehat{C}_U$} & \textbf{Unbiased Paired $\Delta\mathrm{MSE}$} & \textbf{Raw / Holm $p$} & \textbf{PlugIn RMSE} & \textbf{Brier / AUROC} \\",
         r"\midrule",
     ])
     c72 = rev8_ro["confirm72_definitive_calibration"]
     pm = c72["pooled_means"]
     ct_unb = c72["contrasts_vs_online_full_sure"]["gate_mse_unbiased_x1e3"]
-    msrc = rev8_ro["msrc_exact_omega_scaling"]
 
     rows_b = [
-        ("Shared-$\\psi$ Controls", "Online-FullSURE", r"\textbf{Online-FullSURE ($M_{\mathrm{src}}\!=\!6$)}", None),
-        ("", "Online-DiagSURE", r"\texttt{Online-DiagSURE}", None),
-        ("", "Online-SameBasisWeak", r"\texttt{Online-SameBasisWeak}", "p_holm_5meta"),
-        ("", "ColdPsi-GP", r"\texttt{ColdPsi-GP} (target-only)", "p_holm_5meta"),
-        ("", "EB-LinearDict-on-Psi", r"\texttt{EB-LinearDict-on-Psi}", "p_holm_5meta"),
-        ("", "PooledSourceResGP-on-Psi", r"\texttt{PooledSourceResGP-on-Psi}", "p_holm_5meta"),
-        ("", "RGPE-BootstrapRank-on-Psi", r"\texttt{RGPE-BootstrapRank-on-Psi}", "p_holm_5meta"),
-        ("", "Fixed50-Ensemble-on-Psi", r"\texttt{Fixed50-Ensemble-on-Psi}", None),
-        ("Impl.\ Comp.\ \\& $\\psi$", "Comp-NoLowPass", r"\texttt{Comp-NoLowPass}", "p_holm_4comp"),
-        ("", "Comp-NoDebias", r"\texttt{Comp-NoDebias}", "p_holm_4comp"),
-        ("", "Comp-NoOrtho", r"\texttt{Comp-NoOrtho}", "p_holm_4comp"),
-        ("", "Comp-NoSparse", r"\texttt{Comp-NoSparse}", "p_holm_4comp"),
-        ("", "Psi-DropVol7D", r"\texttt{Psi-DropVol7D} ($7$-coord $\psi$)", "p_holm_4psi"),
-        ("", "Psi-GenericPhysOnly", r"\texttt{Psi-GenericPhysOnly} (forecast+HVD)", "p_holm_4psi"),
-        ("", "Psi-GenericForecastFull", r"\texttt{Psi-GenericForecastFull}", "p_holm_4psi"),
-        ("", "ForecastNoise15-FullSURE", r"\texttt{ForecastNoise-15\%}", "p_holm_4psi"),
+        ("Online-FullSURE", r"\textbf{Online-FullSURE ($M_{\mathrm{src}}\!=\!6$)}", None),
+        ("Online-DiagSURE", r"\texttt{Online-DiagSURE}", None),
+        ("ColdPsi-GP", r"\texttt{ColdPsi-GP}$^{\star}$", "p_holm_5meta"),
+        ("Online-SameBasisWeak", r"\texttt{Online-SameBasisWeak}$^{\star}$", "p_holm_5meta"),
+        ("EB-LinearDict-on-Psi", r"\texttt{EB-LinearDict-on-Psi}$^{\star}$", "p_holm_5meta"),
+        ("PooledSourceResGP-on-Psi", r"\texttt{PooledSourceResGP-on-Psi}$^{\star}$", "p_holm_5meta"),
+        ("RGPE-BootstrapRank-on-Psi", r"\texttt{RGPE-BootstrapRank-on-Psi}$^{\star}$", "p_holm_5meta"),
+        ("Psi-DropVol7D", r"\texttt{Psi-DropVol7D} ($7$-coord $\psi$)", "p_holm_4psi"),
+        ("Psi-GenericPhysOnly", r"\texttt{Psi-GenericPhysOnly} (HVD)", "p_holm_4psi"),
     ]
-    for cat_s, mk, mlbl, h_key in rows_b:
+    for idx_r, (mk, mlbl, h_key) in enumerate(rows_b):
+        if idx_r == 7:
+            lines.append(r"\cmidrule(lr){1-6}")
         mr = pm[mk]
         mse_s = f"${mr['gate_mse_unbiased_x1e3']:.1f}\\pm{mr['gate_mse_unbiased_x1e3_se']:.1f}$"
         if mk == "Online-FullSURE":
-            d_str = "---"
+            d_str, p_str = "---", "---"
         elif mk == "Online-DiagSURE":
             d_val = mr["gate_mse_unbiased_x1e3"] - pm["Online-FullSURE"]["gate_mse_unbiased_x1e3"]
-            d_str = f"${_fmt_num(d_val, 2, signed=True)}$"
+            d_str, p_str = f"${_fmt_num(d_val, 2, signed=True)}$", "---"
         else:
             st_u = ct_unb[mk]
-            if h_key and h_key in st_u:
-                d_str = f"${_fmt_num(st_u['mean_diff'], 2, signed=True)}$ ({_fmt_p(st_u['p_two_sided'])} / {_fmt_p(st_u[h_key])})"
-            else:
-                d_str = f"${_fmt_num(st_u['mean_diff'], 2, signed=True)}$ ({_fmt_p(st_u['p_two_sided'])})"
+            d_str = rf"${_fmt_num(st_u['mean_diff'], 2, signed=True)}\,[{_fmt_num(st_u['ci95_lo'], 2)},{_fmt_num(st_u['ci95_hi'], 2)}]$"
+            p_str = f"{_fmt_p(st_u['p_two_sided'])}/{_fmt_p(st_u[h_key])}" if (h_key and h_key in st_u) else _fmt_p(st_u["p_two_sided"])
         lines.append(
-            f"{cat_s} & {mlbl} & {mse_s} & {d_str} & ${mr['gate_power_rmse_plugin']:.3f}$ & "
-            f"${mr['feas_brier']:.3f}$ & ${mr['feas_auroc']:.3f}$ & ${_fmt_num(mr['sel_slot0_gain_unbiased'], 4, signed=True)}$ \\\\"
+            f"{mlbl} & {mse_s} & {d_str} & {p_str} & ${mr['gate_power_rmse_plugin']:.3f}$ & "
+            f"${mr['feas_brier']:.3f}$ / ${mr['feas_auroc']:.3f}$ \\\\"
         )
 
-    lines.append(r"\cmidrule(lr){1-8}")
-    msrc_rows = (
-        ("M3_Strat", r"$M_{\mathrm{src}}=3$ ($\omega_3\!=\!0.75$, $2\!+\!1$ strat.)"),
-        ("M4_Bal", r"$M_{\mathrm{src}}=4$ ($\omega_4\!=\!0.69$, $2\!+\!2$ bal.)"),
-        ("M12", r"$M_{\mathrm{src}}=12$ ($\omega_{12}\!=\!0.43$, $6\!+\!6$ bal.)"),
-    )
-    for idx_m, (m_tag, m_lbl) in enumerate(msrc_rows):
-        lv_onl = msrc["levels"][f"{m_tag}_OnlineFull"]
-        df_c = msrc["contrasts"][m_tag]["diag_minus_full_con_nrmse"]
-        df_o = msrc["contrasts"][m_tag]["diag_minus_full_obj_nrmse"]
-        is_f = msrc["contrasts"][m_tag].get("iso_minus_full_con_nrmse")
-        iso_s = f"Iso$-$F: ${_fmt_num(is_f['mean_diff'], 3, signed=True)}$" if is_f else "---"
-        c_col = "Exact-$\\omega_M$ Scaling" if idx_m == 0 else ""
-        lines.append(
-            f"{c_col} & {m_lbl} & ${lv_onl['gate_mse_unbiased_x1e3']:.1f}$ & "
-            f"Diag$-$F Con: ${_fmt_num(df_c['mean_diff'], 3, signed=True)}$ ({_fmt_p(df_c['p_two_sided'])}) & "
-            f"${lv_onl['gate_power_rmse_plugin']:.3f}$ & {iso_s} & "
-            f"Diag$-$F Obj: ${_fmt_num(df_o['mean_diff'], 3, signed=True)}$ ({_fmt_p(df_o['p_two_sided'])}) & "
-            f"Obj: ${lv_onl['obj_nrmse']:.3f}$ \\\\"
-        )
-
-    lines.extend([r"\bottomrule", r"\end{tabular}%", r"}", r"\end{table}"])
+    lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
     return "\n".join(lines) + "\n"
 
 
-def build_table_ec_full_propagation(dprop_exp: dict[str, Any], rev7_ps: dict[str, Any]) -> str:
+def build_table_ec_full_propagation(dprop_exp: dict[str, Any], rev7_ps: dict[str, Any], rev8_ro: dict[str, Any]) -> str:
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
         r"\caption{Exploratory $86$-task four-domain prior-informed posterior shape accuracy panel (Panel~A) and shift-scale calibration sensitivity across $\text{shift}\in\{1.0,1.3,1.6\}$ on the $72$ unseen DES tasks (Panel~B).}\label{tab:ec_full_prop}",
         r"\scriptsize",
-        r"\resizebox{\textwidth}{!}{%",
+        r"\setlength{\tabcolsep}{3.8pt}",
         r"\begin{tabular}{llcccccc}",
         r"\toprule",
-        r"\multicolumn{8}{l}{\textbf{Panel A: Exploratory 86-Task Four-Domain Panel (post-probe $n=9$)}} \\",
+        r"\multicolumn{8}{l}{\textbf{Panel A: Exploratory 86-Task Four-Domain Panel ($4$ reps/probe, post-probe $n=9$)}} \\",
         r"\textbf{Domain ($n$)} & \textbf{Head} & \textbf{Full ($8\to 9$)} & \textbf{Iso $-$ Diag} & \textbf{Iso $-$ Full} & \textbf{Diag $-$ Full} & \textbf{Perm.\ $-$ Full} & \textbf{Online Weak $-$ Full} \\",
         r"\midrule",
     ]
@@ -805,9 +786,13 @@ def build_table_ec_full_propagation(dprop_exp: dict[str, Any], rev7_ps: dict[str
             lines.append(r"\cmidrule(lr){1-8}")
 
     lines.extend([
-        r"\midrule",
-        r"\multicolumn{8}{l}{\textbf{Panel B: Target Shift-Scale Sensitivity Across 72 Unseen DES Tasks ($400$-Draw Audit-PlugIn Gate RMSE, \texttt{ColdPsi-GP} $-$ \textbf{Online-FullSURE})}} \\",
-        r"\textbf{Shift Scale} & \textbf{Tasks} & \textbf{FullSURE PlugIn RMSE} & \textbf{ColdPsi PlugIn RMSE} & \textbf{Gate Diff.\ [95\% CI]} & \textbf{Gate $p$} & \textbf{FullSURE Con.\ NRMSE} & \textbf{ColdPsi Con.\ NRMSE} \\",
+        r"\bottomrule",
+        r"\end{tabular}\par\smallskip",
+        r"\setlength{\tabcolsep}{3.6pt}",
+        r"\begin{tabular}{lccccccc}",
+        r"\toprule",
+        r"\multicolumn{8}{l}{\textbf{Panel B: Shift-Scale Sensitivity on 72 Unseen DES Tasks ($400$-Draw PlugIn Gate RMSE, \texttt{ColdPsi-GP} $-$ \textbf{Online-FullSURE})}} \\",
+        r"\textbf{Shift Scale} & \textbf{Tasks} & \textbf{FullSURE RMSE} & \textbf{ColdPsi RMSE} & \textbf{RMSE Diff.\ [95\% CI]} & \textbf{Gate $p$} & \textbf{FullSURE Con.} & \textbf{ColdPsi Con.} \\",
         r"\midrule",
     ])
     sh_map = rev7_ps["shift_scale_sensitivity_10_13_16"]
@@ -816,8 +801,101 @@ def build_table_ec_full_propagation(dprop_exp: dict[str, Any], rev7_ps: dict[str
         gd = sr["cold_minus_full_gate_rmse"]
         lines.append(
             f"{slbl} & $72$ & ${sr['full_sure_gate_rmse']:.3f}$ & ${sr['cold_psi_gate_rmse']:.3f}$ & "
-            f"${_fmt_num(gd['mean_diff'], 4, signed=True)}\\ [{_fmt_num(gd['ci95_lo'], 4)},\\,{_fmt_num(gd['ci95_hi'], 4)}]$ & "
+            f"${_fmt_num(gd['mean_diff'], 4, signed=True)}\\,[{_fmt_num(gd['ci95_lo'], 4)},{_fmt_num(gd['ci95_hi'], 4)}]$ & "
             f"{_fmt_p(gd['p_two_sided'])} & ${sr['full_sure_con_nrmse']:.3f}$ & ${sr['cold_psi_con_nrmse']:.3f}$ \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
+
+    # Second table inside table_ec_full_propagation.tex: Complete 16-variant calibration + Exact-omega_M scaling!
+    c72 = rev8_ro["confirm72_definitive_calibration"]
+    pm = c72["pooled_means"]
+    ct_unb = c72["contrasts_vs_online_full_sure"]["gate_mse_unbiased_x1e3"]
+    msrc = rev8_ro["msrc_exact_omega_scaling"]
+
+    lines.extend([
+        "",
+        r"\begin{table}[htbp]",
+        r"\centering",
+        r"\caption{Complete $16$-variant calibration, implementation-component ablation, forecast-noise, and exact-$\omega_M = p/(M_{\mathrm{src}}+p)$ archive-scaling breakdown on the $72$ unseen DES tasks ($2$ replications/probe, $160$-candidate source-basis pool). Single-model `Gate SE vs.\ $\widehat{C}_U$' includes common audit-reference variance $\operatorname{Var}(\widehat{C}_U)$, which cancels identically in `Unbiased Paired $\Delta\mathrm{MSE}$'. `Audit Pos.-Part Slot-0 Impr.' reports $\max\{\hat{J}_{\mathrm{SQ}}-\hat{J}_{\mathrm{sel}},0\}\widehat{C}_U$ (auxiliary positive-part selection metric, not an unbiased saving estimator).}\label{tab:ec_calib_ext}",
+        r"\scriptsize",
+        r"\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{lccccccc}",
+        r"\toprule",
+        r"\multicolumn{8}{l}{\textbf{Panel A: All 16 Shared-$\psi$ Controls, Implementation-Component Ablations, and $\psi$ / Forecast Variants ($n=72$)}} \\",
+        r"\textbf{Surrogate / Variant} & \textbf{Gate SE vs.\ $\widehat{C}_U$ ($\times 10^{-3}$)} & \textbf{Unbiased Paired $\Delta\mathrm{MSE}$ ($p$ / Holm)} & \textbf{PlugIn RMSE} & \textbf{Feas.\ Brier} & \textbf{AUROC ($52$)} & \textbf{Audit Pos.-Part Slot-0 Impr.} & \textbf{Obj.\ NRMSE} \\",
+        r"\midrule",
+    ])
+    full_rows = [
+        ("Online-FullSURE", r"\textbf{Online-FullSURE ($M_{\mathrm{src}}\!=\!6$)}", None),
+        ("Online-DiagSURE", r"\texttt{Online-DiagSURE}", None),
+        ("ColdPsi-GP", r"\texttt{ColdPsi-GP} (target-only)", "p_holm_5meta"),
+        ("Online-SameBasisWeak", r"\texttt{Online-SameBasisWeak}", "p_holm_5meta"),
+        ("EB-LinearDict-on-Psi", r"\texttt{EB-LinearDict-on-Psi}", "p_holm_5meta"),
+        ("PooledSourceResGP-on-Psi", r"\texttt{PooledSourceResGP-on-Psi}", "p_holm_5meta"),
+        ("RGPE-BootstrapRank-on-Psi", r"\texttt{RGPE-BootstrapRank-on-Psi}", "p_holm_5meta"),
+        ("Fixed50-Ensemble-on-Psi", r"\texttt{Fixed50-Ensemble-on-Psi} (aux.\ 50/50)", None),
+        ("Comp-NoLowPass", r"\texttt{Comp-NoLowPass}", "p_holm_4comp"),
+        ("Comp-NoDebias", r"\texttt{Comp-NoDebias}", "p_holm_4comp"),
+        ("Comp-NoOrtho", r"\texttt{Comp-NoOrtho}", "p_holm_4comp"),
+        ("Comp-NoSparse", r"\texttt{Comp-NoSparse}", "p_holm_4comp"),
+        ("Psi-DropVol7D", r"\texttt{Psi-DropVol7D} ($7$-coord $\psi$)", "p_holm_4psi"),
+        ("Psi-GenericPhysOnly", r"\texttt{Psi-GenericPhysOnly} (forecast+HVD)", "p_holm_4psi"),
+        ("Psi-GenericForecastFull", r"\texttt{Psi-GenericForecastFull}", "p_holm_4psi"),
+        ("ForecastNoise15-FullSURE", r"\texttt{ForecastNoise-15\%}", "p_holm_4psi"),
+    ]
+    for idx_r, (mk, mlbl, h_key) in enumerate(full_rows):
+        if idx_r in {8, 12}:
+            lines.append(r"\cmidrule(lr){1-8}")
+        mr = pm[mk]
+        mse_s = f"${mr['gate_mse_unbiased_x1e3']:.1f}\\pm{mr['gate_mse_unbiased_x1e3_se']:.1f}$"
+        if mk == "Online-FullSURE":
+            d_s = "---"
+        elif mk == "Online-DiagSURE":
+            dv = mr["gate_mse_unbiased_x1e3"] - pm["Online-FullSURE"]["gate_mse_unbiased_x1e3"]
+            d_s = f"${_fmt_num(dv, 2, signed=True)}$"
+        else:
+            st_u = ct_unb[mk]
+            d_s = (
+                f"${_fmt_num(st_u['mean_diff'], 2, signed=True)}$ ({_fmt_p(st_u['p_two_sided'])} / {_fmt_p(st_u[h_key])})"
+                if (h_key and h_key in st_u)
+                else f"${_fmt_num(st_u['mean_diff'], 2, signed=True)}$ ({_fmt_p(st_u['p_two_sided'])})"
+            )
+        lines.append(
+            f"{mlbl} & {mse_s} & {d_s} & ${mr['gate_power_rmse_plugin']:.3f}$ & ${mr['feas_brier']:.3f}$ & "
+            f"${mr['feas_auroc']:.3f}$ & ${_fmt_num(mr['sel_slot0_gain_unbiased'], 4)}$ & ${mr['obj_nrmse']:.3f}$ \\\\"
+        )
+
+    lines.extend([
+        r"\bottomrule",
+        r"\end{tabular}%",
+        r"}\par\smallskip",
+        r"\resizebox{\textwidth}{!}{%",
+        r"\begin{tabular}{lcccccc}",
+        r"\toprule",
+        r"\multicolumn{7}{l}{\textbf{Panel B: Exact-$\omega_M = p/(M_{\mathrm{src}}+p)$ Source-Archive Scaling Across Stratified and Horizon-Balanced Archives ($n=72$)}} \\",
+        r"\textbf{Archive Size \& Support} & \textbf{Online Gate SE vs.\ $\widehat{C}_U$} & \textbf{Cold $-$ Online $\Delta\mathrm{MSE}$ ($p$)} & \textbf{PlugIn RMSE} & \textbf{Kernel Iso $-$ Full Con.\ ($p$)} & \textbf{Kernel Diag $-$ Full Con.\ ($p$)} & \textbf{Kernel Diag $-$ Full Obj.\ ($p$)} \\",
+        r"\midrule",
+    ])
+    msrc_all = (
+        ("M3_Orig", r"$M_{\mathrm{src}}=3$ ($\omega_3\!=\!0.75$, unstratified)"),
+        ("M3_Strat", r"$M_{\mathrm{src}}=3$ ($\omega_3\!=\!0.75$, $2\!+\!1$ strat.)"),
+        ("M4_Bal", r"$M_{\mathrm{src}}=4$ ($\omega_4\!=\!0.69$, $2\!+\!2$ bal.)"),
+        ("M6", r"$M_{\mathrm{src}}=6$ ($\omega_6\!=\!0.60$, $3\!+\!3$ baseline)"),
+        ("M12", r"$M_{\mathrm{src}}=12$ ($\omega_{12}\!=\!0.43$, $6\!+\!6$ bal.)"),
+    )
+    for m_tag, m_lbl in msrc_all:
+        lv_onl = msrc["levels"][f"{m_tag}_OnlineFull"]
+        c_onl = msrc["contrasts"][m_tag]["cold_minus_online_unbiased_gate_mse_x1e3"]
+        df_c = msrc["contrasts"][m_tag]["diag_minus_full_con_nrmse"]
+        df_o = msrc["contrasts"][m_tag]["diag_minus_full_obj_nrmse"]
+        is_f = msrc["contrasts"][m_tag].get("iso_minus_full_con_nrmse")
+        iso_s = f"${_fmt_num(is_f['mean_diff'], 3, signed=True)}$ ({_fmt_p(is_f['p_two_sided'])})" if is_f else "---"
+        lines.append(
+            f"{m_lbl} & ${lv_onl['gate_mse_unbiased_x1e3']:.1f}$ & "
+            f"${_fmt_num(c_onl['mean_diff'], 2, signed=True)}$ ({_fmt_p(c_onl['p_two_sided'])}) & "
+            f"${lv_onl['gate_power_rmse_plugin']:.3f}$ & {iso_s} & "
+            f"${_fmt_num(df_c['mean_diff'], 3, signed=True)}$ ({_fmt_p(df_c['p_two_sided'])}) & "
+            f"${_fmt_num(df_o['mean_diff'], 3, signed=True)}$ ({_fmt_p(df_o['p_two_sided'])}) \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}%", r"}", r"\end{table}"])
     return "\n".join(lines) + "\n"
@@ -839,14 +917,14 @@ def build_table_ec_hyperparams(rev7_cl: dict[str, Any], rev7_ps: dict[str, Any])
         r"\toprule",
         r"\textbf{Module \& Constant} & \textbf{Default Value} & \textbf{Role and Empirical Sensitivity Finding} \\",
         r"\midrule",
-        r"Occupancy weight cap $\bar{w}$ & $6.0$ & Caps self-normalized inverse-KDE archive weights; removing debiasing entirely (\texttt{Comp-NoDebias}) changes $72$-task unbiased gate MSE by $-0.89\times 10^{-3}$ ($p=0.559$, 4-component Holm $p=0.559$; Table~\ref*{tab:direct_prop}B) and leaves messy-archive loss unchanged (Table~\ref*{tab:messy_archive}). \\",
-        r"Laplacian roughness quantile $q_{\mathrm{lp}}$ & $0.75$ ($39/52$ kept) & Filters high-roughness dictionary features on the archive graph; omitting low-pass (\texttt{Comp-NoLowPass}) directionally worsens audit-plug-in gate RMSE by $+0.0052$ (raw $p=0.025$, 4-component Holm $p=0.100$) and unbiased gate MSE by $+2.19\times 10^{-3}$ ($p=0.168$). \\",
-        r"Active modes, $\omega_M$ \& clips & $(9, \frac{p}{M_{\mathrm{src}}+p})$;\ $[-4,4],[-5,5]$ & Retains $p-1=8$ non-intercept spectral modes and shrinks covariances by $\omega_M=p/(M_{\mathrm{src}}+p)$ ($\omega_6=0.60$); tested with exact $\omega_M$ across $M_{\mathrm{src}}\in\{3,4,6,12\}$ (Table~\ref*{tab:direct_prop}B) and unclipped OPSD tails (Table~\ref*{tab:ablations}). \\",
+        r"Occupancy weight cap $\bar{w}$ & $6.0$ & Caps self-normalized inverse-KDE archive weights; removing debiasing entirely (\texttt{Comp-NoDebias}) changes $72$-task unbiased paired gate MSE difference by $-0.89\times 10^{-3}$ ($p=0.559$, 4-component Holm $p=0.559$; Table~\ref*{tab:ec_calib_ext}A) and leaves messy-archive loss unchanged (Table~\ref*{tab:messy_archive}). \\",
+        r"Laplacian roughness quantile $q_{\mathrm{lp}}$ & $0.75$ ($39/52$ kept) & Filters high-roughness dictionary features on the archive graph; omitting low-pass (\texttt{Comp-NoLowPass}) directionally worsens audit-plug-in gate RMSE by $+0.0052$ (raw $p=0.025$, 4-component Holm $p=0.100$) and paired gate MSE by $+2.19\times 10^{-3}$ ($p=0.168$). \\",
+        r"Active modes, $\omega_M$ \& clips & $(9, \frac{p}{M_{\mathrm{src}}+p})$;\ $[-4,4],[-5,5]$ & Retains $p-1=8$ non-intercept spectral modes and shrinks covariances by $\omega_M=p/(M_{\mathrm{src}}+p)$ ($\omega_6=0.60$); tested with exact $\omega_M$ across $M_{\mathrm{src}}\in\{3,4,6,12\}$ (Table~\ref*{tab:ec_calib_ext}B) and unclipped OPSD tails (Table~\ref*{tab:ablations}). \\",
         r"HVD DOF buffer \& release cutoff & $0.35/\sqrt{\nu_n}$;\ $0.65$ & Protects gate-power integration ($76.1\%$--$87.2\%$ coverage) and disables source DCT proposals above $\hat{\lambda}^{\mathrm{SURE}}\ge 0.65$; buffer $\{0.15,0.35,0.55\}$ selects the identical query on $" + f"{same_low}/24" + r"$ and $" + f"{same_hi}/24" + r"$ states, and \texttt{SURE} vs.\ discrete \texttt{LOO-PLL} gives $+0.080$ SD ($p=0.180$; Table~\ref*{tab:prospective_contrasts}). \\",
         r"Initial design \& batch $(N_0, r)$ & $(8, 2)$ & Provides $N_0(r-1)=8$ shift-invariant within-policy variance degrees of freedom ($N=100$ vs.\ $N=60$ search trade-off tested in Table~\ref*{tab:contract_gates}A). \\",
         r"Stage A screen \& QMC $(|\mathcal{K}_n|, 2S_{\mathrm{out}}, S_{\mathrm{in}})$ & $16;\ (16, 128)$ & Retains $\le 16$ contenders with $8$ antithetic 4D Sobol pairs ($16$ fantasies) and $128$ 3D Sobol cascade nodes ($0.5$--$0.9\text{s}$/step); $24\times 256\times 1{,}024$ Sobol census quantifies screen vs.\ QMC error in Table~\ref*{tab:ec_screen_census}. \\",
-        r"Three-slot shortlist roles & Bellman + 2 guards & Compared against pure unthresholded triple utility maximization on frozen $\mathcal{F}_N$ (\texttt{TermOnly-UnthreshMaxU}: $+0.004$ SD, $p=0.878$) and closed-loop \texttt{RestrictedMaxU} ($+0.031$ SD, $p=0.424$; Table~\ref*{tab:contract_gates}A). \\",
-        r"Clean-up gates $(K_0,K_1,K_2)$, $\delta$ & $(112,128,140)$, $0.05$ & Tested across $k^\star\in\{0,1,2,3\}$ ($(72,82,90)$ to $(173,187,198)$) and live streaming curtailment ($0$ verification-law exceedances across all levels; $3.1\%$--$33.0\%$ call savings across all four domains; Table~\ref*{tab:contract_gates}B). \\",
+        r"Three-slot shortlist roles & Bellman + 2 guards & Compared against unthresholded top-$14$ triple nomination on frozen $\mathcal{F}_N$ (\texttt{TermOnly-UnthreshMaxU}: $+0.004$ SD, $p=0.878$) and closed-loop \texttt{RestrictedMaxU} ($+0.031$ SD, $p=0.424$; Table~\ref*{tab:contract_gates}A). \\",
+        r"Clean-up gates $(K_0,K_1,K_2)$, $\delta$ & $(112,128,140)$, $0.05$ & Tested across $k^\star\in\{0,1,2,3\}$ ($(72,82,90)$ to $(173,187,198)$) and serial streaming curtailment ($0$ verification-law exceedances across all levels; $3.1\%$--$33.0\%$ call savings across all four domains; Table~\ref*{tab:contract_gates}B). \\",
         r"Compliance weight $\lambda_{\mathrm{pen}}$ & $2.0$ (diagnostic) & Secondary diagnostic only (never used by the algorithm); in traffic, \textbf{GP-FTA-ECKG} beats \texttt{FeasibleKG} across all $\lambda_{\mathrm{pen}}\in\{1,2,5,10\}$ ($" + f"{tr_lcomp['1']:.3f}" + r"$ vs.\ $" + f"{tr_feas_lcomp['1']:.3f}" + r"$ at $1$; $" + f"{tr_lcomp['10']:.3f}" + r"$ vs.\ $" + f"{tr_feas_lcomp['10']:.3f}" + r"$ at $10$). \\",
         r"\bottomrule",
         r"\end{tabular}%",
@@ -1860,7 +1938,7 @@ def main() -> None:
         build_table_ec_hyperparams(rev7_cl_readout, rev7_ps_readout), encoding="utf-8"
     )
     (tab_dir / "table_ec_full_propagation.tex").write_text(
-        build_table_ec_full_propagation(dprop_exp_readout, rev7_ps_readout), encoding="utf-8"
+        build_table_ec_full_propagation(dprop_exp_readout, rev7_ps_readout, rev8_readout), encoding="utf-8"
     )
     (tab_dir / "table_ec_screen_census.tex").write_text(
         build_table_ec_screen_census(ref_val_readout, mc_cei_readout), encoding="utf-8"
