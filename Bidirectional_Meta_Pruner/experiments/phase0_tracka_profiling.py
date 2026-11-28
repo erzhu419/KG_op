@@ -45,6 +45,7 @@ from src.benchmarks.track_a_2sp_cflp import (
     build_structured_context,
     decode_solution,
     encode_solution,
+    track_a_latent_stats_to_native,
     find_epsilon_opt_witness,
     generate_track_a_instance,
     get_highspy_version,
@@ -215,7 +216,7 @@ def run_phase0_profiling(output_path: Optional[Path] = None) -> Dict[str, Any]:
     l2a_model = L2AnalyticGMM(n_components=2, cov_reg=1e-3, eig_floor=1e-4, use_langevin=False)
     l2n_model = L2NeuralCFM(space_mode="latent_r", latent_r=4, hidden_dim=48, n_epochs=80, ode_steps=12)
 
-    fit_l1 = l1_model.fit(trn_contexts, trn_solutions, encode_fn=encode_solution, rng=rng)
+    fit_l1 = l1_model.fit(trn_contexts, trn_solutions, encode_fn=encode_solution, rng=rng, stats_to_native_fn=track_a_latent_stats_to_native)
     fit_l2a = l2a_model.fit(trn_contexts, trn_solutions, encode_fn=encode_solution, rng=rng)
     fit_l2n = l2n_model.fit(trn_contexts, trn_solutions, encode_fn=encode_solution, rng=rng)
 
@@ -322,7 +323,7 @@ def run_phase0_profiling(output_path: Optional[Path] = None) -> Dict[str, Any]:
                 }
             )
 
-            # 3. Offline epsilon_opt-near-optimal witness construction (P0-1)
+            # 3. Offline relative-quality K_r(C) witness construction (v1.2.2 P0-1 / §3.2 / §3.5)
             l1_stats = l1_model.predict_marginal_stats(ctx)
             score_spec = {
                 "bin_pred": l1_stats["bin_prob"],
@@ -331,22 +332,54 @@ def run_phase0_profiling(output_path: Optional[Path] = None) -> Dict[str, Any]:
                 "a_b": 1.0,
                 "a_c": 2.5,
             }
-            eps_opt = 0.02 * abs(cold_truth.primal_value)
+            rel_gap_r = 0.02
+            inc_pool = cold_tel.get("incumbent_pool", [])
+            wit_pool = find_epsilon_opt_witness(
+                inst,
+                cold_truth,
+                score_spec,
+                relative_gap_r=rel_gap_r,
+                time_limit=0.0,
+                incumbent_pool=inc_pool,
+                run_score_mip=False,
+            )
+            aggregate_ledger.add(wit_pool["cost_ledger"])
             wit = find_epsilon_opt_witness(
-                inst, cold_truth, score_spec, epsilon_opt=eps_opt, time_limit=10.0
+                inst,
+                cold_truth,
+                score_spec,
+                relative_gap_r=rel_gap_r,
+                time_limit=2.0,
+                incumbent_pool=inc_pool,
+                run_score_mip=True,
             )
             aggregate_ledger.add(wit["cost_ledger"])
             item3_witness_records.append(
                 {
                     "instance_id": inst_id,
                     "n_scen": n_scen,
-                    "epsilon_opt": _json_safe_float(eps_opt),
+                    "callback_registered_ok": bool(cold_tel.get("callback_registered_ok", False)),
+                    "declared_quality_rule": wit["declared_quality_rule"],
+                    "score_model_hash": wit["score_model_hash"],
+                    "full_lower_bound": _json_safe_float(wit["full_lower_bound"]),
+                    "pool_size": int(wit["pool_size"]),
+                    "eligible_pool_size": int(wit["eligible_pool_size"]),
+                    "pool_only_status": wit_pool["status"],
+                    "pool_only_score_S_bar": _json_safe_float(wit_pool["score_upper_bound"]),
+                    "pool_only_sec": _json_safe_float(wit_pool["offline_witness_sec"]),
+                    "fallback_score": _json_safe_float(wit["fallback_score"]),
+                    "pool_score": _json_safe_float(wit["pool_score"]),
+                    "short_mip_score": _json_safe_float(wit["short_mip_score"]),
+                    "score_mip_status": wit["score_mip_status"],
+                    "requested_cap": _json_safe_float(wit["requested_cap"]),
                     "status": wit["status"],
                     "witness_valid": bool(wit["witness_valid"]),
                     "incumbent_proves_nonempty": bool(wit["incumbent_proves_nonempty"]),
                     "witness_objective": _json_safe_float(wit["witness_objective"]),
                     "objective_budget_upper": _json_safe_float(wit["objective_budget_upper"]),
                     "score_upper_bound_S_bar": _json_safe_float(wit["score_upper_bound"]),
+                    "witness_hash": wit["witness_hash"],
+                    "verification_receipt": wit["verification_receipt"],
                     "used_score_mip_dual_bound": bool(wit["used_score_mip_dual_bound"]),
                     "offline_witness_sec": _json_safe_float(wit["offline_witness_sec"]),
                 }
@@ -488,7 +521,7 @@ def run_phase0_profiling(output_path: Optional[Path] = None) -> Dict[str, Any]:
 
             refused_restricted_witness = False
             try:
-                find_epsilon_opt_witness(inst, rest_truth, score_spec, epsilon_opt=eps_opt)
+                find_epsilon_opt_witness(inst, rest_truth, score_spec, relative_gap_r=rel_gap_r)
             except ValueError:
                 refused_restricted_witness = True
                 observed_failures_and_timeouts["restricted_certificate_blocked_from_witness"] += 1
@@ -694,7 +727,7 @@ def run_phase0_profiling(output_path: Optional[Path] = None) -> Dict[str, Any]:
     ledger_dict = {k: (_json_safe_float(v) if isinstance(v, float) else int(v)) for k, v in asdict(aggregate_ledger).items()}
 
     report: Dict[str, Any] = {
-        "schema_version": "bmp_phase0_tracka_profile_v1.2.1",
+        "schema_version": "bmp_phase0_tracka_profile_v1.2.2",
         "total_profile_wall_sec": _json_safe_float(total_script_wall_sec),
         "summary_by_scenarios": summary_by_scenarios,
         "item_1_full_problem_bounds_and_residuals": item1_full_truth_records,

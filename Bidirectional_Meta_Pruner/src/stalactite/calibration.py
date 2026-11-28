@@ -319,6 +319,7 @@ def audit_witness_set_score(
     is_restricted_dual_bound: bool = False,
     score_mip_dual_bound: Optional[float] = None,
     tol: float = 0.0,
+    strict_zero_slack: bool = True,
 ) -> Tuple[float, Dict[str, Any]]:
     """Verify membership in inner near-optimal set K_i(epsilon_opt) and return S_bar_i (P0-1).
 
@@ -327,7 +328,7 @@ def audit_witness_set_score(
     bound or a restricted-domain dual bound. Defaults to zero positive slack (`tol=0.0`)
     above `dual_bound + epsilon_opt`; returns +np.inf ('unknown') otherwise.
     """
-    if tol < 0.0 or math.isnan(float(tol)):
+    if not math.isfinite(float(tol)) or tol < 0.0 or (strict_zero_slack and tol > 0):
         raise ValueError(f"tol must be >= 0, got {tol}")
     if score_mip_dual_bound is not None:
         raise ValueError(
@@ -341,7 +342,7 @@ def audit_witness_set_score(
         raise ValueError(
             "P0-1 violation: score_fn must be callable on a concrete primal witness_x."
         )
-    if epsilon_opt < 0.0:
+    if not math.isfinite(float(epsilon_opt)) or epsilon_opt < 0.0:
         raise ValueError(f"epsilon_opt must be >= 0, got {epsilon_opt}")
 
     if witness_x is None:
@@ -388,6 +389,7 @@ def audit_witness_set_score(
         "primal_val": p_val,
         "dual_bound": d_val,
         "epsilon_opt": float(epsilon_opt),
+        "effective_epsilon_opt": float(epsilon_opt + tol),
         "s_bar": s_bar,
     }
 
@@ -404,6 +406,7 @@ def compute_witness_set_score(
     is_restricted_dual_bound: bool = False,
     score_mip_dual_bound: Optional[float] = None,
     tol: float = 0.0,
+    strict_zero_slack: bool = True,
 ) -> float:
     """Compute conservative witness set score upper bound S_bar_i in K_i(epsilon_opt) (P0-1)."""
     s_bar, _ = audit_witness_set_score(
@@ -417,6 +420,7 @@ def compute_witness_set_score(
         is_restricted_dual_bound=is_restricted_dual_bound,
         score_mip_dual_bound=score_mip_dual_bound,
         tol=tol,
+        strict_zero_slack=strict_zero_slack,
     )
     return s_bar
 

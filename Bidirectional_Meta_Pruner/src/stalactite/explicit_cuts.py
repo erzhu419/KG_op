@@ -356,6 +356,8 @@ class MixedBoxCutDomain(CutDomain):
                         raw_lb[local_l] = mid
                         raw_ub[local_l] = mid
                 if self.fell_back_to_full_domain:
+                    for j in b_idx.tolist():
+                        self.binary_allowed_sets[int(j)] = [b for b in (0, 1) if self.ctx_lb[int(j)] - 1e-9 <= b <= self.ctx_ub[int(j)] + 1e-9]
                     self.lb_cut = self.ctx_lb.copy()
                     self.ub_cut = self.ctx_ub.copy()
                 else:
@@ -1074,6 +1076,7 @@ def apply_cut_sampling_strategy(
         raw = np.asarray(base_draw_fn(n, rng), dtype=float)
         out = np.zeros_like(raw)
         used_discrete_repair = False
+        projection_receipts = []
         for i in range(n):
             pr = cut_domain.project_continuous(raw[i])
             cand = pr.x_proj
@@ -1082,6 +1085,8 @@ def apply_cut_sampling_strategy(
                 if rep.distance_moved > 1e-12:
                     used_discrete_repair = True
                 cand = rep.solution
+            in_domain = bool(cut_domain.contains(cand))
+            projection_receipts.append({"status": pr.status, "residual": pr.residual, "iterations": pr.iterations, "in_domain": in_domain})
             out[i] = cand
         sem = (
             SamplingSemantics.REPAIRED_PUSHFORWARD
@@ -1093,7 +1098,7 @@ def apply_cut_sampling_strategy(
             sampling_semantics=sem,
             wall_sec=time.perf_counter() - t0,
             accepted_ratio=None,
-            metadata={"strategy": "projection"},
+            metadata={"strategy": "projection", "projection_receipts": projection_receipts, "n_failed_projections": sum(r["status"] in ("failed", "max_iter") or not r["in_domain"] for r in projection_receipts), "all_in_domain": all(r["in_domain"] for r in projection_receipts)},
         )
 
     if strategy == "rejection":
@@ -1129,8 +1134,7 @@ def apply_cut_sampling_strategy(
             if len(accepted) >= n:
                 break
 
-        # Evaluate full drawn batch to eliminate single-sample inverse-binomial stopping bias;
-        # also report Haldane's exact UMVUE (n-1)/(examined_until_n-1) whenever n >= 2.
+        # The stopped run ratio is descriptive; Haldane is conditional on completion.
         acc_ratio = float(total_batch_accepted) / float(max(1, total_batch_drawn))
         haldane_rho = (
             float(len(accepted) - 1) / float(examined_until_n - 1)
@@ -1142,10 +1146,11 @@ def apply_cut_sampling_strategy(
             if len(accepted) > 0
             else np.zeros((0, getattr(cut_domain, "context").dim), dtype=float)
         )
+        wall = time.perf_counter() - t0
         return SampleResult(
             samples=samples_arr,
             sampling_semantics=SamplingSemantics.EXACT_CONDITIONAL_REJECTION,
-            wall_sec=time.perf_counter() - t0,
+            wall_sec=wall,
             accepted_ratio=acc_ratio,
             metadata={
                 "strategy": "rejection",
@@ -1154,7 +1159,10 @@ def apply_cut_sampling_strategy(
                 "examined_until_n": examined_until_n,
                 "total_batch_accepted": total_batch_accepted,
                 "total_batch_drawn": total_batch_drawn,
-                "haldane_unbiased_rho_hat": haldane_rho,
+                "haldane_rho_hat": haldane_rho,
+                "haldane_condition": "conditional_on_non_truncated_completion",
+                "empirical_run_acceptance_ratio": acc_ratio,
+                "effective_cost_per_returned_sample": wall / max(1, samples_arr.shape[0]),
                 "failed_batches": failed_batches,
             },
         )
@@ -1162,3 +1170,14 @@ def apply_cut_sampling_strategy(
     raise ValueError(
         f"Unknown strategy={strategy!r}; expected 'base', 'projection', or 'rejection'"
     )
+
+
+def estimate_region_mass(base_draw_fn: Callable, cut_domain: CutDomain, n_samples: int, rng: np.random.Generator) -> Dict[str, Any]:
+    """Estimate region mass with an independent fixed-size sample."""
+    if n_samples <= 0:
+        raise ValueError("n_samples must be positive")
+    draws = np.asarray(base_draw_fn(n_samples, rng))
+    if len(draws) != n_samples:
+        raise ValueError("base_draw_fn returned the wrong sample count")
+    accepted = sum(bool(cut_domain.contains(x)) for x in draws)
+    return {"rho_hat": accepted / n_samples, "n_samples": n_samples, "accepted_n": accepted}

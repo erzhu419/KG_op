@@ -60,6 +60,7 @@ from src.rendezvous.budget_guard import (
     compute_hit_count,
 )
 from src.stalactite.calibration import (
+    audit_witness_set_score,
     calibrate_eb_small_m,
     calibrate_pac_binomial,
     calibrate_split_conformal,
@@ -75,6 +76,7 @@ from src.stalactite.explicit_cuts import (
     MixedBoxCutDomain,
     UnionOfBoxesCutDomain,
     apply_cut_sampling_strategy,
+    estimate_region_mass,
 )
 from src.stalactite.monotone_relaxation import MonotoneRegionTracker, is_superset_domain
 
@@ -582,6 +584,7 @@ def test_monotone_region_tracker_and_hard_cut_guard() -> None:
     )
     assert not tracker.try_add_hard_exclusion(stat_infeas, VerificationScope.FULL_POINT)
 
+    bad_pt = np.array([1.0, 1.0, 0.2, -0.2])
     point_det_infeas = VerificationResult(
         decision=VerificationDecision.PROVEN_INFEASIBLE,
         validity_kind=ValidityKind.DETERMINISTIC,
@@ -590,13 +593,46 @@ def test_monotone_region_tracker_and_hard_cut_guard() -> None:
         risk_level=0.0,
         sample_count=1,
         certificate_id="pt_det_inf",
+        instance_hash=ctx.instance_hash,
+        subject_payload=bad_pt.copy(),
     )
     # Single full point infeasibility CANNOT exclude an entire binary configuration!
     assert not tracker.try_add_hard_exclusion(
-        point_det_infeas, VerificationScope.BINARY_CONFIGURATION
+        point_det_infeas,
+        VerificationScope.BINARY_CONFIGURATION,
+        excluded_point_or_pattern=bad_pt[:2],
+    )
+    # Single full point deterministic infeasibility CANNOT exclude a nearby perturbed point (exact match only!)
+    assert not tracker.try_add_hard_exclusion(
+        point_det_infeas,
+        VerificationScope.FULL_POINT,
+        excluded_point_or_pattern=bad_pt + np.array([0.0, 0.0, 5e-10, 0.0]),
+    )
+    # Caller cannot override domain instance_hash with a conflicting hash!
+    assert not tracker.try_add_hard_exclusion(
+        point_det_infeas,
+        VerificationScope.FULL_POINT,
+        excluded_point_or_pattern=bad_pt,
+        target_instance_hash="forged_other_hash",
+    )
+    # Absent instance_hash on certificate MUST be rejected!
+    no_hash_infeas = VerificationResult(
+        decision=VerificationDecision.PROVEN_INFEASIBLE,
+        validity_kind=ValidityKind.DETERMINISTIC,
+        scope=VerificationScope.FULL_POINT,
+        objective_interval=(math.inf, math.inf),
+        risk_level=0.0,
+        sample_count=1,
+        certificate_id="pt_no_hash",
+        instance_hash=None,
+        subject_payload=bad_pt.copy(),
+    )
+    assert not no_hash_infeas.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash=None,
+        target_subject=bad_pt,
     )
     # Single full point deterministic infeasibility CAN exclude that exact full point
-    bad_pt = np.array([1.0, 1.0, 0.2, -0.2])
     assert tracker.try_add_hard_exclusion(
         point_det_infeas,
         VerificationScope.FULL_POINT,
@@ -977,4 +1013,347 @@ def test_codex_regression_unbiased_rejection_and_loop_final_semantics() -> None:
         s == SamplingSemantics.EXACT_CONDITIONAL_REJECTION
         for s in res_hs.sampling_semantics_trace
     )
+
+
+# ==============================================================================
+# 7. GPT-6 Pro Round-1 Code Audit Regression Tests (A2, B, E, G, §1.3)
+# ==============================================================================
+
+
+def test_gpt6pro_defect_a2_provenance_and_region_counterexample() -> None:
+    """Exact GPT-6 Pro A2 counterexample: D = {(0, z) : z <= 0.25} cannot exclude y=0 or (0, 1)."""
+    ctx = StructuredContext(
+        instance_id="a2_ctx",
+        global_features=np.array([1.0]),
+        item_features=np.ones((2, 1)),
+        variable_types=np.array(["bin", "cont"]),
+        bounds=(np.array([0.0, 0.0]), np.array([1.0, 1.0])),
+        metadata={"instance_hash": "hash_inst_A"},
+    )
+    region_d = {"y": 0.0, "z_max": 0.25}
+
+    def _region_contains(reg: dict, scope: VerificationScope, target: np.ndarray) -> bool:
+        # Only a full point (0, z) with z <= 0.25 is contained in D; y=0 covers z in [0,1] > D!
+        if scope != VerificationScope.FULL_POINT:
+            return False
+        arr = np.asarray(target, dtype=float).ravel()
+        return bool(arr.size == 2 and abs(arr[0] - reg["y"]) <= 1e-9 and arr[1] <= reg["z_max"] + 1e-9)
+
+    ver_region = VerificationResult(
+        decision=VerificationDecision.PROVEN_INFEASIBLE,
+        validity_kind=ValidityKind.DETERMINISTIC,
+        scope=VerificationScope.REGION,
+        objective_interval=(math.inf, math.inf),
+        risk_level=0.0,
+        sample_count=1,
+        certificate_id="reg_D",
+        instance_hash="hash_inst_A",
+        subject_region=region_d,
+    )
+    # Without region_contains_fn, REGION NEVER auto-widens!
+    assert not ver_region.authorizes_hard_exclusion(
+        VerificationScope.BINARY_CONFIGURATION,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([0.0]),
+    )
+    assert not ver_region.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([0.0, 0.2]),
+    )
+    # With explicit region_contains_fn: (0, 0.2) authorized; (0, 1.0) and y=0 REJECTED!
+    assert ver_region.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([0.0, 0.2]),
+        region_contains_fn=_region_contains,
+    )
+    assert not ver_region.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([0.0, 1.0]),
+        region_contains_fn=_region_contains,
+    )
+    assert not ver_region.authorizes_hard_exclusion(
+        VerificationScope.BINARY_CONFIGURATION,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([0.0]),
+        region_contains_fn=_region_contains,
+    )
+    # Wrong instance_hash MUST be rejected!
+    assert not ver_region.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_B",
+        target_subject=np.array([0.0, 0.2]),
+        region_contains_fn=_region_contains,
+    )
+
+    # MonotoneRegionTracker extracts instance_hash from context.metadata automatically
+    tracker = MonotoneRegionTracker(initial_domain=FullDomainCut(ctx), initial_q_hat=math.inf)
+    assert tracker.try_add_hard_exclusion(
+        ver_region,
+        VerificationScope.FULL_POINT,
+        excluded_point_or_pattern=np.array([0.0, 0.2]),
+        region_contains_fn=_region_contains,
+    )
+    assert not tracker.try_add_hard_exclusion(
+        ver_region,
+        VerificationScope.BINARY_CONFIGURATION,
+        excluded_point_or_pattern=np.array([0.0]),
+        region_contains_fn=_region_contains,
+    )
+    # Ungrounded certificate (subject_payload=None) NEVER authorizes hard exclusion
+    ungrounded = VerificationResult(
+        decision=VerificationDecision.PROVEN_INFEASIBLE,
+        validity_kind=ValidityKind.DETERMINISTIC,
+        scope=VerificationScope.FULL_POINT,
+        objective_interval=(math.inf, math.inf),
+        risk_level=0.0,
+        sample_count=1,
+        certificate_id="ungrounded",
+        instance_hash="hash_inst_A",
+    )
+    assert not ungrounded.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT, target_instance_hash="hash_inst_A"
+    )
+    # Interleaved bin_indices=[1, 3] respected by BINARY_CONFIGURATION -> FULL_POINT check
+    ver_bin = VerificationResult(
+        decision=VerificationDecision.PROVEN_INFEASIBLE,
+        validity_kind=ValidityKind.DETERMINISTIC,
+        scope=VerificationScope.BINARY_CONFIGURATION,
+        objective_interval=(math.inf, math.inf),
+        risk_level=0.0,
+        sample_count=1,
+        certificate_id="bin_interleaved",
+        instance_hash="hash_inst_A",
+        subject_payload=np.array([1.0, 0.0]),
+    )
+    assert ver_bin.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([9.9, 1.0, 8.8, 0.0]),
+        bin_indices=np.array([1, 3]),
+    )
+    assert not ver_bin.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="hash_inst_A",
+        target_subject=np.array([1.0, 0.0, 8.8, 1.0]),
+        bin_indices=np.array([1, 3]),
+    )
+
+
+def test_gpt6pro_defect_b_exact_polytope_normal_counterexample() -> None:
+    """Exact GPT-6 Pro B counterexample: perturbed A_ub normal on [0, 1e4]^2 fails superset check."""
+    ctx = StructuredContext(
+        instance_id="poly_b_ctx",
+        global_features=np.array([1.0]),
+        item_features=np.ones((2, 1)),
+        variable_types=np.array(["cont", "cont"]),
+        bounds=(np.array([0.0, 0.0]), np.array([1e4, 1e4])),
+    )
+    r0 = ContinuousPolytopeCutDomain(
+        ctx,
+        A_ub=np.array([[1.0, 1.0]], dtype=float),
+        b_ub=np.array([1e4], dtype=float),
+    )
+    r1_perturbed = ContinuousPolytopeCutDomain(
+        ctx,
+        A_ub=np.array([[1.0 + 5e-10, 1.0 - 5e-10]], dtype=float),
+        b_ub=np.array([1e4], dtype=float),
+    )
+    corner = np.array([1e4, 0.0], dtype=float)
+    assert r0.contains(corner, tol=1e-9)
+    assert not r1_perturbed.contains(corner, tol=1e-9)
+    assert not is_superset_domain(r1_perturbed, r0)
+
+    tracker = MonotoneRegionTracker(initial_domain=r0, initial_q_hat=1.0)
+    with pytest.raises(ValueError, match="Monotone invariant violated"):
+        tracker.expand_to_domain(r1_perturbed, new_q_hat=1.0)
+
+    r2_valid = ContinuousPolytopeCutDomain(
+        ctx,
+        A_ub=np.array([[1.0, 1.0]], dtype=float),
+        b_ub=np.array([1e4 + 1.0], dtype=float),
+    )
+    assert is_superset_domain(r2_valid, r0)
+    tracker.expand_to_domain(r2_valid, new_q_hat=1.0)
+
+
+def test_gpt6pro_defect_e_mocked_clock_no_double_counting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mocked-clock test: 2.0s generation + 3.0s verification => exact 2.0/3.0/1/5.0 ledger."""
+    import src.rendezvous.bidirectional_loop as bl_mod
+    import src.rendezvous.budget_guard as bg_mod
+    import src.stalactite.explicit_cuts as ec_mod
+
+    clock = [0.0]
+
+    def _fake_clock() -> float:
+        return clock[0]
+
+    monkeypatch.setattr(bl_mod.time, "perf_counter", _fake_clock)
+    monkeypatch.setattr(bg_mod.time, "perf_counter", _fake_clock)
+    monkeypatch.setattr(ec_mod.time, "perf_counter", _fake_clock)
+
+    ctx = StructuredContext(
+        instance_id="clock_ctx",
+        global_features=np.array([1.0]),
+        item_features=np.ones((2, 1)),
+        variable_types=np.array(["cont", "cont"]),
+        bounds=(np.array([-1.0, -1.0]), np.array([1.0, 1.0])),
+    )
+    full_dom = FullDomainCut(ctx)
+
+    def _prop(_dom, _rng):
+        clock[0] += 2.0
+        return np.array([0.25, -0.25]), SamplingSemantics.BASE_GENERATOR, 2.0
+
+    def _eval(_c, x, _br, _d):
+        clock[0] += 3.0
+        val = float(np.sum(x ** 2))
+        ver = VerificationResult(
+            decision=VerificationDecision.VERIFIED_FEASIBLE,
+            validity_kind=ValidityKind.DETERMINISTIC,
+            scope=VerificationScope.FULL_POINT,
+            objective_interval=(val, val),
+            risk_level=0.0,
+            sample_count=1,
+            certificate_id="clock_ok",
+            cost_ledger=CostBreakdown(oracle_calls=1, wall_sec=3.0, verification_sec=3.0),
+            subject_payload=x.copy(),
+        )
+        return val, ver
+
+    loop = BidirectionalLoop(
+        context=ctx,
+        initial_cut_domain=full_dom,
+        risk_accounts=RiskAccounts(delta_cut=0.05, delta_verify=0.05, baseline_budget_share=0.0),
+        total_budget=1,
+        evaluate_and_verify_fn=_eval,
+        local_proposal_fn=_prop,
+        exploration_floor=0.0,
+        exploration_scale=1e-12,
+    )
+    res = loop.run(seed=7)
+    costs = res.ledger.costs
+    assert costs.generation_sec == pytest.approx(2.0, abs=1e-12)
+    assert costs.verification_sec == pytest.approx(3.0, abs=1e-12)
+    assert costs.oracle_calls == 1
+    assert costs.wall_sec == pytest.approx(5.0, abs=1e-12)
+
+
+def test_gpt6pro_defect_g_strict_zero_slack_and_effective_epsilon() -> None:
+    """Strict zero slack rejects tol > 0 by default; non-strict logs effective_epsilon_opt."""
+    ctx = _sample_mixed_context(d_bin=1, d_cont=1)
+    x = np.array([1.0, 0.0])
+    sfn = lambda _c, _x: 0.25
+
+    with pytest.raises(ValueError, match="tol"):
+        audit_witness_set_score(
+            sfn, ctx, x, primal_val=10.0, dual_bound=10.0, epsilon_opt=0.0, feasibility_verified=True, tol=1e-6
+        )
+    for bad_tol in (math.nan, math.inf, -1e-6):
+        with pytest.raises(ValueError):
+            audit_witness_set_score(
+                sfn, ctx, x, primal_val=10.0, dual_bound=10.0, epsilon_opt=0.0, feasibility_verified=True, tol=bad_tol, strict_zero_slack=False
+            )
+    with pytest.raises(ValueError):
+        audit_witness_set_score(
+            sfn, ctx, x, primal_val=10.0, dual_bound=10.0, epsilon_opt=math.inf, feasibility_verified=True
+        )
+    score, meta = audit_witness_set_score(
+        sfn,
+        ctx,
+        x,
+        primal_val=10.05005,
+        dual_bound=10.0,
+        epsilon_opt=0.05,
+        feasibility_verified=True,
+        tol=1e-4,
+        strict_zero_slack=False,
+    )
+    assert score == pytest.approx(0.25)
+    assert meta["effective_epsilon_opt"] == pytest.approx(0.0501)
+
+
+def test_gpt6pro_sec13_fixed_n_region_mass_continuous_fallback_and_projection_receipts() -> None:
+    """Verify fixed-N estimate_region_mass, MixedBox continuous fallback restoring binaries, and projection failure receipts."""
+    # 1. Fixed-N independent region mass estimator
+    ctx1d = StructuredContext(
+        instance_id="mass_1d",
+        global_features=np.array([1.0]),
+        item_features=np.ones((1, 1)),
+        variable_types=np.array(["cont"]),
+        bounds=(np.array([0.0]), np.array([1.0])),
+    )
+    box_half = MixedBoxCutDomain(
+        ctx1d, q_hat=0.25, mu_cont=np.array([0.5]), sigma_cont=np.array([1.0])
+    )
+    est = estimate_region_mass(
+        lambda k, r: r.uniform(0.0, 1.0, size=(k, 1)), box_half, n_samples=2000, rng=make_rng(123)
+    )
+    assert est["n_samples"] == 2000
+    assert est["rho_hat"] == pytest.approx(est["accepted_n"] / 2000.0)
+    assert abs(est["rho_hat"] - 0.5) < 0.05
+
+    # 2. MixedBox continuous collapse with fallback_full_domain MUST restore binary_allowed_sets!
+    ctx_mix = _sample_mixed_context(d_bin=2, d_cont=1)
+    dom_cb = MixedBoxCutDomain(
+        ctx_mix,
+        q_hat=0.6,
+        q_prob_bin=np.array([0.95, 0.05]),  # Would fix [1], [0] if no full-domain fallback
+        mu_cont=np.array([50.0]),  # Completely outside [-2, 2]
+        sigma_cont=np.array([0.1]),
+        empty_binary_fallback="fallback_full_domain",
+    )
+    assert dom_cb.fell_back_to_full_domain is True
+    assert dom_cb.empty_continuous_coords == [2]
+    assert dom_cb.binary_allowed_sets[0] == [0, 1]
+    assert dom_cb.binary_allowed_sets[1] == [0, 1]
+    np.testing.assert_allclose(dom_cb.lb_cut, ctx_mix.bounds[0])
+    np.testing.assert_allclose(dom_cb.ub_cut, ctx_mix.bounds[1])
+
+    # 3. Projection failure receipts preserved on empty/infeasible polytope
+    ctx_infeas_poly = StructuredContext(
+        instance_id="infeas_poly",
+        global_features=np.array([1.0]),
+        item_features=np.ones((2, 1)),
+        variable_types=np.array(["cont", "cont"]),
+        bounds=(np.array([0.0, 0.0]), np.array([2.0, 2.0])),
+    )
+    # Contradictory halfspaces: x0 + x1 <= 0.5 AND -(x0 + x1) <= -2.5 (i.e. x0 + x1 >= 2.5)
+    infeas_poly = ContinuousPolytopeCutDomain(
+        ctx_infeas_poly,
+        A_ub=np.array([[1.0, 1.0], [-1.0, -1.0]], dtype=float),
+        b_ub=np.array([0.5, -2.5], dtype=float),
+        max_proj_iter=5,
+    )
+    sr_fail = apply_cut_sampling_strategy(
+        lambda k, r: r.uniform(0.0, 2.0, size=(k, 2)),
+        infeas_poly,
+        n=4,
+        rng=make_rng(9),
+        strategy="projection",
+    )
+    assert sr_fail.metadata["all_in_domain"] is False
+    assert sr_fail.metadata["n_failed_projections"] == 4
+    assert len(sr_fail.metadata["projection_receipts"]) == 4
+
+    # 4. L1 apply_sampling_mode preserves projection failure receipts in project, repair, and exhausted rejection modes!
+    from src.stalagmite.l1_parametric_law import apply_sampling_mode
+
+    for mode_name in ("project", "repair", "rejection"):
+        sr_l1_fail = apply_sampling_mode(
+            raw_draw_fn=lambda k, r: r.uniform(0.0, 2.0, size=(k, 2)),
+            context=ctx_infeas_poly,
+            n=3,
+            rng=make_rng(17),
+            cut_domain=infeas_poly,
+            mode=mode_name,
+            repair_fn=None,
+            max_rejection_factor=2,
+        )
+        assert sr_l1_fail.metadata["all_in_domain"] is False
+        assert sr_l1_fail.metadata["n_failed_projections"] == 3
+        assert len(sr_l1_fail.metadata["projection_receipts"]) == 3
+
 

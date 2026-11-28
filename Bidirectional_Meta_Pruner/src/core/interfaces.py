@@ -200,6 +200,13 @@ class StructuredContext:
     def d_cont(self) -> int:
         return int(self.cont_indices.size)
 
+    @property
+    def instance_hash(self) -> str:
+        val = self.metadata.get("instance_hash")
+        if val is not None and str(val):
+            return str(val)
+        return f"ctx:{self.instance_id}"
+
 
 @dataclass(frozen=True)
 class ProjectionResult:
@@ -242,18 +249,67 @@ class VerificationResult:
     cost_ledger: CostBreakdown = field(default_factory=CostBreakdown)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
-    def authorizes_hard_exclusion(self, target_scope: VerificationScope) -> bool:
-        """Only PROVEN_INFEASIBLE with matching or broader scope may add a hard exclusion cut."""
-        if self.decision != VerificationDecision.PROVEN_INFEASIBLE:
+    instance_hash: Optional[str] = None
+    subject_payload: Optional[np.ndarray] = None
+    subject_region: Optional[Any] = None
+
+    def authorizes_hard_exclusion(
+        self,
+        target_scope: VerificationScope,
+        *,
+        target_instance_hash: Optional[str] = None,
+        target_subject: Optional[np.ndarray] = None,
+        region_contains_fn: Optional[Callable[..., bool]] = None,
+        bin_indices: Optional[np.ndarray] = None,
+    ) -> bool:
+        if (
+            self.decision != VerificationDecision.PROVEN_INFEASIBLE
+            or self.validity_kind != ValidityKind.DETERMINISTIC
+        ):
             return False
-        if self.validity_kind != ValidityKind.DETERMINISTIC:
+        if (
+            not self.instance_hash
+            or not target_instance_hash
+            or self.instance_hash != target_instance_hash
+        ):
             return False
-        rank = {
-            VerificationScope.FULL_POINT: 1,
-            VerificationScope.BINARY_CONFIGURATION: 2,
-            VerificationScope.REGION: 3,
-        }
-        return rank[self.scope] >= rank[target_scope]
+        if self.scope == VerificationScope.REGION:
+            return bool(
+                region_contains_fn is not None
+                and self.subject_region is not None
+                and target_subject is not None
+                and region_contains_fn(self.subject_region, target_scope, target_subject)
+            )
+        if self.scope == VerificationScope.FULL_POINT and target_scope != VerificationScope.FULL_POINT:
+            return False
+        if self.scope == VerificationScope.BINARY_CONFIGURATION and target_scope not in (
+            VerificationScope.BINARY_CONFIGURATION,
+            VerificationScope.FULL_POINT,
+        ):
+            return False
+        if self.subject_payload is None or target_subject is None:
+            return False
+        source = np.asarray(self.subject_payload, dtype=float).ravel()
+        target = np.asarray(target_subject, dtype=float).ravel()
+        if (
+            self.scope == VerificationScope.BINARY_CONFIGURATION
+            and target_scope == VerificationScope.FULL_POINT
+        ):
+            if bin_indices is not None:
+                b_idx = np.asarray(bin_indices, dtype=int).ravel()
+                if b_idx.size != source.size or int(np.max(b_idx, initial=-1)) >= target.size:
+                    return False
+                target = target[b_idx]
+            else:
+                if target.size < source.size:
+                    return False
+                target = target[: source.size]
+        return (
+            source.shape == target.shape
+            and bool(np.all(np.isfinite(source)))
+            and bool(np.all(np.isfinite(target)))
+            and bool(np.array_equal(source, target))
+        )
 
 
 @dataclass(frozen=True)

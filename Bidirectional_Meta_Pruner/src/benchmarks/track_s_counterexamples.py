@@ -572,10 +572,16 @@ def run_thin_or_fragmented_feasible_set(seed: int = 42) -> CounterexampleReport:
         has_feasible_kernel=False,
         has_feasible_repair=False,
     )
-    audit_repaired = BudgetGuard.check_global_reachability(
+    audit_repaired_unverified = BudgetGuard.check_global_reachability(
         has_zero_measure_equality_manifold=True,
         has_feasible_kernel=False,
         has_feasible_repair=True,
+    )
+    audit_repaired_verified = BudgetGuard.check_global_reachability(
+        has_zero_measure_equality_manifold=True,
+        has_feasible_kernel=False,
+        has_feasible_repair=True,
+        good_set_support_verified=True,
     )
 
     # Ambient box uniform hits zero-measure manifold with probability 0
@@ -625,11 +631,17 @@ def run_thin_or_fragmented_feasible_set(seed: int = 42) -> CounterexampleReport:
         "unrepaired_flags_assumption_not_applicable": (
             audit_unrepaired["assumption_not_applicable"] is True
             and audit_unrepaired["reachability_valid"] is False
+            and audit_unrepaired["nu_good_set_positive"] is False
+            and audit_unrepaired["feasible_repair_supplied"] is False
         ),
         "ambient_uniform_zero_hits": (ambient_manifold_hits == 0),
-        "repaired_clears_reachability_precondition": (
-            audit_repaired["assumption_not_applicable"] is False
-            and audit_repaired["reachability_valid"] is True
+        "repaired_separates_feasible_support_from_good_set_mass": (
+            audit_repaired_unverified["assumption_not_applicable"] is False
+            and audit_repaired_unverified["feasible_repair_supplied"] is True
+            and audit_repaired_unverified["nu_good_set_positive"] is None
+            and audit_repaired_unverified["reachability_valid"] is None
+            and audit_repaired_verified["nu_good_set_positive"] is True
+            and audit_repaired_verified["reachability_valid"] is True
         ),
         "repaired_solution_on_manifold": (eq_res <= 1e-10),
         "distance_and_objective_delta_units_distinct": (

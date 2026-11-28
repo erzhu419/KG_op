@@ -42,9 +42,13 @@
    - ⑥ 逐项成本与失败记录（生成、筛选、投影、repair、子求解、验证、重试，保留超时与数值失败）；
    - ⑦ `highspy`/NumPy/PyTorch 版本、单线程配置与实例/场景哈希。
 
-### Phase 1A：开发诊断漏斗（集群 `node001–node006`，`vram=0`，单线程 worker）
-- 跑通 **9 核心诊断臂**（`Target-Only`、`Static-Prior`、`Cut-Only`、`Gen-Only-{L1, L2A, L2N}`、`Bi-Pruner-{L1, L2A, L2N}`）在原生维数 × 4 档 $M_{\mathrm{src}}$（`4/4, 10/10, 25/25, 60/60`）× 偏移切片上的开发相图（$n=12\text{–}20$）；
-- 同步跑固定几何/固定校准对照，解耦校准规则切换与模型学习效应。
+### Phase 1A：Track A 原生难度 Pilot + 开发诊断漏斗（集群 `node001–node006`，`vram=0`，单线程 worker）
+- **Track A 原生难度 Pilot（48 实例 = 8 单元 × 6 独立实例）**：$I=24, J=48, S=32$（6 区域 × 每区 8 客户、2 对近替代设施），精确按有限场景需求归一化 $\gamma \in \{1.15, 1.35\}$、$\bar e_i = 0.20 K_i$、$\lambda_F \in \{1.0, 2.5\}$、$\xi \in \{0.03, 0.12\}$，60s cold HiGHS cap；按求解结构（中位 5–30s、多数在 60s 内闭合、$T_{2\%}$ 可测、无退化全开/全关）冻结任务分布（严禁按新算法胜负选族）；需求压力 OOD 切片冻结容量/成本后仅缩放需求 $d^{\mathrm{OOD}} = 1.25 d^{\mathrm{ID}}$。
+- **9 核心诊断臂 + 提前引入 Track A 完整域热启动对照 + 见证成本对比**（Track A 总算力封顶 180 core-hours）：
+  - 9 核心臂在原生维数 × 4 档 $M_{\mathrm{src}}$（`4/4, 10/10, 25/25, 60/60`）× 偏移切片上的开发相图（$n=16$ 目标/slice × 3 slice = 48 开发目标）；
+  - 在 $M_{\mathrm{src}} \in \{20, 120\}$ 的 ID 目标上**提前加入三种生成器的完整域 `highspy` + 同生成器/同 repair warm-start 对照**（尽早隔离初始 incumbent 增益与统计区域增益）；
+  - 对比 **Pool-only**（原求解 callback 最后 32 个去重 improving incumbents + 最终 incumbent）与 **Pool + 2.0s Short-MIP**（每 60-task 批次总见证治理上限 180s，按相对质量 $r=0.02$ 内集 $K_r(C)=\{x: J(x) \le (1+r)L(C)\}$），计算见证边际回本 $N_{\mathrm{BE}}^W$；
+  - 固定样本数 $N=256$（关键格 $N=1024$）独立诊断无偏区域质量 $\hat{\rho}$，不以序贯拒绝运行比例充当无偏估计。
 
 ### Phase 1B：冻结独立确认、双口径档案公平比较与残余归因（集群 `node001–node006`）
 - **双口径公平档案比较（红线 5）**：严禁 Paper 2 用 120 源任务而 Paper 1 固定用 6 个，必须同时报告：

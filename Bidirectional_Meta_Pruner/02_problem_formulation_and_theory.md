@@ -41,24 +41,18 @@ $$
 
 条件于独立训练集 $\mathcal{H}_{\mathrm{trn}}$，固定可测非一致性分数 $S(C, x)$ 与嵌套区域 $R_\lambda(C) = \{x \in \mathcal{X}(C) : S(C, x) \le \lambda\}$。对全部校准任务与目标任务采用同一校准对象：
 - **点标签模式**：$Y(C)$ 为固定可测规则选出的规范最优解、数值 $\varepsilon_{\mathrm{opt}}$-最优解或冻结参考求解器输出 $\widetilde{X}(C)$，令 $S_i = S(C_i, Y_i)$；
-- **集合模式（P0-1 数值见证契约——对抗多重/对称最优）**：定义真集合最小分数
+- **集合模式（P0-1 数值见证契约 & §3.2 上界支配定理——对抗多重/对称最优）**：对冻结可测评分函数 $S(C, x)$ 与目标质量集 $X_{\varepsilon_{\mathrm{opt}}}(C)$（在正成本 Track A 中推荐使用精确相对质量集 $X_r(C) = \{x \in \mathcal{F}(C) : J(x; C) \le (1 + r) v^\star(C)\}$ 及其内子集 $K_r(C) = \{x \in \mathcal{F}(C) : J(x; C) \le (1 + r) L(C)\} \subseteq X_r(C)$，原 incumbent 保底条件为 $U_i \le (1+r)L_i$；或在接触校准集前冻结公开尺度 $a(C)$ 定义 $\varepsilon(C) = r a(C)$），在紧致首阶段域、闭近优集与适当连续性下确保理想集合最小分数可测且最小值可达：
   $$
-  S_i^\star \coloneqq \inf_{x \in X_{\varepsilon_{\mathrm{opt}}}(C_i)} S(C_i, x).
+  S_i^\star \coloneqq \min_{x \in X_{\varepsilon_{\mathrm{opt}}}(C_i)} S(C_i, x).
   $$
-  在 Track A 等带有效求解器上下界 $L_i \le v_i^\star \le U_i$ 的情形，定义可核验内子集：
-  $$
-  K_i(\varepsilon_{\mathrm{opt}}) \coloneqq \big\{x \in \mathcal{F}(C_i) : J(x; C_i) \le L_i + \varepsilon_{\mathrm{opt}}\big\} \subseteq X_{\varepsilon_{\mathrm{opt}}}(C_i).
-  $$
-  注意 $K_i(\varepsilon_{\mathrm{opt}})$ 通常严格小于 $X_{\varepsilon_{\mathrm{opt}}}(C_i)$ 且当 $U_i > L_i + \varepsilon_{\mathrm{opt}}$ 时可能为空；当 $U_i \le L_i + \varepsilon_{\mathrm{opt}}$ 时现有可行 incumbent 即证明其非空。离线数值校准严格执行以下规则：
-  1. 在 $K_i(\varepsilon_{\mathrm{opt}})$ 内寻找经数值残差核验的合法可行见证 $x_i$，取**保守上界** $\overline{S}_i \coloneqq S(C_i, x_i) \ge S_i^\star$（离线见证构造耗时全额计入 `offline_witness_sec`，不要求分数子 MIP 一定求到全局最优）；
-  2. **严禁**使用分数最小化子问题的求解器对偶下界作为校准分数；
+  在 Track A 等带**同任务、同场景哈希绑定**的有效全域上下界 $L_i \le v_i^\star \le U_i$ 的情形，定义可核验内子集 $K_i(\varepsilon_{\mathrm{opt}}) = \{x \in \mathcal{F}(C_i) : J(x; C_i) \le L_i + \varepsilon_{\mathrm{opt}}\} \subseteq X_{\varepsilon_{\mathrm{opt}}}(C_i)$（或相对质量内子集 $K_r(C_i)$）。离线见证校准严格执行：
+  1. 任何经独立核验可行且严格满足当前任务质量界（零未声明正容差）的见证 $x_i \in K_i$（无论来自原求解 incumbent 池筛选 $\overline{S}_i^{P}$、固定短时限分数 MIP $\overline{S}_i^{\mathrm{short}}$ 或二者取最小 $\overline{S}_i^{H} = \min\{\overline{S}_i^{P}, \overline{S}_i^{\mathrm{short}}\}$）均构成合法保守上界 $\overline{S}_i = S(C_i, x_i) \ge S_i^\star$（注意区分：真理想最小分数 $S_i^\star$ 不依赖任意最优代表点选择，而具体见证上界 $\overline{S}_i$ 可随找到哪个见证而变化）；
+  2. **严禁**使用分数最小化子问题的求解器对偶下界、受限域下界或错配实例/场景哈希的下界；
   3. 若未找到合法见证，记为 `unknown` 并保守置 $\overline{S}_i = +\infty$（严禁删除该校准任务或填 0）。
 
-由于逐项上界满足 $\overline{S}_i \ge S_i^\star$，校准分位数 $\hat{q} = \overline{S}_{(k)} \ge S_{(k)}^\star$，保守继承真集合保留。
-
-**定理 1′（边际任务级保留）**：假设 $(C_1, \overline{S}_1), \dots, (C_n, \overline{S}_n), (C_{n+1}, \overline{S}_{n+1})$ 条件于 $\mathcal{H}_{\mathrm{trn}}$ 可交换（$n = M_{\mathrm{cal}}$，采用同一确定性或独立随机化见证规则）。令 $k = \lceil (n+1)(1-\delta_{\mathrm{cut}}) \rceil$，定义 $\hat{q} = \overline{S}_{(k)}$（若 $k \le n$）或 $+\infty$（若 $k = n+1$）。则：
-- 点标签模式满足 $\Pr_{\mathcal{H}_{\mathrm{cal}}, (C_{n+1}, Y_{n+1})}\{Y_{n+1} \in R_{\hat{q}}(C_{n+1})\} \ge 1 - \delta_{\mathrm{cut}}$；
-- 集合模式满足 $\Pr_{\mathcal{H}_{\mathrm{cal}}, C_{n+1}}\{X_{\varepsilon_{\mathrm{opt}}}(C_{n+1}) \cap R_{\hat{q}}(C_{n+1}) \ne \varnothing\} \ge 1 - \delta_{\mathrm{cut}}$。
+**定理 1′（边际任务级保留 — 上界支配弱化假设版）**：条件于独立训练集 $\mathcal{H}_{\mathrm{trn}}$，冻结可测评分函数 $S(C, x)$、质量集 $X_{\varepsilon_{\mathrm{opt}}}(C)$ 及嵌套区域 $R_\lambda(C) = \{x \in \mathcal{X}(C) : S(C, x) \le \lambda\}$。假设**理想分数** $S_1^\star, \dots, S_n^\star, S_{n+1}^\star$ 可测、可达且条件于 $\mathcal{H}_{\mathrm{trn}}$ 可交换（$n = M_{\mathrm{cal}}$）。对固定的 $n$ 个校准任务，任意计算程序只要逐项返回合法上界 $\overline{S}_i \ge S_i^\star$（允许 $+\infty$、允许不同校准任务使用不同见证求解预算、甚至允许查看全部校准上界后把精修预算集中投向控制第 $k$ 阶次序统计量的任务——**代理上界 $\overline{S}_i$ 之间不必彼此可交换，目标任务亦无须运行同款见证 MIP**）。令 $k = \lceil (n+1)(1-\delta_{\mathrm{cut}}) \rceil$，定义 $\hat{q} = \overline{S}_{(k)}$（若 $k \le n$）或 $+\infty$（若 $k = n+1$）。由次序统计量逐坐标单调性 $\hat{q} = \overline{S}_{(k)} \ge S_{(k)}^\star = q^\star \implies R_{\hat{q}}(C) \supseteq R_{q^\star}(C)$，立即得到：
+- 集合模式满足 $\Pr_{\mathcal{H}_{\mathrm{cal}}, C_{n+1}}\{X_{\varepsilon_{\mathrm{opt}}}(C_{n+1}) \cap R_{\hat{q}}(C_{n+1}) \ne \varnothing\} \ge 1 - \delta_{\mathrm{cut}}$（PAC 容忍区间在理想分数条件 i.i.d. 下亦由同款逐路径包含直接继承，但小 $M$ EB 仍须标 `model_based`）；
+- 若采用点标签模式，仍要求点标签规则 $(C_i, Y_i)$ 满足常规可交换性，满足 $\Pr_{\mathcal{H}_{\mathrm{cal}}, (C_{n+1}, Y_{n+1})}\{Y_{n+1} \in R_{\hat{q}}(C_{n+1})\} \ge 1 - \delta_{\mathrm{cut}}$。
 
 > **口径澄清**：上述概率对**校准档案与目标任务联合取平均**，并非固定一次校准集后的条件风险保证，也不是逐上下文/逐维数的条件覆盖。
 

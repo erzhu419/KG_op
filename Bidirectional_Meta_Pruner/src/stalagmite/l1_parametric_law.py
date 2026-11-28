@@ -11,6 +11,7 @@ Implements v1.2.1 contracts (P0-4, P0-7):
 """
 
 from __future__ import annotations
+from dataclasses import replace
 
 import time
 from dataclasses import dataclass
@@ -182,16 +183,20 @@ def apply_sampling_mode(
             if (len(accepted) >= n and n >= 2 and examined_until_n >= 2)
             else None
         )
+        meta["requested_n"] = int(n)
         meta["examined_until_n"] = int(examined_until_n)
         meta["total_batch_accepted"] = int(total_batch_accepted)
         meta["total_batch_drawn"] = int(total_batch_drawn)
-        meta["haldane_unbiased_rho_hat"] = haldane_rho
+        meta["haldane_rho_hat"] = haldane_rho
+        meta["haldane_condition"] = "conditional_on_non_truncated_completion"
+        meta["empirical_run_acceptance_ratio"] = accepted_ratio
         meta["accepted_count"] = int(len(accepted))
 
         if len(accepted) == n:
             samples = np.stack(accepted, axis=0)
             wall = time.perf_counter() - t0
             meta["generation_sec"] = wall
+            meta["effective_cost_per_returned_sample"] = wall / max(1, len(accepted))
             meta["rejection_exhausted"] = False
             return SampleResult(
                 samples=samples,
@@ -208,6 +213,7 @@ def apply_sampling_mode(
         rep_sec = 0.0
         fallback_rows: List[np.ndarray] = []
         used_repair = False
+        fallback_proj_receipts: List[Dict[str, Any]] = []
         for row in fallback_raw:
             p_res = cut_domain.project_continuous(row)
             proj_sec += p_res.wall_sec
@@ -222,6 +228,15 @@ def apply_sampling_mode(
                 rep_sec += r2.wall_sec
                 cur = r2.solution
                 used_repair = True
+            in_dom = bool(cut_domain.contains(cur))
+            fallback_proj_receipts.append(
+                {
+                    "status": p_res.status,
+                    "residual": float(p_res.residual),
+                    "iterations": int(p_res.iterations),
+                    "in_domain": in_dom,
+                }
+            )
             fallback_rows.append(cur)
 
         all_rows = accepted + fallback_rows
@@ -230,6 +245,14 @@ def apply_sampling_mode(
         meta["rejection_exhausted"] = True
         meta["projection_sec"] = proj_sec
         meta["repair_sec"] = rep_sec
+        meta["projection_receipts"] = fallback_proj_receipts
+        meta["n_failed_projections"] = sum(
+            1
+            for r in fallback_proj_receipts
+            if r["status"] in ("failed", "max_iter") or not r["in_domain"]
+        )
+        meta["all_in_domain"] = all(r["in_domain"] for r in fallback_proj_receipts)
+        meta["effective_cost_per_returned_sample"] = wall / max(1, int(samples.shape[0]))
         semantics = (
             SamplingSemantics.REPAIRED_PUSHFORWARD
             if used_repair
@@ -258,14 +281,31 @@ def apply_sampling_mode(
         proj_rows: List[np.ndarray] = []
         proj_sec = 0.0
         max_res = 0.0
+        projection_receipts: List[Dict[str, Any]] = []
         for row in raw_samples:
             p_res = cut_domain.project_continuous(row)
             proj_sec += p_res.wall_sec
             max_res = max(max_res, float(p_res.residual))
+            in_domain = bool(cut_domain.contains(p_res.x_proj))
+            projection_receipts.append(
+                {
+                    "status": p_res.status,
+                    "residual": float(p_res.residual),
+                    "iterations": int(p_res.iterations),
+                    "in_domain": in_domain,
+                }
+            )
             proj_rows.append(p_res.x_proj)
         wall = time.perf_counter() - t0
         meta["projection_sec"] = proj_sec
         meta["max_projection_residual"] = max_res
+        meta["projection_receipts"] = projection_receipts
+        meta["n_failed_projections"] = sum(
+            1
+            for r in projection_receipts
+            if r["status"] in ("failed", "max_iter") or not r["in_domain"]
+        )
+        meta["all_in_domain"] = all(r["in_domain"] for r in projection_receipts)
         return SampleResult(
             samples=np.stack(proj_rows, axis=0),
             sampling_semantics=SamplingSemantics.PROJECTED_PUSHFORWARD,
@@ -282,8 +322,10 @@ def apply_sampling_mode(
         rep_sec = 0.0
         distances: List[float] = []
         obj_bounds: List[float] = []
+        projection_receipts: List[Dict[str, Any]] = []
         for row in raw_samples:
             cur = row
+            p_res = None
             if cut_domain is not None:
                 p_res = cut_domain.project_continuous(cur)
                 proj_sec += p_res.wall_sec
@@ -299,10 +341,28 @@ def apply_sampling_mode(
                 distances.append(float(f_res.distance_moved))
                 if f_res.objective_delta_bound is not None:
                     obj_bounds.append(float(f_res.objective_delta_bound))
+            if cut_domain is not None and p_res is not None:
+                in_dom = bool(cut_domain.contains(cur))
+                projection_receipts.append(
+                    {
+                        "status": p_res.status,
+                        "residual": float(p_res.residual),
+                        "iterations": int(p_res.iterations),
+                        "in_domain": in_dom,
+                    }
+                )
             rep_rows.append(cur)
         wall = time.perf_counter() - t0
         meta["projection_sec"] = proj_sec
         meta["repair_sec"] = rep_sec
+        if cut_domain is not None:
+            meta["projection_receipts"] = projection_receipts
+            meta["n_failed_projections"] = sum(
+                1
+                for r in projection_receipts
+                if r["status"] in ("failed", "max_iter") or not r["in_domain"]
+            )
+            meta["all_in_domain"] = all(r["in_domain"] for r in projection_receipts)
         if distances:
             meta["mean_repair_distance_moved"] = float(np.mean(distances))
         if obj_bounds:
@@ -358,6 +418,7 @@ class L1ParametricLaw(StalagmiteModel):
         self._decode_fn: Optional[
             Callable[[StructuredContext, np.ndarray, np.random.Generator], np.ndarray]
         ] = None
+        self._stats_to_native_fn: Optional[Callable] = None
         self._equivariant_item_mode: bool = False
         self.effective_rank: int = 0
         self.latent_dim: int = 0
@@ -513,6 +574,7 @@ class L1ParametricLaw(StalagmiteModel):
         decode_fn: Optional[
             Callable[[StructuredContext, np.ndarray, np.random.Generator], np.ndarray]
         ] = None,
+        stats_to_native_fn: Optional[Callable] = None,
     ) -> CostBreakdown:
         t0 = time.perf_counter()
         if len(contexts) != len(solutions) or len(contexts) == 0:
@@ -522,6 +584,7 @@ class L1ParametricLaw(StalagmiteModel):
         self._online_adapters.clear()
         self._use_custom_codec = encode_fn is not None
         self._encode_fn = encode_fn
+        self._stats_to_native_fn = stats_to_native_fn
         if decode_fn is not None:
             self._decode_fn = decode_fn
 
@@ -661,7 +724,7 @@ class L1ParametricLaw(StalagmiteModel):
         )
         return x_phi @ self._w_global
 
-    def predict_marginal_stats(self, context: StructuredContext) -> Dict[str, np.ndarray]:
+    def predict_marginal_stats(self, context: StructuredContext, stats_to_native_fn: Optional[Callable] = None) -> Dict[str, np.ndarray]:
         """Return equivariant native-space binary probabilities and continuous means/stds."""
         if not self._fitted:
             raise RuntimeError("L1ParametricLaw must be fitted before predict_marginal_stats()")
@@ -679,6 +742,12 @@ class L1ParametricLaw(StalagmiteModel):
         else:
             scalar_std = float(self._residual_diag_std[0]) * scale_mult  # type: ignore[index]
             std_z = np.full(mean_z.size, scalar_std, dtype=np.float64)
+
+        if self._use_custom_codec:
+            codec = stats_to_native_fn or self._stats_to_native_fn
+            if codec is None:
+                raise ValueError("custom encode_fn requires stats_to_native_fn")
+            return codec(context, mean_z, std_z)
 
         lb, ub = context.bounds
         span = np.maximum(ub - lb, 1e-12)
@@ -728,6 +797,7 @@ class L1ParametricLaw(StalagmiteModel):
         ] = None,
         repair_fn: Optional[Callable[[StructuredContext, np.ndarray, float], RepairResult]] = None,
     ) -> SampleResult:
+        sample_start = time.perf_counter()
         if not self._fitted:
             raise RuntimeError("L1ParametricLaw must be fitted before sample()")
         eff_decode_fn = decode_fn if decode_fn is not None else self._decode_fn
@@ -774,7 +844,7 @@ class L1ParametricLaw(StalagmiteModel):
                 axis=0,
             )
 
-        return apply_sampling_mode(
+        result = apply_sampling_mode(
             raw_draw_fn=_raw_draw,
             context=context,
             n=n,
@@ -789,6 +859,7 @@ class L1ParametricLaw(StalagmiteModel):
                 "equivariant_item_mode": self._equivariant_item_mode,
             },
         )
+        return replace(result, wall_sec=time.perf_counter() - sample_start)
 
     def update_online(
         self,

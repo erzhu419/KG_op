@@ -12,6 +12,7 @@ Implements v1.2.1 contracts (P0-4):
 """
 
 from __future__ import annotations
+from dataclasses import replace
 
 import time
 from dataclasses import dataclass
@@ -401,6 +402,7 @@ class L2AnalyticGMM(StalagmiteModel):
         ] = None,
         repair_fn: Optional[Callable[[StructuredContext, np.ndarray, float], RepairResult]] = None,
     ) -> SampleResult:
+        sample_start = time.perf_counter()
         if not self._fitted:
             raise RuntimeError("L2AnalyticGMM must be fitted before sample()")
         eff_decode_fn = decode_fn if decode_fn is not None else self._decode_fn
@@ -448,7 +450,6 @@ class L2AnalyticGMM(StalagmiteModel):
             )
 
         if run_mcmc:
-            t0 = time.perf_counter()
             z_cur = _draw_standardized_z(n, rng)
             dt = self.langevin_step_size
             noise_scale = np.sqrt(2.0 * dt)
@@ -468,7 +469,7 @@ class L2AnalyticGMM(StalagmiteModel):
                     else:
                         z_cur[i] = z_prop
             samples = _decode_batch(z_cur, rng)
-            wall = time.perf_counter() - t0
+            wall = time.perf_counter() - sample_start
             return SampleResult(
                 samples=samples,
                 sampling_semantics=SamplingSemantics.APPROXIMATE_CONDITIONAL_MCMC,
@@ -481,7 +482,7 @@ class L2AnalyticGMM(StalagmiteModel):
                 },
             )
 
-        return apply_sampling_mode(
+        result = apply_sampling_mode(
             raw_draw_fn=lambda k, local_rng: _decode_batch(
                 _draw_standardized_z(k, local_rng), local_rng
             ),
@@ -500,6 +501,7 @@ class L2AnalyticGMM(StalagmiteModel):
                 "eig_floor": self.eig_floor,
             },
         )
+        return replace(result, wall_sec=time.perf_counter() - sample_start)
 
     def update_online(
         self,

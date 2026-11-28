@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 import os
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import highspy
@@ -129,6 +130,7 @@ def generate_track_a_instance(
 
     Separates structural network generation stream from scenario demand stream so the exact
     same 12-facility network can be evaluated at S=8 and S=32 scenarios cleanly.
+    family_regime scales capacity proportionally to demand.
     """
     net_rng = np.random.default_rng(seed)
     scen_rng = np.random.default_rng(seed + 7919)
@@ -313,6 +315,40 @@ def permute_instance(instance: TrackACFLPInstance, perm: np.ndarray) -> TrackACF
     )
 
 
+def create_demand_stress_instance(base_instance: TrackACFLPInstance, demand_multiplier: float = 1.25) -> TrackACFLPInstance:
+    """Freeze the network and scale only scenario demand."""
+    if not np.isfinite(demand_multiplier) or demand_multiplier <= 0:
+        raise ValueError("demand_multiplier must be finite and positive")
+    return replace(base_instance, demands=base_instance.demands.copy() * demand_multiplier)
+
+
+def track_a_latent_stats_to_native(
+    context: StructuredContext,
+    mean_z: np.ndarray,
+    std_z: np.ndarray,
+    *,
+    strict_unique: bool = False,
+) -> Dict[str, np.ndarray]:
+    """Map canonical Track A latent marginal stats back to native facility order."""
+    m = context.d_bin
+    mz = np.asarray(mean_z, dtype=np.float64).ravel()
+    sz = np.asarray(std_z, dtype=np.float64).ravel()
+    if context.d_cont != m or mz.size != 2 * m or sz.size != 2 * m:
+        raise ValueError("Track A statistics require two coordinates per facility")
+    inv_perm = np.argsort(
+        canonical_item_permutation(context.item_features, strict_unique=strict_unique)
+    )
+    lb_c = np.asarray(context.bounds[0], dtype=np.float64)[context.cont_indices]
+    ub_c = np.asarray(context.bounds[1], dtype=np.float64)[context.cont_indices]
+    span = np.maximum(ub_c - lb_c, 1e-12)
+    logits = np.clip(mz[:m][inv_perm], -20.0, 20.0)
+    return {
+        "bin_prob": 1.0 / (1.0 + np.exp(-logits)),
+        "cont_mean": lb_c + np.clip(mz[m:][inv_perm], 0.0, 1.0) * span,
+        "cont_std": np.maximum(sz[m:][inv_perm] * span, 1e-6 * span),
+    }
+
+
 def encode_solution(
     context: StructuredContext, x: np.ndarray, *, strict_unique: bool = False
 ) -> np.ndarray:
@@ -417,8 +453,8 @@ def repair_candidate(
     # Raising y_i costs at most f_i * dy_+; lowering y_i loses base_cap_i * dy_- capacity
     # costing at most M_pen * base_cap_i * dy_-; raising u_i costs c_exp_i * du_+; lowering u_i
     # loses du_- capacity costing at most M_pen * du_-.
-    dy = y_rep - np.clip(y_raw, 0.0, 1.0)
-    du = u_rep - np.clip(u_raw, 0.0, u_max)
+    dy = y_rep - y_raw
+    du = u_rep - u_raw
     obj_delta_bound = float(
         np.sum(
             fixed_cost * np.maximum(dy, 0.0)
@@ -588,6 +624,8 @@ def verify_first_stage_lp_recourse(
                 "reason": "first_stage_constraint_or_integrality_violation",
                 "threads": 1,
             },
+            instance_hash=instance.instance_hash,
+            subject_payload=arr.copy(),
         )
 
     m = instance.n_fac
@@ -618,6 +656,8 @@ def verify_first_stage_lp_recourse(
             certificate_id=f"numfail_{cert_seed}",
             cost_ledger=ledger,
             metadata={"feasibility_residual": feas_res, "integrality_residual": int_res, "threads": 1},
+            instance_hash=instance.instance_hash,
+            subject_payload=arr.copy(),
         )
 
     total_obj = first_stage_cost + exp_recourse
@@ -643,6 +683,8 @@ def verify_first_stage_lp_recourse(
             "integrality_residual": int_res,
             "threads": 1,
         },
+        instance_hash=instance.instance_hash,
+        subject_payload=arr.copy(),
     )
 
 
@@ -926,7 +968,7 @@ def _solve_milp_core(
     is_restricted_domain: bool = False,
     baseline_cold_record: Optional[TruthRecord] = None,
     baseline_cold_nodes: Optional[int] = None,
-    auto_compare_cold: bool = True,
+    auto_compare_cold: bool = False,
 ) -> Tuple[TruthRecord, Dict[str, Any]]:
     """Core single-threaded HiGHS MILP solve returning (TruthRecord, telemetry)."""
     cut_spec = _extract_cut_spec(cut_constraints)
@@ -989,6 +1031,31 @@ def _solve_milp_core(
             api_call_ok = bool(st_ws == highspy.HighsStatus.kOk)
             warmstart_prep_sec = time.perf_counter() - tw0
 
+        incumbent_pool: List[np.ndarray] = []
+        callback_error_count = 0
+
+        def _capture_incumbent(event: Any) -> None:
+            nonlocal callback_error_count
+            try:
+                raw_sol = getattr(getattr(event, "data_out", None), "mip_solution", None)
+                if raw_sol is None:
+                    return
+                sol = np.asarray(raw_sol[: 2 * instance.n_fac], dtype=float).copy()
+                if (
+                    sol.size == 2 * instance.n_fac
+                    and np.all(np.isfinite(sol))
+                    and not any(np.array_equal(sol, old) for old in incumbent_pool)
+                ):
+                    incumbent_pool.append(sol)
+                    del incumbent_pool[:-32]
+            except Exception:
+                callback_error_count += 1
+
+        try:
+            h.cbMipImprovingSolution.subscribe(_capture_incumbent)
+            callback_registered_ok = True
+        except Exception:
+            callback_registered_ok = False
         run_st = h.run()
         solve_wall_sec = time.perf_counter() - t0
         model_status = h.getModelStatus()
@@ -1087,6 +1154,9 @@ def _solve_milp_core(
         feas_res = np.inf
         int_res = np.inf
 
+    if primal_x is not None and not any(np.array_equal(primal_x, x) for x in incumbent_pool):
+        incumbent_pool.append(primal_x.copy())
+
     mip_nodes = int(max(0, getattr(info, "mip_node_count", 0)))
 
     if warmstart_attempted and cold_ref is not None:
@@ -1122,6 +1192,9 @@ def _solve_milp_core(
     )
 
     telemetry: Dict[str, Any] = {
+        "callback_registered_ok": callback_registered_ok,
+        "callback_error_count": callback_error_count,
+        "incumbent_pool": incumbent_pool,
         "threads": int(threads_val),
         "mip_node_count": mip_nodes,
         "solve_wall_sec": solve_wall_sec,
@@ -1152,7 +1225,7 @@ def solve_full_milp(
     warmstart_x: Optional[np.ndarray] = None,
     baseline_cold_record: Optional[TruthRecord] = None,
     baseline_cold_nodes: Optional[int] = None,
-    auto_compare_cold: bool = True,
+    auto_compare_cold: bool = False,
 ) -> TruthRecord:
     """Solve full-domain 2SP CFLP MILP via HiGHS (`threads=1`, `is_restricted_domain=False`)."""
     record, _ = _solve_milp_core(
@@ -1176,7 +1249,7 @@ def solve_full_milp_with_telemetry(
     warmstart_x: Optional[np.ndarray] = None,
     baseline_cold_record: Optional[TruthRecord] = None,
     baseline_cold_nodes: Optional[int] = None,
-    auto_compare_cold: bool = True,
+    auto_compare_cold: bool = False,
 ) -> Tuple[TruthRecord, Dict[str, Any]]:
     """Solve full-domain 2SP CFLP MILP and return `(TruthRecord, warmstart_and_solver_telemetry)`."""
     return _solve_milp_core(
@@ -1245,35 +1318,103 @@ def find_epsilon_opt_witness(
     instance: TrackACFLPInstance,
     truth_record: TruthRecord,
     score_linear_weights: Union[np.ndarray, Dict[str, Any]],
-    epsilon_opt: float,
+    epsilon_opt: Optional[float] = None,
     time_limit: float = 10.0,
+    *,
+    relative_gap_r: Optional[float] = None,
+    incumbent_pool: Optional[List[np.ndarray]] = None,
+    run_score_mip: bool = True,
 ) -> Dict[str, Any]:
-    """Construct verified primal witness in inner set K_i(epsilon_opt) (v1.2.1 P0-1).
+    """Construct verified primal witness in inner set K_i(epsilon_opt) or K_r(C) (v1.2.2 P0-1).
 
-    Inner set: K_i(epsilon_opt) = {x in F_i : J_i(x) <= L_i + epsilon_opt}, where L_i is the
-    full-problem global dual lower bound `truth_record.dual_bound`.
+    Inner set:
+    - Additive rule: K_i(epsilon_opt) = {x in F_i : J_i(x) <= L_i + epsilon_opt}
+    - Relative rule: K_r(C_i) = {x in F_i : J_i(x) <= (1 + r) L_i} (with L_i >= 0)
+    where L_i is the full-problem global dual lower bound `truth_record.dual_bound`.
 
     Non-negotiable P0-1 guarantees:
-    1. Rejects restricted-domain TruthRecords (`is_restricted_domain == True`).
-    2. Checks `truth_record.primal_value <= L_i + epsilon_opt` (incumbent non-emptiness certificate).
-    3. Solves score-minimization MIP over K_i(epsilon_opt), extracts ONLY a primal candidate,
-       and independently verifies feasibility and `J_i(x_i) <= L_i + epsilon_opt` via exact LP recourse.
+    1. Rejects instance_hash / scenario_hash mismatches and restricted-domain TruthRecords.
+    2. Screens incumbent pool + fallback primal and optionally runs a time-capped score-MIP
+       (skipping score-MIP in Pool-only mode when `run_score_mip=False` or `time_limit <= 0`).
+    3. Independently verifies every candidate's feasibility and objective via exact LP recourse.
     4. NEVER returns or substitutes the score-MIP dual lower bound! If no verified witness is
        found, marks `status="unknown"` and returns `score_upper_bound=np.inf`.
     """
+    if truth_record.instance_hash != instance.instance_hash or truth_record.scenario_hash != instance.scenario_hash:
+        raise ValueError("truth record does not match instance and scenario")
     if truth_record.is_restricted_domain:
         raise ValueError(
             "P0-1 violation prevented: cannot construct K_i(epsilon_opt) from a restricted-domain TruthRecord!"
         )
-    if epsilon_opt < 0.0:
-        raise ValueError(f"epsilon_opt must be >= 0, got {epsilon_opt}")
+    if relative_gap_r is not None and epsilon_opt is not None:
+        raise ValueError("Specify at most one of epsilon_opt or relative_gap_r")
 
     t0 = time.perf_counter()
     L_i = float(truth_record.dual_bound)
     U_i = float(truth_record.primal_value)
-    obj_budget = L_i + float(epsilon_opt)
-    # Conservative inner-set check: require verified residuals and zero positive slack above L_i + epsilon_opt
-    lp_safety_margin = 1e-6 if float(epsilon_opt) >= 1e-5 else 0.0
+
+    if relative_gap_r is not None:
+        if not np.isfinite(relative_gap_r) or float(relative_gap_r) < 0.0:
+            raise ValueError("relative_gap_r must be finite and nonnegative")
+        if np.isfinite(L_i) and L_i < 0.0:
+            raise ValueError("relative_gap_r requires a nonnegative lower bound L_i >= 0")
+        quality_rule: Dict[str, Any] = {
+            "type": "relative_gap_r",
+            "relative_gap_r": float(relative_gap_r),
+        }
+        eff_epsilon = float(relative_gap_r) * L_i if np.isfinite(L_i) else np.nan
+    else:
+        if epsilon_opt is None or not np.isfinite(epsilon_opt) or float(epsilon_opt) < 0.0:
+            raise ValueError("epsilon_opt must be finite and nonnegative")
+        eff_epsilon = float(epsilon_opt)
+        quality_rule = {"type": "epsilon_opt", "epsilon_opt": eff_epsilon}
+
+    def _json_default(value: Any) -> Any:
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        if isinstance(value, np.generic):
+            return value.item()
+        raise TypeError(type(value).__name__)
+
+    score_hash = hashlib.sha256(
+        json.dumps(score_linear_weights, default=_json_default, sort_keys=True).encode()
+    ).hexdigest()
+    receipt: Dict[str, Any] = {
+        "instance_hash": instance.instance_hash,
+        "scenario_hash": instance.scenario_hash,
+        "score_model_hash": score_hash,
+        "full_lower_bound": L_i,
+        "declared_quality_rule": quality_rule,
+        "pool_size": len(incumbent_pool or []),
+        "eligible_pool_size": 0,
+        "fallback_score": np.inf,
+        "pool_score": np.inf,
+        "short_mip_score": np.inf,
+        "final_score": np.inf,
+        "score_mip_status": "not_run",
+        "requested_cap": float(time_limit),
+        "witness_hash": None,
+        "verification_receipt": None,
+    }
+
+    if not np.isfinite(L_i):
+        wall = time.perf_counter() - t0
+        return {
+            **receipt,
+            "status": "unknown",
+            "witness_valid": False,
+            "incumbent_proves_nonempty": False,
+            "witness_x": None,
+            "witness_objective": np.inf,
+            "objective_budget_upper": np.inf,
+            "score_upper_bound": np.inf,
+            "used_score_mip_dual_bound": False,
+            "offline_witness_sec": wall,
+            "cost_ledger": CostBreakdown(wall_sec=wall, offline_witness_sec=wall),
+        }
+
+    obj_budget = L_i + eff_epsilon
+    lp_safety_margin = 1e-6 if eff_epsilon >= 1e-5 else 0.0
     mip_obj_rhs = obj_budget - lp_safety_margin
     incumbent_proves_nonempty = bool(
         np.isfinite(L_i)
@@ -1285,106 +1426,134 @@ def find_epsilon_opt_witness(
         and U_i <= obj_budget
     )
 
-    if not np.isfinite(L_i):
-        wall = time.perf_counter() - t0
-        return {
-            "status": "unknown",
-            "witness_valid": False,
-            "incumbent_proves_nonempty": False,
-            "witness_x": None,
-            "witness_objective": np.inf,
-            "objective_budget_upper": obj_budget,
-            "score_upper_bound": np.inf,
-            "used_score_mip_dual_bound": False,
-            "offline_witness_sec": wall,
-            "cost_ledger": CostBreakdown(wall_sec=wall, offline_witness_sec=wall),
-        }
-
-    h, orig_col_cost, _ = _build_extensive_milp(
-        instance=instance,
-        time_limit=time_limit,
-        mip_rel_gap=1e-4,
-        cut_spec=None,
-        log_path=None,
-    )
-    n_cols = orig_col_cost.size
     d_first = 2 * instance.n_fac
-    inf = highspy.kHighsInf
+    candidates_to_check: List[Tuple[str, np.ndarray]] = []
+    ran_mip_oracle = False
 
-    # Add near-optimality constraint with conservative margin: J_i(x, w, v) <= L_i + epsilon_opt - margin
-    nz_idx = np.flatnonzero(np.abs(orig_col_cost) > 0.0).astype(np.int32)
-    h.addRow(-inf, mip_obj_rhs, int(nz_idx.size), nz_idx, orig_col_cost[nz_idx])
-
-    # Replace objective with surrogate score minimization
-    h.changeColsCost(n_cols, np.arange(n_cols, dtype=np.int32), np.zeros(n_cols, dtype=np.float64))
-
-    has_epigraph_col = False
-    if isinstance(score_linear_weights, dict):
-        # Epigraph variable tau >= 0 minimizing S(C, x) = max(|y - q_hat|/a_b, |u - mu_hat|/(sig*a_c))
-        has_epigraph_col = True
-        tau_col = n_cols
-        h.addVar(0.0, inf)
-        h.changeColCost(tau_col, 1.0)
-
-        m = instance.n_fac
-        q_hat = np.asarray(score_linear_weights["bin_pred"], dtype=np.float64)
-        mu_hat = np.asarray(score_linear_weights["cont_pred"], dtype=np.float64)
-        sig_hat = np.maximum(
-            np.asarray(score_linear_weights["cont_scale"], dtype=np.float64),
-            float(score_linear_weights.get("scale_floor", 1e-6)),
+    if run_score_mip and float(time_limit) > 0.0:
+        h, orig_col_cost, _ = _build_extensive_milp(
+            instance=instance,
+            time_limit=time_limit,
+            mip_rel_gap=1e-4,
+            cut_spec=None,
+            log_path=None,
         )
-        a_b = max(float(score_linear_weights.get("a_b", 1.0)), 1e-6)
-        a_c = max(float(score_linear_weights.get("a_c", 1.0)), 1e-6)
+        n_cols = orig_col_cost.size
+        inf = highspy.kHighsInf
 
-        for j in range(m):
-            # y_j - a_b * tau <= q_hat_j  and  -y_j - a_b * tau <= -q_hat_j
-            h.addRow(-inf, float(q_hat[j]), 2, np.array([j, tau_col], dtype=np.int32), np.array([1.0, -a_b]))
-            h.addRow(-inf, float(-q_hat[j]), 2, np.array([j, tau_col], dtype=np.int32), np.array([-1.0, -a_b]))
-            denom_c = float(a_c * sig_hat[j])
-            u_col = m + j
-            h.addRow(-inf, float(mu_hat[j]), 2, np.array([u_col, tau_col], dtype=np.int32), np.array([1.0, -denom_c]))
-            h.addRow(-inf, float(-mu_hat[j]), 2, np.array([u_col, tau_col], dtype=np.int32), np.array([-1.0, -denom_c]))
+        nz_idx = np.flatnonzero(np.abs(orig_col_cost) > 0.0).astype(np.int32)
+        h.addRow(-inf, mip_obj_rhs, int(nz_idx.size), nz_idx, orig_col_cost[nz_idx])
+        h.changeColsCost(
+            n_cols, np.arange(n_cols, dtype=np.int32), np.zeros(n_cols, dtype=np.float64)
+        )
+
+        has_epigraph_col = False
+        if isinstance(score_linear_weights, dict):
+            has_epigraph_col = True
+            tau_col = n_cols
+            h.addVar(0.0, inf)
+            h.changeColCost(tau_col, 1.0)
+
+            m = instance.n_fac
+            q_hat = np.asarray(score_linear_weights["bin_pred"], dtype=np.float64)
+            mu_hat = np.asarray(score_linear_weights["cont_pred"], dtype=np.float64)
+            sig_hat = np.maximum(
+                np.asarray(score_linear_weights["cont_scale"], dtype=np.float64),
+                float(score_linear_weights.get("scale_floor", 1e-6)),
+            )
+            a_b = max(float(score_linear_weights.get("a_b", 1.0)), 1e-6)
+            a_c = max(float(score_linear_weights.get("a_c", 1.0)), 1e-6)
+
+            for j in range(m):
+                h.addRow(
+                    -inf,
+                    float(q_hat[j]),
+                    2,
+                    np.array([j, tau_col], dtype=np.int32),
+                    np.array([1.0, -a_b]),
+                )
+                h.addRow(
+                    -inf,
+                    float(-q_hat[j]),
+                    2,
+                    np.array([j, tau_col], dtype=np.int32),
+                    np.array([-1.0, -a_b]),
+                )
+                denom_c = float(a_c * sig_hat[j])
+                u_col = m + j
+                h.addRow(
+                    -inf,
+                    float(mu_hat[j]),
+                    2,
+                    np.array([u_col, tau_col], dtype=np.int32),
+                    np.array([1.0, -denom_c]),
+                )
+                h.addRow(
+                    -inf,
+                    float(-mu_hat[j]),
+                    2,
+                    np.array([u_col, tau_col], dtype=np.int32),
+                    np.array([-1.0, -denom_c]),
+                )
+        else:
+            w = np.asarray(score_linear_weights, dtype=np.float64).ravel()
+            if w.size != d_first:
+                raise ValueError(f"Expected linear weight vector of length {d_first}, got {w.size}")
+            h.changeColsCost(d_first, np.arange(d_first, dtype=np.int32), w)
+
+        if incumbent_proves_nonempty and truth_record.primal_solution is not None:
+            full_inc = _build_warmstart_full_vector(instance, truth_record.primal_solution, True)
+            if has_epigraph_col:
+                init_tau = evaluate_surrogate_score(
+                    truth_record.primal_solution, score_linear_weights
+                )
+                full_inc = np.append(full_inc, init_tau)
+            ws_sol = highspy.HighsSolution()
+            ws_sol.col_value = full_inc.tolist()
+            h.setSolution(ws_sol)
+
+        h.run()
+        ran_mip_oracle = True
+        sol_out = h.getSolution()
+        m_status = h.getModelStatus()
+        receipt["score_mip_status"] = str(m_status)
+        if (
+            sol_out.value_valid
+            and len(sol_out.col_value) >= d_first
+            and m_status != highspy.HighsModelStatus.kInfeasible
+        ):
+            cand = np.asarray(sol_out.col_value[:d_first], dtype=np.float64)
+            cand[: instance.n_fac] = np.round(cand[: instance.n_fac])
+            candidates_to_check.append(("short_mip", cand))
     else:
-        w = np.asarray(score_linear_weights, dtype=np.float64).ravel()
-        if w.size != d_first:
-            raise ValueError(f"Expected linear weight vector of length {d_first}, got {w.size}")
-        h.changeColsCost(d_first, np.arange(d_first, dtype=np.int32), w)
+        receipt["score_mip_status"] = "skipped_pool_only"
 
-    # Warm-start witness MIP with truth_record.primal_solution when it already lies in K_i(epsilon_opt)
     if incumbent_proves_nonempty and truth_record.primal_solution is not None:
-        full_inc = _build_warmstart_full_vector(instance, truth_record.primal_solution, True)
-        if has_epigraph_col:
-            init_tau = evaluate_surrogate_score(truth_record.primal_solution, score_linear_weights)
-            full_inc = np.append(full_inc, init_tau)
-        ws_sol = highspy.HighsSolution()
-        ws_sol.col_value = full_inc.tolist()
-        h.setSolution(ws_sol)
-
-    h.run()
-    sol_out = h.getSolution()
-    m_status = h.getModelStatus()
-
-    candidates_to_check: List[np.ndarray] = []
-    if sol_out.value_valid and len(sol_out.col_value) >= d_first and m_status != highspy.HighsModelStatus.kInfeasible:
-        cand = np.asarray(sol_out.col_value[:d_first], dtype=np.float64)
-        cand[: instance.n_fac] = np.round(cand[: instance.n_fac])
-        candidates_to_check.append(cand)
-    if incumbent_proves_nonempty and truth_record.primal_solution is not None:
-        candidates_to_check.append(np.asarray(truth_record.primal_solution, dtype=np.float64).copy())
+        candidates_to_check.append(
+            ("fallback", np.asarray(truth_record.primal_solution, dtype=np.float64).copy())
+        )
+    candidates_to_check.extend(
+        ("pool", np.asarray(x, dtype=np.float64).copy()) for x in (incumbent_pool or [])
+    )
 
     best_witness: Optional[np.ndarray] = None
     best_score = np.inf
     best_obj = np.inf
     internal_ver_ledger = CostBreakdown()
+    verified_cache: Dict[str, VerificationResult] = {}
 
-    for cand in candidates_to_check:
-        ver = verify_first_stage_lp_recourse(instance, cand)
-        internal_ver_ledger.add(ver.cost_ledger)
+    for candidate_source, cand in candidates_to_check:
+        cand_key = _sha256_arrays(cand)
+        if cand_key in verified_cache:
+            ver = verified_cache[cand_key]
+        else:
+            ver = verify_first_stage_lp_recourse(instance, cand)
+            verified_cache[cand_key] = ver
+            internal_ver_ledger.add(ver.cost_ledger)
         ver_feas = float(ver.metadata.get("feasibility_residual", np.inf))
         ver_int = float(ver.metadata.get("integrality_residual", np.inf))
-        # Conservative numerical error inflation on LP recourse value (zero positive slack above obj_budget)
         conservative_obj = float(ver.objective_interval[1]) + (
-            1e-7 if float(epsilon_opt) >= 1e-5 else 0.0
+            1e-7 if eff_epsilon >= 1e-5 else 0.0
         )
         if (
             ver.decision == VerificationDecision.VERIFIED_FEASIBLE
@@ -1396,14 +1565,25 @@ def find_epsilon_opt_witness(
             and conservative_obj <= obj_budget
         ):
             sc = evaluate_surrogate_score(cand, score_linear_weights)
+            if candidate_source == "pool":
+                receipt["eligible_pool_size"] += 1
+            score_key = candidate_source + "_score"
+            receipt[score_key] = min(receipt[score_key], float(sc))
             if sc < best_score:
+                receipt["verification_receipt"] = {
+                    "certificate_id": ver.certificate_id,
+                    "decision": ver.decision.value,
+                    "objective_interval": list(ver.objective_interval),
+                    "feasibility_residual": ver_feas,
+                    "integrality_residual": ver_int,
+                }
                 best_score = sc
                 best_witness = cand.copy()
                 best_obj = float(ver.objective_interval[1])
 
     wall = time.perf_counter() - t0
     witness_ledger = CostBreakdown(
-        oracle_calls=1 + internal_ver_ledger.oracle_calls,
+        oracle_calls=(1 if ran_mip_oracle else 0) + internal_ver_ledger.oracle_calls,
         verification_samples=internal_ver_ledger.verification_samples,
         wall_sec=wall,
         verification_sec=internal_ver_ledger.verification_sec,
@@ -1412,6 +1592,7 @@ def find_epsilon_opt_witness(
     )
     if best_witness is None:
         return {
+            **receipt,
             "status": "unknown",
             "witness_valid": False,
             "incumbent_proves_nonempty": incumbent_proves_nonempty,
@@ -1424,7 +1605,10 @@ def find_epsilon_opt_witness(
             "cost_ledger": witness_ledger,
         }
 
+    receipt["final_score"] = float(best_score)
+    receipt["witness_hash"] = _sha256_arrays(best_witness)
     return {
+        **receipt,
         "status": "verified",
         "witness_valid": True,
         "incumbent_proves_nonempty": incumbent_proves_nonempty,

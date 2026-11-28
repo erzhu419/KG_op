@@ -1,15 +1,62 @@
 {
   "schema_version": 4,
   "loop_id": "loop_cd71085cd7",
-  "state_version": 4,
+  "state_version": 7,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 1,
-  "rounds_since_human_ack": 0,
+  "current_round": 2,
+  "rounds_since_human_ack": 1,
   "open_issues": [],
-  "rounds": [],
+  "rounds": [
+    {
+      "round": 1,
+      "batch": "03_diagnosis/batch_001_phase0_v1_2_1_contracts_and_profiling",
+      "verdict": "g0_fixes_required_pilot_go",
+      "p0_count": 7,
+      "p1_count": 4,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "207204934274c33734d3e78a5a854b2da1c7ea74",
+      "tests_verified": true,
+      "tier1_verdict": "PASS_WITH_MINOR_NOTES",
+      "tier2_verdict": "G0_FIXES_REQUIRED_PILOT_GO",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase0_tracka_12fac_profile.json",
+          "name": "phase0_tracka_12fac_profile.json",
+          "size_bytes": 22952,
+          "sha256": "74d3864d5b386d62a433419f2dc89f2a43cdd46ee09abbd35d7144541c96c590",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261129_0214_phase0_g0_and_profiling_gpt6pro_review.md",
+          "name": "20261129_0214_phase0_g0_and_profiling_gpt6pro_review.md",
+          "size_bytes": 39795,
+          "sha256": "52c898cb5c323b374e96e70f7380ccbc2dcc9c919ec26c17c747301d44c6cce1",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-11-29T02:16:47+0800"
+    }
+  ],
   "loop_type": "code",
   "steps": {
     "triage_and_plan": {
@@ -93,8 +140,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-11-29T01:00:14+0800",
-  "active_batch": "03_diagnosis/batch_001_phase0_v1_2_1_contracts_and_profiling",
+  "updated_at": "2026-11-29T02:16:50+0800",
+  "active_batch": "03_diagnosis/batch_002_g0_hardening_and_tracka_pilot",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -102,9 +149,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 55.0,
-      "reserved_pct": 0.5,
-      "remaining_pct": 44.5,
+      "used_pct": 56.0,
+      "reserved_pct": 0.0,
+      "remaining_pct": 44.0,
       "is_cold": false,
       "bucket_type": "VOUCHER_UNLOCK",
       "effective_deadline": 1796068242.0,
@@ -113,23 +160,23 @@
       "resets_at_str": "12-04 23:27",
       "wave_index": 0,
       "rho_natural_per_day": 0.0748,
-      "rho_voucher_chain_per_day": 0.4457,
-      "score": 106.2186,
+      "rho_voucher_chain_per_day": 0.4539,
+      "score": 106.2808,
       "available_vouchers": 4,
       "credits_balance": 36083.636399,
       "alerts": [
         "DRAIN_URGENT_VOUCHER: 2 voucher(s) expiring within 4d (earliest 12-01 03:50)"
       ],
-      "reason": "wave 0 VOUCHER_UNLOCK (12-01 03:50), sunk=55% (rem 44% to unlock 100% reset), chain=44.6%/d, reset=12-04 23:27 [reserved=0%]",
+      "reason": "wave 0 VOUCHER_UNLOCK (12-01 03:50), sunk=56% (rem 44% to unlock 100% reset), chain=45.4%/d, reset=12-04 23:27",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 55.0,
-        "reserved_pct": 0.5,
-        "remaining_pct": 44.5,
+        "used_pct": 56.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 44.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "VOUCHER_UNLOCK",
         "effective_deadline_str": "12-01 03:50"
@@ -155,8 +202,8 @@
         "effective_deadline_str": "12-02 06:22"
       }
     ],
-    "expected_demand_windows": 1.8,
-    "auth_epoch": 22,
+    "expected_demand_windows": 1.575,
+    "auth_epoch": 26,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -177,6 +224,7 @@
         "alert": "DRAIN_URGENT_VOUCHER: 2 voucher(s) expiring within 4d (earliest 12-01 04:17)"
       }
     ],
-    "resolved_at": "2026-11-29T00:37:00+0800"
-  }
+    "resolved_at": "2026-11-29T02:16:50+0800"
+  },
+  "last_stop_reasons": []
 }

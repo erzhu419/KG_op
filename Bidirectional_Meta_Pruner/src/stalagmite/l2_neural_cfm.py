@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Literal, Optional
 
 import numpy as np
@@ -74,6 +74,7 @@ class _ConditionalVelocityMLP(nn.Module):
 
 @dataclass
 class _OnlineCFMAdapter:
+    prior_center_flow: np.ndarray
     target_mean_flow: np.ndarray
     scale_multiplier: float
     blend_weight: float
@@ -145,9 +146,15 @@ class L2NeuralCFM(StalagmiteModel):
         self._online_adapters: Dict[str, _OnlineCFMAdapter] = {}
 
     @property
-    def low_rank_manifold_theorem_applicable(self) -> bool:
-        """Explicitly guard against applying r-dim covering bounds to full_d CFM (P0-7)."""
+    def uses_latent_flow(self) -> bool:
         return self.space_mode == "latent_r"
+
+    @property
+    def low_rank_manifold_theorem_applicable(self) -> bool:
+        return False  # assumptions require an explicit check
+
+    def check_covering_assumptions(self, *, fixed_discrete_mode: bool, uses_discontinuous_rounding: bool, compact_latent: bool, lipschitz_decoder: bool) -> bool:
+        return bool(self._fitted and self.uses_latent_flow and fixed_discrete_mode and not uses_discontinuous_rounding and compact_latent and lipschitz_decoder)
 
     def fit(
         self,
@@ -256,23 +263,21 @@ class L2NeuralCFM(StalagmiteModel):
         fit_sec = time.perf_counter() - t0
         return CostBreakdown(wall_sec=fit_sec, offline_fit_sec=fit_sec)
 
-    def _integrate_ode(
-        self, context: StructuredContext, k: int, local_rng: np.random.Generator
+    def _integrate_flow_from_z0(
+        self, context: StructuredContext, z0_np: np.ndarray
     ) -> np.ndarray:
-        """Integrate learned velocity field on 1 CPU thread from t=0 to t=1."""
+        """Integrate learned velocity field on 1 CPU thread from t=0 to t=1 given initial z0."""
         assert (
             self._velocity_net is not None
             and self._phi_mean is not None
             and self._phi_std is not None
-            and self._z_mean is not None
-            and self._z_std is not None
         )
         _enforce_cpu_single_thread()
+        k = int(z0_np.shape[0])
         phi = (extract_invariant_context_features(context) - self._phi_mean) / self._phi_std
         cond = torch.tensor(np.broadcast_to(phi[None, :], (k, phi.size)).copy(), dtype=torch.float32)
 
-        z0_np = local_rng.standard_normal((k, self.flow_dim)).astype(np.float32)
-        z = torch.tensor(z0_np, dtype=torch.float32)
+        z = torch.tensor(np.asarray(z0_np, dtype=np.float32), dtype=torch.float32)
         dt = 1.0 / float(self.ode_steps)
 
         with torch.no_grad():
@@ -288,14 +293,23 @@ class L2NeuralCFM(StalagmiteModel):
                     v2 = self._velocity_net(z_euler, t_next, cond)
                     z = z + 0.5 * dt * (v1 + v2)
 
-        z_flow_np = z.numpy().astype(np.float64)
+        return z.numpy().astype(np.float64)
+
+    def _integrate_ode(
+        self, context: StructuredContext, k: int, local_rng: np.random.Generator
+    ) -> np.ndarray:
+        """Integrate learned velocity field on 1 CPU thread from t=0 to t=1."""
+        assert self._z_mean is not None and self._z_std is not None
+        z0_np = local_rng.standard_normal((k, self.flow_dim)).astype(np.float32)
+        z_flow_np = self._integrate_flow_from_z0(context, z0_np)
 
         adapter = self._online_adapters.get(context.instance_id)
         if adapter is not None:
             lam = adapter.blend_weight
-            batch_mean = np.mean(z_flow_np, axis=0, keepdims=True)
-            centered = (z_flow_np - batch_mean) * adapter.scale_multiplier
-            blended_center = (1.0 - lam) * batch_mean + lam * adapter.target_mean_flow[None, :]
+            # Deterministic context-conditioned prior center (independent of sampling batch size k).
+            ref_mean = adapter.prior_center_flow[None, :]
+            centered = (z_flow_np - ref_mean) * adapter.scale_multiplier
+            blended_center = (1.0 - lam) * ref_mean + lam * adapter.target_mean_flow[None, :]
             z_flow_np = blended_center + centered
 
         if self.space_mode == "latent_r":
@@ -318,6 +332,7 @@ class L2NeuralCFM(StalagmiteModel):
         ] = None,
         repair_fn: Optional[Callable[[StructuredContext, np.ndarray, float], RepairResult]] = None,
     ) -> SampleResult:
+        sample_start = time.perf_counter()
         if not self._fitted:
             raise RuntimeError("L2NeuralCFM must be fitted before sample()")
         eff_decode_fn = decode_fn if decode_fn is not None else self._decode_fn
@@ -343,7 +358,7 @@ class L2NeuralCFM(StalagmiteModel):
                 axis=0,
             )
 
-        return apply_sampling_mode(
+        res = apply_sampling_mode(
             raw_draw_fn=_raw_draw,
             context=context,
             n=n,
@@ -357,6 +372,7 @@ class L2NeuralCFM(StalagmiteModel):
                 "space_mode": self.space_mode,
                 "flow_dim": self.flow_dim,
                 "raw_dim": self.raw_dim,
+                "uses_latent_flow": self.uses_latent_flow,
                 "low_rank_manifold_theorem_applicable": self.low_rank_manifold_theorem_applicable,
                 "ode_solver": self.ode_solver,
                 "ode_steps": self.ode_steps,
@@ -365,6 +381,7 @@ class L2NeuralCFM(StalagmiteModel):
                 "vram": 0,
             },
         )
+        return replace(res, wall_sec=time.perf_counter() - sample_start)
 
     def update_online(
         self,
@@ -430,7 +447,11 @@ class L2NeuralCFM(StalagmiteModel):
         )
         clamped_var = max(blended_var, 0.12 if collapse_flag > 0.5 else 0.05)
 
+        prior_center = self._integrate_flow_from_z0(
+            context, np.zeros((1, self.flow_dim), dtype=np.float32)
+        )[0]
         self._online_adapters[context.instance_id] = _OnlineCFMAdapter(
+            prior_center_flow=prior_center,
             target_mean_flow=target_mean,
             scale_multiplier=float(np.sqrt(clamped_var)),
             blend_weight=lam,

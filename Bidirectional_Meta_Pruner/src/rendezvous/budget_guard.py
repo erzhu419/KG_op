@@ -306,26 +306,34 @@ class BudgetGuard:
         has_zero_measure_equality_manifold: bool = False,
         has_feasible_kernel: bool = False,
         has_feasible_repair: bool = False,
+        good_set_support_verified: bool = False,
     ) -> Dict[str, Any]:
         """Audit Theorem 4' §5.1 global reachability precondition nu(A_epsilon) > 0 (P0-7)."""
-        if has_zero_measure_equality_manifold and not (
-            has_feasible_kernel or has_feasible_repair
-        ):
-            return {
-                "reachability_valid": False,
-                "assumption_not_applicable": True,
-                "nu_positive": False,
-                "reason": "zero_measure_manifold_without_feasible_kernel_or_repair",
-            }
+        zero_measure_unmitigated = bool(
+            has_zero_measure_equality_manifold
+            and not (has_feasible_kernel or has_feasible_repair)
+        )
+        if zero_measure_unmitigated:
+            positive: Optional[bool] = False
+            reason = "zero_measure_manifold_without_feasible_kernel_or_repair"
+        elif good_set_support_verified:
+            positive = True
+            reason = "positive_good_set_support_verified"
+        else:
+            positive = None
+            reason = (
+                "feasible_support_supplied_good_set_mass_unverified"
+                if (has_feasible_kernel or has_feasible_repair)
+                else "good_set_support_unverified"
+            )
         return {
-            "reachability_valid": True,
-            "assumption_not_applicable": False,
-            "nu_positive": True,
-            "reason": (
-                "feasible_kernel_or_repair_supplied"
-                if has_zero_measure_equality_manifold
-                else "full_dimensional_ambient_support"
-            ),
+            "reachability_valid": positive,
+            "assumption_not_applicable": zero_measure_unmitigated,
+            "nu_positive": positive,
+            "nu_good_set_positive": positive,
+            "feasible_kernel_supplied": bool(has_feasible_kernel),
+            "feasible_repair_supplied": bool(has_feasible_repair),
+            "reason": reason,
         }
 
     def allocate_verify_risk(self, branch: str, delta_slot: float) -> float:
@@ -454,7 +462,8 @@ class BudgetGuard:
         if is_global_draw:
             self.ledger.global_eval_count += 1
 
-        self.ledger.costs.oracle_calls += 1
+        if verification.cost_ledger.oracle_calls <= 0:
+            self.ledger.costs.oracle_calls += 1
         self.ledger.costs.add(verification.cost_ledger)
         if extra_cost is not None:
             self.ledger.costs.add(extra_cost)

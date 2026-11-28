@@ -26,8 +26,11 @@ import torch
 
 from src.benchmarks.track_a_2sp_cflp import (
     build_structured_context,
+    create_demand_stress_instance,
     decode_solution,
     encode_solution,
+    evaluate_surrogate_score,
+    track_a_latent_stats_to_native,
     find_epsilon_opt_witness,
     generate_track_a_instance,
     get_highspy_version,
@@ -202,13 +205,28 @@ def test_milp_vs_lp_recourse_exact_agreement_and_infeasible_rejection() -> None:
     assert not ver.authorizes_hard_exclusion(VerificationScope.FULL_POINT)
     assert abs(ver.objective_interval[0] - truth.primal_value) <= 1e-4
 
-    # Infeasible coupling candidate -> PROVEN_INFEASIBLE (authorizes FULL_POINT exclusion only, not REGION)
+    # Infeasible coupling candidate -> PROVEN_INFEASIBLE (authorizes FULL_POINT exclusion ONLY with matching provenance)
     bad_x = np.zeros(24, dtype=np.float64)
     bad_x[12] = 5.0
     ver_bad = verify_first_stage_lp_recourse(inst, bad_x)
     assert ver_bad.decision == VerificationDecision.PROVEN_INFEASIBLE
-    assert ver_bad.authorizes_hard_exclusion(VerificationScope.FULL_POINT)
-    assert not ver_bad.authorizes_hard_exclusion(VerificationScope.BINARY_CONFIGURATION)
+    assert ver_bad.instance_hash == inst.instance_hash
+    assert ver_bad.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash=inst.instance_hash,
+        target_subject=bad_x,
+    )
+    assert not ver_bad.authorizes_hard_exclusion(VerificationScope.FULL_POINT)
+    assert not ver_bad.authorizes_hard_exclusion(
+        VerificationScope.FULL_POINT,
+        target_instance_hash="wrong_hash",
+        target_subject=bad_x,
+    )
+    assert not ver_bad.authorizes_hard_exclusion(
+        VerificationScope.BINARY_CONFIGURATION,
+        target_instance_hash=inst.instance_hash,
+        target_subject=bad_x[:12],
+    )
 
 
 def test_set_solution_valid_and_infeasible_telemetry() -> None:
@@ -354,7 +372,8 @@ def test_all_three_stalagmites_contracts_and_semantics() -> None:
     l2n_r = L2NeuralCFM(space_mode="latent_r", latent_r=3, n_epochs=40, ode_steps=8)
     l2n_d = L2NeuralCFM(space_mode="full_d", n_epochs=40, ode_steps=8)
 
-    assert l2n_r.low_rank_manifold_theorem_applicable is True
+    assert l2n_r.uses_latent_flow is True
+    assert l2n_r.low_rank_manifold_theorem_applicable is False
     assert l2n_d.low_rank_manifold_theorem_applicable is False
 
     for model in (l1, l2a, l2n_r, l2n_d):
@@ -446,7 +465,7 @@ def test_end_to_end_bidirectional_loop_with_stalactite_and_tracka_highspy() -> N
         trn_sols.append(np.concatenate([y, y * (0.4 * inst.max_expansion)]))
 
     l1 = L1ParametricLaw(max_rank=3)
-    l1.fit(trn_ctxs, trn_sols, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng)
+    l1.fit(trn_ctxs, trn_sols, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng, stats_to_native_fn=track_a_latent_stats_to_native)
     l2a = L2AnalyticGMM(n_components=2)
     l2a.fit(trn_ctxs, trn_sols, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng)
 
@@ -516,4 +535,255 @@ def test_end_to_end_bidirectional_loop_with_stalactite_and_tracka_highspy() -> N
         tgt_ctx, n=1, rng=rng, cut_domain=full_cut, mode="rejection", decode_fn=decode_solution
     )
     assert s_rej_full.accepted_ratio == 1.0
+
+
+# ==============================================================================
+# GPT-6 Pro Round-1 Code Audit Regression Tests (A1, C, D, E, F, §1.4, §2.1)
+# ==============================================================================
+
+
+def test_gpt6pro_defect_a1_hash_guards_relative_k_r_and_witness_pool_receipt() -> None:
+    """Verify A1 hash checks, exact K_r(C) rule, HiGHS callback pool, and witness audit receipts."""
+    inst = generate_track_a_instance("a1_inst", n_fac=12, n_cust=24, n_scen=8, seed=1001)
+    inst_other = generate_track_a_instance("a1_other", n_fac=12, n_cust=24, n_scen=8, seed=1002)
+    inst_diff_scen = create_demand_stress_instance(inst, demand_multiplier=1.15)
+    assert inst_diff_scen.instance_hash == inst.instance_hash
+    assert inst_diff_scen.scenario_hash != inst.scenario_hash
+
+    truth, tel = solve_full_milp_with_telemetry(inst, time_limit=20.0, mip_rel_gap=1e-4)
+    assert tel["callback_registered_ok"] is True
+    assert len(tel["incumbent_pool"]) >= 1
+    weights = np.concatenate([np.ones(12), np.full(12, 0.05)])
+
+    # Wrong instance_hash OR same network + wrong scenario_hash MUST raise ValueError!
+    with pytest.raises(ValueError, match="does not match"):
+        find_epsilon_opt_witness(inst_other, truth, weights, relative_gap_r=0.02)
+    with pytest.raises(ValueError, match="does not match"):
+        find_epsilon_opt_witness(inst_diff_scen, truth, weights, relative_gap_r=0.02)
+    with pytest.raises(ValueError, match="at most one"):
+        find_epsilon_opt_witness(inst, truth, weights, epsilon_opt=1.0, relative_gap_r=0.02)
+
+    # Pool-only vs Pool + 2.0s Short-MIP with exact K_r(C) = {x : J(x) <= (1+r) L(C)}
+    wit_pool = find_epsilon_opt_witness(
+        inst,
+        truth,
+        weights,
+        relative_gap_r=0.02,
+        time_limit=0.0,
+        incumbent_pool=tel["incumbent_pool"],
+        run_score_mip=False,
+    )
+    wit_mip = find_epsilon_opt_witness(
+        inst,
+        truth,
+        weights,
+        relative_gap_r=0.02,
+        time_limit=2.0,
+        incumbent_pool=tel["incumbent_pool"],
+        run_score_mip=True,
+    )
+    for w in (wit_pool, wit_mip):
+        assert w["status"] == "verified"
+        assert w["declared_quality_rule"] == {"type": "relative_gap_r", "relative_gap_r": 0.02}
+        assert w["objective_budget_upper"] == pytest.approx(1.02 * truth.dual_bound, rel=1e-12)
+        assert w["witness_objective"] <= 1.02 * truth.dual_bound
+        assert w["score_model_hash"] and w["witness_hash"]
+        assert w["verification_receipt"]["decision"] == "VERIFIED_FEASIBLE"
+    assert wit_pool["score_mip_status"] == "skipped_pool_only"
+    assert wit_mip["score_upper_bound"] <= wit_pool["score_upper_bound"] + 1e-9
+
+    # Non-finite dual_bound cleanly returns status="unknown", score_upper_bound=+inf
+    bad_lb = TruthRecord(
+        instance_hash=inst.instance_hash,
+        scenario_hash=inst.scenario_hash,
+        solver_name="HiGHS",
+        solver_version=get_highspy_version(),
+        status="unknown",
+        primal_value=np.inf,
+        dual_bound=-np.inf,
+        mip_gap=np.inf,
+        feasibility_residual=np.inf,
+        integrality_residual=np.inf,
+        optimality_tolerance=1e-4,
+        verification_cost=0.0,
+        primal_solution=None,
+        is_restricted_domain=False,
+    )
+    wit_inf = find_epsilon_opt_witness(inst, bad_lb, weights, relative_gap_r=0.02)
+    assert wit_inf["status"] == "unknown" and np.isinf(wit_inf["score_upper_bound"])
+
+
+def test_gpt6pro_defect_c_2fac_native_coords_and_permutation_equivariance() -> None:
+    """Exact GPT-6 Pro C 2-facility counterexample + full 12-fac permutation equivariance."""
+    from src.core.interfaces import StructuredContext
+    from src.stalactite.explicit_cuts import MixedBoxCutDomain
+
+    # Facility 0 has item_feature [10.0], Facility 1 has [1.0] -> canonical sort reverses [0, 1] -> [1, 0]!
+    ctx2 = StructuredContext(
+        instance_id="c_2fac",
+        global_features=np.array([2.0]),
+        item_features=np.array([[10.0, 2.0], [1.0, 5.0]], dtype=np.float64),
+        variable_types=np.array(["bin", "bin", "cont", "cont"]),
+        bounds=(np.array([0.0, 0.0, 0.0, 0.0]), np.array([1.0, 1.0, 10.0, 20.0])),
+    )
+    sol_native = np.array([1.0, 0.0, 8.0, 4.0], dtype=np.float64)
+
+    # Custom encode_fn WITHOUT stats_to_native_fn MUST raise ValueError!
+    l1_no_codec = L1ParametricLaw(max_rank=2)
+    l1_no_codec.fit([ctx2, ctx2, ctx2], [sol_native] * 3, encode_fn=encode_solution)
+    with pytest.raises(ValueError, match="stats_to_native_fn"):
+        l1_no_codec.predict_marginal_stats(ctx2)
+
+    # With track_a_latent_stats_to_native: returns native [~1, ~0] and [~8, ~4], NOT reversed!
+    l1_ok = L1ParametricLaw(max_rank=2, ridge_alpha=1e-4)
+    l1_ok.fit(
+        [ctx2, ctx2, ctx2, ctx2],
+        [sol_native] * 4,
+        encode_fn=encode_solution,
+        stats_to_native_fn=track_a_latent_stats_to_native,
+    )
+    st = l1_ok.predict_marginal_stats(ctx2)
+    assert st["bin_prob"][0] > 0.85 and st["bin_prob"][1] < 0.15
+    assert abs(st["cont_mean"][0] - 8.0) < 0.5 and abs(st["cont_mean"][1] - 4.0) < 0.5
+
+    # Full 12-facility permutation equivariance for predict_marginal_stats, score, and cut.contains
+    rng = np.random.default_rng(55)
+    ctxs, sols = [], []
+    for k in range(5):
+        inst_k = generate_track_a_instance(f"c12_{k}", n_fac=12, n_cust=24, n_scen=4, seed=900 + k)
+        ctxs.append(build_structured_context(inst_k))
+        y = (inst_k.fixed_cost < np.median(inst_k.fixed_cost)).astype(np.float64)
+        sols.append(np.concatenate([y, y * (0.4 * inst_k.max_expansion)]))
+    l1_12 = L1ParametricLaw(max_rank=3)
+    l1_12.fit(ctxs, sols, encode_fn=encode_solution, stats_to_native_fn=track_a_latent_stats_to_native)
+
+    inst_t = generate_track_a_instance("c12_tgt", n_fac=12, n_cust=24, n_scen=4, seed=999)
+    perm = rng.permutation(12)
+    inst_tp = permute_instance(inst_t, perm)
+    ctx_t = build_structured_context(inst_t)
+    ctx_tp = build_structured_context(inst_tp)
+
+    st_t = l1_12.predict_marginal_stats(ctx_t)
+    st_tp = l1_12.predict_marginal_stats(ctx_tp)
+    np.testing.assert_allclose(st_t["bin_prob"][perm], st_tp["bin_prob"], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(st_t["cont_mean"][perm], st_tp["cont_mean"], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(st_t["cont_std"][perm], st_tp["cont_std"], rtol=1e-10, atol=1e-10)
+
+    x_test = np.concatenate(
+        [np.array([1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1], dtype=float), 0.35 * inst_t.max_expansion]
+    )
+    x_test_p = permute_solution(x_test, perm)
+    spec_t = {"bin_pred": st_t["bin_prob"], "cont_pred": st_t["cont_mean"], "cont_scale": st_t["cont_std"], "a_b": 1.0, "a_c": 2.0}
+    spec_tp = {"bin_pred": st_tp["bin_prob"], "cont_pred": st_tp["cont_mean"], "cont_scale": st_tp["cont_std"], "a_b": 1.0, "a_c": 2.0}
+    sc_t = evaluate_surrogate_score(x_test, spec_t)
+    sc_tp = evaluate_surrogate_score(x_test_p, spec_tp)
+    assert sc_t == pytest.approx(sc_tp, rel=1e-10, abs=1e-10)
+
+    cut_t = MixedBoxCutDomain(ctx_t, q_hat=sc_t + 0.05, q_prob_bin=st_t["bin_prob"], mu_cont=st_t["cont_mean"], sigma_cont=st_t["cont_std"], a_b=1.0, a_c=2.0)
+    cut_tp = MixedBoxCutDomain(ctx_tp, q_hat=sc_tp + 0.05, q_prob_bin=st_tp["bin_prob"], mu_cont=st_tp["cont_mean"], sigma_cont=st_tp["cont_std"], a_b=1.0, a_c=2.0)
+    assert cut_t.contains(x_test) == cut_tp.contains(x_test_p)
+
+
+def test_gpt6pro_defect_d_cfm_online_batch_size_invariance_and_defect_f() -> None:
+    """Verify L2NeuralCFM post-update singleton vs batch invariance (Defect D) and Defect F."""
+    from src.core.interfaces import StructuredContext
+
+    rng = np.random.default_rng(314)
+    ctxs, sols = [], []
+    for k in range(6):
+        c = StructuredContext(
+            instance_id=f"cfm_c_{k}",
+            global_features=np.array([float(k) * 0.2, 1.0]),
+            item_features=np.arange(4, dtype=float).reshape(4, 1) + 0.01 * k,
+            variable_types=np.array(["cont"] * 4),
+            bounds=(np.zeros(4), np.ones(4)),
+        )
+        ctxs.append(c)
+        sols.append(np.clip(0.3 + 0.1 * k + rng.normal(0.0, 0.08, size=4), 0.0, 1.0))
+
+    cfm = L2NeuralCFM(space_mode="latent_r", latent_r=2, hidden_dim=32, n_epochs=40, ode_steps=8)
+    assert cfm.uses_latent_flow is True
+    assert cfm.low_rank_manifold_theorem_applicable is False
+    assert (
+        cfm.check_covering_assumptions(
+            fixed_discrete_mode=True,
+            uses_discontinuous_rounding=False,
+            compact_latent=True,
+            lipschitz_decoder=True,
+        )
+        is False
+    )  # Not fitted yet
+
+    cfm.fit(ctxs, sols, rng=rng)
+    assert cfm.low_rank_manifold_theorem_applicable is False
+    assert (
+        cfm.check_covering_assumptions(
+            fixed_discrete_mode=True,
+            uses_discontinuous_rounding=False,
+            compact_latent=True,
+            lipschitz_decoder=True,
+        )
+        is True
+    )
+    assert (
+        cfm.check_covering_assumptions(
+            fixed_discrete_mode=True,
+            uses_discontinuous_rounding=True,
+            compact_latent=True,
+            lipschitz_decoder=True,
+        )
+        is False
+    )
+
+    tgt = ctxs[0]
+    cfm.update_online(tgt, [np.array([0.7, 0.6, 0.5, 0.4]), np.array([0.8, 0.7, 0.6, 0.5])], [1.0, 2.0])
+
+    # Compare 200 singleton calls (n=1) vs 1 batch call (n=200) -> identical underlying distribution!
+    rng_s = np.random.default_rng(77)
+    rng_b = np.random.default_rng(88)
+    singletons = np.vstack([cfm.sample(tgt, n=1, rng=rng_s, mode="base").samples for _ in range(200)])
+    batch = cfm.sample(tgt, n=200, rng=rng_b, mode="base").samples
+
+    # Singleton draws must NOT collapse to a constant point (variance > 0!) and match batch stats
+    assert float(np.mean(np.var(singletons, axis=0))) > 1e-4
+    np.testing.assert_allclose(np.mean(singletons, axis=0), np.mean(batch, axis=0), atol=0.08)
+    np.testing.assert_allclose(np.std(singletons, axis=0), np.std(batch, axis=0), atol=0.06)
+
+    # Also verify exact-step invariance: identical z0 draws produce identical outputs for k=1 vs k=2
+    z0_two = np.array([[0.3, -0.7], [-1.1, 0.5]], dtype=np.float32)
+    raw_batch = cfm._integrate_flow_from_z0(tgt, z0_two)
+    raw_s0 = cfm._integrate_flow_from_z0(tgt, z0_two[0:1])
+    raw_s1 = cfm._integrate_flow_from_z0(tgt, z0_two[1:2])
+    np.testing.assert_allclose(raw_batch[0], raw_s0[0], atol=1e-5)
+    np.testing.assert_allclose(raw_batch[1], raw_s1[0], atol=1e-5)
+
+
+def test_gpt6pro_sec14_repair_reference_sec21_stress_and_auto_compare_cold() -> None:
+    """Verify repair_candidate raw reference consistency, demand stress isolation, and default auto_compare_cold=False."""
+    inst = generate_track_a_instance("stress_base", n_fac=8, n_cust=16, n_scen=4, seed=412)
+    ctx = build_structured_context(inst)
+
+    # Out-of-bounds raw candidate: even after clipping to feasible [1, u_max], raw reference movement > 0
+    raw_oob = np.concatenate([np.full(8, 1.3), inst.max_expansion + 5.0])
+    rep = repair_candidate(ctx, raw_oob, budget=1.0)
+    assert rep.status == "feasible"
+    assert rep.distance_moved > 0.0
+    assert rep.objective_delta_bound is not None and rep.objective_delta_bound > 0.0
+
+    # Demand stress freezes network parameters & instance_hash while scaling ONLY demands
+    stressed = create_demand_stress_instance(inst, demand_multiplier=1.25)
+    assert stressed.instance_hash == inst.instance_hash
+    assert stressed.scenario_hash != inst.scenario_hash
+    np.testing.assert_array_equal(stressed.fixed_cost, inst.fixed_cost)
+    np.testing.assert_array_equal(stressed.expansion_cost, inst.expansion_cost)
+    np.testing.assert_array_equal(stressed.base_capacity, inst.base_capacity)
+    np.testing.assert_array_equal(stressed.max_expansion, inst.max_expansion)
+    np.testing.assert_array_equal(stressed.ship_cost, inst.ship_cost)
+    np.testing.assert_allclose(stressed.demands, 1.25 * inst.demands, rtol=1e-12, atol=1e-12)
+
+    # Default auto_compare_cold=False must NOT run a hidden extra cold MILP solve
+    ws = np.concatenate([np.ones(8), np.zeros(8)])
+    _, tel = solve_full_milp_with_telemetry(inst, time_limit=10.0, warmstart_x=ws)
+    assert tel["cold_wall_sec"] is None and tel["cold_nodes"] is None
+
 

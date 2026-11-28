@@ -282,6 +282,7 @@ class BidirectionalLoop:
                     else None
                 ),
             )
+            holder_gen_cost.generation_sec = 0.0
             draw_cost.add(holder_gen_cost)
             raw_sem = (
                 self.global_sampling_semantics
@@ -410,7 +411,7 @@ class BidirectionalLoop:
 
         best_learn_rec = self.budget_guard.best_certified_in_branch("learning")
         best_base_rec = self.budget_guard.best_certified_in_branch("baseline_b0")
-        self.budget_guard.ledger.costs.wall_sec += time.perf_counter() - t_run_start
+        self.budget_guard.ledger.costs.wall_sec = time.perf_counter() - t_run_start
 
         if global_draws_filtered_by_hard_shrinkage > 0:
             reachability = dict(reachability)

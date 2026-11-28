@@ -1,6 +1,6 @@
-# 05. 模块化代码架构与 Phase 0–1 实施规格书（v1.2.1 — 根据审查修订、待 Phase 0 执行核验）
+# 05. 模块化代码架构与 Phase 0–1 实施规格书（v1.2.2 — G0 代码硬化与 48 实例难度校准中）
 
-> **状态说明（v1.2.1）**：本规格书已根据 GPT-6 Pro 两轮数学与独立性审查完成 v1.2.1 修订，**当前处于 Phase 0 编码与执行核验阶段（尚未完成 G0 验收）**。核心契约已冻结于 [`src/core/interfaces.py`](src/core/interfaces.py)，待 G0 全量单测与 12 设施 `highspy` 7 项 profiling 全部通过后再放行 Phase 1A 集群诊断。
+> **状态说明（v1.2.2）**：本规格书已同步 GPT-6 Pro 第三轮真实代码审查修订（v1.2.2）：新增 `stats_to_native_fn` 原生统计逆映射协议、精确相对质量见证集合 $K_r(C)=\{x\in\mathcal{F}(C): J(x)\le (1+r)L(C)\}$、HiGHS 回调可行池 vs. 2.0s Short-MIP 见证收据、独立固定样本量 `estimate_region_mass`、溯源核验硬排除割及零松弛严格见证校验。当前正完成 G0 硬化回归与集群 48 实例原生难度预实验。
 
 ---
 
@@ -25,7 +25,8 @@
 - `RiskAccounts` 显式拆分：`delta_cut`、`beta_cal`、`delta_verify`、`delta_online`、`delta_ref`、`epsilon_opt`（$\varepsilon_{\mathrm{opt}}$）、`baseline_budget_share`（$\eta_B$）；
 - `BudgetLedger` 追踪 `total_budget`、独立基线预算上限 `floor(eta_B * B)`、学习分支预算上限、实际全域评估计数 `global_eval_count`，以及跨分支共享验证错误账本 $\sum_{b,j}\delta_{b,j} \le \delta_{\mathrm{verify}}$；
 - `StructuredContext` 显式分离 `global_features`、`item_features`、`edge_features_or_incidence`、`variable_types`（`'bin'` / `'cont'` 分离 $d_b$ 与 $d_c$）、`bounds`、`masks` 与 `semantic_coordinate_map`（无序设施禁止索引 DCT）。
-- 三版石笋共享冻结的 `encode_solution` / `decode_solution` / `repair_candidate`，其中 `RepairResult` **严格区分** `distance_moved`（几何距离）与 `objective_delta_bound`（目标增量界，单位不同，P0-7）。
+- 三版石笋共享冻结的 `encode_solution` / `decode_solution` / `repair_candidate`（及自定义 codec 必填的 `stats_to_native_fn`），其中 `RepairResult` **严格区分** `distance_moved`（几何距离）与 `objective_delta_bound`（以原始 `raw_x` 为一致参考点的目标增量界，P0-7）。
+- `estimate_region_mass(base_draw_fn, cut_domain, n_samples, rng)` 提供独立固定样本量无偏 $\hat{\rho}=Q(R)$ 估计，严禁将停时拒绝比直接当作无偏 $\rho$ 估计；投影模式强制记录 `projection_receipts`、`n_failed_projections` 与 `all_in_domain`。
 
 ### 2.2 `CutDomain` 与 7 态 `SamplingSemantics`（P0-4）
 - 强制枚举 7 种精确采样语义，严禁混淆 $Q(x\mid C)$ 与 $Q(x\mid C, x\in R)$，也严禁将投影/修复样本冒充精确条件采样或盒均匀采样：
@@ -39,7 +40,8 @@
 - 联合混合分数 $S = \max\{s_{\mathrm{bin}}/a_b, s_{\mathrm{cont}}/a_c\}$ 映射唯一阈值 $q_b = a_b \hat{q},\; q_c = a_c \hat{q}$；二元集合 $B_j(C) = \{b \in \{0,1\} : |b - \hat{q}_j(C)| \le q_b\}$ 必须显式检测 $q_b < 1/2$ 时的空集并按预注册规则放宽/回退。
 
 ### 2.3 四态验证、四态部署、指标可得性与完整 `TruthRecord`（P0-5 / P0-7）
-- `VerificationResult`：`decision ∈ {VERIFIED_FEASIBLE, PROVEN_INFEASIBLE, NOT_CERTIFIED, NUMERICAL_FAILURE}`、`validity_kind ∈ {deterministic, finite_sample, model_based}`、`scope ∈ {full_point, binary_configuration, region}`。**仅 `PROVEN_INFEASIBLE + deterministic` 且 `scope` 匹配/更广时可授权硬排除割**；`NOT_CERTIFIED` 永不授权硬排除。
+- `VerificationResult`：`decision ∈ {VERIFIED_FEASIBLE, PROVEN_INFEASIBLE, NOT_CERTIFIED, NUMERICAL_FAILURE}`、`validity_kind ∈ {deterministic, finite_sample, model_based}`、`scope ∈ {full_point, binary_configuration, region}`，并携带强制溯源字段 `instance_hash`、`subject_payload` / `subject_region`。**仅 `PROVEN_INFEASIBLE + deterministic` 且实例哈希、目标对象与作用域显式匹配（`REGION` 必须通过 `region_contains_fn` 显式证明包含关系，禁止枚举大小自动拓宽）时方可授权硬排除割**；`NOT_CERTIFIED` 永不授权硬排除。
+- 见证构造 `find_epsilon_opt_witness` 支持精确相对质量集合 $K_r(C) = \{x \in \mathcal{F}(C) : J(x) \le (1+r)L(C)\}$、HiGHS `cbMipImprovingSolution` 可行池与 2.0s Short-MIP 对比（均以独立 LP recourse 核验，零正松弛），并输出完整见证审计收据（`score_model_hash`、`declared_quality_rule`、`pool_score`、`short_mip_score`、`final_score`、`witness_hash`、`verification_receipt`）。
 - `DeploymentOutcome`：`DEPLOY_CERTIFIED`、`DEPLOY_KNOWN_SAFE`、`ABSTAIN`、`DEPLOY_UNCERTIFIED_OVERRIDE`（分离 $E_{\mathrm{FC}}$ 与无安全锚点强制运行的运营风险）。
 - `MetricAvailability`：`true_optimal_set`、`certified_epsilon_optimal_set`、`reference_quality_set`、`not_available`（允许 Track B/C 诚实返回指标不可得）。
 - `TruthRecord`：记录 `instance_hash`、`scenario_hash`、`solver_name`、`solver_version`、`status`、`primal_value`、`dual_bound`、`mip_gap`、`feasibility_residual`、`integrality_residual`、`optimality_tolerance`、`verification_cost`、`warmstart_attempted/accepted/improved` 与 **`is_restricted_domain`**（`True` 时其 `dual_bound` 严禁冒充原问题全局下界）。

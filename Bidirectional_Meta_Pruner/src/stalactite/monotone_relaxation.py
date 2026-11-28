@@ -12,7 +12,7 @@ Implements v1.2.1 Theorem 3' §4.1–4.2 contracts:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -145,7 +145,7 @@ def is_superset_domain(
             return False
         if (
             candidate_outer.A_ub.shape == reference_inner.A_ub.shape
-            and np.allclose(candidate_outer.A_ub, reference_inner.A_ub, atol=tol, rtol=0.0)
+            and np.array_equal(candidate_outer.A_ub, reference_inner.A_ub)
         ):
             return bool(np.all(candidate_outer.b_ub >= reference_inner.b_ub - tol))
         return False
@@ -299,9 +299,38 @@ class MonotoneRegionTracker:
         target_scope: VerificationScope,
         excluded_point_or_pattern: Optional[np.ndarray] = None,
         reason: str = "",
+        *,
+        target_instance_hash: Optional[str] = None,
+        region_contains_fn: Optional[Callable[..., bool]] = None,
+        bin_indices: Optional[np.ndarray] = None,
     ) -> bool:
-        """Authorize a hard exclusion cut ONLY when PROVEN_INFEASIBLE + DETERMINISTIC + scope ok."""
-        if not verification_result.authorizes_hard_exclusion(target_scope):
+        """Authorize a hard exclusion cut ONLY when PROVEN_INFEASIBLE + DETERMINISTIC + provenance/scope ok."""
+        ctx = getattr(self.current_domain, "context", None)
+        domain_hash = getattr(ctx, "instance_hash", None) if ctx is not None else None
+        if domain_hash is None and ctx is not None and isinstance(getattr(ctx, "metadata", None), dict):
+            domain_hash = ctx.metadata.get("instance_hash")
+        # Never allow caller-provided target_instance_hash to override a mismatching domain hash
+        if domain_hash is not None and target_instance_hash is not None and target_instance_hash != domain_hash:
+            eff_hash = "__instance_hash_conflict__"
+        else:
+            eff_hash = domain_hash if domain_hash is not None else target_instance_hash
+        eff_bin_indices = (
+            bin_indices
+            if bin_indices is not None
+            else (ctx.bin_indices if ctx is not None else None)
+        )
+        authorized = (
+            excluded_point_or_pattern is not None
+            and eff_hash != "__instance_hash_conflict__"
+            and verification_result.authorizes_hard_exclusion(
+                target_scope,
+                target_instance_hash=eff_hash,
+                target_subject=excluded_point_or_pattern,
+                region_contains_fn=region_contains_fn,
+                bin_indices=eff_bin_indices,
+            )
+        )
+        if not authorized:
             self.rejected_hard_exclusions.append(
                 {
                     "certificate_id": verification_result.certificate_id,
