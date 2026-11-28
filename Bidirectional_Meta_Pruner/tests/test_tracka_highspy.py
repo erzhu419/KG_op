@@ -1,0 +1,519 @@
+"""Unit & contract wiring tests for Track A (`highspy`), Phase 0 profiling, and Stalagmites.
+
+Verifies all v1.2.1 requirements assigned to `carbon-tracka-highspy`:
+1. Isolated `.venv_bmp` `highspy` version & strict `threads = 1` / `torch_num_threads = 1`.
+2. Permutation equivariance of Track A `StructuredContext`, `encode_solution`, `decode_solution`,
+   and objective invariance + P0-7 distinct `distance_moved` vs `objective_delta_bound`.
+3. Exact agreement between full MILP primal value and `verify_first_stage_lp_recourse`.
+4. Real `setSolution` telemetry for both valid warm-start and infeasible negative candidates.
+5. P0-1 `find_epsilon_opt_witness` verification, `unknown`/`+inf` handling, and `is_restricted_domain=True`
+   certificate separation guard.
+6. All 3 Stalagmites (`L1ParametricLaw`, `L2AnalyticGMM`, `L2NeuralCFM`) fit, sample, online update,
+   rank/space_mode invariants, and exact `SamplingSemantics` (P0-4).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+import highspy
+import numpy as np
+import pytest
+import torch
+
+from src.benchmarks.track_a_2sp_cflp import (
+    build_structured_context,
+    decode_solution,
+    encode_solution,
+    find_epsilon_opt_witness,
+    generate_track_a_instance,
+    get_highspy_version,
+    permute_instance,
+    permute_solution,
+    repair_candidate,
+    solve_full_milp,
+    solve_full_milp_with_telemetry,
+    solve_restricted_milp,
+    verify_first_stage_lp_recourse,
+)
+from src.core.interfaces import (
+    CutDomain,
+    CutGeometry,
+    ProjectionResult,
+    ProtectedReferenceRule,
+    RepairResult,
+    SampleResult,
+    SamplingSemantics,
+    TruthRecord,
+    ValidityKind,
+    VerificationDecision,
+    VerificationScope,
+)
+from src.stalagmite import L1ParametricLaw, L2AnalyticGMM, L2NeuralCFM
+
+
+class _DummyBoxCut(CutDomain):
+    """Minimal self-contained CutDomain for testing Stalagmite SamplingSemantics contracts."""
+
+    geometry = CutGeometry.MIXED_INTEGER
+    protected_reference_rule = ProtectedReferenceRule.SET_EPSILON_NEAR_OPT
+    sampling_semantics = SamplingSemantics.BOX_UNIFORM
+
+    def __init__(self, lb: np.ndarray, ub: np.ndarray, n_bin: int, fix_zero_idx: List[int]) -> None:
+        self.lb = lb.copy()
+        self.ub = ub.copy()
+        self.n_bin = n_bin
+        self.fix_zero_idx = set(fix_zero_idx)
+        for idx in self.fix_zero_idx:
+            self.ub[idx] = 0.0
+
+    def contains(self, x: np.ndarray, tol: float = 1e-9) -> bool:
+        arr = np.asarray(x, dtype=np.float64).ravel()
+        if np.any(arr < self.lb - tol) or np.any(arr > self.ub + tol):
+            return False
+        y = arr[: self.n_bin]
+        if np.any(np.minimum(np.abs(y), np.abs(y - 1.0)) > tol):
+            return False
+        return True
+
+    def project_continuous(self, x: np.ndarray) -> ProjectionResult:
+        arr = np.asarray(x, dtype=np.float64).ravel().copy()
+        orig = arr.copy()
+        arr[self.n_bin :] = np.clip(arr[self.n_bin :], self.lb[self.n_bin :], self.ub[self.n_bin :])
+        res = float(np.linalg.norm(arr - orig))
+        return ProjectionResult(x_proj=arr, residual=res, iterations=1, status="exact", wall_sec=1e-5)
+
+    def sample(self, n: int, rng: np.random.Generator) -> SampleResult:
+        out = np.zeros((n, self.lb.size), dtype=np.float64)
+        for j in range(self.n_bin):
+            if j not in self.fix_zero_idx:
+                out[:, j] = rng.integers(0, 2, size=n).astype(np.float64)
+        out[:, self.n_bin :] = rng.uniform(
+            self.lb[self.n_bin :], self.ub[self.n_bin :], size=(n, self.lb.size - self.n_bin)
+        )
+        return SampleResult(samples=out, sampling_semantics=SamplingSemantics.BOX_UNIFORM, wall_sec=1e-5)
+
+    def repair_discrete(self, x: np.ndarray, budget: float = 1.0) -> RepairResult:
+        arr = np.asarray(x, dtype=np.float64).ravel().copy()
+        orig = arr.copy()
+        arr[: self.n_bin] = (arr[: self.n_bin] >= 0.5).astype(np.float64)
+        for idx in self.fix_zero_idx:
+            arr[idx] = 0.0
+        arr[self.n_bin :] = np.clip(arr[self.n_bin :], self.lb[self.n_bin :], self.ub[self.n_bin :])
+        return RepairResult(
+            solution=arr,
+            status="feasible",
+            distance_moved=float(np.linalg.norm(arr - orig)),
+            objective_delta_bound=None,
+            wall_sec=1e-5,
+        )
+
+    def export_solver_constraints(self) -> Dict[str, Any]:
+        allowed = [[0] if j in self.fix_zero_idx else [0, 1] for j in range(self.n_bin)]
+        return {"lb": self.lb, "ub": self.ub, "binary_allowed_sets": allowed}
+
+    def log_volume_and_fixing(self) -> Dict[str, float]:
+        return {
+            "log_volume_ratio": -0.2,
+            "binary_fixing_fraction": len(self.fix_zero_idx) / max(self.n_bin, 1),
+        }
+
+
+def test_isolated_highspy_env_and_single_thread() -> None:
+    ver = get_highspy_version()
+    assert ver and ver != "unknown"
+    highspy_path = Path(highspy.__file__).resolve()
+    assert ".venv_bmp" in str(highspy_path), f"highspy must resolve inside .venv_bmp, got {highspy_path}"
+    assert ".venv_bmp" in str(Path(sys.prefix).resolve())
+
+    inst = generate_track_a_instance("thread_chk", n_fac=6, n_cust=12, n_scen=4, seed=11)
+    _, tel = solve_full_milp_with_telemetry(inst, time_limit=10.0, auto_compare_cold=False)
+    assert tel["threads"] == 1
+
+
+def test_track_a_permutation_equivariance_and_p0_7_repair_units() -> None:
+    inst = generate_track_a_instance("eq_test", n_fac=12, n_cust=24, n_scen=8, seed=202)
+    ctx = build_structured_context(inst)
+    assert ctx.d_bin == 12 and ctx.d_cont == 12 and ctx.dim == 24
+
+    rng = np.random.default_rng(99)
+    perm = rng.permutation(12)
+    inst_p = permute_instance(inst, perm)
+    ctx_p = build_structured_context(inst_p)
+
+    # Global features must be strictly invariant under facility permutation
+    np.testing.assert_allclose(ctx.global_features, ctx_p.global_features, rtol=1e-12, atol=1e-12)
+    # Item features must permute equivariantly
+    np.testing.assert_allclose(ctx.item_features[perm], ctx_p.item_features, rtol=1e-12, atol=1e-12)
+
+    y = np.array([1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0], dtype=np.float64)
+    u = y * (0.4 * inst.max_expansion)
+    x = np.concatenate([y, u])
+    x_p = permute_solution(x, perm)
+
+    # Objective invariance
+    v1 = verify_first_stage_lp_recourse(inst, x)
+    v2 = verify_first_stage_lp_recourse(inst_p, x_p)
+    assert v1.decision == VerificationDecision.VERIFIED_FEASIBLE
+    assert v2.decision == VerificationDecision.VERIFIED_FEASIBLE
+    assert abs(v1.objective_interval[0] - v2.objective_interval[0]) <= 1e-8
+
+    # Canonical encoding invariance & exact round-trip decoding
+    z1 = encode_solution(ctx, x)
+    z2 = encode_solution(ctx_p, x_p)
+    np.testing.assert_allclose(z1, z2, rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(decode_solution(ctx, z1, np.random.default_rng(1)), x, atol=1e-9)
+
+    # Equivariant decoding from arbitrary latent vector z
+    z_rand = rng.standard_normal(24)
+    dec_orig = decode_solution(ctx, z_rand, np.random.default_rng(7))
+    dec_perm = decode_solution(ctx_p, z_rand, np.random.default_rng(7))
+    np.testing.assert_allclose(permute_solution(dec_orig, perm), dec_perm, rtol=1e-12, atol=1e-12)
+
+    # P0-7: repair_candidate reports distinct geometric distance_moved vs cost objective_delta_bound
+    raw_bad = x.copy()
+    raw_bad[1] = 0.0  # Closed facility
+    raw_bad[12 + 1] = 0.8 * inst.max_expansion[1]  # Positive expansion on closed facility
+    rep = repair_candidate(ctx, raw_bad, budget=0.0)
+    assert rep.status == "feasible"
+    assert rep.distance_moved > 0.0
+    assert rep.objective_delta_bound is not None
+    assert rep.objective_delta_bound > rep.distance_moved  # Distinct monetary cost scale (M_pen * du)
+    v_rep = verify_first_stage_lp_recourse(inst, rep.solution)
+    assert v_rep.decision == VerificationDecision.VERIFIED_FEASIBLE
+
+
+def test_milp_vs_lp_recourse_exact_agreement_and_infeasible_rejection() -> None:
+    inst = generate_track_a_instance("milp_lp_match", n_fac=12, n_cust=24, n_scen=8, seed=303)
+    truth = solve_full_milp(inst, time_limit=20.0, mip_rel_gap=1e-5, auto_compare_cold=False)
+    assert truth.status == "optimal"
+    assert not truth.is_restricted_domain
+    assert truth.primal_solution is not None
+    assert truth.feasibility_residual <= 1e-6
+    assert truth.integrality_residual <= 1e-6
+
+    ver = verify_first_stage_lp_recourse(inst, truth.primal_solution)
+    assert ver.decision == VerificationDecision.VERIFIED_FEASIBLE
+    assert ver.validity_kind == ValidityKind.DETERMINISTIC
+    assert ver.scope == VerificationScope.FULL_POINT
+    assert not ver.authorizes_hard_exclusion(VerificationScope.FULL_POINT)
+    assert abs(ver.objective_interval[0] - truth.primal_value) <= 1e-4
+
+    # Infeasible coupling candidate -> PROVEN_INFEASIBLE (authorizes FULL_POINT exclusion only, not REGION)
+    bad_x = np.zeros(24, dtype=np.float64)
+    bad_x[12] = 5.0
+    ver_bad = verify_first_stage_lp_recourse(inst, bad_x)
+    assert ver_bad.decision == VerificationDecision.PROVEN_INFEASIBLE
+    assert ver_bad.authorizes_hard_exclusion(VerificationScope.FULL_POINT)
+    assert not ver_bad.authorizes_hard_exclusion(VerificationScope.BINARY_CONFIGURATION)
+
+
+def test_set_solution_valid_and_infeasible_telemetry() -> None:
+    inst = generate_track_a_instance("ws_test", n_fac=12, n_cust=24, n_scen=8, seed=1001)
+    cold_truth, cold_tel = solve_full_milp_with_telemetry(
+        inst, time_limit=20.0, mip_rel_gap=1e-4, warmstart_x=None, auto_compare_cold=False
+    )
+    assert cold_truth.primal_solution is not None
+
+    # 1. Valid feasible warm-start
+    warm_truth, warm_tel = solve_full_milp_with_telemetry(
+        inst,
+        time_limit=20.0,
+        mip_rel_gap=1e-4,
+        warmstart_x=cold_truth.primal_solution,
+        baseline_cold_record=cold_truth,
+        baseline_cold_nodes=int(cold_tel["mip_node_count"]),
+    )
+    assert warm_truth.warmstart_attempted is True
+    assert warm_tel["api_call_ok"] is True
+    assert warm_tel["candidate_feasible"] is True
+    assert warm_tel["highs_assessed_exact_feasible"] is True
+    assert warm_truth.warmstart_accepted is True
+    assert isinstance(warm_truth.warmstart_improved, bool)
+    assert abs(warm_truth.primal_value - cold_truth.primal_value) <= 1e-3 * abs(cold_truth.primal_value)
+
+    # 2a. Row-infeasible integer warm-start (y_1=0, u_1=u_max > 0):
+    #     Demonstrates why GPT-6 Pro §4.2 separates api_call_ok from warmstart_accepted:
+    #     setSolution() returns kOk (api_call_ok=True), yet candidate_feasible=False and HiGHS rejects it!
+    row_bad_ws = cold_truth.primal_solution.copy()
+    row_bad_ws[1] = 0.0
+    row_bad_ws[13] = float(inst.max_expansion[1])
+    rb_truth, rb_tel = solve_full_milp_with_telemetry(
+        inst,
+        time_limit=20.0,
+        mip_rel_gap=1e-4,
+        warmstart_x=row_bad_ws,
+        baseline_cold_record=cold_truth,
+        baseline_cold_nodes=int(cold_tel["mip_node_count"]),
+    )
+    assert rb_truth.warmstart_attempted is True
+    assert rb_tel["api_call_ok"] is True
+    assert rb_tel["candidate_feasible"] is False
+    assert rb_tel["highs_assessed_exact_feasible"] is False
+    assert rb_truth.warmstart_accepted is False
+    assert rb_truth.warmstart_improved is False
+
+    # 2b. Fractional non-integer warm-start (y_0 = 0.5):
+    #     Rejected directly at the setSolution() API boundary (api_call_ok=False)!
+    frac_bad_ws = cold_truth.primal_solution.copy()
+    frac_bad_ws[0] = 0.5
+    fb_truth, fb_tel = solve_full_milp_with_telemetry(
+        inst,
+        time_limit=20.0,
+        mip_rel_gap=1e-4,
+        warmstart_x=frac_bad_ws,
+        baseline_cold_record=cold_truth,
+        baseline_cold_nodes=int(cold_tel["mip_node_count"]),
+    )
+    assert fb_truth.warmstart_attempted is True
+    assert fb_tel["api_call_ok"] is False
+    assert fb_tel["candidate_feasible"] is False
+    assert fb_truth.warmstart_accepted is False
+    assert fb_truth.warmstart_improved is False
+
+
+def test_p0_1_witness_and_restricted_domain_separation() -> None:
+    inst = generate_track_a_instance("wit_test", n_fac=12, n_cust=24, n_scen=8, seed=404)
+    full_truth = solve_full_milp(inst, time_limit=20.0, mip_rel_gap=1e-4, auto_compare_cold=False)
+    assert full_truth.primal_solution is not None
+
+    weights = np.concatenate([np.ones(12), np.full(12, 0.05)])
+    eps_opt = 0.03 * abs(full_truth.primal_value)
+    wit = find_epsilon_opt_witness(inst, full_truth, weights, epsilon_opt=eps_opt, time_limit=10.0)
+    assert wit["status"] == "verified"
+    assert wit["witness_valid"] is True
+    assert wit["used_score_mip_dual_bound"] is False
+    assert wit["offline_witness_sec"] > 0.0
+    assert np.isfinite(wit["score_upper_bound"])
+    # P0-1 strict witness bound (zero positive slack above L_i + eps_opt, Codex Finding #1)
+    assert wit["witness_objective"] <= full_truth.dual_bound + eps_opt
+    # Witness optimizing score over K_i(eps_opt) must achieve score <= incumbent's score
+    inc_score = float(np.dot(weights, full_truth.primal_solution))
+    assert wit["score_upper_bound"] <= inc_score + 1e-6
+
+    # Restricted-domain solve must set is_restricted_domain=True and have strictly higher bound
+    opt_y = np.round(full_truth.primal_solution[:12]).astype(int)
+    open_ids = [int(i) for i in np.flatnonzero(opt_y == 1)]
+    ctx = build_structured_context(inst)
+    lb, ub = ctx.bounds
+    cut = _DummyBoxCut(lb=lb, ub=ub, n_bin=12, fix_zero_idx=open_ids[:-1])
+    rest_truth = solve_restricted_milp(inst, cut, time_limit=15.0, mip_rel_gap=1e-4)
+    assert rest_truth.is_restricted_domain is True
+    assert rest_truth.dual_bound > full_truth.dual_bound + 1.0
+
+    # P0-1 guard: restricted TruthRecord must be rejected by find_epsilon_opt_witness
+    with pytest.raises(ValueError, match="restricted-domain"):
+        find_epsilon_opt_witness(inst, rest_truth, weights, epsilon_opt=eps_opt)
+
+    # Empty K_i(epsilon_opt) / unclosed gap -> status="unknown" and score_upper_bound=+inf
+    fake_unclosed = TruthRecord(
+        instance_hash=inst.instance_hash,
+        scenario_hash=inst.scenario_hash,
+        solver_name="HiGHS",
+        solver_version=get_highspy_version(),
+        status="time_limit",
+        primal_value=full_truth.primal_value * 1.5,
+        dual_bound=full_truth.dual_bound * 0.5,
+        mip_gap=0.66,
+        feasibility_residual=0.0,
+        integrality_residual=0.0,
+        optimality_tolerance=1e-4,
+        verification_cost=0.01,
+        primal_solution=full_truth.primal_solution,
+        is_restricted_domain=False,
+    )
+    wit_unk = find_epsilon_opt_witness(inst, fake_unclosed, weights, epsilon_opt=0.0, time_limit=3.0)
+    assert wit_unk["status"] == "unknown"
+    assert wit_unk["witness_valid"] is False
+    assert np.isinf(wit_unk["score_upper_bound"])
+
+
+def test_all_three_stalagmites_contracts_and_semantics() -> None:
+    rng = np.random.default_rng(777)
+    contexts = []
+    solutions = []
+    for k in range(5):
+        inst = generate_track_a_instance(f"st_trn_{k}", n_fac=8, n_cust=16, n_scen=4, seed=600 + k)
+        ctx = build_structured_context(inst)
+        y = (inst.fixed_cost < np.median(inst.fixed_cost)).astype(np.float64)
+        u = y * (0.35 * inst.max_expansion)
+        contexts.append(ctx)
+        solutions.append(np.concatenate([y, u]))
+
+    target_inst = generate_track_a_instance("st_tgt", n_fac=8, n_cust=16, n_scen=4, seed=699)
+    target_ctx = build_structured_context(target_inst)
+    lb, ub = target_ctx.bounds
+    cut = _DummyBoxCut(lb=lb, ub=0.8 * ub, n_bin=8, fix_zero_idx=[0])
+
+    # Check rank cap on L1: n_train=5, max_rank=10 -> effective_rank <= 4
+    l1 = L1ParametricLaw(max_rank=10)
+    l2a = L2AnalyticGMM(n_components=2, use_langevin=False)
+    l2n_r = L2NeuralCFM(space_mode="latent_r", latent_r=3, n_epochs=40, ode_steps=8)
+    l2n_d = L2NeuralCFM(space_mode="full_d", n_epochs=40, ode_steps=8)
+
+    assert l2n_r.low_rank_manifold_theorem_applicable is True
+    assert l2n_d.low_rank_manifold_theorem_applicable is False
+
+    for model in (l1, l2a, l2n_r, l2n_d):
+        cb = model.fit(contexts, solutions, encode_fn=encode_solution, rng=rng)
+        assert cb.offline_fit_sec > 0.0
+
+        # Critical P0-4 check: mode="base" MUST emit BASE_GENERATOR even if cut_domain is provided!
+        s_base = model.sample(
+            target_ctx, n=5, rng=rng, cut_domain=cut, mode="base", decode_fn=decode_solution
+        )
+        assert s_base.sampling_semantics == SamplingSemantics.BASE_GENERATOR
+        assert s_base.samples.shape == (5, 16)
+
+        # Exact rejection against cut_domain
+        s_rej = model.sample(
+            target_ctx,
+            n=3,
+            rng=rng,
+            cut_domain=cut,
+            mode="rejection",
+            decode_fn=decode_solution,
+        )
+        if not s_rej.metadata.get("rejection_exhausted", False):
+            assert s_rej.sampling_semantics == SamplingSemantics.EXACT_CONDITIONAL_REJECTION
+            for row in s_rej.samples:
+                assert cut.contains(row)
+
+        # Continuous projection pushforward
+        s_proj = model.sample(
+            target_ctx, n=4, rng=rng, cut_domain=cut, mode="project", decode_fn=decode_solution
+        )
+        assert s_proj.sampling_semantics == SamplingSemantics.PROJECTED_PUSHFORWARD
+
+        # Repaired pushforward
+        s_rep = model.sample(
+            target_ctx,
+            n=4,
+            rng=rng,
+            cut_domain=cut,
+            mode="repair",
+            decode_fn=decode_solution,
+            repair_fn=repair_candidate,
+        )
+        assert s_rep.sampling_semantics == SamplingSemantics.REPAIRED_PUSHFORWARD
+
+        # Online update + collapse warning check
+        diag = model.update_online(
+            target_ctx,
+            solutions[:3],
+            [100.0, 105.0, 112.0],
+            encode_fn=encode_solution,
+        )
+        assert set(diag.keys()) == {"effective_n", "variance_ratio", "collapse_warning"}
+        assert diag["effective_n"] > 1.0
+
+        # Degenerate extreme objective spike -> effective_n ~ 1.0 -> collapse_warning == 1.0
+        diag_collapse = model.update_online(
+            target_ctx,
+            [solutions[0], solutions[0], solutions[1]],
+            [1.0, 1e6, 1e6],
+            encode_fn=encode_solution,
+        )
+        assert diag_collapse["collapse_warning"] == 1.0
+
+    assert l1.effective_rank <= min(l1.max_rank, len(contexts) - 1, l1.latent_dim)
+    assert torch.get_num_threads() == 1
+
+    # Optional Langevin MCMC flag on L2AnalyticGMM -> APPROXIMATE_CONDITIONAL_MCMC
+    l2_mcmc = L2AnalyticGMM(n_components=2, use_langevin=True, langevin_steps=5)
+    l2_mcmc.fit(contexts, solutions, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng)
+    s_mcmc = l2_mcmc.sample(
+        target_ctx, n=3, rng=rng, cut_domain=cut, mode="base"
+    )
+    assert s_mcmc.sampling_semantics == SamplingSemantics.APPROXIMATE_CONDITIONAL_MCMC
+
+
+def test_end_to_end_bidirectional_loop_with_stalactite_and_tracka_highspy() -> None:
+    """Verify seamless cross-module integration with MixedBoxCutDomain & BidirectionalLoop."""
+    from src.core.interfaces import RiskAccounts
+    from src.rendezvous.bidirectional_loop import BidirectionalLoop
+    from src.stalactite.explicit_cuts import MixedBoxCutDomain
+
+    rng = np.random.default_rng(1234)
+    trn_ctxs, trn_sols = [], []
+    for k in range(5):
+        inst = generate_track_a_instance(f"e2e_trn_{k}", n_fac=8, n_cust=16, n_scen=4, seed=800 + k)
+        trn_ctxs.append(build_structured_context(inst))
+        y = (inst.fixed_cost < np.median(inst.fixed_cost)).astype(np.float64)
+        trn_sols.append(np.concatenate([y, y * (0.4 * inst.max_expansion)]))
+
+    l1 = L1ParametricLaw(max_rank=3)
+    l1.fit(trn_ctxs, trn_sols, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng)
+    l2a = L2AnalyticGMM(n_components=2)
+    l2a.fit(trn_ctxs, trn_sols, encode_fn=encode_solution, decode_fn=decode_solution, rng=rng)
+
+    tgt_inst = generate_track_a_instance("e2e_tgt", n_fac=8, n_cust=16, n_scen=4, seed=899)
+    tgt_ctx = build_structured_context(tgt_inst)
+    stats = l1.predict_marginal_stats(tgt_ctx)
+
+    cut_dom = MixedBoxCutDomain(
+        context=tgt_ctx,
+        q_hat=0.80,
+        q_prob_bin=stats["bin_prob"],
+        mu_cont=stats["cont_mean"],
+        sigma_cont=stats["cont_std"],
+        a_b=1.0,
+        a_c=2.0,
+    )
+    rest_rec = solve_restricted_milp(tgt_inst, cut_dom, time_limit=10.0)
+    assert rest_rec.is_restricted_domain is True
+
+    loop = BidirectionalLoop(
+        context=tgt_ctx,
+        initial_cut_domain=cut_dom,
+        risk_accounts=RiskAccounts(delta_cut=0.05, delta_verify=0.05, baseline_budget_share=0.25),
+        total_budget=8,
+        evaluate_and_verify_fn=lambda c, x, br, d_slot: (
+            lambda v: (v.objective_interval[1], v)
+        )(verify_first_stage_lp_recourse(tgt_inst, x)),
+        initial_q_hat=0.80,
+        stalagmite=l2a,
+        stalagmite_mode="base",
+        repair_fn=lambda c, x: repair_candidate(c, x, budget=1.0),
+        objective_is_deterministic=True,
+    )
+    run_res = loop.run(seed=42)
+    assert run_res.b0_protection_audit["holds"] is True
+    assert np.isfinite(run_res.deployment.objective_estimate)
+    # All learning draws passed through repair_fn -> REPAIRED_PUSHFORWARD (Codex Finding #2)
+    assert all(
+        sem == SamplingSemantics.REPAIRED_PUSHFORWARD
+        for sem in run_res.sampling_semantics_trace
+    )
+
+    # Codex Finding #5: tied item features explicitly detected & rejected under strict_unique=True
+    from src.stalagmite.l1_parametric_law import has_tied_item_features
+
+    assert has_tied_item_features(tgt_ctx.item_features) is False
+    tied_items = tgt_ctx.item_features.copy()
+    tied_items[1] = tied_items[0]
+    assert has_tied_item_features(tied_items) is True
+    from src.core.interfaces import StructuredContext
+
+    tied_ctx = StructuredContext(
+        instance_id="tied",
+        global_features=tgt_ctx.global_features,
+        item_features=tied_items,
+        variable_types=tgt_ctx.variable_types,
+        bounds=tgt_ctx.bounds,
+    )
+    with pytest.raises(ValueError, match="Tied or rounded-equal item_features"):
+        encode_solution(tied_ctx, np.zeros(tgt_ctx.dim), strict_unique=True)
+
+    # Codex Finding #7: unbiased rejection acceptance ratio == 1.0 on always-accepting FullDomainCut
+    from src.stalactite.explicit_cuts import FullDomainCut
+
+    full_cut = FullDomainCut(tgt_ctx)
+    s_rej_full = l1.sample(
+        tgt_ctx, n=1, rng=rng, cut_domain=full_cut, mode="rejection", decode_fn=decode_solution
+    )
+    assert s_rej_full.accepted_ratio == 1.0
+
