@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_cd71085cd7",
-  "state_version": 7,
+  "state_version": 9,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 2,
-  "rounds_since_human_ack": 1,
+  "current_round": 3,
+  "rounds_since_human_ack": 2,
   "open_issues": [],
   "rounds": [
     {
@@ -55,6 +55,62 @@
       ],
       "summary": "",
       "recorded_at": "2026-11-29T02:16:47+0800"
+    },
+    {
+      "round": 2,
+      "batch": "03_diagnosis/batch_002_g0_hardening_and_tracka_pilot",
+      "verdict": "g0_witness_cache_fix_and_exp_sweep_go",
+      "p0_count": 1,
+      "p1_count": 2,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": null,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "7d12f6ceea30fbd9448bd73580b8c638c1f682d7",
+      "tests_verified": true,
+      "tier1_verdict": "PASS_WITH_MINOR_NOTES",
+      "tier2_verdict": "G0_CACHE_FIX_AND_OPTION_B_SWEEP_GO",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase0_tracka_12fac_profile.json",
+          "name": "phase0_tracka_12fac_profile.json",
+          "size_bytes": 28757,
+          "sha256": "88230de06b2f40b15f45f6518f4a94e94c3ac04cf17f74ef90fcc85610d83c87",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_pilot_48_summary.json",
+          "name": "phase1a_tracka_pilot_48_summary.json",
+          "size_bytes": 126809,
+          "sha256": "3edd28efe36a6c75d3a0d79f8c2cc2226df8761cfcac59c259707dcb90b3ab91",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261129_0243_round2_g0_signoff_and_pilot_gpt6pro_review.md",
+          "name": "20261129_0243_round2_g0_signoff_and_pilot_gpt6pro_review.md",
+          "size_bytes": 33772,
+          "sha256": "f470175d20deb94d5df074ee2fcbc73d95643a5fe905db0aee8ae312a637c09e",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-11-29T03:10:28+0800"
     }
   ],
   "loop_type": "code",
@@ -140,8 +196,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-11-29T02:16:50+0800",
-  "active_batch": "03_diagnosis/batch_002_g0_hardening_and_tracka_pilot",
+  "updated_at": "2026-11-29T03:10:29+0800",
+  "active_batch": "03_diagnosis/batch_003_g0_closure_and_exp_sweep_18",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",

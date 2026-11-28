@@ -859,7 +859,13 @@ class L1ParametricLaw(StalagmiteModel):
                 "equivariant_item_mode": self._equivariant_item_mode,
             },
         )
-        return replace(result, wall_sec=time.perf_counter() - sample_start)
+        total_wall = time.perf_counter() - sample_start
+        synced_meta = dict(result.metadata)
+        n_ret = int(result.samples.shape[0])
+        synced_meta["effective_cost_per_returned_sample"] = (
+            total_wall / float(n_ret) if n_ret > 0 else float(np.inf)
+        )
+        return replace(result, wall_sec=total_wall, metadata=synced_meta)
 
     def update_online(
         self,

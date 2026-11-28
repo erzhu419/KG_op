@@ -1,6 +1,6 @@
-# Bidirectional Meta-Pruner（钟乳石–石笋双向元剪枝器）研究启动包（v1.2.1）
+# Bidirectional Meta-Pruner（钟乳石–石笋双向元剪枝器）研究启动包（v1.2.2）
 
-> **版本**：v1.2.1（已吸收 2026-11-28 ChatGPT 6 Pro 首轮审查与第二轮 Paper 1 真实文稿/源码独立性复核的全部核心修正；**Phase 0 获准启动**）  
+> **版本**：v1.2.2（已吸收 2026-11-28/29 ChatGPT 6 Pro 四轮数学、Paper 1 独立性与真实源码审查的全部核心修正；G0 契约代码硬化与 48 实例原生难度 Pilot 已落地，正执行 Option-B 18 实例连续扩容配对小扫并进入 Phase 1A）  
 > **定位**：Paper 2 独立研究目录（与已封板待投 *Operations Research* 的 Paper 1 `SC-OLH-KG/` 与 `OR_Submission_GP_FTA_Final_20261120/` 保持代码与确认数据严格隔离，并在学术定位上采用**诚实技术继承 + 明确独立核心问题**策略）
 
 ---

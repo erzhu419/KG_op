@@ -1357,3 +1357,116 @@ def test_gpt6pro_sec13_fixed_n_region_mass_continuous_fallback_and_projection_re
         assert len(sr_l1_fail.metadata["projection_receipts"]) == 3
 
 
+def test_gpt6pro_round2_hard_cut_exact_point_cross_context_superset_and_loop_receipts() -> None:
+    """Exact GPT-6 Pro Round-2 §2.3 & §2.4 regressions:
+    1. FULL_POINT hard-cut query matches exact point only ([-5e-10] cannot exclude feasible [0.0]).
+    2. is_superset_domain binds variable_types, instance_hash, and semantic_coordinate_map.
+    3. BidirectionalLoop propagates Stalagmite projection failure receipts into run metadata,
+       and L1/L2A/L2N effective_cost_per_returned_sample syncs with outer wall_sec.
+    """
+    # 1. Exact GPT-6 Pro §2.3 counterexample: F = {x >= 0}, bad_pt = [-5e-10] -> [0.0] NOT excluded!
+    ctx_1d = StructuredContext(
+        instance_id="exact_pt_ctx",
+        global_features=np.array([1.0]),
+        item_features=np.ones((1, 1)),
+        variable_types=np.array(["cont"]),
+        bounds=(np.array([-1.0]), np.array([1.0])),
+    )
+    tracker = MonotoneRegionTracker(initial_domain=FullDomainCut(ctx_1d), initial_q_hat=math.inf)
+    bad_pt = np.array([-5e-10], dtype=float)
+    ver_bad = VerificationResult(
+        decision=VerificationDecision.PROVEN_INFEASIBLE,
+        validity_kind=ValidityKind.DETERMINISTIC,
+        scope=VerificationScope.FULL_POINT,
+        objective_interval=(math.inf, math.inf),
+        risk_level=0.0,
+        sample_count=1,
+        certificate_id="infeas_neg_5e10",
+        instance_hash=ctx_1d.instance_hash,
+        subject_payload=bad_pt.copy(),
+    )
+    assert tracker.try_add_hard_exclusion(
+        ver_bad, VerificationScope.FULL_POINT, excluded_point_or_pattern=bad_pt
+    )
+    assert tracker.is_excluded_by_hard_cuts(bad_pt) is True
+    assert tracker.is_excluded_by_hard_cuts(np.array([0.0], dtype=float)) is False
+
+    # 2. Exact GPT-6 Pro §2.3 counterexample: continuous [0,1] vs binary {0,1} or different task
+    ctx_cont = StructuredContext(
+        instance_id="same_id",
+        global_features=np.array([1.0]),
+        item_features=np.ones((1, 1)),
+        variable_types=np.array(["cont"]),
+        bounds=(np.array([0.0]), np.array([1.0])),
+    )
+    ctx_bin = StructuredContext(
+        instance_id="same_id",
+        global_features=np.array([1.0]),
+        item_features=np.ones((1, 1)),
+        variable_types=np.array(["bin"]),
+        bounds=(np.array([0.0]), np.array([1.0])),
+    )
+    ctx_other_task = StructuredContext(
+        instance_id="other_id",
+        global_features=np.array([1.0]),
+        item_features=np.ones((1, 1)),
+        variable_types=np.array(["cont"]),
+        bounds=(np.array([0.0]), np.array([1.0])),
+    )
+    assert is_superset_domain(FullDomainCut(ctx_bin), FullDomainCut(ctx_cont)) is False
+    assert is_superset_domain(FullDomainCut(ctx_other_task), FullDomainCut(ctx_cont)) is False
+
+    # 3. BidirectionalLoop propagates projection failure receipts from Stalagmite into run metadata
+    from src.stalagmite.l1_parametric_law import L1ParametricLaw
+
+    ctx_poly = StructuredContext(
+        instance_id="loop_proj_fail",
+        global_features=np.array([1.0]),
+        item_features=np.array([[1.0], [2.0]], dtype=float),
+        variable_types=np.array(["cont", "cont"]),
+        bounds=(np.array([0.0, 0.0]), np.array([2.0, 2.0])),
+    )
+    infeas_poly = ContinuousPolytopeCutDomain(
+        ctx_poly,
+        A_ub=np.array([[1.0, 1.0], [-1.0, -1.0]], dtype=float),
+        b_ub=np.array([0.5, -2.5], dtype=float),
+        max_proj_iter=4,
+    )
+    l1 = L1ParametricLaw(max_rank=2)
+    l1.fit([ctx_poly, ctx_poly], [np.array([0.5, 0.5]), np.array([1.0, 1.0])], rng=make_rng(3))
+    sr_check = l1.sample(ctx_poly, n=4, rng=make_rng(4), cut_domain=infeas_poly, mode="project")
+    assert sr_check.metadata["effective_cost_per_returned_sample"] == pytest.approx(
+        sr_check.wall_sec / 4.0, rel=1e-12
+    )
+
+    loop = BidirectionalLoop(
+        context=ctx_poly,
+        initial_cut_domain=infeas_poly,
+        risk_accounts=RiskAccounts(delta_cut=0.05, delta_verify=0.05, baseline_budget_share=0.0),
+        total_budget=3,
+        evaluate_and_verify_fn=lambda c, x, br, d: (
+            0.0,
+            VerificationResult(
+                decision=VerificationDecision.VERIFIED_FEASIBLE,
+                validity_kind=ValidityKind.DETERMINISTIC,
+                scope=VerificationScope.FULL_POINT,
+                objective_interval=(0.0, 0.0),
+                risk_level=0.0,
+                sample_count=1,
+                certificate_id="ok",
+                instance_hash=c.instance_hash,
+                subject_payload=x.copy(),
+            ),
+        ),
+        stalagmite=l1,
+        stalagmite_mode="project",
+        exploration_floor=0.0,
+        exploration_scale=1e-12,
+    )
+    res = loop.run(seed=19)
+    assert res.metadata["n_failed_projections_total"] == 3
+    assert res.metadata["all_in_domain_every_step"] is False
+    assert len(res.metadata["projection_receipts"]) == 3
+
+
+

@@ -1,6 +1,7 @@
-# 02. 问题形式化、双向算子设计与理论蓝图（v1.2.1）
+# 02. 问题形式化、双向算子设计与理论蓝图（v1.2.2）
 
-> **v1.2.1 精确修订（全面吸收 GPT-6 Pro 第二轮 P0-1..P0-7 数学核查与 OR 理论定位意见）**：
+> **v1.2.2 精确修订（吸收 GPT-6 Pro 源码复核与上界支配定理升级）**：
+> - 延续 v1.2.1 P0-1..P0-7 无碰撞符号、四类分账风险与适用性边界；新增精确相对质量内子集 $K_r(C) = \{x \in \mathcal{F}(C) : J(x; C) \le (1+r) L(C)\}$、上界支配定理（仅需理想集合分数 $S_i^\star$ 可交换，允许 Pool-only / Short-MIP / 自适应分位数预算分配）、精确字节见证缓存与溯源绑定硬排除割。
 > 1. **无碰撞符号体系（P0-2）**：全局拆分为近优容差 $\varepsilon_{\mathrm{opt}}$（`epsilon_opt`）、好解质量保留比例 $\kappa$（`good_mass_retention`）与独立基线预算占比 $\eta_B$（`baseline_budget_share`），杜绝与 Paper 1 Mallows $\eta$ 冲突；
 > 2. **集合分数数值见证契约（P0-1）**：明确 $K_i(\varepsilon_{\mathrm{opt}}) = \{x \in F_i : J_i(x) \le L_i + \varepsilon_{\mathrm{opt}}\} \subseteq X_{\varepsilon_{\mathrm{opt}}}(C_i)$ 是真近优集合的**内子集**，采用经核验的可行见证上界 $\overline{S}_i = S(C_i, x_i)$ 保守校准（严禁用分数子问题的求解器下界，无见证记 `unknown` / $+\infty$）；
 > 3. **联合混合分数阈值映射（P0-2）**：明确 $q_b = a_b \hat{q},\; q_c = a_c \hat{q}$、尺度下限、单类变量约定与 $\hat{q}=+\infty$ 回退；

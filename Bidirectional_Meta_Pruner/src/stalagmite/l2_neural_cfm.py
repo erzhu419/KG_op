@@ -381,7 +381,13 @@ class L2NeuralCFM(StalagmiteModel):
                 "vram": 0,
             },
         )
-        return replace(res, wall_sec=time.perf_counter() - sample_start)
+        total_wall = time.perf_counter() - sample_start
+        synced_meta = dict(res.metadata)
+        n_ret = int(res.samples.shape[0])
+        synced_meta["effective_cost_per_returned_sample"] = (
+            total_wall / float(n_ret) if n_ret > 0 else float(np.inf)
+        )
+        return replace(res, wall_sec=total_wall, metadata=synced_meta)
 
     def update_online(
         self,

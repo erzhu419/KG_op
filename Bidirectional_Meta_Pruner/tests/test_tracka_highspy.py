@@ -787,3 +787,86 @@ def test_gpt6pro_sec14_repair_reference_sec21_stress_and_auto_compare_cold() -> 
     assert tel["cold_wall_sec"] is None and tel["cold_nodes"] is None
 
 
+def test_gpt6pro_round2_witness_cache_exact_match_counterexample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exact GPT-6 Pro Round-2 §2.2 counterexample:
+    A=(1, 0) and B=(1, 4e-13) share the same 12-decimal rounded hash, with
+    J(1, u) = 1 + 1e9 * u, S(1, u) = -u, L = 1, r = 0.
+    Exact unrounded verification cache MUST verify A and B separately, reject B (J=1.0004 > 1),
+    and return A with matching subject hash and certificate!
+    """
+    import src.benchmarks.track_a_2sp_cflp as ta_mod
+    from src.core.interfaces import CostBreakdown, VerificationResult
+
+    inst = generate_track_a_instance("cache_1fac", n_fac=1, n_cust=2, n_scen=2, seed=77)
+    x_a = np.array([1.0, 0.0], dtype=np.float64)
+    x_b = np.array([1.0, 4e-13], dtype=np.float64)
+    # Confirm they collide under the old 12-decimal rounded hash helper!
+    assert ta_mod._sha256_arrays(x_a) == ta_mod._sha256_arrays(x_b)
+
+    verify_calls: List[np.ndarray] = []
+
+    def _analytic_verifier(
+        inst_arg: Any, x_first_stage: np.ndarray, feas_tol: float = 1e-6, int_tol: float = 1e-6
+    ) -> VerificationResult:
+        arr = np.asarray(x_first_stage, dtype=np.float64).ravel().copy()
+        verify_calls.append(arr)
+        obj = 1.0 + 1e9 * float(arr[1])
+        return VerificationResult(
+            decision=VerificationDecision.VERIFIED_FEASIBLE,
+            validity_kind=ValidityKind.DETERMINISTIC,
+            scope=VerificationScope.FULL_POINT,
+            objective_interval=(obj, obj),
+            risk_level=0.0,
+            sample_count=1,
+            certificate_id=f"cert_{len(verify_calls)}",
+            cost_ledger=CostBreakdown(oracle_calls=1, verification_samples=1, wall_sec=1e-4, verification_sec=1e-4),
+            metadata={"feasibility_residual": 0.0, "integrality_residual": 0.0},
+            instance_hash=inst_arg.instance_hash,
+            subject_payload=arr,
+        )
+
+    monkeypatch.setattr(ta_mod, "verify_first_stage_lp_recourse", _analytic_verifier)
+
+    truth = TruthRecord(
+        instance_hash=inst.instance_hash,
+        scenario_hash=inst.scenario_hash,
+        solver_name="Analytic",
+        solver_version="test",
+        status="optimal",
+        primal_value=1.0,
+        dual_bound=1.0,
+        mip_gap=0.0,
+        feasibility_residual=0.0,
+        integrality_residual=0.0,
+        optimality_tolerance=0.0,
+        verification_cost=0.0,
+        primal_solution=x_a.copy(),
+        is_restricted_domain=False,
+    )
+    # Linear score S(1, u) = 0*y - 1*u -> S(A)=0, S(B)=-4e-13 < S(A)!
+    weights = np.array([0.0, -1.0], dtype=np.float64)
+    wit = find_epsilon_opt_witness(
+        inst,
+        truth,
+        weights,
+        relative_gap_r=0.0,
+        time_limit=0.0,
+        incumbent_pool=[x_a.copy(), x_b.copy()],
+        run_score_mip=False,
+    )
+
+    # A (fallback + pool exact duplicate -> 1 call) and B (distinct raw bytes -> 2nd call!)
+    assert len(verify_calls) == 2
+    assert wit["status"] == "verified"
+    assert wit["witness_valid"] is True
+    assert wit["witness_x"] is not None
+    assert np.array_equal(wit["witness_x"], x_a)
+    assert wit["witness_objective"] == pytest.approx(1.0, abs=0.0)
+    assert wit["score_upper_bound"] == pytest.approx(0.0, abs=0.0)
+    assert wit["verification_receipt"]["certificate_id"] == "cert_1"
+    assert wit["witness_hash"] == wit["verification_receipt"]["subject_hash_exact"]
+
+
+

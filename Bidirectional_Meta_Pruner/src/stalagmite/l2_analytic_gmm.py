@@ -470,6 +470,7 @@ class L2AnalyticGMM(StalagmiteModel):
                         z_cur[i] = z_prop
             samples = _decode_batch(z_cur, rng)
             wall = time.perf_counter() - sample_start
+            n_ret = int(samples.shape[0])
             return SampleResult(
                 samples=samples,
                 sampling_semantics=SamplingSemantics.APPROXIMATE_CONDITIONAL_MCMC,
@@ -479,6 +480,9 @@ class L2AnalyticGMM(StalagmiteModel):
                     "model": self.name,
                     "effective_components": int(w.size),
                     "langevin_steps": self.langevin_steps,
+                    "effective_cost_per_returned_sample": (
+                        wall / float(n_ret) if n_ret > 0 else float(np.inf)
+                    ),
                 },
             )
 
@@ -501,7 +505,13 @@ class L2AnalyticGMM(StalagmiteModel):
                 "eig_floor": self.eig_floor,
             },
         )
-        return replace(result, wall_sec=time.perf_counter() - sample_start)
+        total_wall = time.perf_counter() - sample_start
+        synced_meta = dict(result.metadata)
+        n_ret = int(result.samples.shape[0])
+        synced_meta["effective_cost_per_returned_sample"] = (
+            total_wall / float(n_ret) if n_ret > 0 else float(np.inf)
+        )
+        return replace(result, wall_sec=total_wall, metadata=synced_meta)
 
     def update_online(
         self,

@@ -1540,23 +1540,36 @@ def find_epsilon_opt_witness(
     best_score = np.inf
     best_obj = np.inf
     internal_ver_ledger = CostBreakdown()
-    verified_cache: Dict[str, VerificationResult] = {}
+    verified_cache: Dict[Tuple[Tuple[int, ...], bytes], Tuple[np.ndarray, VerificationResult]] = {}
 
     for candidate_source, cand in candidates_to_check:
-        cand_key = _sha256_arrays(cand)
-        if cand_key in verified_cache:
-            ver = verified_cache[cand_key]
+        cand_arr = np.ascontiguousarray(cand, dtype=np.float64).ravel()
+        if cand_arr.size != d_first or not np.all(np.isfinite(cand_arr)):
+            continue
+        # Exact raw IEEE-754 float64 key (canonicalizing only -0.0 -> +0.0, zero rounding!)
+        cand_exact = np.ascontiguousarray(np.where(cand_arr == 0.0, 0.0, cand_arr), dtype=np.float64)
+        cand_key = (cand_exact.shape, cand_exact.tobytes())
+        cached = verified_cache.get(cand_key)
+        if cached is not None and np.array_equal(cached[0], cand_exact):
+            ver = cached[1]
         else:
-            ver = verify_first_stage_lp_recourse(instance, cand)
-            verified_cache[cand_key] = ver
+            ver = verify_first_stage_lp_recourse(instance, cand_exact)
+            verified_cache[cand_key] = (cand_exact.copy(), ver)
             internal_ver_ledger.add(ver.cost_ledger)
         ver_feas = float(ver.metadata.get("feasibility_residual", np.inf))
         ver_int = float(ver.metadata.get("integrality_residual", np.inf))
+        subject_ok = False
+        if ver.subject_payload is not None:
+            subj = np.asarray(ver.subject_payload, dtype=np.float64).ravel()
+            if subj.shape == cand_exact.shape and np.all(np.isfinite(subj)):
+                subj_canon = np.where(subj == 0.0, 0.0, subj)
+                subject_ok = bool(np.array_equal(subj_canon, cand_exact))
         conservative_obj = float(ver.objective_interval[1]) + (
             1e-7 if eff_epsilon >= 1e-5 else 0.0
         )
         if (
             ver.decision == VerificationDecision.VERIFIED_FEASIBLE
+            and subject_ok
             and np.isfinite(ver_feas)
             and np.isfinite(ver_int)
             and ver_feas <= 1e-7
@@ -1564,21 +1577,23 @@ def find_epsilon_opt_witness(
             and float(ver.objective_interval[1]) <= obj_budget
             and conservative_obj <= obj_budget
         ):
-            sc = evaluate_surrogate_score(cand, score_linear_weights)
+            sc = evaluate_surrogate_score(cand_exact, score_linear_weights)
             if candidate_source == "pool":
                 receipt["eligible_pool_size"] += 1
             score_key = candidate_source + "_score"
             receipt[score_key] = min(receipt[score_key], float(sc))
             if sc < best_score:
+                exact_hash = hashlib.sha256(cand_exact.tobytes()).hexdigest()[:16]
                 receipt["verification_receipt"] = {
                     "certificate_id": ver.certificate_id,
                     "decision": ver.decision.value,
                     "objective_interval": list(ver.objective_interval),
                     "feasibility_residual": ver_feas,
                     "integrality_residual": ver_int,
+                    "subject_hash_exact": exact_hash,
                 }
                 best_score = sc
-                best_witness = cand.copy()
+                best_witness = cand_exact.copy()
                 best_obj = float(ver.objective_interval[1])
 
     wall = time.perf_counter() - t0
@@ -1606,7 +1621,9 @@ def find_epsilon_opt_witness(
         }
 
     receipt["final_score"] = float(best_score)
-    receipt["witness_hash"] = _sha256_arrays(best_witness)
+    receipt["witness_hash"] = hashlib.sha256(
+        np.ascontiguousarray(best_witness, dtype=np.float64).tobytes()
+    ).hexdigest()[:16]
     return {
         **receipt,
         "status": "verified",

@@ -1,4 +1,4 @@
-# Bidirectional Meta-Pruner — Research ROADMAP (v1.2.1 North Star)
+# Bidirectional Meta-Pruner — Research ROADMAP (v1.2.2 North Star)
 
 > **Target Venue**: *Operations Research* (OR) Regular Paper  
 > **Project Root**: `/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner`  
@@ -42,13 +42,14 @@ For recurring parameterized hard-to-solve, tractable-to-verify optimization fami
 
 ## 3. Active Campaign Phases & Gates
 
-- **Phase 0 / Round 2 (ACTIVE — G0 Hardening + Independent 48-Instance Track A Cluster Pilot)**:
-  1. [x] Round 1 (`commit 20720493`): Built core v1.2.1 modules, 6 counterexamples, 3 stalagmites, isolated `.venv_bmp/` (`highspy 1.16.0`), and 12-facility 7-item profiling; audited by ChatGPT `6 Pro` Max directly on GitHub (`reviews/20261129_0214_phase0_g0_and_profiling_gpt6pro_review.md`).
-  2. [ ] **Round 2 Stream A — G0 Surgical Hardening (Codex `workspace-write`)**: Close GPT-6 Pro defects A1 (witness instance/scenario hash binding + relative $K_r(C)$ + HiGHS callback pool), A2 (task/subject-bound hard exclusion, forbid `REGION` enum-rank auto-widening), B (freeze polytope `A_ub` with exact equality), C (un-permute canonical Track A codec in `L1ParametricLaw.predict_marginal_stats`), D (batch-independent sample-wise `L2NeuralCFM` online adaptation), E (eliminate double-counting in `generation_sec`/`wall_sec`/`oracle_calls`, uniform `sample()` timing, default `auto_compare_cold=False`), F (separate implementation flags from theorem assumptions), G (reject silent positive `tol` in witness audit), §1.3 (fixed-$N$ unbiased $\hat{\rho}$ + realized `c_R`), §1.4 (3 optional-branch fixes), §2.1 (frozen-capacity OOD demand stress) + deterministic counterexample regression tests + refreshed affected micro-verification.
-  3. [ ] **Round 2 Stream B — Track A 48-Instance Native Hardness Pilot (Carbon `/swarm` on `node001–node006`)**: Isolated cluster env `bmp-py310-20261129` (`highspy 1.16.0`) + 8 cells × 6 independent instances ($24/48/32$, exact normalized $\gamma \in \{1.15, 1.35\}$, $\bar e_i = 0.20 K_i$, $\lambda_F \in \{1.0, 2.5\}$, $\xi \in \{0.03, 0.12\}$, 60s cold HiGHS cap) via `scheduleurm submit-cpu-batch` (`vram=0`, 1 thread/worker).
-  4. [ ] Push Round 2 commit to `paper2/bidirectional-meta-pruner` $\to$ GPT-6 Pro Max G0 formal sign-off & Phase 1A 9-arm launch (with early full-domain warm-start + Pool-only vs 2s Hybrid witness comparison under §3.2 upper-bound dominance proof, Track A capped at 180 core-hours).
-- **Phase 1A (Development Diagnostic Funnel — Cluster `node001–node006`)**:
-  - All 4 tracks (`S, A, B, C`) × 9 core arms × $M_{\mathrm{src}} \in \{8, 20, 50, 120\}$ (`4/4, 10/10, 25/25, 60/60`) × native-dimension + CrossDim sidebar ($n=12\text{–}20$ dev discovery only).
+- **Phase 0 / Round 2–3 — G0 OFFICIALLY CLOSED & Option-B 18-Instance Expansion Sweep (ACTIVE)**:
+  1. [x] Round 1 (`commit 20720493`): Built core v1.2.1 modules, 6 counterexamples, 3 stalagmites, isolated `.venv_bmp/` (`highspy 1.16.0`), and 12-facility 7-item profiling; audited by ChatGPT `6 Pro` Max (`reviews/20261129_0214_phase0_g0_and_profiling_gpt6pro_review.md`).
+  2. [x] Round 2 (`commit 7d12f6ce`): Closed all Round-1 defects A1–G, §1.3–§1.4, §2.1, §3.2–§3.5 (38/38 tests + Codex `PASS_WITH_MINOR_NOTES`) + executed 48-instance Track A native hardness pilot on `node001–node006` (`0.208` core-hrs, `48/48` solved, `peak RSS <= 413.8 MB`); audited by ChatGPT `6 Pro` Max (`reviews/20261129_0243_round2_g0_signoff_and_pilot_gpt6pro_review.md`).
+  3. [x] **Round 3 G0 Final Closure**: Fixed GPT-6 Pro Round-2 exact unrounded float64 witness cache (`track_a_2sp_cflp.py`), exact `FULL_POINT` hard-cut equality & cross-context `is_superset_domain` binding (`monotone_relaxation.py`), and `BidirectionalLoop` + Stalagmite metadata/cost plumbing (`40/40` pytest PASSED + Codex `PASS` -> **G0 CLOSED**, per GPT-6 Pro Round-2 clearance).
+  4. [ ] **Round 3 Option-B Paired 18-Instance Expansion Sweep + 48-Raw Backfill (Carbon `/swarm` on `node001–node006`)**: Backfill exact $T_{\mathrm{gap},r}, T_{\mathrm{cert},r}, T_{K_r}$ & per-facility $r_i$ from existing 48 raw JSONs (zero re-solving) + execute 6 new dev seeds × $\lambda_E \in \{2.5, 4.0, 5.5\}$ ($\bar{e}_i = 0.40 K_i$, $\gamma=1.35, \lambda_F=2.5, \xi=0.03$, immutable `run_id`, plus LP verification vs Fixed-$y$ LP completion timing) $\to$ freeze Track A native family per §3.5 criteria and proceed immediately into Phase 1A!
+- **Phase 1A (Development Diagnostic Funnel — Cluster `node001–node006`, Track A cap 180 core-hrs)**:
+  - Track A frozen native family (plus saturated discrete-dominant reference) × 9 core arms + early `Full-Domain + Stalagmite Warm-Start` (`L1/L2A/L2N` on $M_{\mathrm{src}}\in\{20,120\}$ ID) + Fixed-$y$ LP Completion structural control (§5.2) + Pool-only vs Pool+2.0s Short-MIP witness comparison (with adaptive quantile refinement under §3.2 upper-bound dominance theorem) + fixed-$N$ unbiased $\hat{\rho}$ ($N=256/1024$).
+  - Followed by Track B / Track C development diagnostics across $M_{\mathrm{src}} \in \{8, 20, 50, 120\}$ (`4/4, 10/10, 25/25, 60/60`).
 - **Phase 1B (Frozen Independent Confirmation — Cluster `node001–node006`)**:
   - Untouched confirmation set ($n_{\mathrm{test}} \ge 60$) + archive resampling + 7 strong attribution controls + Track B frozen-Paper-1-backend residual table $\to$ evaluate **G1–G5**.
 - **Phase 2–4 (OR Convergence, Complete Proofs, Full Benchmarks & Manuscript)**:

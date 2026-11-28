@@ -1,6 +1,6 @@
-# 03. 完整研究执行计划、实验设计与定量闸门（v1.2.1）
+# 03. 完整研究执行计划、实验设计与定量闸门（v1.2.2）
 
-> **v1.2.1 升级要点**：吸收 GPT-6 Pro 第二轮复核的全部执行规范——① 统一 **6 类 Track S 反例 ID**（另保留单峰低秩 sanity）；② 补齐 **Paper 1 全量已暴露数据排除清单**；③ 增设 **Track B 冻结前作后端的 7 行残余贡献矩阵**与**双口径公平档案比较**；④ 明确 **Phase 0 12 设施 `highspy` 7 项 profiling 清单**；⑤ 审慎声明 $N_{\mathrm{BE}}$ 系对 Paper 1 EC Table EC.27 的全成本扩展，并明确 Phase 1B 确认功效与簇结构审计要求。
+> **v1.2.2 升级要点**：吸收 GPT-6 Pro Round 1–2 源码与 Pilot 复核规范——① 48 实例 `24/48/32` 集群原生难度 Pilot + Option-B 18 实例配对扩容小扫（$\bar{e}_i=0.40 K_i,\; \lambda_E\in\{2.5,4.0,5.5\}$，含逐设施 $r_i$ 内点分布 $f_{\mathrm{low}}/f_{\mathrm{int}}/f_{\mathrm{high}}$）；② 严格拆分三个求解时间口径（$T_{\mathrm{gap},r}$、$T_{\mathrm{cert},r}$、$T_{K_r}$ 及真最优命中区间 $[H((1+r)U_{\mathrm{ref}}), H((1+r)L_{\mathrm{ref}})]$）；③ Phase 1A 并列对比 Pool-only vs Pool+2.0s Short-MIP（支持分位数自适应精修），并提前纳入三种完整域 warm-start 及**固定 $y$ 的 LP completion 对照**（区分验证 LP 与完成 LP 计费）。
 
 ---
 
@@ -46,8 +46,9 @@
 - **Track A 原生难度 Pilot（48 实例 = 8 单元 × 6 独立实例）**：$I=24, J=48, S=32$（6 区域 × 每区 8 客户、2 对近替代设施），精确按有限场景需求归一化 $\gamma \in \{1.15, 1.35\}$、$\bar e_i = 0.20 K_i$、$\lambda_F \in \{1.0, 2.5\}$、$\xi \in \{0.03, 0.12\}$，60s cold HiGHS cap；按求解结构（中位 5–30s、多数在 60s 内闭合、$T_{2\%}$ 可测、无退化全开/全关）冻结任务分布（严禁按新算法胜负选族）；需求压力 OOD 切片冻结容量/成本后仅缩放需求 $d^{\mathrm{OOD}} = 1.25 d^{\mathrm{ID}}$。
 - **9 核心诊断臂 + 提前引入 Track A 完整域热启动对照 + 见证成本对比**（Track A 总算力封顶 180 core-hours）：
   - 9 核心臂在原生维数 × 4 档 $M_{\mathrm{src}}$（`4/4, 10/10, 25/25, 60/60`）× 偏移切片上的开发相图（$n=16$ 目标/slice × 3 slice = 48 开发目标）；
-  - 在 $M_{\mathrm{src}} \in \{20, 120\}$ 的 ID 目标上**提前加入三种生成器的完整域 `highspy` + 同生成器/同 repair warm-start 对照**（尽早隔离初始 incumbent 增益与统计区域增益）；
-  - 对比 **Pool-only**（原求解 callback 最后 32 个去重 improving incumbents + 最终 incumbent）与 **Pool + 2.0s Short-MIP**（每 60-task 批次总见证治理上限 180s，按相对质量 $r=0.02$ 内集 $K_r(C)=\{x: J(x) \le (1+r)L(C)\}$），计算见证边际回本 $N_{\mathrm{BE}}^W$；
+  - 在 $M_{\mathrm{src}} \in \{20, 120\}$ 的 ID 目标上**提前加入三种生成器的完整域 `highspy` + 同生成器/同 repair warm-start 对照**（尽早隔离初始 incumbent 增益与统计区域增益），并加入**结构性 LP completion 对照**（相同生成 $y$ 上对比“生成完整 $(y,e)$”与“固定 $y$ 联合优化连续扩容 $e$ 与全部场景 recourse 的完成 LP”，严格区分验证 LP 与计费子求解完成 LP）；
+  - 严格区分三类近优耗时指标：$T_{\mathrm{gap},r} = \inf\{t: (U_t-L_t)/|U_t|\le r\}$、$T_{\mathrm{cert},r}=\inf\{t: U_t\le (1+r)L_t\}$、$T_{K_r}=\inf\{t: U_t\le (1+r)L_{\mathrm{ref}}\}$（事后同质量门槛比较，严禁向算法泄露 $L_{\mathrm{ref}}$）；
+  - 对比 **Pool-only**（原求解 callback 最后 32 个去重 improving incumbents + 最终 incumbent）与 **Pool + 2.0s Short-MIP**（及分位数自适应精修；每 60-task 批次总见证治理上限 180s，按相对质量 $r=0.02$ 内集 $K_r(C)=\{x: J(x) \le (1+r)L(C)\}$），以实际在线节约计算见证边际回本 $N_{\mathrm{BE}}^W$；
   - 固定样本数 $N=256$（关键格 $N=1024$）独立诊断无偏区域质量 $\hat{\rho}$，不以序贯拒绝运行比例充当无偏估计。
 
 ### Phase 1B：冻结独立确认、双口径档案公平比较与残余归因（集群 `node001–node006`）

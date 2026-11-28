@@ -153,13 +153,14 @@ class BidirectionalLoop:
 
     def _draw_local_from_domain(
         self, domain: CutDomain, rng: np.random.Generator
-    ) -> Tuple[np.ndarray, SamplingSemantics, CostBreakdown]:
+    ) -> Tuple[np.ndarray, SamplingSemantics, CostBreakdown, Dict[str, Any]]:
         cost = CostBreakdown()
         if self.local_proposal_fn is not None:
             x, sem, gen_sec = self.local_proposal_fn(domain, rng)
             cost.generation_sec += float(gen_sec)
-            return np.asarray(x, dtype=float), sem, cost
+            return np.asarray(x, dtype=float), sem, cost, {"source": "local_proposal_fn"}
 
+        failed_meta: Optional[Dict[str, Any]] = None
         if self.stalagmite is not None:
             sr = self.stalagmite.sample(
                 context=self.context,
@@ -170,12 +171,29 @@ class BidirectionalLoop:
             )
             cost.generation_sec += sr.wall_sec
             if sr.samples.shape[0] > 0:
-                return sr.samples[0].copy(), sr.sampling_semantics, cost
+                return sr.samples[0].copy(), sr.sampling_semantics, cost, dict(sr.metadata)
             cost.failed_retries += 1
+            failed_meta = dict(sr.metadata)
 
         sr_dom = domain.sample(1, rng)
         cost.generation_sec += sr_dom.wall_sec
-        return sr_dom.samples[0].copy(), sr_dom.sampling_semantics, cost
+        merged_meta = dict(sr_dom.metadata)
+        if failed_meta is not None:
+            merged_meta["stalagmite_empty_fallback"] = True
+            merged_meta["stalagmite_failed_metadata"] = failed_meta
+            if "n_failed_projections" in failed_meta:
+                merged_meta["n_failed_projections"] = int(
+                    merged_meta.get("n_failed_projections", 0)
+                ) + int(failed_meta["n_failed_projections"])
+            if "projection_receipts" in failed_meta:
+                merged_meta["projection_receipts"] = list(
+                    failed_meta["projection_receipts"]
+                ) + list(merged_meta.get("projection_receipts", []))
+            if failed_meta.get("all_in_domain") is False:
+                merged_meta["all_in_domain"] = False
+            if failed_meta.get("rejection_exhausted") is True:
+                merged_meta["rejection_exhausted"] = True
+        return sr_dom.samples[0].copy(), sr_dom.sampling_semantics, cost, merged_meta
 
     def _draw_global(self, rng: np.random.Generator) -> np.ndarray:
         if self.global_kernel_fn is not None:
@@ -210,6 +228,7 @@ class BidirectionalLoop:
         )
 
         semantics_trace: List[SamplingSemantics] = []
+        sampling_metadata_trace: List[Dict[str, Any]] = []
         hard_shrink_filtered_count = 0
         global_draws_filtered_by_hard_shrinkage = 0
 
@@ -263,11 +282,13 @@ class BidirectionalLoop:
         for step_idx in range(1, learn_cap + 1):
             active_domain = self.region_tracker.current_domain
             holder_sem: List[SamplingSemantics] = []
+            holder_meta: List[Dict[str, Any]] = []
             holder_gen_cost = CostBreakdown()
 
             def _loc_fn(r: np.random.Generator) -> np.ndarray:
-                x_loc, sem_loc, c_loc = self._draw_local_from_domain(active_domain, r)
+                x_loc, sem_loc, c_loc, m_loc = self._draw_local_from_domain(active_domain, r)
                 holder_sem.append(sem_loc)
+                holder_meta.append(m_loc)
                 holder_gen_cost.add(c_loc)
                 return x_loc
 
@@ -284,6 +305,10 @@ class BidirectionalLoop:
             )
             holder_gen_cost.generation_sec = 0.0
             draw_cost.add(holder_gen_cost)
+            step_meta = {"step": step_idx, "is_global": is_global}
+            if not is_global and holder_meta:
+                step_meta.update(holder_meta[-1])
+            sampling_metadata_trace.append(step_meta)
             raw_sem = (
                 self.global_sampling_semantics
                 if is_global
@@ -421,6 +446,23 @@ class BidirectionalLoop:
             )
             reachability["reason"] = "global_draws_replaced_by_hard_inner_shrinkage"
 
+        n_failed_projections_total = int(
+            sum(int(m.get("n_failed_projections", 0)) for m in sampling_metadata_trace)
+        )
+        all_in_domain_flags = [
+            bool(m["all_in_domain"]) for m in sampling_metadata_trace if "all_in_domain" in m
+        ]
+        all_in_domain_every_step: Optional[bool] = (
+            all(all_in_domain_flags) if all_in_domain_flags else None
+        )
+        rejection_exhausted_steps = int(
+            sum(1 for m in sampling_metadata_trace if m.get("rejection_exhausted") is True)
+        )
+        projection_receipts_all: List[Dict[str, Any]] = []
+        for m in sampling_metadata_trace:
+            for rec in m.get("projection_receipts", []):
+                projection_receipts_all.append({"step": m.get("step"), **rec})
+
         return BidirectionalRunResult(
             deployment=deployment,
             ledger=self.budget_guard.ledger,
@@ -448,5 +490,10 @@ class BidirectionalLoop:
                 "global_draws_filtered_by_hard_shrinkage": global_draws_filtered_by_hard_shrinkage,
                 "monotone_expansion_count": self.region_tracker.expansion_count,
                 "extra_delta_cut_spent": self.region_tracker.extra_delta_cut_spent,
+                "n_failed_projections_total": n_failed_projections_total,
+                "all_in_domain_every_step": all_in_domain_every_step,
+                "rejection_exhausted_steps": rejection_exhausted_steps,
+                "projection_receipts": projection_receipts_all,
+                "sampling_metadata_trace": sampling_metadata_trace,
             },
         )

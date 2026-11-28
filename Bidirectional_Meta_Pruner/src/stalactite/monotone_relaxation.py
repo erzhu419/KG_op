@@ -80,6 +80,12 @@ def is_superset_domain(
     if inner_ctx is not None and outer_ctx is not None:
         if inner_ctx.dim != outer_ctx.dim:
             return False
+        if not np.array_equal(inner_ctx.variable_types, outer_ctx.variable_types):
+            return False
+        if inner_ctx.instance_hash != outer_ctx.instance_hash:
+            return False
+        if inner_ctx.semantic_coordinate_map != outer_ctx.semantic_coordinate_map:
+            return False
 
     if isinstance(candidate_outer, FullDomainCut):
         if inner_ctx is not None and outer_ctx is not None:
@@ -363,22 +369,31 @@ class MonotoneRegionTracker:
         self,
         x: np.ndarray,
         bin_indices: Optional[np.ndarray] = None,
-        tol: float = 1e-9,
+        tol: float = 0.0,
     ) -> bool:
-        """Check whether x matches any authorized deterministic hard exclusion record."""
+        """Check whether x exactly matches any authorized deterministic hard exclusion record.
+
+        Point and binary-configuration certificates require exact finite coordinate equality
+        (`np.array_equal`); neighborhood exclusion requires a region-level certificate.
+        """
+        _ = tol
         arr = np.asarray(x, dtype=float)
+        if not np.all(np.isfinite(arr)):
+            return False
         for rec in self.authorized_hard_exclusions:
             if rec.excluded_point_or_pattern is None:
                 continue
-            pat = rec.excluded_point_or_pattern
+            pat = np.asarray(rec.excluded_point_or_pattern, dtype=float)
+            if not np.all(np.isfinite(pat)):
+                continue
             if rec.target_scope == VerificationScope.FULL_POINT:
-                if pat.shape == arr.shape and float(np.max(np.abs(arr - pat))) <= tol:
+                if pat.shape == arr.shape and bool(np.array_equal(arr, pat)):
                     return True
             elif rec.target_scope == VerificationScope.BINARY_CONFIGURATION:
                 if bin_indices is not None and pat.size == bin_indices.size:
-                    if float(np.max(np.abs(arr[bin_indices] - pat))) <= tol:
+                    if bool(np.array_equal(arr[bin_indices], pat)):
                         return True
                 elif pat.shape == arr.shape and bin_indices is not None:
-                    if float(np.max(np.abs(arr[bin_indices] - pat[bin_indices]))) <= tol:
+                    if bool(np.array_equal(arr[bin_indices], pat[bin_indices])):
                         return True
         return False
