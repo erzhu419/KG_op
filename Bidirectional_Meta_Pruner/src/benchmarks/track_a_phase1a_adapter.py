@@ -42,6 +42,7 @@ from src.benchmarks.track_a_2sp_cflp import (
     create_demand_stress_instance,
     find_epsilon_opt_witness,
     get_highspy_version,
+    verify_first_stage_lp_recourse,
 )
 from src.benchmarks.track_a_pilot_generator import (
     TrackAPilotInstance,
@@ -50,19 +51,26 @@ from src.benchmarks.track_a_pilot_generator import (
     compute_manifest_hash,
     generate_track_a_pilot_instance,
 )
+from src.core.config import make_rng
 from src.core.interfaces import (
     CostBreakdown,
     CutDomain,
+    SampleResult,
+    SamplingSemantics,
     StructuredContext,
     TruthRecord,
+    VerificationDecision,
 )
 from src.stalactite.calibration import (
     CalibrationResult,
     calibrate_eb_small_m,
     calibrate_pac_binomial,
     calibrate_split_conformal,
+    compute_binary_aggregate_score,
+    compute_binary_aggregate_score_components,
     compute_raw_binary_score,
     compute_raw_continuous_score,
+    derive_public_facility_pairs,
 )
 from src.stalagmite.l1_parametric_law import L1ParametricLaw
 
@@ -74,6 +82,12 @@ PHASE1A_PRIMARY_ID_BASE_SEED: int = 20285000     # 16 instances: 20285000..20285
 PHASE1A_MIXED_TRAIN_BASE_SEED: int = 20290000    # 25 instances: 20290000..20290024
 PHASE1A_MIXED_CAL_BASE_SEED: int = 20291000      # 25 instances: 20291000..20291024
 PHASE1A_MIXED_ID_BASE_SEED: int = 20295000       # 16 instances: 20295000..20295015
+
+# Round-4 J/Y/YA fresh disjoint seed bases (100% disjoint from Pilot-48, Sweep-18, and Phase 1A v1)
+YA_TRIAL_PRIMARY_CAL_BASE_SEED: int = 20286000   # 60 NEW cal: 20286000..20286059
+YA_TRIAL_PRIMARY_DEV_BASE_SEED: int = 20287000   # 8 NEW dev:  20287000..20287007
+YA_TRIAL_MIXED_CAL_BASE_SEED: int = 20296000     # 25 NEW cal: 20296000..20296024
+YA_TRIAL_MIXED_DEV_BASE_SEED: int = 20297000     # 8 NEW dev:  20297000..20297007
 
 PHASE1A_M_SRC_GRID: Tuple[int, ...] = (8, 20, 50, 120)
 PHASE1A_MIXED_M_SRC: int = 50
@@ -345,17 +359,109 @@ def compute_facility_expansion_summary(
     }
 
 
+def validate_lp_completion_output(
+    *,
+    instance: TrackACFLPInstance,
+    y_bin: np.ndarray,
+    eff_e_lb: np.ndarray,
+    eff_e_ub: np.ndarray,
+    raw_e: np.ndarray,
+    lp_var_obj: float,
+    max_primal_infeasibility: float,
+    fixed_open_cost: float,
+    feas_tol: float = 1e-6,
+    int_tol: float = 1e-6,
+) -> Tuple[bool, Optional[np.ndarray], Dict[str, Any]]:
+    """Verify LP completion solution finiteness & residuals BEFORE clipping or max() (P1-5)."""
+    n_fac = instance.n_fac
+    raw_e_arr = np.asarray(raw_e, dtype=np.float64).ravel()
+    if raw_e_arr.size != n_fac or not np.all(np.isfinite(raw_e_arr)):
+        return False, None, {
+            "failure_reason": "non_finite_lp_solution",
+            "max_lp_infeas": float(np.inf),
+            "feasibility_residual": float(np.inf),
+            "integrality_residual": float(np.inf),
+        }
+    if not math.isfinite(float(lp_var_obj)) or not math.isfinite(float(fixed_open_cost)):
+        return False, None, {
+            "failure_reason": "non_finite_lp_objective",
+            "max_lp_infeas": float(np.inf),
+            "feasibility_residual": float(np.inf),
+            "integrality_residual": 0.0,
+        }
+    raw_infeas = float(max_primal_infeasibility)
+    if not math.isfinite(raw_infeas):
+        return False, None, {
+            "failure_reason": "non_finite_lp_infeasibility_metric",
+            "max_lp_infeas": float(np.inf),
+            "feasibility_residual": float(np.inf),
+            "integrality_residual": 0.0,
+        }
+    if raw_infeas < 0.0:
+        raw_infeas = 0.0
+
+    # Check raw solution bounds and first-stage coupling BEFORE any clipping
+    lb_viol = float(np.max(np.maximum(0.0, eff_e_lb - raw_e_arr)))
+    ub_viol = float(np.max(np.maximum(0.0, raw_e_arr - eff_e_ub)))
+    raw_bound_viol = max(lb_viol, ub_viol)
+    raw_x = np.concatenate([y_bin, raw_e_arr], axis=0)
+    raw_f_res, raw_i_res = check_first_stage_residuals(instance, raw_x)
+    total_raw_feas = max(raw_f_res, raw_bound_viol, raw_infeas)
+
+    if (
+        not math.isfinite(total_raw_feas)
+        or not math.isfinite(raw_i_res)
+        or total_raw_feas > float(feas_tol)
+        or raw_i_res > float(int_tol)
+    ):
+        return False, None, {
+            "failure_reason": "lp_residual_exceeds_tolerance",
+            "max_lp_infeas": raw_infeas,
+            "feasibility_residual": total_raw_feas,
+            "integrality_residual": raw_i_res,
+            "raw_bound_violation": raw_bound_viol,
+        }
+
+    # Only clip tiny numerical noise (<= feas_tol) AFTER verifying raw tolerances
+    e_comp = np.clip(raw_e_arr, eff_e_lb, eff_e_ub)
+    x_comp = np.concatenate([y_bin, e_comp], axis=0)
+    clip_f_res, clip_i_res = check_first_stage_residuals(instance, x_comp)
+    final_feas = max(total_raw_feas, clip_f_res)
+    final_int = max(raw_i_res, clip_i_res)
+    if final_feas > float(feas_tol) or final_int > float(int_tol):
+        return False, None, {
+            "failure_reason": "clipped_lp_residual_exceeds_tolerance",
+            "max_lp_infeas": raw_infeas,
+            "feasibility_residual": final_feas,
+            "integrality_residual": final_int,
+        }
+
+    return True, x_comp, {
+        "failure_reason": None,
+        "max_lp_infeas": raw_infeas,
+        "feasibility_residual": final_feas,
+        "integrality_residual": final_int,
+        "raw_bound_violation": raw_bound_viol,
+    }
+
+
 def solve_fixed_y_lp_completion(
     instance: TrackACFLPInstance,
     y_fixed: np.ndarray,
     *,
     e_lb: Optional[np.ndarray] = None,
     e_ub: Optional[np.ndarray] = None,
+    feas_tol: float = 1e-6,
+    int_tol: float = 1e-6,
 ) -> Dict[str, Any]:
-    """GPT-6 Pro §5.2 Metered Completion LP: given binary `y`, jointly optimize `e` & recourse LPs.
+    """GPT-6 Pro §5.2 & P1-5 Metered Completion LP: given binary `y`, jointly optimize `e` & recourse LPs.
 
     Explicitly billed as `CostBreakdown.subsolve_sec` (NEVER free verification).
-    Optional `e_lb`/`e_ub` allow restricted-domain completion inside a CutDomain box.
+    P1-5 hardening:
+    - Does NOT silently zero positive caller `e_lb` when `y_i = 0`; returns `status_ok=False`
+      with contract infeasibility instead.
+    - Verifies finite solution, finite objective, and finite solver/first-stage residuals
+      against declared tolerances BEFORE clipping or `max(0.0, ...)`.
     """
     t0 = time.perf_counter()
     n_fac = instance.n_fac
@@ -370,6 +476,7 @@ def solve_fixed_y_lp_completion(
         wall = time.perf_counter() - t0
         return {
             "status_ok": False,
+            "failure_reason": "invalid_y_fixed",
             "solution": None,
             "objective": float(np.inf),
             "fixed_opening_cost": float(np.inf),
@@ -391,19 +498,93 @@ def solve_fixed_y_lp_completion(
     y_bin = np.round(np.clip(y_raw, 0.0, 1.0))
     fixed_open_cost = float(np.dot(instance.fixed_cost, y_bin))
 
-    eff_e_lb = np.zeros(n_fac, dtype=np.float64)
-    eff_e_ub = np.maximum(0.0, instance.max_expansion * y_bin)
+    phys_e_lb = np.zeros(n_fac, dtype=np.float64)
+    phys_e_ub = np.maximum(0.0, instance.max_expansion * y_bin)
+    eff_e_lb = phys_e_lb.copy()
+    eff_e_ub = phys_e_ub.copy()
+
     if e_lb is not None:
-        eff_e_lb = np.maximum(eff_e_lb, np.asarray(e_lb, dtype=np.float64).ravel())
-        # Closed facilities must have e_i == 0
-        eff_e_lb = np.where(y_bin > 0.5, eff_e_lb, 0.0)
+        caller_lb = np.asarray(e_lb, dtype=np.float64).ravel()
+        if caller_lb.size != n_fac or np.any(np.isnan(caller_lb)) or np.any(np.isposinf(caller_lb)):
+            wall = time.perf_counter() - t0
+            return {
+                "status_ok": False,
+                "failure_reason": "invalid_caller_e_lb",
+                "solution": None,
+                "objective": float(np.inf),
+                "fixed_opening_cost": fixed_open_cost,
+                "expansion_plus_recourse_cost": float(np.inf),
+                "max_lp_infeas": float(np.inf),
+                "feasibility_residual": float(np.inf),
+                "integrality_residual": 0.0,
+                "wall_sec": wall,
+                "solver_run_sec": 0.0,
+                "cost_ledger": CostBreakdown(
+                    oracle_calls=1,
+                    verification_samples=0,
+                    wall_sec=wall,
+                    subsolve_sec=wall,
+                    failed_retries=1,
+                ),
+            }
+        # P1-5: NEVER silently zero positive caller e_lb when y_i == 0!
+        closed_conflict = (y_bin < 0.5) & (caller_lb > 1e-12)
+        if np.any(closed_conflict):
+            wall = time.perf_counter() - t0
+            return {
+                "status_ok": False,
+                "failure_reason": "caller_e_lb_incompatible_with_closed_facility",
+                "conflicting_facilities": np.flatnonzero(closed_conflict).tolist(),
+                "solution": None,
+                "objective": float(np.inf),
+                "fixed_opening_cost": fixed_open_cost,
+                "expansion_plus_recourse_cost": float(np.inf),
+                "max_lp_infeas": float(np.inf),
+                "feasibility_residual": float(np.inf),
+                "integrality_residual": 0.0,
+                "wall_sec": wall,
+                "solver_run_sec": 0.0,
+                "cost_ledger": CostBreakdown(
+                    oracle_calls=1,
+                    verification_samples=0,
+                    wall_sec=wall,
+                    subsolve_sec=wall,
+                    failed_retries=1,
+                ),
+            }
+        eff_e_lb = np.maximum(eff_e_lb, caller_lb)
+
     if e_ub is not None:
-        eff_e_ub = np.minimum(eff_e_ub, np.maximum(0.0, np.asarray(e_ub, dtype=np.float64).ravel()))
+        caller_ub = np.asarray(e_ub, dtype=np.float64).ravel()
+        if caller_ub.size != n_fac or np.any(np.isnan(caller_ub)) or np.any(np.isneginf(caller_ub)):
+            wall = time.perf_counter() - t0
+            return {
+                "status_ok": False,
+                "failure_reason": "invalid_caller_e_ub",
+                "solution": None,
+                "objective": float(np.inf),
+                "fixed_opening_cost": fixed_open_cost,
+                "expansion_plus_recourse_cost": float(np.inf),
+                "max_lp_infeas": float(np.inf),
+                "feasibility_residual": float(np.inf),
+                "integrality_residual": 0.0,
+                "wall_sec": wall,
+                "solver_run_sec": 0.0,
+                "cost_ledger": CostBreakdown(
+                    oracle_calls=1,
+                    verification_samples=0,
+                    wall_sec=wall,
+                    subsolve_sec=wall,
+                    failed_retries=1,
+                ),
+            }
+        eff_e_ub = np.minimum(eff_e_ub, caller_ub)
 
     if np.any(eff_e_lb > eff_e_ub + 1e-12):
         wall = time.perf_counter() - t0
         return {
             "status_ok": False,
+            "failure_reason": "inconsistent_e_bounds",
             "solution": None,
             "objective": float(np.inf),
             "fixed_opening_cost": fixed_open_cost,
@@ -508,10 +689,18 @@ def solve_fixed_y_lp_completion(
     t_solve0 = time.perf_counter()
     st = h.run()
     solver_run_sec = time.perf_counter() - t_solve0
-    if st != highspy.HighsStatus.kOk or h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+    model_status = h.getModelStatus()
+    sol = h.getSolution()
+    if (
+        st != highspy.HighsStatus.kOk
+        or model_status != highspy.HighsModelStatus.kOptimal
+        or not sol.value_valid
+        or len(sol.col_value) < n_fac
+    ):
         wall = time.perf_counter() - t0
         return {
             "status_ok": False,
+            "failure_reason": f"solver_not_optimal_{model_status}",
             "solution": None,
             "objective": float(np.inf),
             "fixed_opening_cost": fixed_open_cost,
@@ -531,26 +720,52 @@ def solve_fixed_y_lp_completion(
         }
 
     info = h.getInfo()
-    sol = h.getSolution()
-    e_comp = np.clip(
-        np.asarray(sol.col_value[:n_fac], dtype=np.float64),
-        eff_e_lb,
-        eff_e_ub,
-    )
-    x_comp = np.concatenate([y_bin, e_comp], axis=0)
-    f_res, i_res = check_first_stage_residuals(instance, x_comp)
-    max_lp_infeas = float(max(0.0, info.max_primal_infeasibility))
     lp_var_obj = float(info.objective_function_value)
+    valid_ok, x_comp, val_meta = validate_lp_completion_output(
+        instance=instance,
+        y_bin=y_bin,
+        eff_e_lb=eff_e_lb,
+        eff_e_ub=eff_e_ub,
+        raw_e=np.asarray(sol.col_value[:n_fac], dtype=np.float64),
+        lp_var_obj=lp_var_obj,
+        max_primal_infeasibility=float(info.max_primal_infeasibility),
+        fixed_open_cost=fixed_open_cost,
+        feas_tol=feas_tol,
+        int_tol=int_tol,
+    )
     wall = time.perf_counter() - t0
+    if not valid_ok or x_comp is None:
+        return {
+            "status_ok": False,
+            "failure_reason": val_meta["failure_reason"],
+            "solution": None,
+            "objective": float(np.inf),
+            "fixed_opening_cost": fixed_open_cost,
+            "expansion_plus_recourse_cost": float(np.inf),
+            "max_lp_infeas": val_meta["max_lp_infeas"],
+            "feasibility_residual": val_meta["feasibility_residual"],
+            "integrality_residual": val_meta["integrality_residual"],
+            "wall_sec": wall,
+            "solver_run_sec": solver_run_sec,
+            "cost_ledger": CostBreakdown(
+                oracle_calls=1,
+                verification_samples=n_scen,
+                wall_sec=wall,
+                subsolve_sec=wall,
+                failed_retries=1,
+            ),
+        }
+
     return {
         "status_ok": True,
+        "failure_reason": None,
         "solution": x_comp,
         "objective": fixed_open_cost + lp_var_obj,
         "fixed_opening_cost": fixed_open_cost,
         "expansion_plus_recourse_cost": lp_var_obj,
-        "max_lp_infeas": max_lp_infeas,
-        "feasibility_residual": max(f_res, max_lp_infeas),
-        "integrality_residual": i_res,
+        "max_lp_infeas": val_meta["max_lp_infeas"],
+        "feasibility_residual": val_meta["feasibility_residual"],
+        "integrality_residual": val_meta["integrality_residual"],
         "wall_sec": wall,
         "solver_run_sec": solver_run_sec,
         "cost_ledger": CostBreakdown(
@@ -1212,3 +1427,978 @@ def run_witness_calibration_suite(
             },
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# P1-1: True CRN Shared Proposal Stream Indexed by (target_id, model_id, replicate, proposal_index)
+# ---------------------------------------------------------------------------
+
+def exact_vector_hash(vec: Optional[np.ndarray]) -> Optional[str]:
+    """Compute exact IEEE-754 float64 SHA-256 digest (canonicalizing only -0.0 -> +0.0)."""
+    if vec is None:
+        return None
+    arr = np.ascontiguousarray(np.asarray(vec, dtype=np.float64).ravel())
+    if not np.all(np.isfinite(arr)):
+        return None
+    canon = np.ascontiguousarray(np.where(arr == 0.0, 0.0, arr), dtype=np.float64)
+    return hashlib.sha256(canon.tobytes()).hexdigest()[:16]
+
+
+def _crn_proposal_seed(
+    target_id: str,
+    model_id: str,
+    replicate: int,
+    proposal_index: int,
+    salt: str = "bmp_crn_stream_v1",
+) -> int:
+    key = f"{salt}|{target_id}|{model_id}|rep{int(replicate)}|p{int(proposal_index)}"
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "little") & ((1 << 63) - 1)
+
+
+class SharedCRNProposalStream:
+    """Batch-size-invariant CRN raw proposal stream indexed by (target_id, model_id, replicate, idx).
+
+    Implements GPT-6 Pro Round-3 P1-1:
+    - Each raw proposal `p_idx` is drawn independently from its canonical seed
+      `(salt, target_id, model_id, replicate, p_idx)` via `model.sample(ctx, n=1, mode="base")`.
+    - Consequently, Full-Domain (`batch=16`) and Bi/Rejection (`batch=64`) consume the
+      EXACT same prefix of raw proposals (`16/16` exact bit-identity when all are accepted).
+    - Records canonical `proposal_id`, `raw_candidate_hash`, and metered per-proposal gen time.
+    """
+
+    def __init__(
+        self,
+        model_obj: Any,
+        context: StructuredContext,
+        *,
+        target_id: str,
+        model_id: str,
+        replicate: int = 0,
+        salt: str = "bmp_crn_stream_v1",
+    ) -> None:
+        self.model_obj = model_obj
+        self.context = context
+        self.target_id = str(target_id)
+        self.model_id = str(model_id)
+        self.replicate = int(replicate)
+        self.salt = str(salt)
+        self._cache: Dict[int, Dict[str, Any]] = {}
+
+    def proposal_id(self, proposal_index: int) -> str:
+        return f"{self.target_id}|{self.model_id}|rep{self.replicate}|p{int(proposal_index):05d}"
+
+    def get_proposal(self, proposal_index: int) -> Dict[str, Any]:
+        idx = int(proposal_index)
+        if idx < 0:
+            raise ValueError(f"proposal_index must be >= 0, got {idx}")
+        if idx not in self._cache:
+            rng_i = make_rng(
+                _crn_proposal_seed(
+                    self.target_id, self.model_id, self.replicate, idx, salt=self.salt
+                )
+            )
+            t0 = time.perf_counter()
+            sr = self.model_obj.sample(
+                self.context, n=1, rng=rng_i, cut_domain=None, mode="base"
+            )
+            gen_sec = time.perf_counter() - t0
+            raw_x = np.asarray(sr.samples[0], dtype=np.float64).ravel().copy()
+            self._cache[idx] = {
+                "proposal_index": idx,
+                "proposal_id": self.proposal_id(idx),
+                "raw_x": raw_x,
+                "raw_candidate_hash": exact_vector_hash(raw_x),
+                "gen_sec": float(max(gen_sec, float(sr.wall_sec))),
+            }
+        return self._cache[idx]
+
+    def draw_slice(self, start_idx: int, count: int) -> List[Dict[str, Any]]:
+        return [self.get_proposal(start_idx + offset) for offset in range(int(count))]
+
+    def consume_base(self, n: int, *, batch_size: Optional[int] = None) -> SampleResult:
+        """Consume proposals 0..n-1 from the shared CRN stream (independent of batch_size)."""
+        if n <= 0:
+            raise ValueError(f"n must be >= 1, got {n}")
+        _ = batch_size
+        items = self.draw_slice(0, n)
+        samples = np.stack([it["raw_x"].copy() for it in items], axis=0)
+        gen_wall = float(sum(it["gen_sec"] for it in items))
+        return SampleResult(
+            samples=samples,
+            sampling_semantics=SamplingSemantics.BASE_GENERATOR,
+            wall_sec=gen_wall,
+            accepted_ratio=1.0,
+            metadata={
+                "strategy": "shared_crn_base",
+                "target_id": self.target_id,
+                "model_id": self.model_id,
+                "replicate": self.replicate,
+                "generation_sec": gen_wall,
+                "proposal_indices": [int(it["proposal_index"]) for it in items],
+                "proposal_ids": [str(it["proposal_id"]) for it in items],
+                "raw_candidate_hashes": [str(it["raw_candidate_hash"]) for it in items],
+                "per_proposal_gen_sec": [float(it["gen_sec"]) for it in items],
+                "effective_cost_per_returned_sample": gen_wall / float(n),
+            },
+        )
+
+    def consume_rejection(
+        self,
+        cut_domain: CutDomain,
+        n: int,
+        *,
+        batch_size: int = 64,
+        max_rejection_factor: int = 64,
+        accept_fn: Optional[Callable[[np.ndarray], bool]] = None,
+        repair_fn: Optional[Callable[[StructuredContext, np.ndarray, float], Any]] = None,
+        repair_budget: float = 1.0,
+    ) -> SampleResult:
+        """Rejection-filter the EXACT same shared CRN stream in chunks of `batch_size` (P1-1).
+
+        If all proposals in 0..n-1 are accepted, returns the EXACT same `n` rows, `proposal_id`s,
+        and `raw_candidate_hash`es as `consume_base(n)` regardless of `batch_size`.
+        """
+        if n <= 0:
+            raise ValueError(f"n must be >= 1, got {n}")
+        check_fn = accept_fn if accept_fn is not None else (lambda x: bool(cut_domain.contains(x)))
+
+        max_draws = max(n, n * int(max_rejection_factor))
+        eff_batch = max(1, min(int(batch_size), max_draws))
+
+        accepted_rows: List[np.ndarray] = []
+        accepted_ids: List[str] = []
+        accepted_hashes: List[str] = []
+        accepted_indices: List[int] = []
+        examined_until_n = 0
+        total_batch_accepted = 0
+        total_batch_drawn = 0
+        total_gen_sec = 0.0
+        cursor = 0
+
+        while len(accepted_rows) < n and total_batch_drawn < max_draws:
+            k_draw = min(eff_batch, max_draws - total_batch_drawn)
+            batch_items = self.draw_slice(cursor, k_draw)
+            cursor += k_draw
+            total_batch_drawn += k_draw
+            for item in batch_items:
+                total_gen_sec += float(item["gen_sec"])
+                if len(accepted_rows) < n:
+                    examined_until_n += 1
+                if check_fn(item["raw_x"]):
+                    total_batch_accepted += 1
+                    if len(accepted_rows) < n:
+                        accepted_rows.append(item["raw_x"].copy())
+                        accepted_ids.append(str(item["proposal_id"]))
+                        accepted_hashes.append(str(item["raw_candidate_hash"]))
+                        accepted_indices.append(int(item["proposal_index"]))
+
+        acc_ratio = float(total_batch_accepted) / float(max(total_batch_drawn, 1))
+        haldane_rho = (
+            float(len(accepted_rows) - 1) / float(examined_until_n - 1)
+            if (len(accepted_rows) >= n and n >= 2 and examined_until_n >= 2)
+            else None
+        )
+
+        if len(accepted_rows) == n:
+            samples = np.stack(accepted_rows, axis=0)
+            return SampleResult(
+                samples=samples,
+                sampling_semantics=SamplingSemantics.EXACT_CONDITIONAL_REJECTION,
+                wall_sec=total_gen_sec,
+                accepted_ratio=acc_ratio,
+                metadata={
+                    "strategy": "shared_crn_rejection",
+                    "target_id": self.target_id,
+                    "model_id": self.model_id,
+                    "replicate": self.replicate,
+                    "batch_size": eff_batch,
+                    "requested_n": int(n),
+                    "accepted_count": int(n),
+                    "examined_until_n": int(examined_until_n),
+                    "total_batch_accepted": int(total_batch_accepted),
+                    "total_batch_drawn": int(total_batch_drawn),
+                    "haldane_rho_hat": haldane_rho,
+                    "haldane_condition": "conditional_on_non_truncated_completion",
+                    "empirical_run_acceptance_ratio": acc_ratio,
+                    "rejection_exhausted": False,
+                    "generation_sec": total_gen_sec,
+                    "projection_sec": 0.0,
+                    "repair_sec": 0.0,
+                    "n_failed_projections": 0,
+                    "all_in_domain": True,
+                    "proposal_indices": accepted_indices,
+                    "proposal_ids": accepted_ids,
+                    "raw_candidate_hashes": accepted_hashes,
+                    "effective_cost_per_returned_sample": total_gen_sec / float(n),
+                },
+            )
+
+        # Honest fallback when rejection budget is exhausted: pull next proposals & project/repair
+        need = n - len(accepted_rows)
+        fb_items = self.draw_slice(cursor, need)
+        proj_sec = 0.0
+        rep_sec = 0.0
+        used_repair = False
+        fallback_rows: List[np.ndarray] = []
+        fallback_receipts: List[Dict[str, Any]] = []
+        for item in fb_items:
+            total_gen_sec += float(item["gen_sec"])
+            pr = cut_domain.project_continuous(item["raw_x"])
+            proj_sec += float(pr.wall_sec)
+            cur = pr.x_proj
+            if self.context.d_bin > 0 or not cut_domain.contains(cur):
+                rr = cut_domain.repair_discrete(cur, budget=repair_budget)
+                rep_sec += float(rr.wall_sec)
+                cur = rr.solution
+                used_repair = True
+            if repair_fn is not None:
+                r2 = repair_fn(self.context, cur, repair_budget)
+                rep_sec += float(r2.wall_sec)
+                cur = r2.solution
+                used_repair = True
+            in_dom = bool(check_fn(cur))
+            fallback_receipts.append(
+                {
+                    "status": pr.status,
+                    "residual": float(pr.residual),
+                    "iterations": int(pr.iterations),
+                    "in_domain": in_dom,
+                }
+            )
+            fallback_rows.append(cur)
+            accepted_ids.append(str(item["proposal_id"]))
+            accepted_hashes.append(str(item["raw_candidate_hash"]))
+            accepted_indices.append(int(item["proposal_index"]))
+
+        all_rows = accepted_rows + fallback_rows
+        samples = np.stack(all_rows, axis=0)
+        total_wall = total_gen_sec + proj_sec + rep_sec
+        sem = (
+            SamplingSemantics.REPAIRED_PUSHFORWARD
+            if used_repair
+            else SamplingSemantics.PROJECTED_PUSHFORWARD
+        )
+        n_failed_proj = sum(
+            1
+            for rec in fallback_receipts
+            if rec["status"] in ("failed", "max_iter") or not rec["in_domain"]
+        )
+        return SampleResult(
+            samples=samples,
+            sampling_semantics=sem,
+            wall_sec=total_wall,
+            accepted_ratio=acc_ratio,
+            metadata={
+                "strategy": "shared_crn_rejection_fallback",
+                "target_id": self.target_id,
+                "model_id": self.model_id,
+                "replicate": self.replicate,
+                "batch_size": eff_batch,
+                "requested_n": int(n),
+                "accepted_count": int(len(accepted_rows)),
+                "examined_until_n": int(examined_until_n),
+                "total_batch_accepted": int(total_batch_accepted),
+                "total_batch_drawn": int(total_batch_drawn),
+                "haldane_rho_hat": haldane_rho,
+                "haldane_condition": "conditional_on_non_truncated_completion",
+                "empirical_run_acceptance_ratio": acc_ratio,
+                "rejection_exhausted": True,
+                "generation_sec": total_gen_sec,
+                "projection_sec": proj_sec,
+                "repair_sec": rep_sec,
+                "projection_receipts": fallback_receipts,
+                "n_failed_projections": int(n_failed_proj),
+                "all_in_domain": bool(all(r["in_domain"] for r in fallback_receipts)),
+                "proposal_indices": accepted_indices,
+                "proposal_ids": accepted_ids,
+                "raw_candidate_hashes": accepted_hashes,
+                "effective_cost_per_returned_sample": total_wall / float(n),
+            },
+        )
+
+
+# ---------------------------------------------------------------------------
+# Round-4 J/Y/YA Manifest, Train-Fold OOF Scale Freezing & Binary-Aggregate Witness Suite
+# ---------------------------------------------------------------------------
+
+def build_ya_trial_manifest(
+    *,
+    n_primary_cal: int = 60,
+    n_primary_dev: int = 8,
+    n_mixed_cal: int = 25,
+    n_mixed_dev: int = 8,
+    n_fac: int = 24,
+    n_cust: int = 48,
+    n_scen: int = 32,
+    n_regions: int = 6,
+) -> List[Dict[str, Any]]:
+    """Build fresh disjoint Round-4 J/Y/YA trial manifest (`101` instances by default).
+
+    Strictly verifies 100% seed disjointness from Pilot-48, Sweep-18, AND Phase 1A v1!
+    """
+    prior_seeds = (
+        {int(r["seed"]) for r in build_pilot_48_manifest()}
+        | {int(r["seed"]) for r in build_exp_sweep_18_manifest()}
+        | {int(r["seed"]) for r in build_phase1a_tracka_manifest()}
+    )
+
+    manifest: List[Dict[str, Any]] = []
+    idx = 0
+
+    def _append(
+        *,
+        role: str,
+        family_id: str,
+        prefix: str,
+        count: int,
+        base_seed: int,
+        expansion_cap_ratio: float,
+        lambda_E: float,
+    ) -> None:
+        nonlocal idx
+        for local_i in range(count):
+            seed = int(base_seed + local_i)
+            if seed in prior_seeds:
+                raise ValueError(
+                    f"YA trial seed {seed} ({role}) overlaps prior Pilot-48 / Sweep-18 / Phase 1A v1!"
+                )
+            manifest.append(
+                {
+                    "stage1_index": idx,
+                    "role": role,
+                    "role_index": local_i,
+                    "family_id": family_id,
+                    "instance_id": f"{prefix}_{local_i:03d}",
+                    "seed": seed,
+                    "gamma": 1.35,
+                    "lambda_F": 2.5,
+                    "xi": 0.03,
+                    "expansion_cap_ratio": float(expansion_cap_ratio),
+                    "lambda_E": float(lambda_E),
+                    "demand_multiplier": 1.0,
+                    "n_fac": int(n_fac),
+                    "n_cust": int(n_cust),
+                    "n_scen": int(n_scen),
+                    "n_regions": int(n_regions),
+                }
+            )
+            idx += 1
+
+    _append(
+        role="ya_primary_cal",
+        family_id="F_primary",
+        prefix="ya_prim_cal",
+        count=n_primary_cal,
+        base_seed=YA_TRIAL_PRIMARY_CAL_BASE_SEED,
+        expansion_cap_ratio=0.20,
+        lambda_E=1.0,
+    )
+    _append(
+        role="ya_primary_dev",
+        family_id="F_primary",
+        prefix="ya_prim_dev",
+        count=n_primary_dev,
+        base_seed=YA_TRIAL_PRIMARY_DEV_BASE_SEED,
+        expansion_cap_ratio=0.20,
+        lambda_E=1.0,
+    )
+    _append(
+        role="ya_mixed_cal",
+        family_id="F_mixed",
+        prefix="ya_mix_cal",
+        count=n_mixed_cal,
+        base_seed=YA_TRIAL_MIXED_CAL_BASE_SEED,
+        expansion_cap_ratio=0.40,
+        lambda_E=2.5,
+    )
+    _append(
+        role="ya_mixed_dev",
+        family_id="F_mixed",
+        prefix="ya_mix_dev",
+        count=n_mixed_dev,
+        base_seed=YA_TRIAL_MIXED_DEV_BASE_SEED,
+        expansion_cap_ratio=0.40,
+        lambda_E=2.5,
+    )
+
+    seeds = [m["seed"] for m in manifest]
+    if len(set(seeds)) != len(seeds):
+        raise AssertionError("Duplicate seed detected inside YA trial manifest!")
+    return manifest
+
+
+def freeze_binary_aggregate_scales_on_train_fold(
+    train_instances: Sequence[TrackACFLPInstance],
+    train_contexts: Sequence[StructuredContext],
+    train_solutions: Sequence[np.ndarray],
+    *,
+    ridge_alpha: float = 1.0,
+    max_rank: int = 8,
+    min_std: float = 0.03,
+    tail_quantile: float = 0.90,
+    s_ind_floor: float = 0.15,
+    s_pair_floor: float = 0.15,
+    s_total_floor: float = 0.50,
+) -> Dict[str, Any]:
+    """Freeze YA single-witness joint scales (s_ind, s_pair, s_total) strictly on train OOF.
+
+    Uses public facility coordinate greedy nearest-neighbor pairs P(C_i) for each training
+    instance. Zero calibration or target tasks are ever accessed (Theorem 1' exchangeability).
+    """
+    t0 = time.perf_counter()
+    n = len(train_contexts)
+    if n != len(train_solutions) or n != len(train_instances) or n < 2:
+        raise ValueError(f"Need at least 2 training tasks for YA OOF scale freezing, got {n}")
+
+    n_folds = n if n <= 10 else 5
+    fold_ids = np.arange(n) % n_folds
+
+    s_ind_oof: List[float] = []
+    s_pair_oof: List[float] = []
+    s_total_oof: List[float] = []
+    for fold in range(n_folds):
+        tr_idx = [i for i in range(n) if fold_ids[i] != fold]
+        va_idx = [i for i in range(n) if fold_ids[i] == fold]
+        m = L1ParametricLaw(max_rank=max_rank, ridge_alpha=ridge_alpha, min_std=min_std)
+        m.fit([train_contexts[i] for i in tr_idx], [train_solutions[i] for i in tr_idx])
+        for vi in va_idx:
+            ctx = train_contexts[vi]
+            inst = train_instances[vi]
+            x = np.asarray(train_solutions[vi], dtype=np.float64).ravel()
+            st = m.predict_marginal_stats(ctx)
+            pairs_i = derive_public_facility_pairs(facility_coords=inst.facility_coords)
+            comps = compute_binary_aggregate_score_components(
+                x[ctx.bin_indices],
+                st["bin_prob"],
+                pairs=pairs_i,
+                include_total=True,
+            )
+            s_ind_oof.append(float(comps["raw_s_ind"]))
+            s_pair_oof.append(float(comps["raw_s_pair"]))
+            s_total_oof.append(float(comps["raw_s_total"]))
+
+    ind_arr = np.asarray(s_ind_oof, dtype=np.float64)
+    pair_arr = np.asarray(s_pair_oof, dtype=np.float64)
+    tot_arr = np.asarray(s_total_oof, dtype=np.float64)
+
+    s_ind = float(max(float(np.quantile(ind_arr, tail_quantile)), float(s_ind_floor)))
+    s_pair = float(max(float(np.quantile(pair_arr, tail_quantile)), float(s_pair_floor)))
+    s_total = float(max(float(np.quantile(tot_arr, tail_quantile)), float(s_total_floor)))
+    wall = time.perf_counter() - t0
+    return {
+        "s_ind": s_ind,
+        "s_pair": s_pair,
+        "s_total": s_total,
+        "n_train": int(n),
+        "n_folds": int(n_folds),
+        "tail_quantile": float(tail_quantile),
+        "floors": {"s_ind": s_ind_floor, "s_pair": s_pair_floor, "s_total": s_total_floor},
+        "oof_s_ind_median": float(np.median(ind_arr)),
+        "oof_s_ind_q90": float(np.quantile(ind_arr, 0.90)),
+        "oof_s_ind_max": float(np.max(ind_arr)),
+        "oof_s_pair_median": float(np.median(pair_arr)),
+        "oof_s_pair_q90": float(np.quantile(pair_arr, 0.90)),
+        "oof_s_pair_max": float(np.max(pair_arr)),
+        "oof_s_total_median": float(np.median(tot_arr)),
+        "oof_s_total_q90": float(np.quantile(tot_arr, 0.90)),
+        "oof_s_total_max": float(np.max(tot_arr)),
+        "wall_sec": wall,
+    }
+
+
+def find_binary_aggregate_witness(
+    instance: TrackACFLPInstance,
+    truth_record: TruthRecord,
+    score_spec: Dict[str, Any],
+    *,
+    relative_gap_r: float = 0.02,
+    time_limit: float = 2.0,
+    incumbent_pool: Optional[List[np.ndarray]] = None,
+    run_score_mip: bool = True,
+) -> Dict[str, Any]:
+    """P0-1 compliant witness finder for Y (binary-only) and YA (binary+pair+total) scores.
+
+    Honors ALL P0-1 contracts:
+    - Rejects instance/scenario hash mismatches and restricted-domain TruthRecords.
+    - Optimizes the EXACT single-witness epigraph score S_Y or S_YA over K_r(C_i) when
+      `run_score_mip=True` and `time_limit > 0`.
+    - Independently verifies every candidate (short_mip, fallback, pool) via exact LP recourse
+      using raw IEEE-754 float64 byte cache and exact subject verification.
+    - NEVER returns or substitutes the score-MIP dual bound (`used_score_mip_dual_bound=False`).
+    - Meters full build + solve + verification + cleanup wall time in `offline_witness_sec`.
+    """
+    if (
+        truth_record.instance_hash != instance.instance_hash
+        or truth_record.scenario_hash != instance.scenario_hash
+    ):
+        raise ValueError("truth record does not match instance and scenario")
+    if truth_record.is_restricted_domain:
+        raise ValueError(
+            "P0-1 violation prevented: cannot construct K_r from a restricted-domain TruthRecord!"
+        )
+    if not np.isfinite(relative_gap_r) or float(relative_gap_r) < 0.0:
+        raise ValueError("relative_gap_r must be finite and nonnegative")
+
+    t0 = time.perf_counter()
+    L_i = float(truth_record.dual_bound)
+    U_i = float(truth_record.primal_value)
+    if np.isfinite(L_i) and L_i < 0.0:
+        raise ValueError("relative_gap_r requires nonnegative lower bound L_i >= 0")
+
+    q_prob = np.asarray(score_spec["bin_pred"], dtype=np.float64).ravel()
+    if q_prob.size != instance.n_fac:
+        raise ValueError(f"bin_pred length {q_prob.size} != n_fac {instance.n_fac}")
+    pairs = [(int(p[0]), int(p[1])) for p in score_spec.get("pairs", ())]
+    include_total = bool(score_spec.get("include_total", False))
+    s_ind = max(float(score_spec.get("s_ind", 1.0)), 1e-6)
+    s_pair = max(float(score_spec.get("s_pair", 1.0)), 1e-6)
+    s_total = max(float(score_spec.get("s_total", 1.0)), 1e-6)
+
+    def _eval_y_score(x_vec: np.ndarray) -> float:
+        return compute_binary_aggregate_score(
+            x_vec[: instance.n_fac],
+            q_prob,
+            pairs=pairs,
+            include_total=include_total,
+            s_ind=s_ind,
+            s_pair=s_pair,
+            s_total=s_total,
+        )
+
+    receipt: Dict[str, Any] = {
+        "instance_hash": instance.instance_hash,
+        "scenario_hash": instance.scenario_hash,
+        "full_lower_bound": L_i,
+        "relative_gap_r": float(relative_gap_r),
+        "pool_size": len(incumbent_pool or []),
+        "eligible_pool_size": 0,
+        "fallback_score": np.inf,
+        "pool_score": np.inf,
+        "short_mip_score": np.inf,
+        "final_score": np.inf,
+        "score_mip_status": "not_run",
+        "requested_cap": float(time_limit),
+        "witness_hash": None,
+        "verification_receipt": None,
+    }
+
+    if not np.isfinite(L_i):
+        wall = time.perf_counter() - t0
+        return {
+            **receipt,
+            "status": "unknown",
+            "witness_valid": False,
+            "witness_x": None,
+            "witness_objective": np.inf,
+            "score_upper_bound": np.inf,
+            "used_score_mip_dual_bound": False,
+            "offline_witness_sec": wall,
+            "cost_ledger": CostBreakdown(wall_sec=wall, offline_witness_sec=wall),
+        }
+
+    eff_epsilon = float(relative_gap_r) * L_i
+    obj_budget = L_i + eff_epsilon
+    lp_safety_margin = 1e-6 if eff_epsilon >= 1e-5 else 0.0
+    mip_obj_rhs = obj_budget - lp_safety_margin
+    incumbent_proves_nonempty = bool(
+        np.isfinite(U_i)
+        and np.isfinite(truth_record.feasibility_residual)
+        and np.isfinite(truth_record.integrality_residual)
+        and truth_record.feasibility_residual <= 1e-6
+        and truth_record.integrality_residual <= 1e-6
+        and U_i <= obj_budget
+    )
+
+    d_first = 2 * instance.n_fac
+    candidates_to_check: List[Tuple[str, np.ndarray]] = []
+    ran_mip_oracle = False
+
+    if run_score_mip and float(time_limit) > 0.0:
+        h, orig_col_cost, _ = _build_extensive_milp(
+            instance=instance,
+            time_limit=time_limit,
+            mip_rel_gap=1e-4,
+            cut_spec=None,
+            log_path=None,
+        )
+        n_cols = orig_col_cost.size
+        inf = highspy.kHighsInf
+
+        nz_idx = np.flatnonzero(np.abs(orig_col_cost) > 0.0).astype(np.int32)
+        h.addRow(-inf, mip_obj_rhs, int(nz_idx.size), nz_idx, orig_col_cost[nz_idx])
+        h.changeColsCost(
+            n_cols, np.arange(n_cols, dtype=np.int32), np.zeros(n_cols, dtype=np.float64)
+        )
+
+        tau_col = n_cols
+        h.addVar(0.0, inf)
+        h.changeColCost(tau_col, 1.0)
+
+        m = instance.n_fac
+        # Individual binary epigraph rows: |y_j - p_j| <= s_ind * tau
+        for j in range(m):
+            h.addRow(
+                -inf,
+                float(q_prob[j]),
+                2,
+                np.array([j, tau_col], dtype=np.int32),
+                np.array([1.0, -s_ind]),
+            )
+            h.addRow(
+                -inf,
+                float(-q_prob[j]),
+                2,
+                np.array([j, tau_col], dtype=np.int32),
+                np.array([-1.0, -s_ind]),
+            )
+
+        # Pair sum epigraph rows: |y_i + y_j - mu_p| <= s_pair * tau
+        for i_fac, j_fac in pairs:
+            mu_p = float(q_prob[i_fac] + q_prob[j_fac])
+            h.addRow(
+                -inf,
+                mu_p,
+                3,
+                np.array([i_fac, j_fac, tau_col], dtype=np.int32),
+                np.array([1.0, 1.0, -s_pair]),
+            )
+            h.addRow(
+                -inf,
+                -mu_p,
+                3,
+                np.array([i_fac, j_fac, tau_col], dtype=np.int32),
+                np.array([-1.0, -1.0, -s_pair]),
+            )
+
+        # Total cardinality epigraph rows: |sum_j y_j - mu_T| <= s_total * tau
+        if include_total:
+            mu_t = float(np.sum(q_prob))
+            cols_t = np.append(np.arange(m, dtype=np.int32), np.int32(tau_col))
+            vals_pos = np.append(np.ones(m, dtype=np.float64), -s_total)
+            vals_neg = np.append(-np.ones(m, dtype=np.float64), -s_total)
+            h.addRow(-inf, mu_t, int(cols_t.size), cols_t, vals_pos)
+            h.addRow(-inf, -mu_t, int(cols_t.size), cols_t, vals_neg)
+
+        if incumbent_proves_nonempty and truth_record.primal_solution is not None:
+            full_inc = _build_warmstart_full_vector(instance, truth_record.primal_solution, True)
+            init_tau = _eval_y_score(truth_record.primal_solution)
+            full_inc = np.append(full_inc, init_tau)
+            ws_sol = highspy.HighsSolution()
+            ws_sol.col_value = full_inc.tolist()
+            h.setSolution(ws_sol)
+
+        h.run()
+        ran_mip_oracle = True
+        sol_out = h.getSolution()
+        m_status = h.getModelStatus()
+        receipt["score_mip_status"] = str(m_status)
+        if (
+            sol_out.value_valid
+            and len(sol_out.col_value) >= d_first
+            and m_status != highspy.HighsModelStatus.kInfeasible
+        ):
+            cand = np.asarray(sol_out.col_value[:d_first], dtype=np.float64)
+            cand[: instance.n_fac] = np.round(cand[: instance.n_fac])
+            candidates_to_check.append(("short_mip", cand))
+    else:
+        receipt["score_mip_status"] = "skipped_pool_only"
+
+    if incumbent_proves_nonempty and truth_record.primal_solution is not None:
+        candidates_to_check.append(
+            ("fallback", np.asarray(truth_record.primal_solution, dtype=np.float64).copy())
+        )
+    candidates_to_check.extend(
+        ("pool", np.asarray(x, dtype=np.float64).copy()) for x in (incumbent_pool or [])
+    )
+
+    best_witness: Optional[np.ndarray] = None
+    best_score = np.inf
+    best_obj = np.inf
+    internal_ver_ledger = CostBreakdown()
+    verified_cache: Dict[Tuple[Tuple[int, ...], bytes], Tuple[np.ndarray, Any]] = {}
+
+    for candidate_source, cand in candidates_to_check:
+        cand_arr = np.ascontiguousarray(cand, dtype=np.float64).ravel()
+        if cand_arr.size != d_first or not np.all(np.isfinite(cand_arr)):
+            continue
+        cand_exact = np.ascontiguousarray(np.where(cand_arr == 0.0, 0.0, cand_arr), dtype=np.float64)
+        cand_key = (cand_exact.shape, cand_exact.tobytes())
+        cached = verified_cache.get(cand_key)
+        if cached is not None and np.array_equal(cached[0], cand_exact):
+            ver = cached[1]
+        else:
+            ver = verify_first_stage_lp_recourse(instance, cand_exact)
+            verified_cache[cand_key] = (cand_exact.copy(), ver)
+            internal_ver_ledger.add(ver.cost_ledger)
+        ver_feas = float(ver.metadata.get("feasibility_residual", np.inf))
+        ver_int = float(ver.metadata.get("integrality_residual", np.inf))
+        subject_ok = False
+        if ver.subject_payload is not None:
+            subj = np.asarray(ver.subject_payload, dtype=np.float64).ravel()
+            if subj.shape == cand_exact.shape and np.all(np.isfinite(subj)):
+                subj_canon = np.where(subj == 0.0, 0.0, subj)
+                subject_ok = bool(np.array_equal(subj_canon, cand_exact))
+        conservative_obj = float(ver.objective_interval[1]) + (
+            1e-7 if eff_epsilon >= 1e-5 else 0.0
+        )
+        if (
+            ver.decision == VerificationDecision.VERIFIED_FEASIBLE
+            and subject_ok
+            and np.isfinite(ver_feas)
+            and np.isfinite(ver_int)
+            and ver_feas <= 1e-7
+            and ver_int <= 1e-7
+            and float(ver.objective_interval[1]) <= obj_budget
+            and conservative_obj <= obj_budget
+        ):
+            sc = _eval_y_score(cand_exact)
+            if candidate_source == "pool":
+                receipt["eligible_pool_size"] += 1
+            score_key = candidate_source + "_score"
+            receipt[score_key] = min(receipt[score_key], float(sc))
+            if sc < best_score:
+                exact_hash = hashlib.sha256(cand_exact.tobytes()).hexdigest()[:16]
+                receipt["verification_receipt"] = {
+                    "certificate_id": ver.certificate_id,
+                    "decision": ver.decision.value,
+                    "objective_interval": list(ver.objective_interval),
+                    "feasibility_residual": ver_feas,
+                    "integrality_residual": ver_int,
+                    "subject_hash_exact": exact_hash,
+                }
+                best_score = sc
+                best_witness = cand_exact.copy()
+                best_obj = float(ver.objective_interval[1])
+
+    wall = time.perf_counter() - t0
+    witness_ledger = CostBreakdown(
+        oracle_calls=internal_ver_ledger.oracle_calls + (1 if ran_mip_oracle else 0),
+        verification_samples=internal_ver_ledger.verification_samples,
+        wall_sec=wall,
+        offline_witness_sec=wall,
+    )
+
+    if best_witness is None or not np.isfinite(best_score):
+        return {
+            **receipt,
+            "status": "unknown",
+            "witness_valid": False,
+            "witness_x": None,
+            "witness_objective": np.inf,
+            "score_upper_bound": np.inf,
+            "used_score_mip_dual_bound": False,
+            "offline_witness_sec": wall,
+            "cost_ledger": witness_ledger,
+        }
+
+    receipt["final_score"] = float(best_score)
+    receipt["witness_hash"] = exact_vector_hash(best_witness)
+    return {
+        **receipt,
+        "status": "verified_witness",
+        "witness_valid": True,
+        "witness_x": best_witness,
+        "witness_objective": best_obj,
+        "score_upper_bound": float(best_score),
+        "used_score_mip_dual_bound": False,
+        "offline_witness_sec": wall,
+        "cost_ledger": witness_ledger,
+    }
+
+
+def run_binary_aggregate_witness_calibration_suite(
+    cal_instances: Sequence[TrackACFLPInstance],
+    cal_truth_records: Sequence[TruthRecord],
+    cal_incumbent_pools: Sequence[List[np.ndarray]],
+    cal_score_specs: Sequence[Dict[str, Any]],
+    *,
+    relative_gap_r: float = 0.02,
+    delta_cut: float = 0.05,
+    beta_cal: float = 0.05,
+    short_mip_time_limit: float = 2.0,
+    adaptive_batch_budget_sec: float = 40.0,
+    run_uniform: bool = False,
+    uniform_batch_budget_sec: float = 120.0,
+) -> Dict[str, Any]:
+    """Pool-only + Quantile-Adaptive Hybrid (+ optional Uniform) calibration for Y / YA scores."""
+    n_cal = len(cal_instances)
+    if not (
+        len(cal_truth_records) == n_cal
+        and len(cal_incumbent_pools) == n_cal
+        and len(cal_score_specs) == n_cal
+    ):
+        raise ValueError("Mismatched calibration list lengths")
+
+    pool_scores = np.full(n_cal, np.inf, dtype=np.float64)
+    pool_secs = np.zeros(n_cal, dtype=np.float64)
+    pool_eligible_counts: List[int] = []
+
+    for i in range(n_cal):
+        res_p = find_binary_aggregate_witness(
+            cal_instances[i],
+            cal_truth_records[i],
+            cal_score_specs[i],
+            relative_gap_r=relative_gap_r,
+            time_limit=0.0,
+            incumbent_pool=cal_incumbent_pools[i],
+            run_score_mip=False,
+        )
+        pool_scores[i] = float(res_p["score_upper_bound"])
+        pool_secs[i] = float(res_p["offline_witness_sec"])
+        pool_eligible_counts.append(int(res_p["eligible_pool_size"]))
+
+    total_pool_sec = float(np.sum(pool_secs))
+    short_cache: Dict[int, Dict[str, Any]] = {}
+
+    def _refine_task(task_i: int) -> Dict[str, Any]:
+        if task_i not in short_cache:
+            res_h = find_binary_aggregate_witness(
+                cal_instances[task_i],
+                cal_truth_records[task_i],
+                cal_score_specs[task_i],
+                relative_gap_r=relative_gap_r,
+                time_limit=short_mip_time_limit,
+                incumbent_pool=cal_incumbent_pools[task_i],
+                run_score_mip=True,
+            )
+            short_cache[task_i] = {
+                "score": float(min(pool_scores[task_i], float(res_h["score_upper_bound"]))),
+                "raw_short_score": float(res_h["short_mip_score"]),
+                "status": str(res_h["status"]),
+                "score_mip_status": str(res_h["score_mip_status"]),
+                "wall_sec": float(res_h["offline_witness_sec"]),
+                "used_score_mip_dual_bound": bool(res_h["used_score_mip_dual_bound"]),
+            }
+        return short_cache[task_i]
+
+    adapt_scores = pool_scores.copy()
+    adapt_refined: set[int] = set()
+    adapt_extra_sec = 0.0
+    adapt_improved_count = 0
+    adapt_order_trace: List[Dict[str, Any]] = []
+
+    cal_init = calibrate_split_conformal(adapt_scores, delta_cut=delta_cut)
+    target_k = cal_init.order_statistic_k
+    if target_k is not None:
+        while total_pool_sec + adapt_extra_sec < adaptive_batch_budget_sec:
+            inf_unrefined = [
+                idx for idx in range(n_cal) if np.isposinf(adapt_scores[idx]) and idx not in adapt_refined
+            ]
+            if inf_unrefined:
+                pick = inf_unrefined[0]
+                reason = "unknown_inf_task"
+            else:
+                order = np.argsort(adapt_scores, kind="mergesort")
+                pivot = int(order[target_k - 1])
+                if pivot in adapt_refined:
+                    break
+                pick = pivot
+                reason = f"rank_k_{target_k}_pivot"
+
+            prev_sc = float(adapt_scores[pick])
+            ref = _refine_task(pick)
+            adapt_refined.add(pick)
+            adapt_extra_sec += ref["wall_sec"]
+            new_sc = float(min(prev_sc, ref["score"]))
+            if new_sc < prev_sc - 1e-12:
+                adapt_improved_count += 1
+            adapt_scores[pick] = new_sc
+            adapt_order_trace.append(
+                {
+                    "task_index": int(pick),
+                    "reason": reason,
+                    "prev_score": prev_sc if math.isfinite(prev_sc) else "+inf",
+                    "new_score": new_sc if math.isfinite(new_sc) else "+inf",
+                    "wall_sec": round(ref["wall_sec"], 6),
+                }
+            )
+
+    def _summarize(scores_arr: np.ndarray, total_w_sec: float, label: str, extra: Dict[str, Any]) -> Dict[str, Any]:
+        c_marg = calibrate_split_conformal(scores_arr, delta_cut=delta_cut)
+        c_pac = calibrate_pac_binomial(scores_arr, delta_cut=delta_cut, beta_cal=beta_cal)
+        fin = scores_arr[np.isfinite(scores_arr)]
+
+        def _cr(cr: CalibrationResult) -> Dict[str, Any]:
+            return {
+                "q_hat": float(cr.q_hat) if math.isfinite(cr.q_hat) else "+inf",
+                "order_statistic_k": cr.order_statistic_k,
+                "n_cal": int(cr.n_cal),
+                "n_finite": int(cr.n_finite),
+                "n_infinite": int(cr.n_infinite),
+                "validity_kind": cr.validity_kind.value,
+                "method": cr.method,
+                "is_full_domain_fallback": bool(cr.is_full_domain_fallback),
+                "achieved_tail_bound": cr.achieved_tail_bound,
+            }
+
+        return {
+            "mode": label,
+            "n_cal": int(n_cal),
+            "n_unknown": int(np.sum(np.isposinf(scores_arr))),
+            "total_witness_sec": float(total_w_sec),
+            "mean_witness_sec_per_task": float(total_w_sec / max(1, n_cal)),
+            "finite_score_median": float(np.median(fin)) if fin.size > 0 else "+inf",
+            "finite_score_q95": float(np.quantile(fin, 0.95)) if fin.size > 0 else "+inf",
+            "finite_score_max": float(np.max(fin)) if fin.size > 0 else "+inf",
+            "split_conformal": _cr(c_marg),
+            "pac_binomial": _cr(c_pac),
+            "scores": [float(s) if math.isfinite(s) else "+inf" for s in scores_arr.tolist()],
+            **extra,
+        }
+
+    out: Dict[str, Any] = {
+        "relative_gap_r": float(relative_gap_r),
+        "delta_cut": float(delta_cut),
+        "beta_cal": float(beta_cal),
+        "short_mip_time_limit": float(short_mip_time_limit),
+        "pool_only": _summarize(
+            pool_scores,
+            total_pool_sec,
+            "pool_only",
+            {"mean_eligible_pool_size": float(np.mean(pool_eligible_counts)) if pool_eligible_counts else 0.0},
+        ),
+        "quantile_adaptive_hybrid": _summarize(
+            adapt_scores,
+            total_pool_sec + adapt_extra_sec,
+            "quantile_adaptive_hybrid",
+            {
+                "n_short_mip_run": int(len(adapt_refined)),
+                "n_short_mip_improved": int(adapt_improved_count),
+                "extra_short_mip_sec": float(adapt_extra_sec),
+                "adaptive_budget_sec": float(adaptive_batch_budget_sec),
+                "refinement_trace": adapt_order_trace,
+            },
+        ),
+    }
+
+    if run_uniform:
+        unif_scores = pool_scores.copy()
+        unif_extra_sec = 0.0
+        unif_run_count = 0
+        unif_improved_count = 0
+        unif_budget_exhausted = False
+        for i in range(n_cal):
+            if total_pool_sec + unif_extra_sec >= uniform_batch_budget_sec:
+                unif_budget_exhausted = True
+                break
+            ref = _refine_task(i)
+            unif_run_count += 1
+            unif_extra_sec += ref["wall_sec"]
+            if ref["score"] < unif_scores[i] - 1e-12:
+                unif_improved_count += 1
+            unif_scores[i] = float(min(unif_scores[i], ref["score"]))
+        out["uniform_hybrid"] = _summarize(
+            unif_scores,
+            total_pool_sec + unif_extra_sec,
+            "uniform_hybrid",
+            {
+                "n_short_mip_run": int(unif_run_count),
+                "n_short_mip_improved": int(unif_improved_count),
+                "extra_short_mip_sec": float(unif_extra_sec),
+                "uniform_budget_sec": float(uniform_batch_budget_sec),
+                "budget_exhausted": bool(unif_budget_exhausted),
+            },
+        )
+
+    return out

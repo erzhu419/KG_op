@@ -75,7 +75,9 @@ from src.benchmarks.track_a_2sp_cflp import (
 from src.benchmarks.track_a_phase1a_adapter import (
     PHASE1A_MIXED_M_SRC,
     PHASE1A_M_SRC_GRID,
+    SharedCRNProposalStream,
     build_phase1a_tracka_manifest,
+    exact_vector_hash,
     first_hit_from_events,
     freeze_joint_score_scales_on_train_fold,
     instantiate_phase1a_instance,
@@ -94,9 +96,15 @@ from src.core.interfaces import (
     ValidityKind,
     VerificationDecision,
 )
+from src.stalactite.calibration import (
+    compute_combined_stat_quality_gap,
+    decompose_mixed_score,
+)
 from src.stalactite.explicit_cuts import (
     FullDomainCut,
     MixedBoxCutDomain,
+    compute_domain_signature,
+    compute_domain_signature_hash,
     estimate_region_mass,
 )
 from src.stalactite.monotone_relaxation import MonotoneRegionTracker
@@ -1348,10 +1356,27 @@ def _check_any_pool_k2pct_in_r(
     return False
 
 
+def _restricted_incumbent_gap(
+    rec: TruthRecord, cut_domain: CutDomain
+) -> Tuple[Optional[float], Optional[str], bool]:
+    """Bind restricted_gap strictly to an in-domain solver incumbent (P1-5)."""
+    if rec.primal_solution is None or not math.isfinite(float(rec.primal_value)):
+        return None, None, False
+    sol = np.asarray(rec.primal_solution, dtype=np.float64).ravel()
+    in_r = bool(cut_domain.contains(sol, tol=1e-6))
+    s_hash = exact_vector_hash(sol)
+    if not in_r or not math.isfinite(float(rec.dual_bound)):
+        return None, s_hash, in_r
+    p_val = float(rec.primal_value)
+    d_val = float(rec.dual_bound)
+    gap = max(0.0, (p_val - d_val) / max(abs(p_val), 1e-12))
+    return gap, s_hash, True
+
+
 def _run_cut_only_arm(
     *,
     inst: TrackACFLPInstance,
-    cut_domain: MixedBoxCutDomain,
+    cut_domain: CutDomain,
     q_hat: float,
     validity_kind: str,
     cold_s1: Dict[str, Any],
@@ -1361,18 +1386,26 @@ def _run_cut_only_arm(
     mip_rel_gap: float,
     seed: int,
 ) -> Dict[str, Any]:
+    arm_limit = float(time_limit)
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     tracker = MonotoneRegionTracker(initial_domain=cut_domain, initial_q_hat=q_hat)
-    is_finite_cut = math.isfinite(q_hat) and not cut_domain.fell_back_to_full_domain
+    fell_back_init = bool(getattr(cut_domain, "fell_back_to_full_domain", False))
+    is_finite_cut = math.isfinite(q_hat) and not fell_back_init
+    dom_sig_hash = compute_domain_signature_hash(cut_domain)
 
     if not is_finite_cut:
         tracker.fallback_to_full_domain(reason="infinite_calibrated_q_hat")
         cold_primal = parse_safe_float(cold_s1["truth_record"]["primal_value"])
         cold_tk2 = parse_safe_float(cold_s1["T_K_2pct"])
         k2_ret = bool(math.isfinite(cold_primal) and math.isfinite(k2_thresh) and cold_primal <= k2_thresh + 1e-9)
+        ret_hash = exact_vector_hash(cold_truth.primal_solution)
         return {
             "validity_kind": validity_kind,
             "q_hat": json_safe_float(q_hat),
+            "domain_signature_hash": dom_sig_hash,
+            "arm_time_limit_sec": json_safe_float(arm_limit),
+            "remaining_budget_before_milp_sec": json_safe_float(arm_limit),
+            "remaining_budget_before_fallback_sec": None,
             "restricted_solve_attempted": False,
             "fell_back_to_full_domain": True,
             "fallback_reason": "infinite_calibrated_q_hat",
@@ -1380,8 +1413,16 @@ def _run_cut_only_arm(
             "is_restricted_domain": False,
             "status": str(cold_s1["truth_record"]["status"]),
             "primal_value": cold_s1["truth_record"]["primal_value"],
+            "solver_primal_value": cold_s1["truth_record"]["primal_value"],
+            "returned_subject_hash": ret_hash,
+            "returned_in_R": bool(
+                cold_truth.primal_solution is not None
+                and tracker.current_domain.contains(cold_truth.primal_solution, tol=1e-6)
+            ),
+            "returned_source": "target_only_full_domain_reuse",
             "dual_bound": cold_s1["truth_record"]["dual_bound"],
             "restricted_dual_bound": None,
+            "restricted_gap": None,
             "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(cold_primal, l_ref)),
             "K_2pct_retained": k2_ret,
             "K_2pct_retained_in_R": k2_ret,
@@ -1403,10 +1444,10 @@ def _run_cut_only_arm(
             ),
         }
 
-    # Active finite cut -> solve restricted MILP (`is_restricted_domain=True`)
+    # Active finite cut -> solve restricted MILP under ONE unified arm-level deadline (P1-5)
     rest_rec, rest_tel = solve_milp_with_discovery(
         inst,
-        time_limit=time_limit,
+        time_limit=arm_limit,
         mip_rel_gap=mip_rel_gap,
         random_seed=seed,
         warmstart_x=None,
@@ -1414,6 +1455,8 @@ def _run_cut_only_arm(
         is_restricted_domain=True,
     )
     assert rest_rec.is_restricted_domain is True
+    rest_wall = float(rest_tel["total_wall_sec"])
+    rest_gap, rest_sol_hash, rest_sol_in_r = _restricted_incumbent_gap(rest_rec, tracker.current_domain)
 
     needs_fallback = bool(
         rest_rec.status == "infeasible"
@@ -1422,9 +1465,57 @@ def _run_cut_only_arm(
     )
     if needs_fallback:
         tracker.fallback_to_full_domain(reason=f"restricted_milp_{rest_rec.status}")
+        rem_fb = max(0.0, arm_limit - rest_wall)
+        if rem_fb <= 1e-3:
+            return {
+                "validity_kind": validity_kind,
+                "q_hat": json_safe_float(q_hat),
+                "domain_signature_hash": dom_sig_hash,
+                "arm_time_limit_sec": json_safe_float(arm_limit),
+                "remaining_budget_before_milp_sec": json_safe_float(arm_limit),
+                "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
+                "restricted_solve_attempted": True,
+                "restricted_attempt_status": str(rest_rec.status),
+                "restricted_attempt_wall_sec": json_safe_float(rest_wall),
+                "restricted_attempt_is_restricted_domain": True,
+                "fell_back_to_full_domain": True,
+                "fallback_reason": f"restricted_milp_{rest_rec.status}_fallback_skipped_no_budget",
+                "reused_target_only_without_duplicate_solve": False,
+                "is_restricted_domain": False,
+                "status": "time_limit",
+                "primal_value": "+inf",
+                "solver_primal_value": "+inf",
+                "returned_subject_hash": None,
+                "returned_in_R": False,
+                "returned_source": "none_budget_exhausted",
+                "dual_bound": "-inf",
+                "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+                "restricted_gap": None,
+                "rel_gap_to_L_ref": "+inf",
+                "K_2pct_retained": False,
+                "K_2pct_retained_in_R": False,
+                "hit_K_2pct": False,
+                "total_wall_sec": json_safe_float(rest_wall),
+                "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
+                "T_K_2pct": "+inf",
+                "T_cert_2pct": "+inf",
+                "T_gap_2pct": "+inf",
+                "mip_node_count": int(rest_tel["mip_node_count"]),
+                "monotone_expansion_count": int(tracker.expansion_count),
+                "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
+                "cost_breakdown": _cost_to_dict(
+                    CostBreakdown(
+                        oracle_calls=1,
+                        wall_sec=rest_wall,
+                        subsolve_sec=rest_wall,
+                        failed_retries=1,
+                    )
+                ),
+            }
+
         fb_rec, fb_tel = solve_milp_with_discovery(
             inst,
-            time_limit=time_limit,
+            time_limit=rem_fb,
             mip_rel_gap=mip_rel_gap,
             random_seed=seed,
             warmstart_x=None,
@@ -1432,21 +1523,26 @@ def _run_cut_only_arm(
             is_restricted_domain=False,
         )
         assert fb_rec.is_restricted_domain is False
-        total_wall = float(rest_tel["total_wall_sec"]) + float(fb_tel["total_wall_sec"])
+        total_wall = rest_wall + float(fb_tel["total_wall_sec"])
         fb_tk2 = first_hit_from_events(fb_tel["incumbent_events"], k2_thresh)
         end_tk2 = (
-            float(rest_tel["total_wall_sec"]) + float(fb_tel["build_sec"]) + fb_tk2
+            rest_wall + float(fb_tel["build_sec"]) + fb_tk2
             if math.isfinite(fb_tk2)
             else math.inf
         )
         final_p = float(fb_rec.primal_value)
         k2_final = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
+        fb_hash = exact_vector_hash(fb_rec.primal_solution)
         return {
             "validity_kind": validity_kind,
             "q_hat": json_safe_float(q_hat),
+            "domain_signature_hash": dom_sig_hash,
+            "arm_time_limit_sec": json_safe_float(arm_limit),
+            "remaining_budget_before_milp_sec": json_safe_float(arm_limit),
+            "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
             "restricted_solve_attempted": True,
             "restricted_attempt_status": str(rest_rec.status),
-            "restricted_attempt_wall_sec": json_safe_float(rest_tel["total_wall_sec"]),
+            "restricted_attempt_wall_sec": json_safe_float(rest_wall),
             "restricted_attempt_is_restricted_domain": True,
             "fell_back_to_full_domain": True,
             "fallback_reason": f"restricted_milp_{rest_rec.status}",
@@ -1454,8 +1550,16 @@ def _run_cut_only_arm(
             "is_restricted_domain": False,
             "status": str(fb_rec.status),
             "primal_value": json_safe_float(final_p),
+            "solver_primal_value": json_safe_float(final_p),
+            "returned_subject_hash": fb_hash,
+            "returned_in_R": bool(
+                fb_rec.primal_solution is not None
+                and cut_domain.contains(fb_rec.primal_solution, tol=1e-6)
+            ),
+            "returned_source": "fallback_full_solver_incumbent" if fb_hash is not None else "none",
             "dual_bound": json_safe_float(fb_rec.dual_bound),
             "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+            "restricted_gap": None,
             "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
             "K_2pct_retained": k2_final,
             "K_2pct_retained_in_R": False,
@@ -1466,12 +1570,12 @@ def _run_cut_only_arm(
             ),
             "T_K_2pct": json_safe_float(end_tk2),
             "T_cert_2pct": json_safe_float(
-                float(rest_tel["total_wall_sec"]) + float(fb_tel["build_sec"]) + float(fb_tel["T_cert_2pct"])
+                rest_wall + float(fb_tel["build_sec"]) + float(fb_tel["T_cert_2pct"])
                 if math.isfinite(fb_tel["T_cert_2pct"])
                 else math.inf
             ),
             "T_gap_2pct": json_safe_float(
-                float(rest_tel["total_wall_sec"]) + float(fb_tel["build_sec"]) + float(fb_tel["T_gap_2pct"])
+                rest_wall + float(fb_tel["build_sec"]) + float(fb_tel["T_gap_2pct"])
                 if math.isfinite(fb_tel["T_gap_2pct"])
                 else math.inf
             ),
@@ -1499,9 +1603,13 @@ def _run_cut_only_arm(
     return {
         "validity_kind": validity_kind,
         "q_hat": json_safe_float(q_hat),
+        "domain_signature_hash": dom_sig_hash,
+        "arm_time_limit_sec": json_safe_float(arm_limit),
+        "remaining_budget_before_milp_sec": json_safe_float(arm_limit),
+        "remaining_budget_before_fallback_sec": None,
         "restricted_solve_attempted": True,
         "restricted_attempt_status": str(rest_rec.status),
-        "restricted_attempt_wall_sec": json_safe_float(rest_tel["total_wall_sec"]),
+        "restricted_attempt_wall_sec": json_safe_float(rest_wall),
         "restricted_attempt_is_restricted_domain": True,
         "fell_back_to_full_domain": False,
         "fallback_reason": None,
@@ -1509,13 +1617,18 @@ def _run_cut_only_arm(
         "is_restricted_domain": True,
         "status": str(rest_rec.status),
         "primal_value": json_safe_float(final_p),
+        "solver_primal_value": json_safe_float(final_p),
+        "returned_subject_hash": rest_sol_hash,
+        "returned_in_R": rest_sol_in_r,
+        "returned_source": "restricted_solver_incumbent",
         "dual_bound": None,  # Restricted solve NEVER claims a global dual bound!
         "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+        "restricted_gap": json_safe_float(rest_gap) if rest_gap is not None else None,
         "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
         "K_2pct_retained": k2_ret,
-        "K_2pct_retained_in_R": k2_ret,
+        "K_2pct_retained_in_R": bool(k2_ret and rest_sol_in_r),
         "hit_K_2pct": bool(math.isfinite(rest_tk2)),
-        "total_wall_sec": json_safe_float(rest_tel["total_wall_sec"]),
+        "total_wall_sec": json_safe_float(rest_wall),
         "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
         "T_K_2pct": json_safe_float(rest_tk2),
         "T_cert_2pct": "+inf",  # Global certification is unavailable on a restricted domain!
@@ -1530,8 +1643,8 @@ def _run_cut_only_arm(
         "cost_breakdown": _cost_to_dict(
             CostBreakdown(
                 oracle_calls=1,
-                wall_sec=float(rest_tel["total_wall_sec"]),
-                subsolve_sec=float(rest_tel["total_wall_sec"]),
+                wall_sec=rest_wall,
+                subsolve_sec=rest_wall,
             )
         ),
     }
@@ -1551,11 +1664,58 @@ def _run_fulldom_warmstart_arm(
     time_limit: float,
     mip_rel_gap: float,
     seed: int,
+    proposal_ids: Optional[List[str]] = None,
+    raw_candidate_hashes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    arm_limit = float(time_limit)
+    rem_milp = max(0.0, arm_limit - float(pre_solve_total_sec))
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
+
+    if rem_milp <= 1e-3:
+        e2e_ledger = CostBreakdown()
+        e2e_ledger.add(pre_solve_ledger)
+        e2e_ledger.wall_sec = float(pre_solve_total_sec)
+        ret_hash = exact_vector_hash(warmstart_x) if math.isfinite(pre_solve_best_obj) else None
+        return {
+            "validity_kind": ValidityKind.DETERMINISTIC.value,
+            "is_restricted_domain": False,
+            "arm_time_limit_sec": json_safe_float(arm_limit),
+            "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+            "status": "time_limit",
+            "primal_value": json_safe_float(pre_solve_best_obj),
+            "solver_primal_value": "+inf",
+            "pre_solve_best_obj": json_safe_float(pre_solve_best_obj),
+            "returned_subject_hash": ret_hash,
+            "returned_in_R": True,
+            "returned_source": "pre_solve_in_R" if ret_hash is not None else "none",
+            "dual_bound": "-inf",
+            "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(pre_solve_best_obj, l_ref)),
+            "hit_K_2pct": bool(math.isfinite(pre_solve_t_k_2pct)),
+            "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_t_k_2pct) else "unreached",
+            "pre_solve_sec": json_safe_float(pre_solve_total_sec),
+            "build_sec": 0.0,
+            "warmstart_prep_sec": 0.0,
+            "solver_run_sec": 0.0,
+            "total_wall_sec": json_safe_float(pre_solve_total_sec),
+            "pre_solve_T_K_2pct": json_safe_float(pre_solve_t_k_2pct),
+            "solver_T_K_2pct": "+inf",
+            "T_K_2pct": json_safe_float(pre_solve_t_k_2pct),
+            "T_cert_2pct": "+inf",
+            "T_gap_2pct": "+inf",
+            "mip_node_count": 0,
+            "warmstart_attempted": False,
+            "api_call_ok": None,
+            "candidate_feasible": None,
+            "warmstart_accepted": None,
+            "warmstart_improved": None,
+            "proposal_ids": list(proposal_ids) if proposal_ids is not None else None,
+            "raw_candidate_hashes": list(raw_candidate_hashes) if raw_candidate_hashes is not None else None,
+            "cost_breakdown": _cost_to_dict(e2e_ledger),
+        }
+
     rec, tel = solve_milp_with_discovery(
         inst,
-        time_limit=time_limit,
+        time_limit=rem_milp,
         mip_rel_gap=mip_rel_gap,
         random_seed=seed,
         warmstart_x=warmstart_x,
@@ -1585,14 +1745,29 @@ def _run_fulldom_warmstart_arm(
     e2e_ledger.subsolve_sec += float(tel["total_wall_sec"])
     e2e_ledger.wall_sec = total_wall
 
-    final_p = min(float(rec.primal_value), float(pre_solve_best_obj))
+    solver_p = float(rec.primal_value)
+    pre_p = float(pre_solve_best_obj)
+    if solver_p <= pre_p:
+        final_p = solver_p
+        ret_x = rec.primal_solution
+        ret_src = "full_solver_incumbent" if ret_x is not None else "none"
+    else:
+        final_p = pre_p
+        ret_x = warmstart_x
+        ret_src = "pre_solve_in_R" if ret_x is not None else "none"
+
     return {
         "validity_kind": ValidityKind.DETERMINISTIC.value,
         "is_restricted_domain": False,
+        "arm_time_limit_sec": json_safe_float(arm_limit),
+        "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
         "status": str(rec.status),
         "primal_value": json_safe_float(final_p),
-        "solver_primal_value": json_safe_float(rec.primal_value),
-        "pre_solve_best_obj": json_safe_float(pre_solve_best_obj),
+        "solver_primal_value": json_safe_float(solver_p),
+        "pre_solve_best_obj": json_safe_float(pre_p),
+        "returned_subject_hash": exact_vector_hash(ret_x),
+        "returned_in_R": bool(ret_x is not None),
+        "returned_source": ret_src,
         "dual_bound": json_safe_float(rec.dual_bound),
         "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
         "hit_K_2pct": bool(math.isfinite(end_tk2)),
@@ -1621,6 +1796,8 @@ def _run_fulldom_warmstart_arm(
         "candidate_feasible": tel["candidate_feasible"],
         "warmstart_accepted": rec.warmstart_accepted,
         "warmstart_improved": rec.warmstart_improved,
+        "proposal_ids": list(proposal_ids) if proposal_ids is not None else None,
+        "raw_candidate_hashes": list(raw_candidate_hashes) if raw_candidate_hashes is not None else None,
         "cost_breakdown": _cost_to_dict(e2e_ledger),
     }
 
@@ -1630,7 +1807,7 @@ def _run_bi_pruner_arm(
     inst: TrackACFLPInstance,
     ctx: StructuredContext,
     model_obj: Any,
-    cut_domain: MixedBoxCutDomain,
+    cut_domain: CutDomain,
     q_hat: float,
     validity_kind: str,
     k_samples: int,
@@ -1641,24 +1818,37 @@ def _run_bi_pruner_arm(
     time_limit: float,
     mip_rel_gap: float,
     seed: int,
+    proposal_stream: Optional[SharedCRNProposalStream] = None,
 ) -> Dict[str, Any]:
+    """Static localization + conditional generation + warm-started restricted MILP (P1-1, P1-4, P1-5)."""
+    arm_limit = float(time_limit)
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     k5_thresh = 1.05 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
+    dom_sig_hash = compute_domain_signature_hash(cut_domain)
 
     tracker = MonotoneRegionTracker(initial_domain=cut_domain, initial_q_hat=q_hat)
-    is_cut_active = math.isfinite(q_hat) and not cut_domain.fell_back_to_full_domain
+    fell_back_init = bool(getattr(cut_domain, "fell_back_to_full_domain", False))
+    is_cut_active = math.isfinite(q_hat) and not fell_back_init
     if not is_cut_active:
         tracker.fallback_to_full_domain(reason="infinite_calibrated_q_hat")
 
     active_domain: CutDomain = tracker.current_domain
-    sr = model_obj.sample(
-        ctx,
-        n=k_samples,
-        rng=rng,
-        cut_domain=active_domain,
-        mode="rejection",
-        repair_fn=repair_candidate,
-    )
+    if proposal_stream is not None:
+        sr = proposal_stream.consume_rejection(
+            cut_domain=active_domain,
+            n=k_samples,
+            batch_size=64,
+            repair_fn=repair_candidate,
+        )
+    else:
+        sr = model_obj.sample(
+            ctx,
+            n=k_samples,
+            rng=rng,
+            cut_domain=active_domain,
+            mode="rejection",
+            repair_fn=repair_candidate,
+        )
 
     sr_proj_sec = float(sr.metadata.get("projection_sec", 0.0))
     sr_rep_sec = float(sr.metadata.get("repair_sec", 0.0))
@@ -1671,8 +1861,6 @@ def _run_bi_pruner_arm(
     )
     elapsed_cum = float(sr.wall_sec)
 
-    verified_xs: List[np.ndarray] = []
-    verified_objs: List[float] = []
     best_in_dom_x: Optional[np.ndarray] = None
     best_in_dom_obj = math.inf
     best_any_x: Optional[np.ndarray] = None
@@ -1688,7 +1876,6 @@ def _run_bi_pruner_arm(
         cand = np.asarray(row, dtype=np.float64).ravel()
         f_res, i_res = check_first_stage_residuals(inst, cand)
         if f_res > 1e-6 or i_res > 1e-6:
-            # Repair coupling 0 <= u_i <= e_bar_i * y_i while respecting fixed binaries (budget=0.0)
             rep = repair_candidate(ctx, cand, budget=0.0)
             ledger.repair_sec += float(rep.wall_sec)
             ledger.wall_sec += float(rep.wall_sec)
@@ -1704,8 +1891,6 @@ def _run_bi_pruner_arm(
         if ver.decision == VerificationDecision.VERIFIED_FEASIBLE:
             obj = float(ver.objective_interval[1])
             n_feas += 1
-            verified_xs.append(cand.copy())
-            verified_objs.append(obj)
             if in_dom:
                 n_in_r += 1
                 if obj < best_in_dom_obj:
@@ -1722,15 +1907,8 @@ def _run_bi_pruner_arm(
                     pre_solve_tk2 = elapsed_cum
 
     pre_solve_total_sec = float(ledger.wall_sec)
+    # P1-4: Static localization + conditional generation; NO no-op update_online/reset_online!
 
-    # Record online update diagnostics and immediately reset online state (zero leakage!)
-    try:
-        online_diag = model_obj.update_online(ctx, verified_xs, verified_objs)
-    finally:
-        model_obj.reset_online(ctx.instance_id)
-        model_obj.reset_online()
-
-    # Sampling semantics and domain-adherence diagnostics
     all_raw_in_dom = bool(
         sr.metadata.get(
             "all_in_domain",
@@ -1750,12 +1928,116 @@ def _run_bi_pruner_arm(
         if (n_coupling_repairs > 0 and sr.sampling_semantics == SamplingSemantics.EXACT_CONDITIONAL_REJECTION)
         else sr.sampling_semantics.value
     )
+    prop_ids = sr.metadata.get("proposal_ids")
+    raw_hashes = sr.metadata.get("raw_candidate_hashes")
 
-    # MILP phase: restricted when cut active, with MonotoneRegionTracker fallback to full domain
+    common_meta: Dict[str, Any] = {
+        "validity_kind": validity_kind,
+        "q_hat": json_safe_float(q_hat),
+        "domain_signature_hash": dom_sig_hash,
+        "arm_execution_regime": "static_localization_plus_conditional_generation",
+        "online_feedback_active": False,
+        "online_update_count": 0,
+        "arm_time_limit_sec": json_safe_float(arm_limit),
+        "raw_sampling_semantics": sr.sampling_semantics.value,
+        "sampling_semantics": eff_semantics,
+        "accepted_ratio": (
+            json_safe_float(sr.accepted_ratio) if sr.accepted_ratio is not None else None
+        ),
+        "haldane_rho_hat": (
+            json_safe_float(sr.metadata["haldane_rho_hat"])
+            if sr.metadata.get("haldane_rho_hat") is not None
+            else None
+        ),
+        "rejection_exhausted": rejection_exhausted,
+        "n_failed_projections": n_failed_proj,
+        "all_in_domain": all_raw_in_dom,
+        "n_coupling_repairs": int(n_coupling_repairs),
+        "effective_cost_per_returned_sample": json_safe_float(eff_cost_per_sample),
+        "sample_feasible_rate": json_safe_float(n_feas / float(k_samples)),
+        "sample_in_R_rate": json_safe_float(n_in_r / float(k_samples)),
+        "sample_in_K_0p05_rate": json_safe_float(n_k5 / float(k_samples)),
+        "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(k_samples)),
+        "proposal_ids": list(prop_ids) if prop_ids is not None else None,
+        "raw_candidate_hashes": list(raw_hashes) if raw_hashes is not None else None,
+    }
+
+    # Unified arm-level remaining budget for MILP (P1-5)
+    rem_milp = max(0.0, arm_limit - pre_solve_total_sec)
+
+    # Helper to bind returned primal subject honestly
+    def _select_returned(
+        solver_x: Optional[np.ndarray],
+        solver_val: float,
+        solver_label: str,
+        dom_for_in_r: CutDomain,
+    ) -> Tuple[float, Optional[str], bool, str]:
+        cands: List[Tuple[float, Optional[np.ndarray], str]] = []
+        if solver_x is not None and math.isfinite(solver_val):
+            cands.append((solver_val, solver_x, solver_label))
+        if best_in_dom_x is not None and math.isfinite(best_in_dom_obj):
+            cands.append((best_in_dom_obj, best_in_dom_x, "pre_solve_in_R"))
+        if best_any_x is not None and math.isfinite(best_any_obj):
+            any_in_r = bool(dom_for_in_r.contains(best_any_x, tol=1e-6))
+            cands.append(
+                (best_any_obj, best_any_x, "pre_solve_in_R" if any_in_r else "pre_solve_out_of_R")
+            )
+        if not cands:
+            return math.inf, None, False, "none"
+        best_val, best_vec, best_src = min(cands, key=lambda t: t[0])
+        in_r_flag = bool(best_vec is not None and dom_for_in_r.contains(best_vec, tol=1e-6))
+        return best_val, exact_vector_hash(best_vec), in_r_flag, best_src
+
     if is_cut_active:
+        if rem_milp <= 1e-3:
+            final_p, ret_h, ret_in_r, ret_src = _select_returned(None, math.inf, "none", active_domain)
+            k2_final = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
+            k2_in_r = bool(math.isfinite(best_in_dom_obj) and math.isfinite(k2_thresh) and best_in_dom_obj <= k2_thresh + 1e-9)
+            return {
+                **common_meta,
+                "is_cut_active": True,
+                "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+                "remaining_budget_before_fallback_sec": None,
+                "fell_back_to_full_domain": False,
+                "fallback_reason": "time_limit_exhausted_pre_solve",
+                "is_restricted_domain": True,
+                "restricted_attempt_is_restricted_domain": False,
+                "restricted_attempt_status": "skipped_no_budget",
+                "restricted_attempt_wall_sec": 0.0,
+                "status": "time_limit",
+                "primal_value": json_safe_float(final_p),
+                "solver_primal_value": "+inf",
+                "pre_solve_best_obj": json_safe_float(best_any_obj),
+                "returned_subject_hash": ret_h,
+                "returned_in_R": ret_in_r,
+                "returned_source": ret_src,
+                "solver_subject_hash": None,
+                "solver_in_R": False,
+                "dual_bound": None,
+                "restricted_dual_bound": "-inf",
+                "restricted_gap": None,
+                "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
+                "K_2pct_retained": k2_final,
+                "K_2pct_retained_in_R": k2_in_r,
+                "hit_K_2pct": bool(math.isfinite(pre_solve_tk2)),
+                "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
+                "pre_solve_sec": json_safe_float(pre_solve_total_sec),
+                "solver_run_sec": 0.0,
+                "total_wall_sec": json_safe_float(pre_solve_total_sec),
+                "pre_solve_T_K_2pct": json_safe_float(pre_solve_tk2),
+                "T_K_2pct": json_safe_float(pre_solve_tk2),
+                "mip_node_count": 0,
+                "warmstart_attempted": False,
+                "warmstart_accepted": None,
+                "warmstart_improved": None,
+                "monotone_expansion_count": int(tracker.expansion_count),
+                "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
+                "cost_breakdown": _cost_to_dict(ledger),
+            }
+
         rest_rec, rest_tel = solve_milp_with_discovery(
             inst,
-            time_limit=time_limit,
+            time_limit=rem_milp,
             mip_rel_gap=mip_rel_gap,
             random_seed=seed,
             warmstart_x=best_in_dom_x,
@@ -1763,6 +2045,8 @@ def _run_bi_pruner_arm(
             is_restricted_domain=True,
         )
         assert rest_rec.is_restricted_domain is True
+        rest_wall = float(rest_tel["total_wall_sec"])
+        rest_gap, rest_sol_hash, rest_sol_in_r = _restricted_incumbent_gap(rest_rec, active_domain)
 
         needs_fallback = bool(
             rest_rec.status == "infeasible"
@@ -1771,9 +2055,60 @@ def _run_bi_pruner_arm(
         )
         if needs_fallback:
             tracker.fallback_to_full_domain(reason=f"restricted_milp_{rest_rec.status}")
+            rem_fb = max(0.0, arm_limit - (pre_solve_total_sec + rest_wall))
+            if rem_fb <= 1e-3:
+                total_wall = pre_solve_total_sec + rest_wall
+                ledger.oracle_calls += 1
+                ledger.subsolve_sec += rest_wall
+                ledger.failed_retries += 1
+                ledger.wall_sec = total_wall
+                final_p, ret_h, ret_in_r, ret_src = _select_returned(None, math.inf, "none", active_domain)
+                k2_final = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
+                return {
+                    **common_meta,
+                    "is_cut_active": True,
+                    "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+                    "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
+                    "fell_back_to_full_domain": True,
+                    "fallback_reason": f"restricted_milp_{rest_rec.status}_fallback_skipped_no_budget",
+                    "is_restricted_domain": False,
+                    "restricted_attempt_is_restricted_domain": True,
+                    "restricted_attempt_status": str(rest_rec.status),
+                    "restricted_attempt_wall_sec": json_safe_float(rest_wall),
+                    "status": "time_limit",
+                    "primal_value": json_safe_float(final_p),
+                    "solver_primal_value": "+inf",
+                    "pre_solve_best_obj": json_safe_float(best_any_obj),
+                    "returned_subject_hash": ret_h,
+                    "returned_in_R": ret_in_r,
+                    "returned_source": ret_src,
+                    "solver_subject_hash": None,
+                    "solver_in_R": False,
+                    "dual_bound": "-inf",
+                    "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+                    "restricted_gap": None,
+                    "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
+                    "K_2pct_retained": k2_final,
+                    "K_2pct_retained_in_R": False,
+                    "hit_K_2pct": bool(math.isfinite(pre_solve_tk2)),
+                    "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
+                    "pre_solve_sec": json_safe_float(pre_solve_total_sec),
+                    "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
+                    "total_wall_sec": json_safe_float(total_wall),
+                    "pre_solve_T_K_2pct": json_safe_float(pre_solve_tk2),
+                    "T_K_2pct": json_safe_float(pre_solve_tk2),
+                    "mip_node_count": int(rest_tel["mip_node_count"]),
+                    "warmstart_attempted": bool(rest_rec.warmstart_attempted),
+                    "warmstart_accepted": rest_rec.warmstart_accepted,
+                    "warmstart_improved": rest_rec.warmstart_improved,
+                    "monotone_expansion_count": int(tracker.expansion_count),
+                    "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
+                    "cost_breakdown": _cost_to_dict(ledger),
+                }
+
             fb_rec, fb_tel = solve_milp_with_discovery(
                 inst,
-                time_limit=time_limit,
+                time_limit=rem_fb,
                 mip_rel_gap=mip_rel_gap,
                 random_seed=seed,
                 warmstart_x=best_any_x,
@@ -1784,13 +2119,9 @@ def _run_bi_pruner_arm(
             )
             assert fb_rec.is_restricted_domain is False
 
-            total_wall = (
-                pre_solve_total_sec
-                + float(rest_tel["total_wall_sec"])
-                + float(fb_tel["total_wall_sec"])
-            )
+            total_wall = pre_solve_total_sec + rest_wall + float(fb_tel["total_wall_sec"])
             ledger.oracle_calls += 2
-            ledger.subsolve_sec += float(rest_tel["total_wall_sec"]) + float(fb_tel["total_wall_sec"])
+            ledger.subsolve_sec += rest_wall + float(fb_tel["total_wall_sec"])
             ledger.failed_retries += 1
             ledger.wall_sec = total_wall
 
@@ -1801,7 +2132,7 @@ def _run_bi_pruner_arm(
             elif math.isfinite(fb_tk2):
                 end_tk2 = (
                     pre_solve_total_sec
-                    + float(rest_tel["total_wall_sec"])
+                    + rest_wall
                     + float(fb_tel["build_sec"])
                     + float(fb_tel["warmstart_prep_sec"])
                     + fb_tk2
@@ -1811,26 +2142,41 @@ def _run_bi_pruner_arm(
                 end_tk2 = math.inf
                 hit_phase = "unreached"
 
-            final_p = min(float(fb_rec.primal_value), best_any_obj)
+            final_p, ret_h, ret_in_r, ret_src = _select_returned(
+                fb_rec.primal_solution,
+                float(fb_rec.primal_value),
+                "fallback_full_solver_incumbent",
+                active_domain,
+            )
             k2_final = bool(
                 math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9
             )
             return {
-                "validity_kind": validity_kind,
-                "q_hat": json_safe_float(q_hat),
+                **common_meta,
                 "is_cut_active": True,
+                "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+                "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
                 "fell_back_to_full_domain": True,
                 "fallback_reason": f"restricted_milp_{rest_rec.status}",
                 "is_restricted_domain": False,
                 "restricted_attempt_is_restricted_domain": True,
                 "restricted_attempt_status": str(rest_rec.status),
-                "restricted_attempt_wall_sec": json_safe_float(rest_tel["total_wall_sec"]),
+                "restricted_attempt_wall_sec": json_safe_float(rest_wall),
                 "status": str(fb_rec.status),
                 "primal_value": json_safe_float(final_p),
                 "solver_primal_value": json_safe_float(fb_rec.primal_value),
                 "pre_solve_best_obj": json_safe_float(best_any_obj),
+                "returned_subject_hash": ret_h,
+                "returned_in_R": ret_in_r,
+                "returned_source": ret_src,
+                "solver_subject_hash": exact_vector_hash(fb_rec.primal_solution),
+                "solver_in_R": bool(
+                    fb_rec.primal_solution is not None
+                    and active_domain.contains(fb_rec.primal_solution, tol=1e-6)
+                ),
                 "dual_bound": json_safe_float(fb_rec.dual_bound),
                 "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+                "restricted_gap": None,
                 "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
                 "K_2pct_retained": k2_final,
                 "K_2pct_retained_in_R": False,
@@ -1847,37 +2193,15 @@ def _run_bi_pruner_arm(
                 "warmstart_attempted": bool(fb_rec.warmstart_attempted),
                 "warmstart_accepted": fb_rec.warmstart_accepted,
                 "warmstart_improved": fb_rec.warmstart_improved,
-                "raw_sampling_semantics": sr.sampling_semantics.value,
-                "sampling_semantics": eff_semantics,
-                "accepted_ratio": (
-                    json_safe_float(sr.accepted_ratio) if sr.accepted_ratio is not None else None
-                ),
-                "haldane_rho_hat": (
-                    json_safe_float(sr.metadata["haldane_rho_hat"])
-                    if sr.metadata.get("haldane_rho_hat") is not None
-                    else None
-                ),
-                "rejection_exhausted": rejection_exhausted,
-                "n_failed_projections": n_failed_proj,
-                "all_in_domain": all_raw_in_dom,
-                "n_coupling_repairs": int(n_coupling_repairs),
-                "effective_cost_per_returned_sample": json_safe_float(eff_cost_per_sample),
-                "sample_feasible_rate": json_safe_float(n_feas / float(k_samples)),
-                "sample_in_R_rate": json_safe_float(n_in_r / float(k_samples)),
-                "sample_in_K_0p05_rate": json_safe_float(n_k5 / float(k_samples)),
-                "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(k_samples)),
                 "monotone_expansion_count": int(tracker.expansion_count),
                 "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
-                "online_update_diagnostics": {
-                    k: json_safe_float(v) for k, v in online_diag.items()
-                },
                 "cost_breakdown": _cost_to_dict(ledger),
             }
 
         # Restricted MILP succeeded inside R(C)
-        total_wall = pre_solve_total_sec + float(rest_tel["total_wall_sec"])
+        total_wall = pre_solve_total_sec + rest_wall
         ledger.oracle_calls += 1
-        ledger.subsolve_sec += float(rest_tel["total_wall_sec"])
+        ledger.subsolve_sec += rest_wall
         ledger.wall_sec = total_wall
 
         rest_tk2 = first_hit_from_events(rest_tel["incumbent_events"], k2_thresh)
@@ -1896,9 +2220,15 @@ def _run_bi_pruner_arm(
             end_tk2 = math.inf
             hit_phase = "unreached"
 
-        final_p = min(float(rest_rec.primal_value), best_any_obj)
+        final_p, ret_h, ret_in_r, ret_src = _select_returned(
+            rest_rec.primal_solution,
+            float(rest_rec.primal_value),
+            "restricted_solver_incumbent",
+            active_domain,
+        )
         k2_ret_r = bool(
-            math.isfinite(float(rest_rec.primal_value))
+            rest_sol_in_r
+            and math.isfinite(float(rest_rec.primal_value))
             and math.isfinite(k2_thresh)
             and float(rest_rec.primal_value) <= k2_thresh + 1e-9
         )
@@ -1906,21 +2236,28 @@ def _run_bi_pruner_arm(
             math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9
         )
         return {
-            "validity_kind": validity_kind,
-            "q_hat": json_safe_float(q_hat),
+            **common_meta,
             "is_cut_active": True,
+            "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+            "remaining_budget_before_fallback_sec": None,
             "fell_back_to_full_domain": False,
             "fallback_reason": None,
             "is_restricted_domain": True,
             "restricted_attempt_is_restricted_domain": True,
             "restricted_attempt_status": str(rest_rec.status),
-            "restricted_attempt_wall_sec": json_safe_float(rest_tel["total_wall_sec"]),
+            "restricted_attempt_wall_sec": json_safe_float(rest_wall),
             "status": str(rest_rec.status),
             "primal_value": json_safe_float(final_p),
             "solver_primal_value": json_safe_float(rest_rec.primal_value),
             "pre_solve_best_obj": json_safe_float(best_any_obj),
+            "returned_subject_hash": ret_h,
+            "returned_in_R": ret_in_r,
+            "returned_source": ret_src,
+            "solver_subject_hash": rest_sol_hash,
+            "solver_in_R": rest_sol_in_r,
             "dual_bound": None,  # Restricted MILP NEVER reports a global dual bound!
             "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
+            "restricted_gap": json_safe_float(rest_gap) if rest_gap is not None else None,
             "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
             "K_2pct_retained": k2_final,
             "K_2pct_retained_in_R": k2_ret_r,
@@ -1935,35 +2272,60 @@ def _run_bi_pruner_arm(
             "warmstart_attempted": bool(rest_rec.warmstart_attempted),
             "warmstart_accepted": rest_rec.warmstart_accepted,
             "warmstart_improved": rest_rec.warmstart_improved,
-            "raw_sampling_semantics": sr.sampling_semantics.value,
-            "sampling_semantics": eff_semantics,
-            "accepted_ratio": (
-                json_safe_float(sr.accepted_ratio) if sr.accepted_ratio is not None else None
-            ),
-            "haldane_rho_hat": (
-                json_safe_float(sr.metadata["haldane_rho_hat"])
-                if sr.metadata.get("haldane_rho_hat") is not None
-                else None
-            ),
-            "rejection_exhausted": rejection_exhausted,
-            "n_failed_projections": n_failed_proj,
-            "all_in_domain": all_raw_in_dom,
-            "n_coupling_repairs": int(n_coupling_repairs),
-            "effective_cost_per_returned_sample": json_safe_float(eff_cost_per_sample),
-            "sample_feasible_rate": json_safe_float(n_feas / float(k_samples)),
-            "sample_in_R_rate": json_safe_float(n_in_r / float(k_samples)),
-            "sample_in_K_0p05_rate": json_safe_float(n_k5 / float(k_samples)),
-            "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(k_samples)),
             "monotone_expansion_count": int(tracker.expansion_count),
             "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
-            "online_update_diagnostics": {k: json_safe_float(v) for k, v in online_diag.items()},
             "cost_breakdown": _cost_to_dict(ledger),
         }
 
-    # q_hat == +inf -> already monotonically fell back to FullDomainCut; run full-domain warm-started MILP
+    # q_hat == +inf -> monotonically fell back to FullDomainCut; run full-domain MILP on remaining budget
+    if rem_milp <= 1e-3:
+        final_p, ret_h, ret_in_r, ret_src = _select_returned(None, math.inf, "none", active_domain)
+        k2_final = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
+        return {
+            **common_meta,
+            "is_cut_active": False,
+            "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+            "remaining_budget_before_fallback_sec": None,
+            "fell_back_to_full_domain": True,
+            "fallback_reason": "infinite_calibrated_q_hat_no_remaining_budget",
+            "is_restricted_domain": False,
+            "restricted_attempt_is_restricted_domain": False,
+            "restricted_attempt_status": "skipped_inf_q_hat",
+            "restricted_attempt_wall_sec": 0.0,
+            "status": "time_limit",
+            "primal_value": json_safe_float(final_p),
+            "solver_primal_value": "+inf",
+            "pre_solve_best_obj": json_safe_float(best_any_obj),
+            "returned_subject_hash": ret_h,
+            "returned_in_R": ret_in_r,
+            "returned_source": ret_src,
+            "solver_subject_hash": None,
+            "solver_in_R": False,
+            "dual_bound": "-inf",
+            "restricted_dual_bound": None,
+            "restricted_gap": None,
+            "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
+            "K_2pct_retained": k2_final,
+            "K_2pct_retained_in_R": k2_final,
+            "hit_K_2pct": bool(math.isfinite(pre_solve_tk2)),
+            "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
+            "pre_solve_sec": json_safe_float(pre_solve_total_sec),
+            "solver_run_sec": 0.0,
+            "total_wall_sec": json_safe_float(pre_solve_total_sec),
+            "pre_solve_T_K_2pct": json_safe_float(pre_solve_tk2),
+            "T_K_2pct": json_safe_float(pre_solve_tk2),
+            "mip_node_count": 0,
+            "warmstart_attempted": False,
+            "warmstart_accepted": None,
+            "warmstart_improved": None,
+            "monotone_expansion_count": int(tracker.expansion_count),
+            "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
+            "cost_breakdown": _cost_to_dict(ledger),
+        }
+
     fb_rec, fb_tel = solve_milp_with_discovery(
         inst,
-        time_limit=time_limit,
+        time_limit=rem_milp,
         mip_rel_gap=mip_rel_gap,
         random_seed=seed,
         warmstart_x=best_any_x,
@@ -1994,14 +2356,20 @@ def _run_bi_pruner_arm(
         end_tk2 = math.inf
         hit_phase = "unreached"
 
-    final_p = min(float(fb_rec.primal_value), best_any_obj)
+    final_p, ret_h, ret_in_r, ret_src = _select_returned(
+        fb_rec.primal_solution,
+        float(fb_rec.primal_value),
+        "full_domain_solver_incumbent",
+        active_domain,
+    )
     k2_final = bool(
         math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9
     )
     return {
-        "validity_kind": validity_kind,
-        "q_hat": json_safe_float(q_hat),
+        **common_meta,
         "is_cut_active": False,
+        "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+        "remaining_budget_before_fallback_sec": None,
         "fell_back_to_full_domain": True,
         "fallback_reason": "infinite_calibrated_q_hat",
         "is_restricted_domain": False,
@@ -2012,8 +2380,14 @@ def _run_bi_pruner_arm(
         "primal_value": json_safe_float(final_p),
         "solver_primal_value": json_safe_float(fb_rec.primal_value),
         "pre_solve_best_obj": json_safe_float(best_any_obj),
+        "returned_subject_hash": ret_h,
+        "returned_in_R": ret_in_r,
+        "returned_source": ret_src,
+        "solver_subject_hash": exact_vector_hash(fb_rec.primal_solution),
+        "solver_in_R": bool(fb_rec.primal_solution is not None),
         "dual_bound": json_safe_float(fb_rec.dual_bound),
         "restricted_dual_bound": None,
+        "restricted_gap": None,
         "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(final_p, l_ref)),
         "K_2pct_retained": k2_final,
         "K_2pct_retained_in_R": k2_final,
@@ -2028,28 +2402,8 @@ def _run_bi_pruner_arm(
         "warmstart_attempted": bool(fb_rec.warmstart_attempted),
         "warmstart_accepted": fb_rec.warmstart_accepted,
         "warmstart_improved": fb_rec.warmstart_improved,
-        "raw_sampling_semantics": sr.sampling_semantics.value,
-        "sampling_semantics": eff_semantics,
-        "accepted_ratio": (
-            json_safe_float(sr.accepted_ratio) if sr.accepted_ratio is not None else None
-        ),
-        "haldane_rho_hat": (
-            json_safe_float(sr.metadata["haldane_rho_hat"])
-            if sr.metadata.get("haldane_rho_hat") is not None
-            else None
-        ),
-        "rejection_exhausted": rejection_exhausted,
-        "n_failed_projections": n_failed_proj,
-        "all_in_domain": all_raw_in_dom,
-        "n_coupling_repairs": int(n_coupling_repairs),
-        "effective_cost_per_returned_sample": json_safe_float(eff_cost_per_sample),
-        "sample_feasible_rate": json_safe_float(n_feas / float(k_samples)),
-        "sample_in_R_rate": json_safe_float(n_in_r / float(k_samples)),
-        "sample_in_K_0p05_rate": json_safe_float(n_k5 / float(k_samples)),
-        "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(k_samples)),
         "monotone_expansion_count": int(tracker.expansion_count),
         "extra_delta_cut_spent": json_safe_float(tracker.extra_delta_cut_spent),
-        "online_update_diagnostics": {k: json_safe_float(v) for k, v in online_diag.items()},
         "cost_breakdown": _cost_to_dict(ledger),
     }
 
@@ -2244,6 +2598,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             "q_hat": json_safe_float(q_val),
             "q_b": json_safe_float(cd.q_b),
             "q_c": json_safe_float(cd.q_c),
+            "domain_signature_hash": compute_domain_signature_hash(cd),
             "active_finite_cut": bool(active_finite),
             "binary_fixing_fraction": json_safe_float(vf["binary_fixing_fraction"]),
             "n_fixed_binaries": int(round(vf["n_fixed_binaries"])),
@@ -2262,13 +2617,21 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
     arms: Dict[str, Any] = {}
 
     # ------------------------------------------------------------------
-    # B. Paired CRN Gen-Only-{L1, L2A, L2N} (K=16)
+    # B. True Shared CRN Proposal Streams + Gen-Only-{L1, L2A, L2N} (P1-1)
     # ------------------------------------------------------------------
+    proposal_streams: Dict[str, SharedCRNProposalStream] = {
+        mk: SharedCRNProposalStream(
+            mobj,
+            ctx,
+            target_id=str(unit["instance_id"]),
+            model_id=mk,
+            replicate=0,
+        )
+        for mk, mobj in models_map.items()
+    }
     gen_cache: Dict[str, Dict[str, Any]] = {}
     for mk, mobj in models_map.items():
-        # Paired CRN seed tied to target instance seed + model key
-        rng_gen = make_rng(_deterministic_seed("gen_only_crn", seed, mk))
-        sr = mobj.sample(ctx, n=k_samples, rng=rng_gen, cut_domain=None, mode="base")
+        sr = proposal_streams[mk].consume_base(n=k_samples, batch_size=k_samples)
 
         ledger = CostBreakdown(wall_sec=float(sr.wall_sec), generation_sec=float(sr.wall_sec))
         elapsed_cum = float(sr.wall_sec)
@@ -2315,6 +2678,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 float(sr.wall_sec) / float(max(1, k_samples)),
             )
         )
+        prop_ids = list(sr.metadata.get("proposal_ids", []))
+        raw_hashes = list(sr.metadata.get("raw_candidate_hashes", []))
         gen_cache[mk] = {
             "best_x": best_x,
             "best_obj": best_obj,
@@ -2323,6 +2688,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             "generation_sec": float(sr.wall_sec),
             "repair_secs": repair_secs,
             "repaired_ys": repaired_ys,
+            "proposal_ids": prop_ids,
+            "raw_candidate_hashes": raw_hashes,
             "ledger": ledger,
         }
         arms[f"Gen-Only-{mk}"] = {
@@ -2333,6 +2700,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             "effective_cost_per_returned_sample": json_safe_float(eff_cost),
             "end_to_end_cost_per_sample": json_safe_float(float(ledger.wall_sec) / float(k_samples)),
             "k_samples": k_samples,
+            "proposal_ids": prop_ids,
+            "raw_candidate_hashes": raw_hashes,
             "feasible_rate": json_safe_float(n_feas / float(k_samples)),
             "in_R_rate": json_safe_float(n_in_r / float(k_samples)),
             "in_K_0p05_rate": json_safe_float(n_k5 / float(k_samples)),
@@ -2340,6 +2709,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             "hit_K_2pct": bool(math.isfinite(t_k_2pct)),
             "best_obj": json_safe_float(best_obj),
             "primal_value": json_safe_float(best_obj),
+            "returned_subject_hash": exact_vector_hash(best_x),
             "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(best_obj, l_ref)),
             "T_K_2pct": json_safe_float(t_k_2pct),
             "total_wall_sec": json_safe_float(ledger.wall_sec),
@@ -2618,6 +2988,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 time_limit=float(args.time_limit),
                 mip_rel_gap=float(args.mip_rel_gap),
                 seed=seed,
+                proposal_ids=gc["proposal_ids"],
+                raw_candidate_hashes=gc["raw_candidate_hashes"],
             )
 
     run_fulldom_lpcomp_l1 = (
@@ -2646,6 +3018,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             time_limit=float(args.time_limit),
             mip_rel_gap=float(args.mip_rel_gap),
             seed=seed,
+            proposal_ids=gen_cache["L1"]["proposal_ids"],
+            raw_candidate_hashes=gen_cache["L1"]["raw_candidate_hashes"],
         )
 
     # ------------------------------------------------------------------
@@ -2662,7 +3036,6 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
     )
     if run_bi_pruner:
         for mk, mobj in models_map.items():
-            # Paired CRN seed matching Gen-Only-{mk} & Bi-Pruner-{mk}-Pool on initial draws!
             rng_bp = make_rng(_deterministic_seed("gen_only_crn", seed, mk))
             arms[f"Bi-Pruner-{mk}"] = _run_bi_pruner_arm(
                 inst=inst,
@@ -2679,6 +3052,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 time_limit=float(args.time_limit),
                 mip_rel_gap=float(args.mip_rel_gap),
                 seed=seed,
+                proposal_stream=proposal_streams[mk],
             )
 
     run_witness_be_arms = (
@@ -2704,6 +3078,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 time_limit=float(args.time_limit),
                 mip_rel_gap=float(args.mip_rel_gap),
                 seed=seed,
+                proposal_stream=proposal_streams[mk],
             )
         rng_bpu = make_rng(_deterministic_seed("gen_only_crn", seed, "L1"))
         arms["Bi-Pruner-L1-UniformHybrid"] = _run_bi_pruner_arm(
@@ -2721,6 +3096,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             time_limit=float(args.time_limit),
             mip_rel_gap=float(args.mip_rel_gap),
             seed=seed,
+            proposal_stream=proposal_streams["L1"],
         )
 
     gov = build_governance(
@@ -3028,6 +3404,322 @@ def _compute_breakeven(
         "online_savings_sec": json_safe_float(online_savings),
         "quality_dominates": True,
     }
+
+
+def compute_guarded_witness_breakeven(
+    *,
+    delta_c_w: float,
+    raw_online_savings: float,
+    quality_dominates: bool,
+    quality_reason: str,
+    refined_domain_signatures: Sequence[str],
+    pool_domain_signatures: Sequence[str],
+) -> Dict[str, Any]:
+    """Compute P1-2 domain_signature-guarded marginal witness break-even N_BE^W.
+
+    Whenever refined and Pool export identical domain_signature on every target (same
+    generator/stream/solver), emits N_BE=None ('+inf') with reason='equivalent_localization'
+    and preserves raw wall-clock difference strictly as a noise diagnostic.
+    """
+    n_tot = min(len(refined_domain_signatures), len(pool_domain_signatures))
+    n_ident = sum(
+        1 for a, b in zip(refined_domain_signatures, pool_domain_signatures) if a == b
+    )
+    equivalent = bool(n_tot > 0 and n_ident == n_tot)
+    if equivalent:
+        return {
+            "N_BE": None,
+            "N_BE_exact": "+inf",
+            "reason": "equivalent_localization",
+            "equivalent_localization": True,
+            "n_targets_identical_domain_signature": int(n_ident),
+            "n_targets_total": int(n_tot),
+            "offline_cost_sec": json_safe_float(delta_c_w),
+            "raw_online_savings_noise_diagnostic_sec": json_safe_float(raw_online_savings),
+            "quality_dominates": bool(quality_dominates),
+        }
+    be = _compute_breakeven(
+        c_off=delta_c_w,
+        online_savings=raw_online_savings,
+        quality_dominates=quality_dominates,
+        quality_reason=quality_reason,
+    )
+    return {
+        **be,
+        "equivalent_localization": False,
+        "n_targets_identical_domain_signature": int(n_ident),
+        "n_targets_total": int(n_tot),
+    }
+
+
+def compute_service_separated_breakeven_for_cell(
+    *,
+    cell_key: str,
+    slice_id: str,
+    recs: Sequence[Dict[str, Any]],
+    arms_cell: Dict[str, Any],
+    s2_rec: Dict[str, Any],
+    time_limit: float,
+    mip_rel_gap: float,
+    delta_cut: float,
+    r_cut: float = 0.02,
+) -> Dict[str, Any]:
+    """Compute P1-3 service-separated break-even: N_BE_K, N_BE_R, N_BE_global, N_BE_stat_quality."""
+    to_sum = arms_cell["Target-Only"]
+    to_walls = [parse_safe_float(r["arms"]["Target-Only"]["total_wall_sec"]) for r in recs]
+    to_tk2_capped = [
+        min(parse_safe_float(r["arms"]["Target-Only"]["T_K_2pct"]), time_limit)
+        if math.isfinite(parse_safe_float(r["arms"]["Target-Only"]["T_K_2pct"]))
+        else time_limit
+        for r in recs
+    ]
+    to_tcert2_capped = [
+        min(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")), time_limit)
+        if math.isfinite(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")))
+        else time_limit
+        for r in recs
+    ]
+    to_hit_rate = parse_safe_float(to_sum["hit_K_2pct_rate"])
+    to_med_gap = parse_safe_float(to_sum["rel_gap_to_L_ref"]["median"])
+    to_cert2_rate = sum(
+        1
+        for r in recs
+        if math.isfinite(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")))
+    ) / float(max(1, len(recs)))
+
+    r_total = compute_combined_stat_quality_gap(r_cut, mip_rel_gap)
+    exchangeability_holds = bool(slice_id != "OOD_demand_1p25x")
+
+    has_cut_adapt = "Cut-Only-AdaptiveHybrid" in arms_cell
+    cut_adapt_walls = (
+        [parse_safe_float(r["arms"]["Cut-Only-AdaptiveHybrid"]["total_wall_sec"]) for r in recs]
+        if has_cut_adapt
+        else []
+    )
+    cut_adapt_hit = (
+        parse_safe_float(arms_cell["Cut-Only-AdaptiveHybrid"]["hit_K_2pct_rate"])
+        if has_cut_adapt
+        else 0.0
+    )
+    cut_adapt_ret_r = (
+        parse_safe_float(arms_cell["Cut-Only-AdaptiveHybrid"].get("K_2pct_retained_in_R_rate", cut_adapt_hit))
+        if has_cut_adapt
+        else 0.0
+    )
+    cut_adapt_c_full, cut_adapt_c_excl = (
+        _arm_offline_costs("Cut-Only-AdaptiveHybrid", s2_rec) if has_cut_adapt else (0.0, 0.0)
+    )
+
+    arm_names = sorted(arms_cell.keys())
+    out_by_arm: Dict[str, Any] = {}
+    for aname in arm_names:
+        if aname == "Target-Only":
+            continue
+        a_sum = arms_cell[aname]
+        c_off_full, c_off_excl = _arm_offline_costs(aname, s2_rec)
+        a_walls = [parse_safe_float(r["arms"][aname]["total_wall_sec"]) for r in recs]
+        a_tk2_capped = [
+            min(parse_safe_float(r["arms"][aname]["T_K_2pct"]), time_limit)
+            if math.isfinite(parse_safe_float(r["arms"][aname]["T_K_2pct"]))
+            else time_limit
+            for r in recs
+        ]
+        a_hit_rate = parse_safe_float(a_sum["hit_K_2pct_rate"])
+        a_med_gap = parse_safe_float(a_sum["rel_gap_to_L_ref"]["median"])
+        is_rest_rate = parse_safe_float(a_sum["is_restricted_domain_rate"])
+        is_gen_only = aname.startswith("Gen-Only-")
+
+        # 1) N_BE_K: same K_0.02 discovery service (capped-mean Y(tau) vs Cold, hit-rate non-inferiority)
+        mean_tk2_sav = float(np.mean([t - a for t, a in zip(to_tk2_capped, a_tk2_capped)]))
+        k_qual_ok = bool(a_hit_rate >= to_hit_rate - 1e-9)
+        k_reason = "ok" if k_qual_ok else "hit_K_2pct_rate_below_cold"
+        n_be_k = {
+            "service": "K_0.02_discovery",
+            "comparator": "Target-Only",
+            "hit_K_2pct_rate": a_sum["hit_K_2pct_rate"],
+            "comparator_hit_K_2pct_rate": to_sum["hit_K_2pct_rate"],
+            "full_archive": _compute_breakeven(
+                c_off=c_off_full,
+                online_savings=mean_tk2_sav,
+                quality_dominates=k_qual_ok,
+                quality_reason=k_reason,
+            ),
+            "excl_archive": _compute_breakeven(
+                c_off=c_off_excl,
+                online_savings=mean_tk2_sav,
+                quality_dominates=k_qual_ok,
+                quality_reason=k_reason,
+            ),
+        }
+
+        # 2) N_BE_R: same restricted-domain solve service (comparator = Cut-Only-AdaptiveHybrid when active)
+        if is_gen_only or is_rest_rate == 0.0:
+            n_be_r: Dict[str, Any] = {
+                "service": "restricted_domain_solve",
+                "service_applicable": False,
+                "N_BE": None,
+                "reason": (
+                    "no_milp_solve_service"
+                    if is_gen_only
+                    else "arm_ran_full_domain_not_restricted_service"
+                ),
+            }
+        elif aname == "Cut-Only-AdaptiveHybrid" or not has_cut_adapt:
+            n_be_r = {
+                "service": "restricted_domain_solve",
+                "service_applicable": True,
+                "comparator": "self_baseline_Cut-Only-AdaptiveHybrid",
+                "N_BE": None,
+                "reason": "restricted_service_baseline_arm",
+            }
+        else:
+            # Incremental offline cost above Cut-Only-AdaptiveHybrid (marginal generator fit)
+            delta_c_r = max(0.0, c_off_excl - cut_adapt_c_excl)
+            r_sav = float(np.mean([b - a for b, a in zip(cut_adapt_walls, a_walls)]))
+            a_ret_r = parse_safe_float(a_sum.get("K_2pct_retained_in_R_rate", a_hit_rate))
+            r_qual_ok = bool(a_hit_rate >= cut_adapt_hit - 1e-9 and a_ret_r >= cut_adapt_ret_r - 1e-9)
+            n_be_r = {
+                "service": "restricted_domain_solve",
+                "service_applicable": True,
+                "comparator": "Cut-Only-AdaptiveHybrid",
+                "marginal_offline_cost_sec": json_safe_float(delta_c_r),
+                "marginal_over_cut_only": _compute_breakeven(
+                    c_off=delta_c_r,
+                    online_savings=r_sav,
+                    quality_dominates=r_qual_ok,
+                    quality_reason="ok" if r_qual_ok else "restricted_quality_below_cut_only",
+                ),
+            }
+
+        # 3) N_BE_global: same global certificate service (ONLY when is_restricted_domain_rate == 0 and solver dual exists!)
+        has_global_cert = (not is_gen_only) and (is_rest_rate <= 1e-12)
+        if not has_global_cert:
+            n_be_global: Dict[str, Any] = {
+                "service": "global_dual_certificate",
+                "service_applicable": False,
+                "N_BE": None,
+                "reason": (
+                    "no_global_dual_certificate_gen_only"
+                    if is_gen_only
+                    else "no_global_dual_certificate_restricted_domain"
+                ),
+            }
+        else:
+            mean_wall_sav = float(np.mean([t - a for t, a in zip(to_walls, a_walls)]))
+            a_tcert2_capped = [
+                min(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")), time_limit)
+                if math.isfinite(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")))
+                else time_limit
+                for r in recs
+            ]
+            a_cert2_rate = sum(
+                1
+                for r in recs
+                if math.isfinite(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")))
+            ) / float(max(1, len(recs)))
+            mean_cert2_sav = float(np.mean([t - a for t, a in zip(to_tcert2_capped, a_tcert2_capped)]))
+            g_qual_ok = bool(
+                a_hit_rate >= to_hit_rate - 1e-9
+                and (
+                    (math.isfinite(a_med_gap) and math.isfinite(to_med_gap) and a_med_gap <= to_med_gap + 0.005)
+                    or (not math.isfinite(to_med_gap))
+                )
+            )
+            cert2_qual_ok = bool(a_cert2_rate >= to_cert2_rate - 1e-9)
+            n_be_global = {
+                "service": "global_dual_certificate",
+                "service_applicable": True,
+                "comparator": "Target-Only",
+                "global_opt_wall_full_archive": _compute_breakeven(
+                    c_off=c_off_full,
+                    online_savings=mean_wall_sav,
+                    quality_dominates=g_qual_ok,
+                    quality_reason="ok" if g_qual_ok else "global_opt_quality_below_cold",
+                ),
+                "global_opt_wall_excl_archive": _compute_breakeven(
+                    c_off=c_off_excl,
+                    online_savings=mean_wall_sav,
+                    quality_dominates=g_qual_ok,
+                    quality_reason="ok" if g_qual_ok else "global_opt_quality_below_cold",
+                ),
+                "global_cert_2pct_full_archive": _compute_breakeven(
+                    c_off=c_off_full,
+                    online_savings=mean_cert2_sav,
+                    quality_dominates=cert2_qual_ok,
+                    quality_reason="ok" if cert2_qual_ok else "global_cert_2pct_rate_below_cold",
+                ),
+            }
+
+        # 4) N_BE_stat_quality: combined statistical global quality gap r_total = (1+r_cut)/(1-eps_R) - 1
+        if is_gen_only:
+            n_be_stat: Dict[str, Any] = {
+                "service": "statistical_global_quality_combined",
+                "service_applicable": False,
+                "N_BE": None,
+                "reason": "no_restricted_solver_certificate",
+            }
+        else:
+            # Restricted solve completion delivers r_total = (1+r_cut)/(1-eps_R)-1 at risk delta_cut (ID only!)
+            # Compare against Cold's global 2% cert time T_cert_2pct AND Cold's full solve wall time (labeled clearly)
+            sav_vs_cold_cert2 = float(np.mean([t - a for t, a in zip(to_tcert2_capped, a_walls)]))
+            sav_vs_cold_opt = float(np.mean([t - a for t, a in zip(to_walls, a_walls)]))
+            ret_rate = parse_safe_float(a_sum.get("K_2pct_retained_rate", a_hit_rate))
+            stat_qual_ok = bool(
+                exchangeability_holds
+                and a_sum.get("validity_kind") in (ValidityKind.FINITE_SAMPLE.value, ValidityKind.DETERMINISTIC.value)
+                and ret_rate >= 1.0 - float(delta_cut) - 1e-9
+            )
+            stat_reason = (
+                "ok"
+                if stat_qual_ok
+                else (
+                    "ood_no_exchangeability_coverage_claim"
+                    if not exchangeability_holds
+                    else (
+                        "model_based_not_finite_sample"
+                        if a_sum.get("validity_kind") == ValidityKind.MODEL_BASED.value
+                        else "empirical_retention_below_1_minus_delta_cut"
+                    )
+                )
+            )
+            n_be_stat = {
+                "service": "statistical_global_quality_combined",
+                "service_applicable": True,
+                "r_cut": json_safe_float(r_cut),
+                "eps_R": json_safe_float(mip_rel_gap),
+                "r_total": json_safe_float(r_total),
+                "delta_cut": json_safe_float(delta_cut),
+                "validity_kind": a_sum.get("validity_kind"),
+                "exchangeability_holds": exchangeability_holds,
+                "vs_cold_T_cert_2pct_full_archive": _compute_breakeven(
+                    c_off=c_off_full,
+                    online_savings=sav_vs_cold_cert2,
+                    quality_dominates=stat_qual_ok,
+                    quality_reason=stat_reason,
+                ),
+                "vs_cold_T_cert_2pct_excl_archive": _compute_breakeven(
+                    c_off=c_off_excl,
+                    online_savings=sav_vs_cold_cert2,
+                    quality_dominates=stat_qual_ok,
+                    quality_reason=stat_reason,
+                ),
+                "vs_cold_full_wall_full_archive_reference_only": _compute_breakeven(
+                    c_off=c_off_full,
+                    online_savings=sav_vs_cold_opt,
+                    quality_dominates=stat_qual_ok,
+                    quality_reason=stat_reason,
+                ),
+            }
+
+        out_by_arm[aname] = {
+            "validity_kind": a_sum["validity_kind"],
+            "N_BE_K": n_be_k,
+            "N_BE_R": n_be_r,
+            "N_BE_global": n_be_global,
+            "N_BE_stat_quality": n_be_stat,
+        }
+
+    return out_by_arm
 
 
 def _arm_offline_costs(arm_name: str, s2_rec: Dict[str, Any]) -> Tuple[float, float]:
@@ -3391,20 +4083,28 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     sv = str(a.get("sampling_semantics", "unknown"))
                     sem_counts[sv] = sem_counts.get(sv, 0) + 1
                 asum["sampling_semantics_counts"] = sem_counts
-                asum["online_effective_n_median"] = _stats_with_inf(
-                    [
-                        parse_safe_float(a["online_update_diagnostics"]["effective_n"])
-                        for a in arows
-                    ]
-                )["median"]
-                asum["online_collapse_warning_rate"] = json_safe_float(
-                    sum(
-                        1
-                        for a in arows
-                        if parse_safe_float(a["online_update_diagnostics"]["collapse_warning"]) > 0.5
-                    )
-                    / float(n_a)
+                asum["arm_execution_regime"] = arows[0].get(
+                    "arm_execution_regime",
+                    "static_localization_plus_conditional_generation",
                 )
+                asum["online_feedback_active"] = bool(
+                    any(a.get("online_feedback_active", False) for a in arows)
+                )
+                if all("online_update_diagnostics" in a for a in arows):
+                    asum["online_effective_n_median"] = _stats_with_inf(
+                        [
+                            parse_safe_float(a["online_update_diagnostics"]["effective_n"])
+                            for a in arows
+                        ]
+                    )["median"]
+                    asum["online_collapse_warning_rate"] = json_safe_float(
+                        sum(
+                            1
+                            for a in arows
+                            if parse_safe_float(a["online_update_diagnostics"]["collapse_warning"]) > 0.5
+                        )
+                        / float(n_a)
+                    )
             arms_cell[aname] = asum
 
         cell_summaries[cell_key] = {
@@ -3445,7 +4145,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     "lpcomp_verification_sec_max": arms_cell[l_name]["verification_sec_max"],
                 }
 
-        # Attribution & Full-cost Break-Even N_BE vs Target-Only
+        # Attribution & Service-Separated Break-Even (P1-3)
         to_sum = arms_cell["Target-Only"]
         to_walls = [parse_safe_float(r["arms"]["Target-Only"]["total_wall_sec"]) for r in recs]
         to_tk2_capped = [
@@ -3454,11 +4154,8 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             else time_limit
             for r in recs
         ]
-        to_hit_rate = parse_safe_float(to_sum["hit_K_2pct_rate"])
-        to_med_gap = parse_safe_float(to_sum["rel_gap_to_L_ref"]["median"])
 
         cell_attr: Dict[str, Any] = {}
-        cell_be: Dict[str, Any] = {}
         for aname in arm_names:
             if aname == "Target-Only":
                 continue
@@ -3472,20 +4169,6 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             ]
             wall_savings_vec = [t - a for t, a in zip(to_walls, a_walls)]
             tk2_savings_vec = [t - a for t, a in zip(to_tk2_capped, a_tk2_capped)]
-            mean_wall_sav = float(np.mean(wall_savings_vec))
-            mean_tk2_sav = float(np.mean(tk2_savings_vec))
-
-            a_hit_rate = parse_safe_float(a_sum["hit_K_2pct_rate"])
-            a_med_gap = parse_safe_float(a_sum["rel_gap_to_L_ref"]["median"])
-            qual_dom = bool(
-                a_hit_rate >= to_hit_rate - 1e-9
-                and (
-                    (math.isfinite(a_med_gap) and math.isfinite(to_med_gap) and a_med_gap <= to_med_gap + 0.005)
-                    or (not math.isfinite(to_med_gap))
-                )
-            )
-            qual_reason = "ok" if qual_dom else "quality_failed_to_dominate_target_only"
-
             cell_attr[aname] = {
                 "validity_kind": a_sum["validity_kind"],
                 "paired_wall_savings_sec": _stats_with_inf(wall_savings_vec),
@@ -3497,33 +4180,19 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 "rel_gap_to_L_ref_median": a_sum["rel_gap_to_L_ref"]["median"],
                 "K_2pct_retained_rate": a_sum.get("K_2pct_retained_rate"),
             }
-
-            c_off_full, c_off_excl_arch = _arm_offline_costs(aname, s2_rec)
-            cell_be[aname] = {
-                "validity_kind": a_sum["validity_kind"],
-                "wall_sec_full_archive": _compute_breakeven(
-                    c_off=c_off_full,
-                    online_savings=mean_wall_sav,
-                    quality_dominates=qual_dom,
-                    quality_reason=qual_reason,
-                ),
-                "wall_sec_excl_archive": _compute_breakeven(
-                    c_off=c_off_excl_arch,
-                    online_savings=mean_wall_sav,
-                    quality_dominates=qual_dom,
-                    quality_reason=qual_reason,
-                ),
-                "T_K_2pct_full_archive": _compute_breakeven(
-                    c_off=c_off_full,
-                    online_savings=mean_tk2_sav,
-                    quality_dominates=qual_dom,
-                    quality_reason=qual_reason,
-                ),
-            }
         attribution_summary[cell_key] = cell_attr
-        breakeven_full[cell_key] = cell_be
+        breakeven_full[cell_key] = compute_service_separated_breakeven_for_cell(
+            cell_key=cell_key,
+            slice_id=str(recs[0]["unit"]["slice_id"]),
+            recs=recs,
+            arms_cell=arms_cell,
+            s2_rec=s2_rec,
+            time_limit=time_limit,
+            mip_rel_gap=mip_rel_gap,
+            delta_cut=eff_delta,
+        )
 
-        # Marginal Witness Break-Even N_BE^W (§4.5) comparing refined vs Pool-only
+        # P1-2 domain_signature-guarded Marginal Witness Break-Even N_BE^W
         extra_wit = s2_rec["offline_costs"]["extra_short_mip_sec_by_mode"]
         witness_pairs: List[Tuple[str, str, str, str]] = [
             ("Bi-Pruner-L1", "Bi-Pruner-L1-Pool", "quantile_adaptive_hybrid", "Bi-Pruner-L1_Adapt_vs_Pool"),
@@ -3562,22 +4231,41 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             q_dom_w = bool(ref_hit >= pool_hit - 1e-9 and ref_ret >= pool_ret - 1e-9)
             q_reason_w = "ok" if q_dom_w else "refined_witness_failed_to_dominate_pool_quality"
 
+            ref_sigs = [
+                str(
+                    r["arms"][ref_arm].get("domain_signature_hash")
+                    or r["stalactite_audit"].get(wit_mode, {}).get("domain_signature_hash", "")
+                )
+                for r in recs
+            ]
+            pool_sigs = [
+                str(
+                    r["arms"][pool_arm].get("domain_signature_hash")
+                    or r["stalactite_audit"].get("pool_only", {}).get("domain_signature_hash", "")
+                )
+                for r in recs
+            ]
+
             breakeven_witness.setdefault(cell_key, {})[pair_label] = {
                 "refined_arm": ref_arm,
                 "pool_arm": pool_arm,
                 "witness_mode": wit_mode,
                 "delta_offline_witness_sec": json_safe_float(delta_c_w),
-                "wall_sec": _compute_breakeven(
-                    c_off=delta_c_w,
-                    online_savings=delta_on_wall,
+                "wall_sec": compute_guarded_witness_breakeven(
+                    delta_c_w=delta_c_w,
+                    raw_online_savings=delta_on_wall,
                     quality_dominates=q_dom_w,
                     quality_reason=q_reason_w,
+                    refined_domain_signatures=ref_sigs,
+                    pool_domain_signatures=pool_sigs,
                 ),
-                "T_K_2pct": _compute_breakeven(
-                    c_off=delta_c_w,
-                    online_savings=delta_on_tk2,
+                "T_K_2pct": compute_guarded_witness_breakeven(
+                    delta_c_w=delta_c_w,
+                    raw_online_savings=delta_on_tk2,
                     quality_dominates=q_dom_w,
                     quality_reason=q_reason_w,
+                    refined_domain_signatures=ref_sigs,
+                    pool_domain_signatures=pool_sigs,
                 ),
             }
 
@@ -3608,7 +4296,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             "attribution_vs_target_only": attribution_summary,
         },
         "breakeven_analysis": {
-            "full_cost_N_BE_vs_target_only": breakeven_full,
+            "service_separated_N_BE_vs_target_only": breakeven_full,
             "marginal_witness_N_BE_W": breakeven_witness,
         },
     }
@@ -3636,6 +4324,612 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 "n_stage2_verified": len(stage2_records),
                 "n_stage3_verified": len(stage3_records),
                 "n_cells": len(cell_summaries),
+            },
+            indent=2,
+        ),
+        flush=True,
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Zero-Resolve Derived Re-Aggregation of Immutable phase1a_tracka_v1 Receipts
+# ---------------------------------------------------------------------------
+
+EXPECTED_V1_RAW_SUMMARY_SHA256 = (
+    "40c0009c38355d9c07c885bf7817d4fe31b3071ad6cd379ab0510a72710f6dc3"
+)
+
+
+def cmd_derived_reaggregate(args: argparse.Namespace) -> int:
+    """Zero-resolve derived re-aggregation of existing immutable phase1a_tracka_v1 NFS receipts.
+
+    Performs ZERO MILP solves and ZERO LP solves. Reads immutable receipts strictly read-only
+    and writes compact `phase1a_tracka_summary_derived_v1p1.json` containing:
+      (a) Immutable raw summary SHA-256 + domain_signature-guarded N_BE_W + service-separated N_BE
+      (b) Compact per-target tables for ID_mixed_M50, ID_primary_M120, OOD_demand_1p25x_M120
+      (c) Exact actual execution unit ledger proving exact core-hours across Stage 1/2/3
+      (d) Critical calibration coordinate diagnostics on F_primary_M120 & F_mixed_M50 (GPT-6 Pro §4.1)
+    """
+    source_dir = Path(args.source_work_dir).resolve()
+    raw_summary_path = source_dir / "phase1a_tracka_summary.json"
+    if not raw_summary_path.exists():
+        raise FileNotFoundError(f"Missing immutable raw summary: {raw_summary_path}")
+
+    raw_summary_sha256 = _file_sha256(raw_summary_path)
+    if args.expected_raw_sha256 and raw_summary_sha256 != args.expected_raw_sha256:
+        raise RuntimeError(
+            f"Raw summary SHA-256 mismatch: got {raw_summary_sha256}, expected {args.expected_raw_sha256}"
+        )
+    raw_summary = json.loads(raw_summary_path.read_text(encoding="utf-8"))
+    orig_gov = raw_summary["governance_audit"]
+    smoke = bool(orig_gov.get("smoke", False))
+    time_limit = float(orig_gov.get("time_limit", 60.0))
+    mip_rel_gap = float(orig_gov.get("mip_rel_gap", 1e-4))
+    eff_delta = float(orig_gov.get("delta_cut", 0.05))
+
+    manifest = build_manifest(smoke=smoke)
+    manifest_hash = compute_manifest_hash(manifest)
+    if manifest_hash != orig_gov["manifest_hash"]:
+        raise RuntimeError(
+            f"Manifest hash mismatch vs immutable v1 summary: {manifest_hash} != {orig_gov['manifest_hash']}"
+        )
+    configs = build_stage2_configs(smoke=smoke)
+    units = build_stage3_units(manifest, smoke=smoke)
+
+    # 1) Load all Stage-1 raw JSONs strictly read-only
+    stage1_by_idx: Dict[int, Dict[str, Any]] = {}
+    stage1_by_id: Dict[str, Dict[str, Any]] = {}
+    s1_worker_wall_sum = 0.0
+    for sp in manifest:
+        idx = int(sp["stage1_index"])
+        p = source_dir / "stage1_raw" / f"inst_{idx:03d}.json"
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if rec["run_governance"]["run_id"] != orig_gov["run_id"]:
+            raise RuntimeError(f"Stage-1 run_id mismatch on inst_{idx:03d}")
+        stage1_by_idx[idx] = rec
+        stage1_by_id[str(sp["instance_id"])] = rec
+        s1_worker_wall_sum += parse_safe_float(rec["total_wall_sec"])
+
+    # 2) Load all Stage-2 _cal.json + .pkl strictly read-only
+    stage2_cal: Dict[str, Dict[str, Any]] = {}
+    stage2_bundles: Dict[str, Dict[str, Any]] = {}
+    for cfg in configs:
+        ck = cfg["config_key"]
+        cal_p = source_dir / "stage2_models" / f"{cfg['family_id']}_M{cfg['M_src']}_cal.json"
+        pkl_p = source_dir / "stage2_models" / f"{cfg['family_id']}_M{cfg['M_src']}.pkl"
+        stage2_cal[ck] = json.loads(cal_p.read_text(encoding="utf-8"))
+        with open(pkl_p, "rb") as fh:
+            stage2_bundles[ck] = pickle.load(fh)
+
+    # 3) Load all Stage-3 raw JSONs strictly read-only
+    stage3_records: List[Dict[str, Any]] = []
+    s3_worker_wall_sum = 0.0
+    for u in units:
+        u_idx = int(u["unit_index"])
+        u_path = source_dir / "stage3_raw" / f"unit_{u_idx:03d}.json"
+        rec = json.loads(u_path.read_text(encoding="utf-8"))
+        if rec["run_governance"]["run_id"] != orig_gov["run_id"]:
+            raise RuntimeError(f"Stage-3 run_id mismatch on unit_{u_idx:03d}")
+        stage3_records.append(rec)
+        s3_worker_wall_sum += parse_safe_float(rec["unit_wall_sec"])
+
+    # 4) Load shard receipts strictly read-only for exact actual execution unit ledger
+    shards_dir = source_dir / "shards"
+    s1_shards = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(shards_dir.glob("stage1_shard_*.json"))]
+    s2_shards = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(shards_dir.glob("stage2_shard_*.json"))]
+    s3_shards = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(shards_dir.glob("stage3_shard_*.json"))]
+
+    s2_worker_wall_sum = float(sum(parse_safe_float(sh["wall_sec"]) for sh in s2_shards))
+    s1_shard_wall_sum = float(sum(parse_safe_float(sh["shard_wall_sec"]) for sh in s1_shards))
+    s3_shard_wall_sum = float(sum(parse_safe_float(sh["shard_wall_sec"]) for sh in s3_shards))
+
+    # Cross-check internal Stage-2 measured cost components
+    s2_component_wall_sum = 0.0
+    for ck, cal_rec in stage2_cal.items():
+        oc = cal_rec["offline_costs"]
+        # Stage-2 executes fit(L1+L2A+L2N+OOF) + static_prior_index + cal_score_pred +
+        # pool_only + short_mip_cache (shared between adaptive and uniform -> uniform total covers union)
+        s2_component_wall_sum += (
+            parse_safe_float(oc["offline_fit_sec_total_with_oof"])
+            + parse_safe_float(oc["static_prior_index_sec"])
+            + parse_safe_float(oc["cal_score_pred_sec"])
+            + parse_safe_float(oc["witness_sec_by_mode"]["uniform_hybrid"])
+        )
+
+    total_worker_wall_sec = s1_worker_wall_sum + s2_worker_wall_sum + s3_worker_wall_sum
+    actual_execution_unit_ledger = {
+        "zero_re_solves": True,
+        "stages": [
+            {
+                "stage": "stage1_cold_reference_milps",
+                "unit_count": len(stage1_by_idx),
+                "sum_actual_worker_wall_sec": json_safe_float(s1_worker_wall_sum),
+                "core_hours": json_safe_float(s1_worker_wall_sum / 3600.0),
+                "n_shards": len(s1_shards),
+                "sum_shard_wall_sec": json_safe_float(s1_shard_wall_sum),
+            },
+            {
+                "stage": "stage2_model_fit_and_witness_calibration",
+                "unit_count": len(stage2_cal),
+                "sum_actual_worker_wall_sec": json_safe_float(s2_worker_wall_sum),
+                "core_hours": json_safe_float(s2_worker_wall_sum / 3600.0),
+                "n_shards": len(s2_shards),
+                "sum_internal_component_sec": json_safe_float(s2_component_wall_sum),
+            },
+            {
+                "stage": "stage3_target_arm_evaluations",
+                "unit_count": len(stage3_records),
+                "sum_actual_worker_wall_sec": json_safe_float(s3_worker_wall_sum),
+                "core_hours": json_safe_float(s3_worker_wall_sum / 3600.0),
+                "n_shards": len(s3_shards),
+                "sum_shard_wall_sec": json_safe_float(s3_shard_wall_sum),
+            },
+        ],
+        "total_units": len(stage1_by_idx) + len(stage2_cal) + len(stage3_records),
+        "total_actual_worker_wall_sec": json_safe_float(total_worker_wall_sec),
+        "total_core_hours": json_safe_float(total_worker_wall_sec / 3600.0),
+        "note": (
+            "Exact sum of isolated single-threaded worker wall-clock durations from Stage-1 "
+            "(218 inst JSONs), Stage-2 (5 single-config shard JSONs), and Stage-3 (144 unit JSONs). "
+            "Campaign reused Stage-1 cold references and shared Short-MIP cache."
+        ),
+    }
+
+    # 5) Reconstruct EXACT float64 domain_signatures for all 144 Stage-3 units (ZERO solver calls!)
+    manifest_by_idx = {int(sp["stage1_index"]): sp for sp in manifest}
+    inst_ctx_cache: Dict[int, Tuple[TrackACFLPInstance, StructuredContext]] = {}
+    unit_domain_sigs: Dict[int, Dict[str, str]] = {}
+    unit_domain_n_fixed: Dict[int, Dict[str, int]] = {}
+
+    for rec in stage3_records:
+        u = rec["unit"]
+        u_idx = int(u["unit_index"])
+        s1_idx = int(u["stage1_index"])
+        ck = str(u["config_key"])
+        if s1_idx not in inst_ctx_cache:
+            inst = instantiate_phase1a_instance(manifest_by_idx[s1_idx])
+            inst_ctx_cache[s1_idx] = (inst, build_structured_context(inst))
+        _, ctx = inst_ctx_cache[s1_idx]
+
+        bundle = stage2_bundles[ck]
+        l1_model: L1ParametricLaw = bundle["models"]["L1"]
+        l1_st = l1_model.predict_marginal_stats(ctx)
+        a_b_exact = float(bundle["a_b"])
+        a_c_exact = float(bundle["a_c"])
+        cs_exact = bundle["cal_suite"]
+
+        sigs_u: Dict[str, str] = {}
+        nfix_u: Dict[str, int] = {}
+        for mode_k in ("pool_only", "quantile_adaptive_hybrid", "uniform_hybrid"):
+            q_exact = parse_safe_float(cs_exact[mode_k]["split_conformal"]["q_hat"])
+            cd = MixedBoxCutDomain(
+                context=ctx,
+                q_hat=q_exact,
+                q_prob_bin=l1_st["bin_prob"],
+                mu_cont=l1_st["cont_mean"],
+                sigma_cont=l1_st["cont_std"],
+                a_b=a_b_exact,
+                a_c=a_c_exact,
+                empty_binary_fallback="relax_coord_to_full",
+            )
+            sigs_u[mode_k] = compute_domain_signature_hash(cd)
+            nfix_u[mode_k] = int(round(cd.log_volume_and_fixing()["n_fixed_binaries"]))
+        unit_domain_sigs[u_idx] = sigs_u
+        unit_domain_n_fixed[u_idx] = nfix_u
+
+    # 6) Recompute (a) domain_signature-guarded N_BE_W & service-separated N_BE across ALL cells
+    s3_by_cell: Dict[str, List[Dict[str, Any]]] = {}
+    for rec in stage3_records:
+        s3_by_cell.setdefault(str(rec["unit"]["cell_key"]), []).append(rec)
+
+    service_separated_be: Dict[str, Any] = {}
+    guarded_witness_be: Dict[str, Any] = {}
+    domain_equiv_audit: Dict[str, Any] = {}
+
+    for cell_key, recs in sorted(s3_by_cell.items()):
+        recs.sort(key=lambda r: int(r["unit"]["role_index"]))
+        cfg_key = str(recs[0]["unit"]["config_key"])
+        s2_rec = stage2_cal[cfg_key]
+        arms_cell = raw_summary["stage3_cell_by_arm"][cell_key]["arms"]
+
+        service_separated_be[cell_key] = compute_service_separated_breakeven_for_cell(
+            cell_key=cell_key,
+            slice_id=str(recs[0]["unit"]["slice_id"]),
+            recs=recs,
+            arms_cell=arms_cell,
+            s2_rec=s2_rec,
+            time_limit=time_limit,
+            mip_rel_gap=mip_rel_gap,
+            delta_cut=eff_delta,
+        )
+
+        # Domain equivalence audit between pool_only and refined modes
+        pool_sigs_cell = [unit_domain_sigs[int(r["unit"]["unit_index"])]["pool_only"] for r in recs]
+        adapt_sigs_cell = [
+            unit_domain_sigs[int(r["unit"]["unit_index"])]["quantile_adaptive_hybrid"] for r in recs
+        ]
+        unif_sigs_cell = [
+            unit_domain_sigs[int(r["unit"]["unit_index"])]["uniform_hybrid"] for r in recs
+        ]
+        domain_equiv_audit[cell_key] = {
+            "n_targets": len(recs),
+            "adapt_vs_pool_identical_count": sum(a == b for a, b in zip(adapt_sigs_cell, pool_sigs_cell)),
+            "unif_vs_pool_identical_count": sum(a == b for a, b in zip(unif_sigs_cell, pool_sigs_cell)),
+            "adapt_vs_pool_all_equivalent": all(a == b for a, b in zip(adapt_sigs_cell, pool_sigs_cell)),
+            "unif_vs_pool_all_equivalent": all(a == b for a, b in zip(unif_sigs_cell, pool_sigs_cell)),
+        }
+
+        extra_wit = s2_rec["offline_costs"]["extra_short_mip_sec_by_mode"]
+        witness_pairs: List[Tuple[str, str, str, str]] = [
+            ("Bi-Pruner-L1", "Bi-Pruner-L1-Pool", "quantile_adaptive_hybrid", "Bi-Pruner-L1_Adapt_vs_Pool"),
+            ("Bi-Pruner-L2A", "Bi-Pruner-L2A-Pool", "quantile_adaptive_hybrid", "Bi-Pruner-L2A_Adapt_vs_Pool"),
+            ("Bi-Pruner-L2N", "Bi-Pruner-L2N-Pool", "quantile_adaptive_hybrid", "Bi-Pruner-L2N_Adapt_vs_Pool"),
+            ("Bi-Pruner-L1-UniformHybrid", "Bi-Pruner-L1-Pool", "uniform_hybrid", "Bi-Pruner-L1_Unif_vs_Pool"),
+            ("Cut-Only-AdaptiveHybrid", "Cut-Only-Pool", "quantile_adaptive_hybrid", "Cut-Only_Adapt_vs_Pool"),
+            ("Cut-Only-UniformHybrid", "Cut-Only-Pool", "uniform_hybrid", "Cut-Only_Unif_vs_Pool"),
+        ]
+        for ref_arm, pool_arm, wit_mode, pair_label in witness_pairs:
+            if ref_arm not in arms_cell or pool_arm not in arms_cell:
+                continue
+            delta_c_w = parse_safe_float(extra_wit[wit_mode])
+            ref_walls = [parse_safe_float(r["arms"][ref_arm]["total_wall_sec"]) for r in recs]
+            pool_walls = [parse_safe_float(r["arms"][pool_arm]["total_wall_sec"]) for r in recs]
+            delta_on_wall = float(np.mean([p - q for p, q in zip(pool_walls, ref_walls)]))
+
+            ref_tk2 = [
+                min(parse_safe_float(r["arms"][ref_arm]["T_K_2pct"]), time_limit)
+                if math.isfinite(parse_safe_float(r["arms"][ref_arm]["T_K_2pct"]))
+                else time_limit
+                for r in recs
+            ]
+            pool_tk2 = [
+                min(parse_safe_float(r["arms"][pool_arm]["T_K_2pct"]), time_limit)
+                if math.isfinite(parse_safe_float(r["arms"][pool_arm]["T_K_2pct"]))
+                else time_limit
+                for r in recs
+            ]
+            delta_on_tk2 = float(np.mean([p - q for p, q in zip(pool_tk2, ref_tk2)]))
+
+            ref_hit = parse_safe_float(arms_cell[ref_arm]["hit_K_2pct_rate"])
+            pool_hit = parse_safe_float(arms_cell[pool_arm]["hit_K_2pct_rate"])
+            ref_ret = parse_safe_float(arms_cell[ref_arm].get("K_2pct_retained_rate", ref_hit))
+            pool_ret = parse_safe_float(arms_cell[pool_arm].get("K_2pct_retained_rate", pool_hit))
+            q_dom_w = bool(ref_hit >= pool_hit - 1e-9 and ref_ret >= pool_ret - 1e-9)
+            q_reason_w = "ok" if q_dom_w else "refined_witness_failed_to_dominate_pool_quality"
+
+            ref_sigs = adapt_sigs_cell if wit_mode == "quantile_adaptive_hybrid" else unif_sigs_cell
+            guarded_witness_be.setdefault(cell_key, {})[pair_label] = {
+                "refined_arm": ref_arm,
+                "pool_arm": pool_arm,
+                "witness_mode": wit_mode,
+                "delta_offline_witness_sec": json_safe_float(delta_c_w),
+                "wall_sec": compute_guarded_witness_breakeven(
+                    delta_c_w=delta_c_w,
+                    raw_online_savings=delta_on_wall,
+                    quality_dominates=q_dom_w,
+                    quality_reason=q_reason_w,
+                    refined_domain_signatures=ref_sigs,
+                    pool_domain_signatures=pool_sigs_cell,
+                ),
+                "T_K_2pct": compute_guarded_witness_breakeven(
+                    delta_c_w=delta_c_w,
+                    raw_online_savings=delta_on_tk2,
+                    quality_dominates=q_dom_w,
+                    quality_reason=q_reason_w,
+                    refined_domain_signatures=ref_sigs,
+                    pool_domain_signatures=pool_sigs_cell,
+                ),
+            }
+
+    # 7) (b) Compact per-target tables for ID_mixed_M50, ID_primary_M120, OOD_demand_1p25x_M120
+    per_target_cells = ("ID_mixed_M50", "ID_primary_M120", "OOD_demand_1p25x_M120")
+    per_target_tables: Dict[str, Any] = {}
+    for ckey in per_target_cells:
+        if ckey not in s3_by_cell:
+            continue
+        recs = sorted(s3_by_cell[ckey], key=lambda r: int(r["unit"]["role_index"]))
+        rows_out: List[Dict[str, Any]] = []
+        for r in recs:
+            u = r["unit"]
+            u_idx = int(u["unit_index"])
+            a_to = r["arms"]["Target-Only"]
+            a_pool = r["arms"]["Cut-Only-Pool"]
+            a_adapt = r["arms"]["Cut-Only-AdaptiveHybrid"]
+            st_pool = r["stalactite_audit"]["pool_only"]
+            st_adapt = r["stalactite_audit"]["quantile_adaptive_hybrid"]
+            c_nodes = int(a_to["mip_node_count"])
+            p_nodes = int(a_pool["mip_node_count"])
+            ad_nodes = int(a_adapt["mip_node_count"])
+            p_fix = int(st_pool["n_fixed_binaries"])
+            ad_fix = int(st_adapt["n_fixed_binaries"])
+            sig_p = unit_domain_sigs[u_idx]["pool_only"]
+            sig_a = unit_domain_sigs[u_idx]["quantile_adaptive_hybrid"]
+
+            row_entry: Dict[str, Any] = {
+                "target_id": str(u["instance_id"]),
+                "role_index": int(u["role_index"]),
+                "seed": int(u["seed"]),
+                "cold_nodes": c_nodes,
+                "pool_nodes": p_nodes,
+                "adaptive_nodes": ad_nodes,
+                "node_delta_pool_minus_adapt": p_nodes - ad_nodes,
+                "node_delta_cold_minus_adapt": c_nodes - ad_nodes,
+                "pool_n_fixed_binaries": p_fix,
+                "adaptive_n_fixed_binaries": ad_fix,
+                "extra_fixed_binary_count": ad_fix - p_fix,
+                "domain_signature_differs_pool_vs_adapt": bool(sig_p != sig_a),
+                "cold_T_K_2pct": a_to["T_K_2pct"],
+                "cold_T_cert_2pct": a_to.get("T_cert_2pct"),
+                "cold_wall_sec": a_to["total_wall_sec"],
+                "pool_T_K_2pct": a_pool["T_K_2pct"],
+                "pool_wall_sec": a_pool["total_wall_sec"],
+                "adaptive_T_K_2pct": a_adapt["T_K_2pct"],
+                "adaptive_wall_sec": a_adapt["total_wall_sec"],
+                "pool_cold_opt_in_R": bool(st_pool["cold_opt_in_R"]),
+                "pool_any_K2pct_in_R": bool(st_pool["any_pool_K2pct_in_R"]),
+                "adaptive_cold_opt_in_R": bool(st_adapt["cold_opt_in_R"]),
+                "adaptive_any_K2pct_in_R": bool(st_adapt["any_pool_K2pct_in_R"]),
+                "pool_K2pct_retained_in_R": bool(a_pool.get("K_2pct_retained_in_R", False)),
+                "adaptive_K2pct_retained_in_R": bool(a_adapt.get("K_2pct_retained_in_R", False)),
+            }
+            if "Bi-Pruner-L2N" in r["arms"]:
+                row_entry["bi_l2n_T_K_2pct"] = r["arms"]["Bi-Pruner-L2N"]["T_K_2pct"]
+                row_entry["bi_l2n_wall_sec"] = r["arms"]["Bi-Pruner-L2N"]["total_wall_sec"]
+                row_entry["bi_l2n_nodes"] = int(r["arms"]["Bi-Pruner-L2N"]["mip_node_count"])
+            if "FullDom-WarmStart-L2N" in r["arms"]:
+                row_entry["fulldom_l2n_T_K_2pct"] = r["arms"]["FullDom-WarmStart-L2N"]["T_K_2pct"]
+                row_entry["fulldom_l2n_wall_sec"] = r["arms"]["FullDom-WarmStart-L2N"]["total_wall_sec"]
+            if "Gen-Only-LPComp-L2N" in r["arms"]:
+                row_entry["lpcomp_l2n_T_K_2pct"] = r["arms"]["Gen-Only-LPComp-L2N"]["T_K_2pct"]
+                row_entry["lpcomp_l2n_wall_sec"] = r["arms"]["Gen-Only-LPComp-L2N"]["total_wall_sec"]
+            rows_out.append(row_entry)
+
+        nonzero_pool_to_adapt = [
+            {
+                "target_id": row["target_id"],
+                "node_delta_pool_minus_adapt": row["node_delta_pool_minus_adapt"],
+                "extra_fixed_binary_count": row["extra_fixed_binary_count"],
+                "pool_nodes": row["pool_nodes"],
+                "adaptive_nodes": row["adaptive_nodes"],
+            }
+            for row in rows_out
+            if row["node_delta_pool_minus_adapt"] != 0
+        ]
+        sum_cold = sum(r["cold_nodes"] for r in rows_out)
+        sum_pool = sum(r["pool_nodes"] for r in rows_out)
+        sum_adapt = sum(r["adaptive_nodes"] for r in rows_out)
+        per_target_tables[ckey] = {
+            "n_targets": len(rows_out),
+            "checksum": {
+                "sum_cold_nodes": sum_cold,
+                "sum_pool_nodes": sum_pool,
+                "sum_adaptive_nodes": sum_adapt,
+                "mean_cold_nodes": json_safe_float(sum_cold / float(max(1, len(rows_out)))),
+                "mean_pool_nodes": json_safe_float(sum_pool / float(max(1, len(rows_out)))),
+                "mean_adaptive_nodes": json_safe_float(sum_adapt / float(max(1, len(rows_out)))),
+                "total_node_reduction_pool_to_adapt": sum_pool - sum_adapt,
+                "total_node_reduction_cold_to_adapt": sum_cold - sum_adapt,
+                "n_targets_extra_fixed_binary": sum(
+                    1 for r in rows_out if r["extra_fixed_binary_count"] > 0
+                ),
+                "total_extra_fixed_binaries": sum(r["extra_fixed_binary_count"] for r in rows_out),
+                "nonzero_pool_to_adapt_node_deltas": nonzero_pool_to_adapt,
+            },
+            "targets": rows_out,
+        }
+
+    # 8) (d) Critical calibration coordinate diagnostics on F_primary_M120 & F_mixed_M50 (GPT-6 Pro §4.1)
+    cal_diag_targets = ("F_primary_M120", "F_mixed_M50")
+    critical_cal_diagnostics: Dict[str, Any] = {}
+    spec_by_id = {str(sp["instance_id"]): sp for sp in manifest}
+
+    for ck in cal_diag_targets:
+        if ck not in stage2_bundles:
+            continue
+        bundle = stage2_bundles[ck]
+        l1_model: L1ParametricLaw = bundle["models"]["L1"]
+        a_b_val = float(bundle["a_b"])
+        a_c_val = float(bundle["a_c"])
+        cs = bundle["cal_suite"]
+        cal_ids: List[str] = list(bundle["cal_instance_ids"])
+        pool_scores = [parse_safe_float(s) for s in cs["pool_only"]["scores"]]
+        adapt_scores = [parse_safe_float(s) for s in cs["quantile_adaptive_hybrid"]["scores"]]
+        k_rank = cs["pool_only"]["split_conformal"]["order_statistic_k"]
+        q_pool = parse_safe_float(cs["pool_only"]["split_conformal"]["q_hat"])
+        q_adapt = parse_safe_float(cs["quantile_adaptive_hybrid"]["split_conformal"]["q_hat"])
+
+        per_task_full: List[Dict[str, Any]] = []
+        for ti, cid in enumerate(cal_ids):
+            sp = spec_by_id[cid]
+            inst = instantiate_phase1a_instance(sp)
+            ctx = build_structured_context(inst)
+            st = l1_model.predict_marginal_stats(ctx)
+            s1_rec = stage1_by_id[cid]
+            tr_dict = s1_rec["truth_record"]
+            cand_vecs: List[np.ndarray] = []
+            if tr_dict.get("primal_solution") is not None:
+                cand_vecs.append(np.asarray(tr_dict["primal_solution"], dtype=np.float64))
+            for pv in s1_rec.get("incumbent_pool", []):
+                cand_vecs.append(np.asarray(pv, dtype=np.float64))
+
+            target_sc = pool_scores[ti]
+            best_match: Optional[Tuple[float, np.ndarray, Dict[str, Any]]] = None
+            for cv in cand_vecs:
+                dec = decompose_mixed_score(
+                    ctx,
+                    cv,
+                    q_prob_bin=st["bin_prob"],
+                    mu_cont=st["cont_mean"],
+                    sigma_cont=st["cont_std"],
+                    a_b=a_b_val,
+                    a_c=a_c_val,
+                )
+                err = abs(dec["joint_score"] - target_sc) if math.isfinite(target_sc) else 0.0
+                if best_match is None or err < best_match[0]:
+                    best_match = (err, cv, dec)
+
+            assert best_match is not None
+            match_err, w_vec, dec = best_match
+            n_fac = inst.n_fac
+            wy = np.round(w_vec[:n_fac]).astype(int)
+            we = w_vec[n_fac:]
+            ctrl_loc = int(dec["controlling_local_index"])
+            e_bar_ctrl = float(inst.max_expansion[ctrl_loc])
+            e_ctrl_val = float(we[ctrl_loc])
+            y_ctrl_val = int(wy[ctrl_loc])
+            per_task_full.append(
+                {
+                    "task_index": ti,
+                    "instance_id": cid,
+                    "pool_score": json_safe_float(pool_scores[ti]),
+                    "adaptive_score": json_safe_float(adapt_scores[ti]),
+                    "binary_score": json_safe_float(dec["binary_score"]),
+                    "continuous_score": json_safe_float(dec["continuous_score"]),
+                    "raw_binary_score": json_safe_float(dec["raw_binary_score"]),
+                    "raw_continuous_score": json_safe_float(dec["raw_continuous_score"]),
+                    "controlling_block": str(dec["controlling_block"]),
+                    "controlling_coordinate": str(dec["controlling_coordinate"]),
+                    "controlling_facility_idx": ctrl_loc,
+                    "controlling_y_val": y_ctrl_val,
+                    "controlling_p_hat": json_safe_float(float(st["bin_prob"][ctrl_loc])),
+                    "controlling_e_val": json_safe_float(e_ctrl_val),
+                    "controlling_e_bar": json_safe_float(e_bar_ctrl),
+                    "controlling_mu_e": json_safe_float(float(st["cont_mean"][ctrl_loc])),
+                    "controlling_sigma_e": json_safe_float(float(st["cont_std"][ctrl_loc])),
+                    "controlling_e_at_zero": bool(e_ctrl_val <= 1e-6),
+                    "controlling_e_at_full_e_bar": bool(e_ctrl_val >= e_bar_ctrl - 1e-6),
+                    "witness_match_abs_err": json_safe_float(match_err),
+                    "_witness_y": wy.tolist(),
+                    "_witness_e": [round(float(v), 6) for v in we.tolist()],
+                }
+            )
+
+        # Rank tasks in ascending order of pool_score (matching np.argsort mergesort!)
+        order = np.argsort(np.asarray(pool_scores, dtype=np.float64), kind="mergesort").tolist()
+        rank_of: Dict[int, int] = {ti: rank + 1 for rank, ti in enumerate(order)}
+        for row in per_task_full:
+            row["pool_rank_1based"] = int(rank_of[row["task_index"]])
+
+        ranked_rows = [per_task_full[ti] for ti in order]
+        n_cont_ctrl = sum(1 for r in ranked_rows if r["controlling_block"] == "continuous")
+        n_bin_ctrl = sum(1 for r in ranked_rows if r["controlling_block"] == "binary")
+        tail_start = max(0, (int(k_rank) - 3) if k_rank is not None else max(0, len(ranked_rows) - 5))
+        tail_with_witnesses = [
+            {
+                **{k: v for k, v in r.items() if not k.startswith("_")},
+                "witness_y": r["_witness_y"],
+                "witness_e": r["_witness_e"],
+            }
+            for r in ranked_rows[tail_start:]
+        ]
+        k_row = (
+            {
+                **{k: v for k, v in ranked_rows[int(k_rank) - 1].items() if not k.startswith("_")},
+                "witness_y": ranked_rows[int(k_rank) - 1]["_witness_y"],
+                "witness_e": ranked_rows[int(k_rank) - 1]["_witness_e"],
+            }
+            if (k_rank is not None and 1 <= int(k_rank) <= len(ranked_rows))
+            else None
+        )
+        cont_rows = [r for r in ranked_rows if r["controlling_block"] == "continuous"]
+        critical_cal_diagnostics[ck] = {
+            "n_cal": len(ranked_rows),
+            "order_statistic_k": k_rank,
+            "a_b": json_safe_float(a_b_val),
+            "a_c": json_safe_float(a_c_val),
+            "q_hat_pool": json_safe_float(q_pool),
+            "q_hat_adaptive": json_safe_float(q_adapt),
+            "a_b_times_q_hat_pool": json_safe_float(a_b_val * q_pool) if math.isfinite(q_pool) else "+inf",
+            "a_b_times_q_hat_adaptive": json_safe_float(a_b_val * q_adapt) if math.isfinite(q_adapt) else "+inf",
+            "continuous_block_drove_a_b_q_hat_gt_1": bool(
+                math.isfinite(q_pool)
+                and (a_b_val * q_pool > 1.0)
+                and k_row is not None
+                and k_row["controlling_block"] == "continuous"
+            ),
+            "n_tasks_controlled_by_continuous": int(n_cont_ctrl),
+            "n_tasks_controlled_by_binary": int(n_bin_ctrl),
+            "continuous_controlled_at_zero_count": sum(
+                1 for r in cont_rows if r["controlling_e_at_zero"]
+            ),
+            "continuous_controlled_at_full_e_bar_count": sum(
+                1 for r in cont_rows if r["controlling_e_at_full_e_bar"]
+            ),
+            "adaptive_refinement_trace": cs["quantile_adaptive_hybrid"].get("refinement_trace", []),
+            "critical_rank_k_task": k_row,
+            "top_tail_critical_tasks": tail_with_witnesses,
+            "all_cal_tasks_compact": [
+                {
+                    "task_index": r["task_index"],
+                    "instance_id": r["instance_id"],
+                    "pool_rank_1based": r["pool_rank_1based"],
+                    "pool_score": r["pool_score"],
+                    "adaptive_score": r["adaptive_score"],
+                    "binary_score": r["binary_score"],
+                    "continuous_score": r["continuous_score"],
+                    "controlling_block": r["controlling_block"],
+                    "controlling_coordinate": r["controlling_coordinate"],
+                    "controlling_y_val": r["controlling_y_val"],
+                    "controlling_e_at_zero": r["controlling_e_at_zero"],
+                    "controlling_e_at_full_e_bar": r["controlling_e_at_full_e_bar"],
+                    "witness_match_abs_err": r["witness_match_abs_err"],
+                }
+                for r in ranked_rows
+            ],
+        }
+
+    derived_payload = {
+        "derived_provenance": {
+            "schema_version": "phase1a_tracka_summary_derived_v1p1",
+            "zero_re_solves": True,
+            "source_work_dir": str(source_dir),
+            "source_raw_summary_sha256": raw_summary_sha256,
+            "original_run_id": str(orig_gov["run_id"]),
+            "original_run_commit": str(orig_gov["source_commit"]),
+            "original_manifest_hash": str(orig_gov["manifest_hash"]),
+            "aggregation_commit": resolve_source_commit(args.source_commit),
+            **_code_hashes(),
+            "derived_utc": datetime.now(timezone.utc).isoformat(),
+            "fixes_applied": [
+                "P1-2_domain_signature_guard_for_N_BE_W",
+                "P1-3_service_separated_N_BE_K_R_global_stat_quality",
+                "GPT6Pro_sec3_3_per_target_node_reduction_table",
+                "GPT6Pro_sec3_5_exact_execution_unit_core_hour_ledger",
+                "GPT6Pro_sec4_1_critical_calibration_coordinate_diagnostics",
+            ],
+        },
+        "domain_signature_equivalence_audit": domain_equiv_audit,
+        "breakeven_analysis_v1p1": {
+            "marginal_witness_N_BE_W_guarded": guarded_witness_be,
+            "service_separated_N_BE_vs_target_only": service_separated_be,
+        },
+        "per_target_tables": per_target_tables,
+        "actual_execution_unit_ledger": actual_execution_unit_ledger,
+        "critical_calibration_coordinate_diagnostics": critical_cal_diagnostics,
+    }
+
+    out_path = Path(args.summary_out).resolve()
+    n_bytes = write_json_atomic(out_path, derived_payload, compact=True)
+    if n_bytes >= 1024 * 1024:
+        raise RuntimeError(f"Derived v1p1 JSON exceeded 1 MB limit ({n_bytes} bytes): {out_path}")
+    out_sha = _file_sha256(out_path)
+    print(
+        json.dumps(
+            {
+                "stage": "derived-reaggregate",
+                "status": "complete",
+                "zero_re_solves": True,
+                "source_raw_summary_sha256": raw_summary_sha256,
+                "summary_out": str(out_path),
+                "summary_bytes": n_bytes,
+                "summary_sha256": out_sha,
+                "total_core_hours": actual_execution_unit_ledger["total_core_hours"],
+                "id_mixed_m50_node_reduction_pool_to_adapt": (
+                    per_target_tables["ID_mixed_M50"]["checksum"]["total_node_reduction_pool_to_adapt"]
+                    if "ID_mixed_M50" in per_target_tables
+                    else None
+                ),
             },
             indent=2,
         ),
@@ -3720,6 +5014,15 @@ def main() -> int:
     pa.add_argument("--summary-out", default=None)
     pa.add_argument("--k-samples", type=int, default=DEFAULT_K_SAMPLES)
 
+    pd = sub.add_parser(
+        "derived-reaggregate",
+        help="Zero-resolve derived v1p1 re-aggregation of immutable phase1a_tracka_v1 receipts",
+    )
+    pd.add_argument("--source-work-dir", required=True)
+    pd.add_argument("--summary-out", required=True)
+    pd.add_argument("--source-commit", default="auto")
+    pd.add_argument("--expected-raw-sha256", default=EXPECTED_V1_RAW_SUMMARY_SHA256)
+
     args = parser.parse_args()
     if args.subcommand == "stage1-single":
         return cmd_stage1_single(args)
@@ -3735,6 +5038,8 @@ def main() -> int:
         return cmd_stage3_shard(args)
     if args.subcommand == "aggregate":
         return cmd_aggregate(args)
+    if args.subcommand == "derived-reaggregate":
+        return cmd_derived_reaggregate(args)
     raise ValueError(args.subcommand)
 
 

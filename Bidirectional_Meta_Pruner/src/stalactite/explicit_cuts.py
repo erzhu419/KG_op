@@ -12,6 +12,9 @@ Implements:
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -27,7 +30,164 @@ from src.core.interfaces import (
     SamplingSemantics,
     StructuredContext,
 )
-from .calibration import evaluate_mixed_score, joint_thresholds
+from .calibration import (
+    compute_binary_aggregate_score,
+    evaluate_mixed_score,
+    joint_thresholds,
+)
+
+
+def _canonical_float_hex(val: float) -> str:
+    """Return canonical IEEE-754 hex string normalizing -0.0 -> +0.0."""
+    f = float(val)
+    if math.isnan(f):
+        raise ValueError("Cannot canonicalize NaN in domain_signature")
+    if f == 0.0:
+        f = 0.0
+    if math.isinf(f):
+        return "+inf" if f > 0.0 else "-inf"
+    return f.hex()
+
+
+def _canonicalize_json_value(val: Any) -> Any:
+    if val is None or isinstance(val, (bool, str, int)):
+        return val
+    if isinstance(val, (float, np.floating)):
+        return _canonical_float_hex(float(val))
+    if isinstance(val, np.integer):
+        return int(val)
+    if isinstance(val, np.bool_):
+        return bool(val)
+    if isinstance(val, np.ndarray):
+        return [_canonicalize_json_value(x) for x in val.tolist()]
+    if isinstance(val, dict):
+        return {str(k): _canonicalize_json_value(v) for k, v in sorted(val.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(val, (list, tuple)):
+        return [_canonicalize_json_value(v) for v in val]
+    return str(val)
+
+
+def _canonicalize_linear_rows(
+    A_ub: Optional[np.ndarray], b_ub: Optional[np.ndarray], tol: float = 1e-15
+) -> List[List[Any]]:
+    """Canonicalize linear inequalities A_ub x <= b_ub into scale-normalized sorted rows."""
+    if A_ub is None or b_ub is None:
+        return []
+    A_arr = np.asarray(A_ub, dtype=np.float64)
+    b_arr = np.asarray(b_ub, dtype=np.float64).ravel()
+    if A_arr.ndim != 2 or A_arr.shape[0] == 0:
+        return []
+    if b_arr.shape[0] != A_arr.shape[0]:
+        raise ValueError(f"A_ub rows {A_arr.shape[0]} != b_ub length {b_arr.shape[0]}")
+
+    rows_set = set()
+    rows_out: List[List[Any]] = []
+    for r_idx in range(A_arr.shape[0]):
+        row = A_arr[r_idx].copy()
+        rhs = float(b_arr[r_idx])
+        row[np.abs(row) <= tol] = 0.0
+        scale = float(np.max(np.abs(row))) if row.size > 0 else 0.0
+        if scale > 0.0:
+            row = row / scale
+            rhs = rhs / scale
+        nz = [
+            (int(c), _canonical_float_hex(float(row[c])))
+            for c in range(row.size)
+            if abs(float(row[c])) > tol
+        ]
+        if not nz and rhs >= -tol:
+            continue
+        key = (tuple(nz), _canonical_float_hex(rhs))
+        if key not in rows_set:
+            rows_set.add(key)
+            rows_out.append([[[c, h] for c, h in nz], _canonical_float_hex(rhs)])
+
+    rows_out.sort(key=lambda item: (item[0], item[1]))
+    return rows_out
+
+
+def compute_domain_signature(domain: CutDomain) -> Dict[str, Any]:
+    """Compute canonical domain_signature (GPT-6 Pro Round-3 P1-2).
+
+    Captures:
+      1. context/coordinate semantics (instance_hash, dim, variable_types, semantic_coordinate_map)
+      2. exact binary allowed sets B_j(C)
+      3. actual clipped continuous bounds [lb_c, ub_c]
+      4. canonical aggregate linear constraint rows A_ub x <= b_ub
+    Two domains that export the exact same feasible set representation produce bit-identical
+    signatures regardless of differing unclipped q_hat scalars or wrapper class names.
+    """
+    ctx = getattr(domain, "context", None)
+    if ctx is None:
+        raise ValueError(f"CutDomain {type(domain).__name__} lacks StructuredContext")
+
+    ctx_sem = {
+        "instance_hash": str(ctx.instance_hash),
+        "dim": int(ctx.dim),
+        "variable_types": [str(t) for t in ctx.variable_types.tolist()],
+        "semantic_coordinate_map": _canonicalize_json_value(ctx.semantic_coordinate_map),
+    }
+
+    if isinstance(domain, UnionOfBoxesCutDomain):
+        mode_sigs = [compute_domain_signature(m) for m in domain.modes]
+        if len(mode_sigs) == 1:
+            return mode_sigs[0]
+        mode_sigs_sorted = sorted(
+            mode_sigs,
+            key=lambda s: json.dumps(s, sort_keys=True, separators=(",", ":")),
+        )
+        return {
+            "signature_version": "bmp_domain_sig_v1",
+            "is_union": True,
+            "context_semantics": ctx_sem,
+            "modes": mode_sigs_sorted,
+        }
+
+    spec = domain.export_solver_constraints()
+    ctx_lb, ctx_ub = ctx.bounds
+    lb = (
+        np.asarray(spec["lb"], dtype=np.float64).ravel()
+        if spec.get("lb") is not None
+        else np.asarray(ctx_lb, dtype=np.float64).ravel()
+    )
+    ub = (
+        np.asarray(spec["ub"], dtype=np.float64).ravel()
+        if spec.get("ub") is not None
+        else np.asarray(ctx_ub, dtype=np.float64).ravel()
+    )
+
+    bin_allowed_raw = spec.get("binary_allowed_sets", {})
+    bin_allowed_canon: List[List[Any]] = []
+    for j in sorted(int(x) for x in ctx.bin_indices.tolist()):
+        if isinstance(bin_allowed_raw, dict) and j in bin_allowed_raw:
+            allowed = sorted({int(b) for b in bin_allowed_raw[j]})
+        else:
+            allowed = [b for b in (0, 1) if lb[j] - 1e-9 <= b <= ub[j] + 1e-9]
+        bin_allowed_canon.append([j, allowed])
+
+    cont_bounds_canon: List[List[Any]] = []
+    for c in sorted(int(x) for x in ctx.cont_indices.tolist()):
+        c_lb = float(max(float(ctx_lb[c]), float(lb[c])))
+        c_ub = float(min(float(ctx_ub[c]), float(ub[c])))
+        cont_bounds_canon.append([c, _canonical_float_hex(c_lb), _canonical_float_hex(c_ub)])
+
+    agg_rows = _canonicalize_linear_rows(spec.get("A_ub"), spec.get("b_ub"))
+
+    return {
+        "signature_version": "bmp_domain_sig_v1",
+        "is_union": False,
+        "context_semantics": ctx_sem,
+        "binary_allowed_sets": bin_allowed_canon,
+        "continuous_bounds": cont_bounds_canon,
+        "aggregate_constraint_rows": agg_rows,
+    }
+
+
+def compute_domain_signature_hash(domain: CutDomain) -> str:
+    """Return canonical SHA-256 hex digest of `compute_domain_signature(domain)`."""
+    sig = compute_domain_signature(domain)
+    canon = json.dumps(sig, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
 def _extract_subvector(
@@ -180,6 +340,12 @@ class FullDomainCut(CutDomain):
             "n_fixed_binaries": float(n_fixed),
             "n_empty_binaries": 0.0,
         }
+
+    def domain_signature(self) -> Dict[str, Any]:
+        return compute_domain_signature(self)
+
+    def domain_signature_hash(self) -> str:
+        return compute_domain_signature_hash(self)
 
 
 class MixedBoxCutDomain(CutDomain):
@@ -535,6 +701,12 @@ class MixedBoxCutDomain(CutDomain):
             "n_empty_binaries": float(len(self.empty_binary_coords)),
         }
 
+    def domain_signature(self) -> Dict[str, Any]:
+        return compute_domain_signature(self)
+
+    def domain_signature_hash(self) -> str:
+        return compute_domain_signature_hash(self)
+
 
 class ContinuousPolytopeCutDomain(CutDomain):
     """Explicit linear polytope {x in [lb, ub] : A_ub x <= b_ub} with Dykstra projection.
@@ -853,6 +1025,12 @@ class ContinuousPolytopeCutDomain(CutDomain):
             "n_linear_inequalities": float(self.A_ub.shape[0]),
         }
 
+    def domain_signature(self) -> Dict[str, Any]:
+        return compute_domain_signature(self)
+
+    def domain_signature_hash(self) -> str:
+        return compute_domain_signature_hash(self)
+
 
 class UnionOfBoxesCutDomain(CutDomain):
     """Union of K frozen mode boxes R(C) = U_{m=1..K} R_m(C) (v1.2.1 §2.3 & §3.3).
@@ -1038,6 +1216,619 @@ class UnionOfBoxesCutDomain(CutDomain):
             "n_fixed_binaries": float(n_fixed),
             "num_modes": float(len(self.modes)),
         }
+
+    def domain_signature(self) -> Dict[str, Any]:
+        return compute_domain_signature(self)
+
+    def domain_signature_hash(self) -> str:
+        return compute_domain_signature_hash(self)
+
+
+class BinaryAggregateCutDomain(CutDomain):
+    """Binary-only (Y) or Binary+Pair+Total (YA) single-witness jointly-calibrated CutDomain.
+
+    Implements GPT-6 Pro Round-3 §4.2–4.3:
+    - Never restricts continuous coordinates beyond physical context bounds (NO uncalibrated e-box!).
+    - Single calibrated quantile q_hat governs individual binary sets B_j(C), disjoint public
+      facility pair bounds L_p <= y_i + y_j <= U_p, and total cardinality L_T <= sum_j y_j <= U_T.
+    - Monotone relaxation (`rebuild_with_q_hat(q_new)` for q_new >= q_hat) widens ALL individual
+      and aggregate rows simultaneously; `q_hat = +inf` removes ALL learned constraints so
+      `domain_signature()` matches `FullDomainCut(context)`.
+    - Exports exact linear inequalities `A_ub, b_ub` for HiGHS MILP and computes exact binary
+      combinatorial domain cardinality via 1D dynamic programming over disjoint pairs.
+    """
+
+    VALID_EMPTY_FALLBACKS = (
+        "relax_coord_to_full",
+        "fallback_full_domain",
+        "relax_to_nearest_or_full",
+    )
+
+    def __init__(
+        self,
+        context: StructuredContext,
+        q_hat: float,
+        q_prob_bin: np.ndarray,
+        *,
+        pairs: Sequence[Tuple[int, int]] = (),
+        include_total: bool = False,
+        s_ind: float = 1.0,
+        s_pair: float = 1.0,
+        s_total: float = 1.0,
+        scale_floor: float = 1e-6,
+        empty_binary_fallback: str = "relax_coord_to_full",
+        protected_reference_rule: ProtectedReferenceRule = ProtectedReferenceRule.SET_EPSILON_NEAR_OPT,
+        lipschitz_j: Optional[float] = None,
+    ) -> None:
+        if context.d_bin <= 0:
+            raise ValueError("BinaryAggregateCutDomain requires context.d_bin > 0")
+        if empty_binary_fallback not in self.VALID_EMPTY_FALLBACKS:
+            raise ValueError(
+                f"Unknown empty_binary_fallback={empty_binary_fallback!r}; "
+                f"expected one of {self.VALID_EMPTY_FALLBACKS}"
+            )
+        if scale_floor <= 0.0 or s_ind <= 0.0 or s_pair <= 0.0 or s_total <= 0.0:
+            raise ValueError("scale_floor, s_ind, s_pair, s_total must all be > 0")
+        if math.isnan(float(q_hat)) or float(q_hat) < 0.0:
+            raise ValueError(f"q_hat must be >= 0 or +inf, got {q_hat}")
+
+        self.context = context
+        self.q_hat = float(q_hat)
+        self.include_total = bool(include_total)
+        self.s_ind = float(s_ind)
+        self.s_pair = float(s_pair)
+        self.s_total = float(s_total)
+        self.scale_floor = float(scale_floor)
+        self.empty_binary_fallback = empty_binary_fallback
+        self.protected_reference_rule = protected_reference_rule
+        self.lipschitz_j = lipschitz_j
+        self.geometry = CutGeometry.MIXED_INTEGER
+        self.sampling_semantics = SamplingSemantics.REPAIRED_PUSHFORWARD
+
+        ctx_lb, ctx_ub = context.bounds
+        self.ctx_lb = np.asarray(ctx_lb, dtype=np.float64).copy()
+        self.ctx_ub = np.asarray(ctx_ub, dtype=np.float64).copy()
+        if self.ctx_lb.shape != (context.dim,) or self.ctx_ub.shape != (context.dim,):
+            raise ValueError("context.bounds must match (context.dim,)")
+
+        self.bin_indices = context.bin_indices.copy()
+        self.cont_indices = context.cont_indices.copy()
+        self.d_bin = int(self.bin_indices.size)
+        self.q_prob_bin = _extract_subvector(
+            q_prob_bin, self.bin_indices, context.dim, "q_prob_bin"
+        )
+
+        # Validate & store disjoint pairs in local binary index space 0..d_bin-1
+        clean_pairs: List[Tuple[int, int]] = []
+        seen_members: set[int] = set()
+        for pair in pairs:
+            i, j = int(pair[0]), int(pair[1])
+            if not (0 <= i < self.d_bin and 0 <= j < self.d_bin and i != j):
+                raise ValueError(f"Invalid pair {(i, j)} for d_bin={self.d_bin}")
+            if i in seen_members or j in seen_members:
+                raise ValueError(f"Pairs must be disjoint; duplicate facility in {(i, j)}")
+            seen_members.add(i)
+            seen_members.add(j)
+            clean_pairs.append((min(i, j), max(i, j)))
+        clean_pairs.sort()
+        self.pairs: Tuple[Tuple[int, int], ...] = tuple(clean_pairs)
+
+        eff_s_ind = max(self.s_ind, self.scale_floor)
+        eff_s_pair = max(self.s_pair, self.scale_floor)
+        eff_s_total = max(self.s_total, self.scale_floor)
+
+        self.q_ind = float(np.inf) if math.isinf(self.q_hat) else float(self.q_hat * eff_s_ind)
+        self.q_pair = float(np.inf) if math.isinf(self.q_hat) else float(self.q_hat * eff_s_pair)
+        self.q_total = float(np.inf) if math.isinf(self.q_hat) else float(self.q_hat * eff_s_total)
+
+        self.raw_binary_allowed_sets: Dict[int, List[int]] = {}
+        self.binary_allowed_sets: Dict[int, List[int]] = {}
+        self.empty_binary_coords: List[int] = []
+        self.empty_aggregate_constraints: List[str] = []
+        self.fell_back_to_full_domain: bool = bool(math.isinf(self.q_hat))
+
+        # 1) Individual binary sets B_j(C)
+        for local_k, j_raw in enumerate(self.bin_indices.tolist()):
+            j = int(j_raw)
+            ctx_valid = [
+                b for b in (0, 1) if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
+            ]
+            if not ctx_valid:
+                raise ValueError(f"Binary coordinate {j} has no valid {{0,1}} in context bounds")
+            q_j = float(self.q_prob_bin[local_k])
+            if math.isinf(self.q_ind) or self.q_ind >= 1.0:
+                raw_allowed = list(ctx_valid)
+            else:
+                raw_allowed = [
+                    b for b in ctx_valid if abs(float(b) - q_j) <= self.q_ind + 1e-12
+                ]
+            self.raw_binary_allowed_sets[j] = list(raw_allowed)
+            if len(raw_allowed) == 0:
+                self.empty_binary_coords.append(j)
+
+        self.had_empty_binary_sets: bool = len(self.empty_binary_coords) > 0
+        self.fallback_applied: Optional[str] = (
+            self.empty_binary_fallback if self.had_empty_binary_sets else None
+        )
+
+        # 2) Pair aggregate integer intervals [L_p, U_p]
+        raw_pair_bounds: Dict[Tuple[int, int], Tuple[int, int]] = {}
+        for i_loc, j_loc in self.pairs:
+            if math.isinf(self.q_hat):
+                raw_pair_bounds[(i_loc, j_loc)] = (0, 2)
+            else:
+                mu_p = float(self.q_prob_bin[i_loc] + self.q_prob_bin[j_loc])
+                lb_p = max(0, int(math.ceil(mu_p - self.q_pair - 1e-9)))
+                ub_p = min(2, int(math.floor(mu_p + self.q_pair + 1e-9)))
+                if lb_p > ub_p:
+                    self.empty_aggregate_constraints.append(f"pair_{i_loc}_{j_loc}")
+                raw_pair_bounds[(i_loc, j_loc)] = (lb_p, ub_p)
+
+        # 3) Total cardinality integer interval [L_T, U_T]
+        raw_total_bounds: Tuple[int, int] = (0, self.d_bin)
+        if self.include_total and not math.isinf(self.q_hat):
+            mu_t = float(np.sum(self.q_prob_bin))
+            lb_t = max(0, int(math.ceil(mu_t - self.q_total - 1e-9)))
+            ub_t = min(self.d_bin, int(math.floor(mu_t + self.q_total + 1e-9)))
+            if lb_t > ub_t:
+                self.empty_aggregate_constraints.append("total_cardinality")
+            raw_total_bounds = (lb_t, ub_t)
+
+        if (
+            (self.had_empty_binary_sets or len(self.empty_aggregate_constraints) > 0)
+            and self.empty_binary_fallback == "fallback_full_domain"
+        ):
+            self.fell_back_to_full_domain = True
+            self.fallback_applied = "fallback_full_domain"
+
+        # Continuous coordinates NEVER shrink beyond physical context bounds!
+        self.lb_cut = self.ctx_lb.copy()
+        self.ub_cut = self.ctx_ub.copy()
+        self.pair_bounds: Dict[Tuple[int, int], Tuple[int, int]] = {}
+        self.total_bounds: Tuple[int, int] = (0, self.d_bin)
+
+        if self.fell_back_to_full_domain:
+            for j_raw in self.bin_indices.tolist():
+                j = int(j_raw)
+                self.binary_allowed_sets[j] = [
+                    b for b in (0, 1) if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
+                ]
+            for pair in self.pairs:
+                self.pair_bounds[pair] = (0, 2)
+            self.total_bounds = (0, self.d_bin)
+        else:
+            for local_k, j_raw in enumerate(self.bin_indices.tolist()):
+                j = int(j_raw)
+                raw_allowed = self.raw_binary_allowed_sets[j]
+                if len(raw_allowed) > 0:
+                    self.binary_allowed_sets[j] = list(raw_allowed)
+                else:
+                    ctx_valid = [
+                        b for b in (0, 1) if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
+                    ]
+                    q_j = float(self.q_prob_bin[local_k])
+                    if self.empty_binary_fallback == "relax_coord_to_full":
+                        self.binary_allowed_sets[j] = list(ctx_valid)
+                    else:
+                        d0 = abs(0.0 - q_j)
+                        d1 = abs(1.0 - q_j)
+                        if abs(d0 - d1) <= 1e-12 or len(ctx_valid) == 1:
+                            self.binary_allowed_sets[j] = list(ctx_valid)
+                        elif d0 < d1 and 0 in ctx_valid:
+                            self.binary_allowed_sets[j] = [0]
+                        elif 1 in ctx_valid:
+                            self.binary_allowed_sets[j] = [1]
+                        else:
+                            self.binary_allowed_sets[j] = list(ctx_valid)
+
+            for pair, (lb_p, ub_p) in raw_pair_bounds.items():
+                if lb_p > ub_p:
+                    self.fallback_applied = self.empty_binary_fallback
+                    self.pair_bounds[pair] = (0, 2)
+                else:
+                    self.pair_bounds[pair] = (lb_p, ub_p)
+
+            lb_t, ub_t = raw_total_bounds
+            if lb_t > ub_t:
+                self.fallback_applied = self.empty_binary_fallback
+                self.total_bounds = (0, self.d_bin)
+            else:
+                self.total_bounds = (lb_t, ub_t)
+
+        for j, allowed in self.binary_allowed_sets.items():
+            self.lb_cut[j] = float(min(allowed))
+            self.ub_cut[j] = float(max(allowed))
+
+        # Assemble exact non-trivial linear inequality rows A_ub x <= b_ub
+        a_rows: List[np.ndarray] = []
+        b_vals: List[float] = []
+        if not self.fell_back_to_full_domain:
+            for (i_loc, j_loc), (lb_p, ub_p) in sorted(self.pair_bounds.items()):
+                col_i = int(self.bin_indices[i_loc])
+                col_j = int(self.bin_indices[j_loc])
+                if lb_p > 0:
+                    r = np.zeros(self.context.dim, dtype=np.float64)
+                    r[col_i] = -1.0
+                    r[col_j] = -1.0
+                    a_rows.append(r)
+                    b_vals.append(float(-lb_p))
+                if ub_p < 2:
+                    r = np.zeros(self.context.dim, dtype=np.float64)
+                    r[col_i] = 1.0
+                    r[col_j] = 1.0
+                    a_rows.append(r)
+                    b_vals.append(float(ub_p))
+            if self.include_total:
+                lb_t, ub_t = self.total_bounds
+                if lb_t > 0:
+                    r = np.zeros(self.context.dim, dtype=np.float64)
+                    r[self.bin_indices] = -1.0
+                    a_rows.append(r)
+                    b_vals.append(float(-lb_t))
+                if ub_t < self.d_bin:
+                    r = np.zeros(self.context.dim, dtype=np.float64)
+                    r[self.bin_indices] = 1.0
+                    a_rows.append(r)
+                    b_vals.append(float(ub_t))
+
+        if a_rows:
+            self.A_ub: Optional[np.ndarray] = np.vstack(a_rows)
+            self.b_ub: Optional[np.ndarray] = np.asarray(b_vals, dtype=np.float64)
+        else:
+            self.A_ub = None
+            self.b_ub = None
+
+        self._n_feasible_binary_patterns: int = self._count_feasible_binary_patterns()
+
+    def _count_feasible_binary_patterns(self) -> int:
+        """Exact count of feasible binary patterns y in R_y(C) via 1D DP over disjoint pairs."""
+        # dp[s] = number of partial binary assignments with sum == s
+        dp: Dict[int, int] = {0: 1}
+        paired_locals: set[int] = set()
+        for i_loc, j_loc in self.pairs:
+            paired_locals.add(i_loc)
+            paired_locals.add(j_loc)
+            lb_p, ub_p = self.pair_bounds[(i_loc, j_loc)]
+            col_i = int(self.bin_indices[i_loc])
+            col_j = int(self.bin_indices[j_loc])
+            sum_counts: Dict[int, int] = {}
+            for bi in self.binary_allowed_sets[col_i]:
+                for bj in self.binary_allowed_sets[col_j]:
+                    s_ij = bi + bj
+                    if lb_p <= s_ij <= ub_p:
+                        sum_counts[s_ij] = sum_counts.get(s_ij, 0) + 1
+            next_dp: Dict[int, int] = {}
+            for prev_s, prev_c in dp.items():
+                for add_s, add_c in sum_counts.items():
+                    next_dp[prev_s + add_s] = next_dp.get(prev_s + add_s, 0) + prev_c * add_c
+            dp = next_dp
+            if not dp:
+                return 0
+
+        for loc in range(self.d_bin):
+            if loc in paired_locals:
+                continue
+            col_k = int(self.bin_indices[loc])
+            next_dp = {}
+            for prev_s, prev_c in dp.items():
+                for bk in self.binary_allowed_sets[col_k]:
+                    next_dp[prev_s + bk] = next_dp.get(prev_s + bk, 0) + prev_c
+            dp = next_dp
+            if not dp:
+                return 0
+
+        lb_t, ub_t = self.total_bounds if self.include_total else (0, self.d_bin)
+        return int(sum(cnt for s_val, cnt in dp.items() if lb_t <= s_val <= ub_t))
+
+    def rebuild_with_q_hat(self, new_q_hat: float) -> "BinaryAggregateCutDomain":
+        """Monotonically rebuild BinaryAggregateCutDomain widening ALL rows at new_q_hat."""
+        return BinaryAggregateCutDomain(
+            context=self.context,
+            q_hat=float(new_q_hat),
+            q_prob_bin=self.q_prob_bin.copy(),
+            pairs=self.pairs,
+            include_total=self.include_total,
+            s_ind=self.s_ind,
+            s_pair=self.s_pair,
+            s_total=self.s_total,
+            scale_floor=self.scale_floor,
+            empty_binary_fallback=self.empty_binary_fallback,
+            protected_reference_rule=self.protected_reference_rule,
+            lipschitz_j=self.lipschitz_j,
+        )
+
+    def is_superset_of(self, other: CutDomain, tol: float = 1e-9) -> bool:
+        """Exact geometric superset check self >= other on compatible contexts."""
+        other_ctx = getattr(other, "context", None)
+        if other_ctx is None:
+            return False
+        if (
+            self.context.dim != other_ctx.dim
+            or not np.array_equal(self.context.variable_types, other_ctx.variable_types)
+            or self.context.instance_hash != other_ctx.instance_hash
+            or self.context.semantic_coordinate_map != other_ctx.semantic_coordinate_map
+        ):
+            return False
+
+        other_spec = other.export_solver_constraints()
+        other_bin = other_spec.get("binary_allowed_sets", {})
+        for j, self_allowed in self.binary_allowed_sets.items():
+            o_allowed = other_bin.get(j, [0, 1])
+            if not set(o_allowed).issubset(set(self_allowed)):
+                return False
+
+        if self.A_ub is None:
+            return True
+
+        if isinstance(other, BinaryAggregateCutDomain):
+            if self.pairs != other.pairs and any(
+                b != (0, 2) for b in self.pair_bounds.values()
+            ):
+                return False
+            for pair, (self_lb, self_ub) in self.pair_bounds.items():
+                o_lb, o_ub = other.pair_bounds.get(pair, (0, 2))
+                if self_lb > o_lb or self_ub < o_ub:
+                    return False
+            if self.include_total:
+                s_lt, s_ut = self.total_bounds
+                o_lt, o_ut = other.total_bounds if other.include_total else (0, self.d_bin)
+                if s_lt > o_lt or s_ut < o_ut:
+                    return False
+            return True
+
+        return False
+
+    def evaluate_score(self, x: np.ndarray) -> float:
+        arr = np.asarray(x, dtype=np.float64).ravel()
+        if arr.shape != (self.context.dim,):
+            raise ValueError(f"Expected x of shape ({self.context.dim},), got {arr.shape}")
+        return compute_binary_aggregate_score(
+            arr[self.bin_indices],
+            self.q_prob_bin,
+            pairs=self.pairs,
+            include_total=self.include_total,
+            s_ind=self.s_ind,
+            s_pair=self.s_pair,
+            s_total=self.s_total,
+            scale_floor=self.scale_floor,
+        )
+
+    def contains_binary(self, y_bin: np.ndarray, tol: float = 1e-9) -> bool:
+        """Check whether binary vector y_bin (len d_bin) satisfies B_j(C) and all aggregate rows."""
+        yb = np.asarray(y_bin, dtype=np.float64).ravel()
+        if yb.shape != (self.d_bin,) or not np.all(np.isfinite(yb)):
+            return False
+        for local_k, j_raw in enumerate(self.bin_indices.tolist()):
+            allowed = self.binary_allowed_sets[int(j_raw)]
+            if min(abs(yb[local_k] - float(b)) for b in allowed) > tol:
+                return False
+        for (i_loc, j_loc), (lb_p, ub_p) in self.pair_bounds.items():
+            s_p = float(yb[i_loc] + yb[j_loc])
+            if s_p < float(lb_p) - tol or s_p > float(ub_p) + tol:
+                return False
+        if self.include_total:
+            s_t = float(np.sum(yb))
+            lb_t, ub_t = self.total_bounds
+            if s_t < float(lb_t) - tol or s_t > float(ub_t) + tol:
+                return False
+        return True
+
+    def contains(self, x: np.ndarray, tol: float = 1e-9) -> bool:
+        arr = np.asarray(x, dtype=np.float64).ravel()
+        if arr.shape != (self.context.dim,) or not np.all(np.isfinite(arr)):
+            return False
+        if self.cont_indices.size > 0:
+            if np.any(arr[self.cont_indices] < self.ctx_lb[self.cont_indices] - tol) or np.any(
+                arr[self.cont_indices] > self.ctx_ub[self.cont_indices] + tol
+            ):
+                return False
+        if not self.contains_binary(arr[self.bin_indices], tol=tol):
+            return False
+        if self.A_ub is not None and self.b_ub is not None:
+            if np.any(self.A_ub @ arr > self.b_ub + tol):
+                return False
+        return True
+
+    def project_continuous(self, x: np.ndarray) -> ProjectionResult:
+        t0 = time.perf_counter()
+        arr = np.asarray(x, dtype=np.float64).copy()
+        if arr.shape != (self.context.dim,):
+            raise ValueError(f"Expected shape ({self.context.dim},), got {arr.shape}")
+        if self.cont_indices.size > 0:
+            arr[self.cont_indices] = np.clip(
+                arr[self.cont_indices],
+                self.ctx_lb[self.cont_indices],
+                self.ctx_ub[self.cont_indices],
+            )
+        return ProjectionResult(
+            x_proj=arr,
+            residual=0.0,
+            iterations=1,
+            status="exact",
+            wall_sec=time.perf_counter() - t0,
+        )
+
+    def repair_discrete(self, x: np.ndarray, budget: float = 1.0) -> RepairResult:
+        """Repair x onto B_j(C), pair bounds, and total cardinality bounds."""
+        _ = budget
+        t0 = time.perf_counter()
+        arr = np.asarray(x, dtype=np.float64).ravel()
+        if arr.shape != (self.context.dim,):
+            raise ValueError(f"Expected shape ({self.context.dim},), got {arr.shape}")
+        sol = arr.copy()
+        if self.cont_indices.size > 0:
+            sol[self.cont_indices] = np.clip(
+                sol[self.cont_indices],
+                self.ctx_lb[self.cont_indices],
+                self.ctx_ub[self.cont_indices],
+            )
+
+        y_raw = arr[self.bin_indices]
+        y_cur = np.zeros(self.d_bin, dtype=np.int64)
+        free_mask = np.zeros(self.d_bin, dtype=bool)
+        for loc, j_raw in enumerate(self.bin_indices.tolist()):
+            allowed = self.binary_allowed_sets[int(j_raw)]
+            free_mask[loc] = len(allowed) > 1
+            best_b = min(allowed, key=lambda b: (abs(float(y_raw[loc]) - float(b)), b))
+            y_cur[loc] = int(best_b)
+
+        # Satisfy pair bounds greedily with minimum distance to raw y
+        for (i_loc, j_loc), (lb_p, ub_p) in self.pair_bounds.items():
+            col_i = int(self.bin_indices[i_loc])
+            col_j = int(self.bin_indices[j_loc])
+            best_pair: Optional[Tuple[int, int]] = None
+            best_cost = math.inf
+            for bi in self.binary_allowed_sets[col_i]:
+                for bj in self.binary_allowed_sets[col_j]:
+                    if lb_p <= bi + bj <= ub_p:
+                        c_val = abs(float(y_raw[i_loc]) - float(bi)) + abs(
+                            float(y_raw[j_loc]) - float(bj)
+                        )
+                        if c_val < best_cost - 1e-12:
+                            best_cost = c_val
+                            best_pair = (bi, bj)
+            if best_pair is not None:
+                y_cur[i_loc], y_cur[j_loc] = best_pair
+
+        # Satisfy total cardinality bounds while preserving individual and pair bounds
+        if self.include_total:
+            lb_t, ub_t = self.total_bounds
+            pair_of: Dict[int, Tuple[int, int]] = {}
+            for pair in self.pairs:
+                pair_of[pair[0]] = pair
+                pair_of[pair[1]] = pair
+
+            def _can_flip(loc: int, target_val: int) -> bool:
+                if not free_mask[loc] or y_cur[loc] == target_val:
+                    return False
+                if loc in pair_of:
+                    p = pair_of[loc]
+                    other = p[1] if p[0] == loc else p[0]
+                    new_sum = int(target_val + y_cur[other])
+                    p_lb, p_ub = self.pair_bounds[p]
+                    return p_lb <= new_sum <= p_ub
+                return True
+
+            while int(np.sum(y_cur)) < lb_t:
+                cands = [loc for loc in range(self.d_bin) if _can_flip(loc, 1)]
+                if not cands:
+                    break
+                pick = max(cands, key=lambda loc: (float(y_raw[loc]), float(self.q_prob_bin[loc])))
+                y_cur[pick] = 1
+
+            while int(np.sum(y_cur)) > ub_t:
+                cands = [loc for loc in range(self.d_bin) if _can_flip(loc, 0)]
+                if not cands:
+                    break
+                pick = min(cands, key=lambda loc: (float(y_raw[loc]), float(self.q_prob_bin[loc])))
+                y_cur[pick] = 0
+
+        sol[self.bin_indices] = y_cur.astype(np.float64)
+        ok = bool(self.contains(sol, tol=1e-9))
+        dist = float(np.linalg.norm(sol - arr))
+        obj_delta = float(self.lipschitz_j) * dist if self.lipschitz_j is not None else None
+        return RepairResult(
+            solution=sol,
+            status="feasible" if ok else "failed",
+            distance_moved=dist,
+            objective_delta_bound=obj_delta,
+            wall_sec=time.perf_counter() - t0,
+        )
+
+    def sample(self, n: int, rng: np.random.Generator) -> SampleResult:
+        if n < 0:
+            raise ValueError(f"n must be >= 0, got {n}")
+        t0 = time.perf_counter()
+        out = np.zeros((n, self.context.dim), dtype=np.float64)
+        if n > 0:
+            if self.cont_indices.size > 0:
+                out[:, self.cont_indices] = rng.uniform(
+                    self.ctx_lb[self.cont_indices],
+                    self.ctx_ub[self.cont_indices],
+                    size=(n, self.cont_indices.size),
+                )
+            raw_bin = rng.uniform(0.0, 1.0, size=(n, self.d_bin))
+            out[:, self.bin_indices] = raw_bin
+            for i in range(n):
+                out[i] = self.repair_discrete(out[i]).solution
+        return SampleResult(
+            samples=out,
+            sampling_semantics=SamplingSemantics.REPAIRED_PUSHFORWARD,
+            wall_sec=time.perf_counter() - t0,
+            accepted_ratio=1.0,
+            metadata={
+                "geometry": self.geometry.value,
+                "n_aggregate_rows": int(0 if self.A_ub is None else self.A_ub.shape[0]),
+            },
+        )
+
+    def export_solver_constraints(self) -> Dict[str, Any]:
+        fixed = {
+            j: allowed[0]
+            for j, allowed in self.binary_allowed_sets.items()
+            if len(allowed) == 1
+        }
+        has_any_pruning = (
+            len(fixed) > 0
+            or (self.A_ub is not None and self.A_ub.shape[0] > 0)
+        )
+        return {
+            "geometry": self.geometry.value,
+            "is_full_domain": bool(self.fell_back_to_full_domain or not has_any_pruning),
+            "lb": self.lb_cut.copy(),
+            "ub": self.ub_cut.copy(),
+            "binary_allowed_sets": {j: list(v) for j, v in self.binary_allowed_sets.items()},
+            "fixed_binaries": fixed,
+            "empty_binary_coords": list(self.empty_binary_coords),
+            "empty_aggregate_constraints": list(self.empty_aggregate_constraints),
+            "fallback_applied": self.fallback_applied,
+            "pairs": [list(p) for p in self.pairs],
+            "pair_bounds": {f"{p[0]}_{p[1]}": list(b) for p, b in sorted(self.pair_bounds.items())},
+            "include_total": self.include_total,
+            "total_bounds": list(self.total_bounds),
+            "A_ub": self.A_ub.copy() if self.A_ub is not None else None,
+            "b_ub": self.b_ub.copy() if self.b_ub is not None else None,
+        }
+
+    def log_volume_and_fixing(self) -> Dict[str, float]:
+        n_fixed = sum(1 for v in self.binary_allowed_sets.values() if len(v) == 1)
+        n_rows = int(0 if self.A_ub is None else self.A_ub.shape[0])
+        n_pair_active = sum(1 for (lp, up) in self.pair_bounds.values() if lp > 0 or up < 2)
+        n_pair_at_least_one = sum(1 for (lp, _up) in self.pair_bounds.values() if lp >= 1)
+        n_pair_exact_one = sum(1 for (lp, up) in self.pair_bounds.values() if lp == 1 and up == 1)
+        n_pair_at_most_one = sum(1 for (_lp, up) in self.pair_bounds.values() if up <= 1)
+        total_patterns = 1 << self.d_bin
+        n_feas = self._n_feasible_binary_patterns
+        comb_ratio = float(n_feas) / float(total_patterns) if total_patterns > 0 else 1.0
+        log2_red = (
+            float(self.d_bin) - math.log2(float(n_feas))
+            if n_feas > 0
+            else float(self.d_bin)
+        )
+        return {
+            "log_volume_ratio": 0.0,  # Continuous box untouched (physical bounds only)
+            "volume_ratio": 1.0,
+            "binary_fixing_fraction": float(n_fixed) / float(self.d_bin),
+            "n_fixed_binaries": float(n_fixed),
+            "n_empty_binaries": float(len(self.empty_binary_coords)),
+            "n_aggregate_rows": float(n_rows),
+            "n_active_pair_constraints": float(n_pair_active),
+            "n_pair_at_least_one": float(n_pair_at_least_one),
+            "n_pair_exact_one": float(n_pair_exact_one),
+            "n_pair_at_most_one": float(n_pair_at_most_one),
+            "total_cardinality_lb": float(self.total_bounds[0]),
+            "total_cardinality_ub": float(self.total_bounds[1]),
+            "n_feasible_binary_patterns": float(n_feas),
+            "binary_combinatorial_retention_ratio": comb_ratio,
+            "binary_combinatorial_pruned_fraction": 1.0 - comb_ratio,
+            "binary_combinatorial_log2_reduction": log2_red,
+        }
+
+    def domain_signature(self) -> Dict[str, Any]:
+        return compute_domain_signature(self)
+
+    def domain_signature_hash(self) -> str:
+        return compute_domain_signature_hash(self)
 
 
 def apply_cut_sampling_strategy(

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 import math
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy import stats
@@ -638,3 +638,249 @@ def check_latent_covering_applicability(
         "repair_unit": repair_unit,
         "suboptimality_upper_bound": float(bound),
     }
+
+
+def compute_combined_stat_quality_gap(r_cut: float, eps_R: float) -> float:
+    """Compute combined statistical global quality gap r_total = (1 + r_cut) / (1 - eps_R) - 1.
+
+    Implements GPT-6 Pro Round-3 §5.2: if calibrated retention gives v_R* <= (1 + r_cut) v*
+    and the restricted solver achieves (U_R - L_R) / U_R <= eps_R < 1, then
+    U_R <= ((1 + r_cut) / (1 - eps_R)) v*.
+    """
+    rc = float(r_cut)
+    er = float(eps_R)
+    if not math.isfinite(rc) or rc < 0.0:
+        raise ValueError(f"r_cut must be finite and >= 0, got {r_cut}")
+    if not math.isfinite(er) or not (0.0 <= er < 1.0):
+        raise ValueError(f"eps_R must be in [0, 1), got {eps_R}")
+    return float((1.0 + rc) / (1.0 - er) - 1.0)
+
+
+def required_eps_r_for_stat_quality(r_target: float, r_cut: float) -> float:
+    """Compute maximum restricted solver relative gap eps_R needed to meet r_target."""
+    rt = float(r_target)
+    rc = float(r_cut)
+    if not math.isfinite(rt) or not math.isfinite(rc) or rc < 0.0 or rt < rc:
+        raise ValueError(f"Require 0 <= r_cut <= r_target, got r_cut={r_cut}, r_target={r_target}")
+    return float(1.0 - (1.0 + rc) / (1.0 + rt))
+
+
+def decompose_mixed_score(
+    context: StructuredContext,
+    x: np.ndarray,
+    q_prob_bin: Optional[np.ndarray] = None,
+    mu_cont: Optional[np.ndarray] = None,
+    sigma_cont: Optional[np.ndarray] = None,
+    a_b: float = 1.0,
+    a_c: float = 1.0,
+    scale_floor: float = 1e-6,
+) -> Dict[str, Any]:
+    """Decompose joint mixed score S(C, x) into binary vs continuous blocks & controlling coord."""
+    x_arr = np.asarray(x, dtype=float).ravel()
+    if x_arr.shape != (context.dim,):
+        raise ValueError(f"Expected x of shape ({context.dim},), got {x_arr.shape}")
+    if scale_floor <= 0.0:
+        raise ValueError(f"scale_floor must be > 0, got {scale_floor}")
+
+    has_bin = context.d_bin > 0
+    has_cont = context.d_cont > 0
+    if not has_bin and not has_cont:
+        raise ValueError("Context must have at least one binary or continuous coordinate")
+
+    raw_s_bin = 0.0
+    bin_score = -np.inf
+    bin_argmax_local: Optional[int] = None
+    bin_argmax_coord: Optional[int] = None
+    if has_bin:
+        if q_prob_bin is None:
+            raise ValueError("q_prob_bin required when context.d_bin > 0")
+        qp = np.asarray(q_prob_bin, dtype=float).ravel()
+        if qp.size == context.dim and context.d_bin != context.dim:
+            qp = qp[context.bin_indices]
+        b_res = np.abs(x_arr[context.bin_indices] - qp)
+        bin_argmax_local = int(np.argmax(b_res))
+        bin_argmax_coord = int(context.bin_indices[bin_argmax_local])
+        raw_s_bin = float(b_res[bin_argmax_local])
+        bin_score = raw_s_bin / max(float(a_b), float(scale_floor))
+
+    raw_s_cont = 0.0
+    cont_score = -np.inf
+    cont_argmax_local: Optional[int] = None
+    cont_argmax_coord: Optional[int] = None
+    if has_cont:
+        if mu_cont is None or sigma_cont is None:
+            raise ValueError("mu_cont and sigma_cont required when context.d_cont > 0")
+        mu = np.asarray(mu_cont, dtype=float).ravel()
+        sg = np.asarray(sigma_cont, dtype=float).ravel()
+        if mu.size == context.dim and context.d_cont != context.dim:
+            mu = mu[context.cont_indices]
+        if sg.size == context.dim and context.d_cont != context.dim:
+            sg = sg[context.cont_indices]
+        denom = np.maximum(sg, float(scale_floor))
+        c_res = np.abs(x_arr[context.cont_indices] - mu) / denom
+        cont_argmax_local = int(np.argmax(c_res))
+        cont_argmax_coord = int(context.cont_indices[cont_argmax_local])
+        raw_s_cont = float(c_res[cont_argmax_local])
+        cont_score = raw_s_cont / max(float(a_c), float(scale_floor))
+
+    if has_cont and (not has_bin or cont_score > bin_score + 1e-15):
+        controlling_block = "continuous"
+        controlling_coordinate = f"e_{cont_argmax_local}"
+        controlling_local = cont_argmax_local
+        controlling_dim_idx = cont_argmax_coord
+        joint_score = float(cont_score)
+    else:
+        controlling_block = "binary"
+        controlling_coordinate = f"y_{bin_argmax_local}"
+        controlling_local = bin_argmax_local
+        controlling_dim_idx = bin_argmax_coord
+        joint_score = float(bin_score)
+
+    return {
+        "raw_binary_score": float(raw_s_bin),
+        "raw_continuous_score": float(raw_s_cont),
+        "binary_score": float(bin_score) if has_bin else 0.0,
+        "continuous_score": float(cont_score) if has_cont else 0.0,
+        "joint_score": joint_score,
+        "controlling_block": controlling_block,
+        "controlling_coordinate": controlling_coordinate,
+        "controlling_local_index": controlling_local,
+        "controlling_dim_index": controlling_dim_idx,
+        "binary_argmax_local": bin_argmax_local,
+        "continuous_argmax_local": cont_argmax_local,
+    }
+
+
+def derive_public_facility_pairs(
+    facility_coords: Optional[np.ndarray] = None,
+    *,
+    ship_cost: Optional[np.ndarray] = None,
+    max_pair_dist: Optional[float] = None,
+) -> List[Tuple[int, int]]:
+    """Derive disjoint facility pairs P(C) strictly from PUBLIC coordinates/distances.
+
+    Uses deterministic greedy nearest-neighbor matching on pairwise Euclidean distances
+    between public facility coordinates (or shipping cost profiles if coordinates are not
+    provided). NEVER relies on hidden generator index parity `(2p, 2p+1)`. Tie-breaks
+    canonically by rounded public feature vectors so matching is permutation-equivariant.
+    """
+    if facility_coords is not None:
+        feats = np.asarray(facility_coords, dtype=np.float64)
+        if feats.ndim != 2 or feats.shape[0] < 2:
+            return []
+    elif ship_cost is not None:
+        feats = np.asarray(ship_cost, dtype=np.float64)
+        if feats.ndim != 2 or feats.shape[0] < 2:
+            return []
+    else:
+        raise ValueError("Provide public facility_coords or ship_cost to derive facility pairs")
+
+    if not np.all(np.isfinite(feats)):
+        raise ValueError("Public facility geometry features must be finite")
+
+    n_fac = int(feats.shape[0])
+    diff = feats[:, None, :] - feats[None, :, :]
+    dist_mat = np.linalg.norm(diff, axis=-1)
+
+    rounded_keys = [tuple(np.round(feats[i], 12).tolist()) for i in range(n_fac)]
+    candidates: List[Tuple[float, Tuple[float, ...], Tuple[float, ...], int, int]] = []
+    for i in range(n_fac):
+        for j in range(i + 1, n_fac):
+            d_ij = float(dist_mat[i, j])
+            if max_pair_dist is not None and d_ij > float(max_pair_dist):
+                continue
+            k_a, k_b = (
+                (rounded_keys[i], rounded_keys[j])
+                if rounded_keys[i] <= rounded_keys[j]
+                else (rounded_keys[j], rounded_keys[i])
+            )
+            candidates.append((round(d_ij, 12), k_a, k_b, i, j))
+
+    candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
+
+    matched = [False] * n_fac
+    pairs: List[Tuple[int, int]] = []
+    for _, _, _, i, j in candidates:
+        if not matched[i] and not matched[j]:
+            matched[i] = True
+            matched[j] = True
+            pairs.append((int(min(i, j)), int(max(i, j))))
+
+    pairs.sort()
+    return pairs
+
+
+def compute_binary_aggregate_score_components(
+    y_bin: np.ndarray,
+    q_prob_bin: np.ndarray,
+    *,
+    pairs: Sequence[Tuple[int, int]] = (),
+    include_total: bool = False,
+) -> Dict[str, Any]:
+    """Compute raw individual, pair-sum, and total-cardinality binary nonconformity residuals."""
+    yb = np.asarray(y_bin, dtype=np.float64).ravel()
+    qp = np.asarray(q_prob_bin, dtype=np.float64).ravel()
+    if yb.shape != qp.shape or yb.size == 0:
+        raise ValueError(f"Expected matching non-empty 1D arrays, got {yb.shape} vs {qp.shape}")
+
+    ind_res = np.abs(yb - qp)
+    ind_idx = int(np.argmax(ind_res))
+    raw_s_ind = float(ind_res[ind_idx])
+
+    raw_s_pair = 0.0
+    ctrl_pair: Optional[Tuple[int, int]] = None
+    pair_list = [(int(p[0]), int(p[1])) for p in pairs]
+    for i, j in pair_list:
+        if not (0 <= i < yb.size and 0 <= j < yb.size and i != j):
+            raise ValueError(f"Invalid facility pair {(i, j)} for n_bin={yb.size}")
+        mu_p = float(qp[i] + qp[j])
+        res_p = abs(float(yb[i] + yb[j]) - mu_p)
+        if res_p > raw_s_pair or ctrl_pair is None:
+            raw_s_pair = res_p
+            ctrl_pair = (i, j)
+
+    mu_total = float(np.sum(qp))
+    raw_s_total = abs(float(np.sum(yb)) - mu_total) if include_total else 0.0
+
+    return {
+        "raw_s_ind": raw_s_ind,
+        "raw_s_pair": raw_s_pair,
+        "raw_s_total": raw_s_total,
+        "controlling_ind_index": ind_idx,
+        "controlling_pair": ctrl_pair,
+        "mu_total": mu_total,
+    }
+
+
+def compute_binary_aggregate_score(
+    y_bin: np.ndarray,
+    q_prob_bin: np.ndarray,
+    *,
+    pairs: Sequence[Tuple[int, int]] = (),
+    include_total: bool = False,
+    s_ind: float = 1.0,
+    s_pair: float = 1.0,
+    s_total: float = 1.0,
+    scale_floor: float = 1e-6,
+) -> float:
+    """Evaluate single-witness jointly-calibrated binary/aggregate score S_Y or S_YA (GPT-6 Pro §4.3).
+
+    S_YA(C, y) = max{ S_ind(C, y) / s_ind, S_pair(C, y) / s_pair, S_total(C, y) / s_total }
+    computed on the SAME binary witness y before taking min over K_r(C) and calibrating a single q_hat.
+    """
+    if scale_floor <= 0.0:
+        raise ValueError(f"scale_floor must be > 0, got {scale_floor}")
+    if s_ind <= 0.0 or s_pair <= 0.0 or s_total <= 0.0:
+        raise ValueError(
+            f"Scales must be strictly positive, got s_ind={s_ind}, s_pair={s_pair}, s_total={s_total}"
+        )
+
+    comps = compute_binary_aggregate_score_components(
+        y_bin, q_prob_bin, pairs=pairs, include_total=include_total
+    )
+    terms = [comps["raw_s_ind"] / max(float(s_ind), float(scale_floor))]
+    if len(pairs) > 0:
+        terms.append(comps["raw_s_pair"] / max(float(s_pair), float(scale_floor)))
+    if include_total:
+        terms.append(comps["raw_s_total"] / max(float(s_total), float(scale_floor)))
+    return float(max(terms))

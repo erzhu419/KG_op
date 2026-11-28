@@ -1,14 +1,63 @@
 {
   "schema_version": 4,
   "loop_id": "loop_cd71085cd7",
-  "state_version": 9,
+  "state_version": 11,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 3,
-  "rounds_since_human_ack": 2,
-  "open_issues": [],
+  "current_round": 4,
+  "rounds_since_human_ack": 3,
+  "open_issues": [
+    {
+      "id": "P1-1",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "P1-2",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "P1-3",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "P1-4",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "P1-5",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "P1-6",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "",
+      "status": "open",
+      "opened_round": 3
+    }
+  ],
   "rounds": [
     {
       "round": 1,
@@ -111,6 +160,121 @@
       ],
       "summary": "",
       "recorded_at": "2026-11-29T03:10:28+0800"
+    },
+    {
+      "round": 3,
+      "batch": "03_diagnosis/batch_003_g0_closure_and_exp_sweep_18",
+      "verdict": "needs_targeted_fix",
+      "p0_count": 0,
+      "p1_count": 6,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 6,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "P1-1",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "P1-2",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "P1-3",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "P1-4",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "P1-5",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "P1-6",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 3
+        }
+      ],
+      "new_issues_count": 6,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "361dbbdb09de2b923761d11a15f66711d86214be",
+      "tests_verified": true,
+      "tier1_verdict": "PASS_WITH_MINOR_NOTES",
+      "tier2_verdict": "NEEDS_TARGETED_FIX",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_pilot_48_backfill_metrics.json",
+          "name": "phase1a_tracka_pilot_48_backfill_metrics.json",
+          "size_bytes": 156286,
+          "sha256": "19580259facbb117e2220ff58fd1edefd22fc5b00ecd1ea34186cfecba377e5d",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_exp_sweep_18_summary.json",
+          "name": "phase1a_tracka_exp_sweep_18_summary.json",
+          "size_bytes": 127398,
+          "sha256": "433087ae1fd6d932c9a7aa1398f81e35fc76638a8aeddb2ac6af6bfeca2cf210",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_summary.json",
+          "name": "phase1a_tracka_summary.json",
+          "size_bytes": 271914,
+          "sha256": "40c0009c38355d9c07c885bf7817d4fe31b3071ad6cd379ab0510a72710f6dc3",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261129_0441_round3_phase1a_tracka_gpt6pro_review.md",
+          "name": "20261129_0441_round3_phase1a_tracka_gpt6pro_review.md",
+          "size_bytes": 39131,
+          "sha256": "f724b2ea3fe97a617e77c7fd443f3f52f91260650a0879785e7b4c096d073fce",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "G0 formally PASS. 0 P0. 6 targeted P1 fixes required before Phase 1B. Approved <=3 core-hr Track A J/Y/YA binary+aggregate trial, <=10 core-hr Track B Paper 1 residual arena, and <=2 core-hr Track C Rover micro-gate.",
+      "recorded_at": "2026-11-29T05:16:18+0800"
     }
   ],
   "loop_type": "code",
@@ -196,8 +360,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-11-29T03:10:29+0800",
-  "active_batch": "03_diagnosis/batch_003_g0_closure_and_exp_sweep_18",
+  "updated_at": "2026-11-29T05:17:03+0800",
+  "active_batch": "03_diagnosis/batch_004_round4_p1_ya_trackbc",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
