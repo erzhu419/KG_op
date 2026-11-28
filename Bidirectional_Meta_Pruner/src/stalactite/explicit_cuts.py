@@ -1256,7 +1256,7 @@ class BinaryAggregateCutDomain(CutDomain):
         s_pair: float = 1.0,
         s_total: float = 1.0,
         scale_floor: float = 1e-6,
-        empty_binary_fallback: str = "relax_coord_to_full",
+        empty_binary_fallback: str = "relax_to_nearest_or_full",
         protected_reference_rule: ProtectedReferenceRule = ProtectedReferenceRule.SET_EPSILON_NEAR_OPT,
         lipschitz_j: Optional[float] = None,
     ) -> None:
@@ -1421,17 +1421,37 @@ class BinaryAggregateCutDomain(CutDomain):
                         else:
                             self.binary_allowed_sets[j] = list(ctx_valid)
 
+            def _nearest_int_interval(mu_val: float, max_int: int) -> Tuple[int, int]:
+                """Unique monotone empty-interval closure: nearest integer(s) in [0, max_int]."""
+                lo_n = max(0, min(max_int, int(math.floor(mu_val))))
+                hi_n = max(0, min(max_int, int(math.ceil(mu_val))))
+                d_lo = abs(mu_val - float(lo_n))
+                d_hi = abs(float(hi_n) - mu_val)
+                if d_lo < d_hi - 1e-12:
+                    return (lo_n, lo_n)
+                if d_hi < d_lo - 1e-12:
+                    return (hi_n, hi_n)
+                return (lo_n, hi_n)
+
             for pair, (lb_p, ub_p) in raw_pair_bounds.items():
                 if lb_p > ub_p:
                     self.fallback_applied = self.empty_binary_fallback
-                    self.pair_bounds[pair] = (0, 2)
+                    if self.empty_binary_fallback == "relax_coord_to_full":
+                        self.pair_bounds[pair] = (0, 2)
+                    else:
+                        mu_p = float(self.q_prob_bin[pair[0]] + self.q_prob_bin[pair[1]])
+                        self.pair_bounds[pair] = _nearest_int_interval(mu_p, 2)
                 else:
                     self.pair_bounds[pair] = (lb_p, ub_p)
 
             lb_t, ub_t = raw_total_bounds
             if lb_t > ub_t:
                 self.fallback_applied = self.empty_binary_fallback
-                self.total_bounds = (0, self.d_bin)
+                if self.empty_binary_fallback == "relax_coord_to_full":
+                    self.total_bounds = (0, self.d_bin)
+                else:
+                    mu_t = float(np.sum(self.q_prob_bin))
+                    self.total_bounds = _nearest_int_interval(mu_t, self.d_bin)
             else:
                 self.total_bounds = (lb_t, ub_t)
 

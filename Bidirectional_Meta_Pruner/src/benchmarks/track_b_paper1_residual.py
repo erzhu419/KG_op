@@ -1033,6 +1033,11 @@ def run_trackb_arm(
     explicit_parent: Optional[Path | str] = None,
 ) -> TrackBArmRunResult:
     """Execute one of the 7 Track B arms on `problem` under identical budget & shared terminal verifier."""
+    if abs(float(delta_verify) - 0.05) > 1e-12:
+        raise ValueError(
+            f"Track B requires delta_verify == 0.05 for strict gate parity with frozen Paper 1 "
+            f"run_tls_olh_kg (got delta_verify={delta_verify})"
+        )
     enforce_single_thread_env()
     ensure_paper1_importable(explicit_parent)
 

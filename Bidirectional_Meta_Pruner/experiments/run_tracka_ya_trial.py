@@ -1382,7 +1382,10 @@ def _run_qy_lpcomp_arm(
         y_cand = np.round(np.clip(np.asarray(row[:n_fac], dtype=np.float64), 0.0, 1.0))
         y_key = y_cand.astype(np.int8).tobytes()
         if y_key not in y_cache:
-            comp = solve_fixed_y_lp_completion(inst, y_cand)
+            rem_lp = float(arm_time_limit - elapsed_cum)
+            if rem_lp <= 1e-3:
+                break
+            comp = solve_fixed_y_lp_completion(inst, y_cand, time_limit=rem_lp)
             c_led: CostBreakdown = comp["cost_ledger"]
             if c_led.verification_sec != 0.0:
                 raise AssertionError("LPComp billed verification_sec instead of subsolve_sec!")

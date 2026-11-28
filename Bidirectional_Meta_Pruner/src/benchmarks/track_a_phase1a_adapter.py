@@ -453,6 +453,7 @@ def solve_fixed_y_lp_completion(
     e_ub: Optional[np.ndarray] = None,
     feas_tol: float = 1e-6,
     int_tol: float = 1e-6,
+    time_limit: Optional[float] = None,
 ) -> Dict[str, Any]:
     """GPT-6 Pro §5.2 & P1-5 Metered Completion LP: given binary `y`, jointly optimize `e` & recourse LPs.
 
@@ -527,8 +528,8 @@ def solve_fixed_y_lp_completion(
                     failed_retries=1,
                 ),
             }
-        # P1-5: NEVER silently zero positive caller e_lb when y_i == 0!
-        closed_conflict = (y_bin < 0.5) & (caller_lb > 1e-12)
+        # P1-5: NEVER silently zero positive caller e_lb when y_i == 0 (even tiny > 0.0)!
+        closed_conflict = (y_bin < 0.5) & (caller_lb > 0.0)
         if np.any(closed_conflict):
             wall = time.perf_counter() - t0
             return {
@@ -604,12 +605,37 @@ def solve_fixed_y_lp_completion(
         }
     eff_e_lb = np.minimum(eff_e_lb, eff_e_ub)
 
+    if time_limit is not None and (not math.isfinite(float(time_limit)) or float(time_limit) <= 0.0):
+        wall = time.perf_counter() - t0
+        return {
+            "status_ok": False,
+            "failure_reason": "deadline_exhausted_before_lp",
+            "solution": None,
+            "objective": float(np.inf),
+            "fixed_opening_cost": fixed_open_cost,
+            "expansion_plus_recourse_cost": float(np.inf),
+            "max_lp_infeas": float(np.inf),
+            "feasibility_residual": float(np.inf),
+            "integrality_residual": 0.0,
+            "wall_sec": wall,
+            "solver_run_sec": 0.0,
+            "cost_ledger": CostBreakdown(
+                oracle_calls=0,
+                verification_samples=0,
+                wall_sec=wall,
+                subsolve_sec=wall,
+                failed_retries=1,
+            ),
+        }
+
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     h.setOptionValue("log_to_console", False)
     h.setOptionValue("threads", 1)
     h.setOptionValue("primal_feasibility_tolerance", 1e-8)
     h.setOptionValue("dual_feasibility_tolerance", 1e-8)
+    if time_limit is not None:
+        h.setOptionValue("time_limit", max(0.005, float(time_limit)))
 
     col_lb = np.zeros(n_cols, dtype=np.float64)
     col_ub = np.full(n_cols, inf, dtype=np.float64)

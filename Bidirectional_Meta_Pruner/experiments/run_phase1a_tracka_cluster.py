@@ -3421,11 +3421,14 @@ def compute_guarded_witness_breakeven(
     generator/stream/solver), emits N_BE=None ('+inf') with reason='equivalent_localization'
     and preserves raw wall-clock difference strictly as a noise diagnostic.
     """
-    n_tot = min(len(refined_domain_signatures), len(pool_domain_signatures))
-    n_ident = sum(
-        1 for a, b in zip(refined_domain_signatures, pool_domain_signatures) if a == b
+    same_len = len(refined_domain_signatures) == len(pool_domain_signatures)
+    n_tot = max(len(refined_domain_signatures), len(pool_domain_signatures))
+    n_ident = (
+        sum(1 for a, b in zip(refined_domain_signatures, pool_domain_signatures) if a == b)
+        if same_len
+        else 0
     )
-    equivalent = bool(n_tot > 0 and n_ident == n_tot)
+    equivalent = bool(same_len and n_tot > 0 and n_ident == n_tot)
     if equivalent:
         return {
             "N_BE": None,

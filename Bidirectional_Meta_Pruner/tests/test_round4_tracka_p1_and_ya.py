@@ -689,3 +689,96 @@ def test_decompose_mixed_score_identifies_controlling_continuous_block() -> None
     assert dec["controlling_block"] == "continuous"
     assert dec["controlling_coordinate"].startswith("e_")
     assert dec["continuous_score"] > dec["binary_score"]
+
+
+def test_codex_round4_p1_monotone_ya_empty_fallback_len_guard_and_lp_deadline() -> None:
+    """Regression tests for all 4 Codex Round-4 Tier-1 P1 findings."""
+    from src.core.interfaces import StructuredContext
+    # 1) Exact Codex counterexample: p=(0.4, 0.6), unit scales, raising q from 0.30 -> 0.45 -> 0.65 -> +inf
+    ctx = StructuredContext(
+        instance_id="codex_ya_monotone",
+        global_features=np.zeros(1),
+        item_features=np.zeros((2, 1)),
+        variable_types=np.array(["bin", "bin"], dtype=object),
+        bounds=(np.zeros(2), np.ones(2)),
+    )
+    probs = np.array([0.4, 0.6], dtype=np.float64)
+    qs = [0.10, 0.30, 0.45, 0.65, 1.05, float("inf")]
+    all_pts = [np.array([float(a), float(b)]) for a in (0, 1) for b in (0, 1)]
+    prev_set = set()
+    for qv in qs:
+        dom = BinaryAggregateCutDomain(
+            ctx,
+            q_hat=qv,
+            q_prob_bin=probs,
+            pairs=[(0, 1)],
+            include_total=True,
+            s_ind=1.0,
+            s_pair=1.0,
+            s_total=1.0,
+        )
+        curr_set = {tuple(pt.tolist()) for pt in all_pts if dom.contains(pt)}
+        assert prev_set.issubset(curr_set), f"Monotonicity violated at q={qv}: {prev_set} not <= {curr_set}"
+        prev_set = curr_set
+    assert len(prev_set) == 4
+
+    # Also test fractional mu_p = 0.4 + 0.35 = 0.75 (empty aggregate interval at q=0.10 -> nearest int 1, monotone up)
+    probs_frac = np.array([0.4, 0.35], dtype=np.float64)
+    prev_set2 = set()
+    for qv in [0.05, 0.20, 0.45, 0.70, 1.50, float("inf")]:
+        dom2 = BinaryAggregateCutDomain(
+            ctx,
+            q_hat=qv,
+            q_prob_bin=probs_frac,
+            pairs=[(0, 1)],
+            include_total=True,
+            s_ind=1.0,
+            s_pair=1.0,
+            s_total=1.0,
+        )
+        curr_set2 = {tuple(pt.tolist()) for pt in all_pts if dom2.contains(pt)}
+        assert prev_set2.issubset(curr_set2)
+        prev_set2 = curr_set2
+    assert len(prev_set2) == 4
+
+    # 2) Equivalence guard rejects unequal-length signature lists sharing a prefix
+    be_unequal = compute_guarded_witness_breakeven(
+        delta_c_w=5.0,
+        raw_online_savings=1.0,
+        quality_dominates=True,
+        quality_reason="ok",
+        refined_domain_signatures=["sig_a", "sig_b"],
+        pool_domain_signatures=["sig_a"],
+    )
+    assert be_unequal["equivalent_localization"] is False
+
+    # 3) LP completion rejects tiny positive caller e_lb <= 1e-12 when y_i == 0 and honors time_limit <= 0
+    inst = instantiate_phase1a_instance(_make_tiny_spec(40801))
+    y_zero_first = np.array([0.0, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64)
+    tiny_lb = np.array([1e-15, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    res_tiny = solve_fixed_y_lp_completion(inst, y_zero_first, e_lb=tiny_lb)
+    assert res_tiny["status_ok"] is False
+    assert res_tiny["failure_reason"] == "caller_e_lb_incompatible_with_closed_facility"
+
+    res_expired = solve_fixed_y_lp_completion(inst, y_zero_first, time_limit=0.0)
+    assert res_expired["status_ok"] is False
+    assert res_expired["failure_reason"] == "deadline_exhausted_before_lp"
+
+    # 4) Track B delta_verify parity guard rejects != 0.05
+    from src.benchmarks.track_b_paper1_residual import ensure_paper1_importable, run_trackb_arm
+    ensure_paper1_importable()
+    from v2_or.simulators.inventory_des import sample_inventory_tasks
+    prob_b = sample_inventory_tasks(1, seed=20319999, horizons=(48,), shift_scale=1.0)[0]
+    with pytest.raises(ValueError, match="delta_verify == 0.05"):
+        run_trackb_arm(
+            prob_b,
+            arm_name="Cold-Cascade-KG",
+            prior=None,
+            fairness_view="equal_total_archive",
+            m_src=20,
+            m_trn=10,
+            m_cal=10,
+            slice_name="ID",
+            seed=1,
+            delta_verify=0.10,
+        )
