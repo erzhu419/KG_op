@@ -37,7 +37,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 BMP_ROOT = Path(__file__).resolve().parents[1]
 KG_OP_ROOT = BMP_ROOT.parent
@@ -176,14 +176,53 @@ def build_phase1b_budget_admission_plan(
     }
 
 
-class Phase1BAdmissionGate:
-    """Live core-hour budget admission gate (`spent + reserved <= 130.0 core-hours`).
+HEALTH_GATE_HALT_STATUSES = frozenset({"failed_health_gate", "budget_contract_failed"})
+STAGE_RECEIPT_GLOB_BY_STAGE: Dict[str, str] = {
+    "stage1-archive": "stage1_archive_*.json",
+    "stage1-target-ref": "stage1_target_ref_*.json",
+    "stage2-fit-cal": "stage2_fit_cal_*.json",
+    "stage3-eval": "stage3_eval_*.json",
+}
+STAGE_WORKER_NAME_BY_GATE_STAGE: Dict[str, str] = {
+    "stage1-archive": "stage1-archive-shard",
+    "stage1-target-ref": "stage1-target-ref-shard",
+    "stage2-fit-cal": "stage2-fit-cal",
+    "stage3-eval": "stage3-eval-shard",
+}
+FAILURE_LATCH_FILENAME = "budget_contract_failure_latch.json"
 
-    Enforces GPT-6 Pro Round-5 §3.2:
+
+def _extract_receipt_billable_core_hours(data: Mapping[str, Any]) -> float:
+    """Extract authoritative billable core-hours from a worker shard receipt (R6-P1-3)."""
+    if "billable_core_hours" in data and data["billable_core_hours"] is not None:
+        val = float(data["billable_core_hours"])
+        if not (math.isfinite(val) and val >= 0.0):
+            raise ValueError(f"Invalid billable_core_hours={val!r} in worker receipt")
+        return val
+    eff_w = max(1, int(data.get("eff_workers", 1)))
+    shard_ch = max(0.0, float(data.get("shard_wall_sec", 0.0))) * float(eff_w) / 3600.0
+    fallback_candidates = [
+        shard_ch,
+        float(data.get("sum_arm_core_hours", 0.0)),
+        float(data.get("sum_item_core_hours", 0.0)),
+        float(data.get("sum_stage2_core_hours", 0.0)),
+    ]
+    return float(max(x for x in fallback_candidates if math.isfinite(x) and x >= 0.0))
+
+
+class Phase1BAdmissionGate:
+    """Live core-hour budget admission gate (`H_settled + H_outstanding + H_new + H_buffer <= 130.0`).
+
+    Enforces GPT-6 Pro Round-5 §3.2 & Round-6 R6-P1-2 / R6-P1-3:
     - Rejects admission BEFORE submitting any shard whenever
       `spent_core_hours + reserved_core_hours + additional_core_hours + mandatory_overhead_buffer > hard_cap_core_hours`.
-    - Preserves actual wall costs of failed shards in `spent_core_hours` (NEVER drops/zeros).
-    - Halts admission immediately if any `budget_contract_failed` violation has been recorded.
+    - Automatically ingests run-scoped worker failure latch & shard/block receipts from `work_dir`
+      under an exclusive flock BEFORE admitting any new shard.
+    - Preserves actual wall costs of failed shards (incl. worker exceptions, startup & teardown)
+      via `settle_reservation_from_receipts` and NEVER releases a reservation at 0.0 when receipts
+      are missing.
+    - Immediately halts all further shard admissions on ANY `budget_contract_failed` event or
+      `failed_health_gate` settlement/receipt.
     """
 
     def __init__(
@@ -192,6 +231,7 @@ class Phase1BAdmissionGate:
         hard_cap_core_hours: float = HARD_CAP_CORE_HOURS,
         ledger_path: Optional[Path] = None,
         mandatory_overhead_buffer_core_hours: float = 0.0,
+        work_dir: Optional[Path] = None,
     ) -> None:
         cap = _validate_hard_cap_core_hours(hard_cap_core_hours)
         buf = float(mandatory_overhead_buffer_core_hours)
@@ -201,11 +241,15 @@ class Phase1BAdmissionGate:
         self.hard_cap_core_hours: float = cap
         self.mandatory_overhead_buffer_core_hours: float = buf
         self.ledger_path: Optional[Path] = Path(ledger_path).resolve() if ledger_path else None
+        self.work_dir: Optional[Path] = Path(work_dir).resolve() if work_dir else None
         self.spent_core_hours: float = 0.0
         self.active_reservations: Dict[str, Dict[str, Any]] = {}
         self.settled_receipts: List[Dict[str, Any]] = []
         self.rejected_attempts: List[Dict[str, Any]] = []
         self.budget_contract_failures_seen: int = 0
+        self.health_gate_halted: bool = False
+        self.ingested_failure_sources: List[Dict[str, Any]] = []
+        self.consumed_receipt_files: Dict[str, str] = {}
 
         if self.ledger_path is not None:
             with self._ledger_lock():
@@ -261,6 +305,15 @@ class Phase1BAdmissionGate:
         self.settled_receipts = list(data.get("settled_receipts", []))
         self.rejected_attempts = list(data.get("rejected_attempts", []))
         self.budget_contract_failures_seen = int(data.get("budget_contract_failures_seen", 0))
+        self.health_gate_halted = bool(
+            data.get("health_gate_halted", False)
+            or data.get("admission_halted_due_to_budget_contract_failure", False)
+            or self.budget_contract_failures_seen > 0
+        )
+        self.ingested_failure_sources = list(data.get("ingested_failure_sources", []))
+        self.consumed_receipt_files = dict(data.get("consumed_receipt_files", {}))
+        if self.work_dir is None and data.get("work_dir"):
+            self.work_dir = Path(str(data["work_dir"])).resolve()
 
     def _save_ledger(self) -> None:
         if self.ledger_path is None:
@@ -268,39 +321,165 @@ class Phase1BAdmissionGate:
         _write_json_atomic(self.ledger_path, self.snapshot())
 
     def snapshot(self) -> Dict[str, Any]:
+        halted = bool(self.budget_contract_failures_seen > 0 or self.health_gate_halted)
         return {
             "hard_cap_core_hours": self.hard_cap_core_hours,
             "mandatory_overhead_buffer_core_hours": self.mandatory_overhead_buffer_core_hours,
+            "work_dir": str(self.work_dir) if self.work_dir is not None else None,
             "spent_core_hours": round(self.spent_core_hours, 8),
             "reserved_core_hours": round(self.reserved_core_hours, 8),
             "committed_core_hours": round(self.committed_core_hours, 8),
             "remaining_admissible_core_hours": round(self.remaining_admissible_core_hours, 8),
-            "within_hard_cap": bool(self.committed_core_hours <= self.hard_cap_core_hours + 1e-12),
+            "within_hard_cap": bool(self.committed_core_hours <= self.hard_cap_core_hours),
             "budget_contract_failures_seen": int(self.budget_contract_failures_seen),
-            "admission_halted_due_to_budget_contract_failure": bool(
-                self.budget_contract_failures_seen > 0
-            ),
+            "health_gate_halted": halted,
+            "admission_halted_due_to_budget_contract_failure": halted,
+            "ingested_failure_sources": list(self.ingested_failure_sources),
+            "consumed_receipt_files": dict(self.consumed_receipt_files),
             "active_reservations": dict(self.active_reservations),
             "settled_receipts": list(self.settled_receipts),
             "rejected_attempts": list(self.rejected_attempts),
             "updated_utc": datetime.now(timezone.utc).isoformat(),
         }
 
-    def can_admit(self, additional_core_hours: float) -> Tuple[bool, Dict[str, Any]]:
+    def _ingest_work_dir_failures_unlocked(self, eff_work_dir: Optional[Path]) -> Dict[str, Any]:
+        """Scan `eff_work_dir` failure latch, shard receipts, and block receipts for health-gate trips (R6-P1-2)."""
+        if eff_work_dir is None:
+            return {"scanned": False, "n_detected_budget_failures": 0, "sources": []}
+        wd = Path(eff_work_dir).resolve()
+        if not wd.exists():
+            return {"scanned": False, "n_detected_budget_failures": 0, "sources": []}
+
+        detected_sources: List[Dict[str, Any]] = []
+        max_latch_bf = 0
+        shard_bf_sum = 0
+        block_bf_sum = 0
+        health_trip_seen = False
+
+        # 1. Persistent run-scoped failure latch
+        latch_p = wd / "shard_receipts" / FAILURE_LATCH_FILENAME
+        if latch_p.exists():
+            ldata = json.loads(latch_p.read_text(encoding="utf-8"), parse_constant=_reject_rfc8259_const)
+            l_bf = int(
+                ldata.get(
+                    "total_budget_contract_failures",
+                    ldata.get("n_budget_contract_failed", 0),
+                )
+            )
+            if bool(ldata.get("latch_tripped", False)) or l_bf > 0 or bool(ldata.get("failed_keys")):
+                eff_l_bf = max(l_bf, len(ldata.get("failed_keys", [])), 1)
+                max_latch_bf = max(max_latch_bf, eff_l_bf)
+                health_trip_seen = True
+                detected_sources.append(
+                    {
+                        "kind": "failure_latch",
+                        "path": str(latch_p),
+                        "n_budget_contract_failed": eff_l_bf,
+                        "status": "latch_tripped",
+                    }
+                )
+
+        # 2. All worker shard receipts
+        sdir = wd / "shard_receipts"
+        if sdir.exists():
+            for sp in sorted(sdir.glob("*.json")):
+                if sp.name == FAILURE_LATCH_FILENAME:
+                    continue
+                sdata = json.loads(sp.read_text(encoding="utf-8"), parse_constant=_reject_rfc8259_const)
+                s_bf = int(sdata.get("n_budget_contract_failed", 0))
+                s_status = str(sdata.get("status", ""))
+                if s_bf > 0 or s_status in HEALTH_GATE_HALT_STATUSES:
+                    eff_s_bf = max(s_bf, 1)
+                    shard_bf_sum += eff_s_bf
+                    health_trip_seen = True
+                    detected_sources.append(
+                        {
+                            "kind": "shard_receipt",
+                            "path": str(sp),
+                            "stage": sdata.get("stage"),
+                            "n_budget_contract_failed": eff_s_bf,
+                            "status": s_status,
+                        }
+                    )
+
+        # 3. Stage-3 block receipts (`stage3_blocks/` is canonical; check legacy alias too)
+        for bdir_name in ("stage3_blocks", "stage3_block_receipts"):
+            bdir = wd / bdir_name
+            if not bdir.exists():
+                continue
+            for bp in sorted(bdir.rglob("*.json")):
+                bdata = json.loads(bp.read_text(encoding="utf-8"), parse_constant=_reject_rfc8259_const)
+                b_bf = int(bdata.get("n_budget_contract_failed", 0))
+                b_status = str(bdata.get("status", ""))
+                if b_bf > 0 or b_status in HEALTH_GATE_HALT_STATUSES:
+                    eff_b_bf = max(b_bf, 1)
+                    block_bf_sum += eff_b_bf
+                    health_trip_seen = True
+                    detected_sources.append(
+                        {
+                            "kind": "block_receipt",
+                            "path": str(bp),
+                            "n_budget_contract_failed": eff_b_bf,
+                            "status": b_status,
+                        }
+                    )
+
+        total_detected = max(max_latch_bf, shard_bf_sum, block_bf_sum)
+        if health_trip_seen:
+            self.health_gate_halted = True
+            self.budget_contract_failures_seen = max(
+                self.budget_contract_failures_seen, total_detected, 1
+            )
+            seen_paths = {s.get("path") for s in self.ingested_failure_sources}
+            for src in detected_sources:
+                if src["path"] not in seen_paths:
+                    self.ingested_failure_sources.append(src)
+                    seen_paths.add(src["path"])
+        return {
+            "scanned": True,
+            "n_detected_budget_failures": int(total_detected),
+            "health_trip_seen": bool(health_trip_seen),
+            "sources": detected_sources,
+        }
+
+    def ingest_worker_receipts(self, work_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """Thread/process-safe ingestion of worker receipts & failure latch into the gate ledger."""
+        eff_wd = Path(work_dir).resolve() if work_dir is not None else self.work_dir
+        with self._ledger_lock():
+            if self.ledger_path is not None and self.ledger_path.exists():
+                self._load_ledger()
+            res = self._ingest_work_dir_failures_unlocked(eff_wd)
+            if res.get("health_trip_seen"):
+                self._save_ledger()
+            return res
+
+    def can_admit(
+        self,
+        additional_core_hours: float,
+        *,
+        work_dir: Optional[Path] = None,
+        _skip_ingest: bool = False,
+    ) -> Tuple[bool, Dict[str, Any]]:
         add = float(additional_core_hours)
         if not (math.isfinite(add) and add >= 0.0):
             return False, {
                 "allowed": False,
                 "reason": f"invalid_additional_core_hours:{additional_core_hours}",
             }
-        if self.budget_contract_failures_seen > 0:
+        if not _skip_ingest:
+            eff_wd = Path(work_dir).resolve() if work_dir is not None else self.work_dir
+            if eff_wd is not None:
+                self._ingest_work_dir_failures_unlocked(eff_wd)
+        if self.budget_contract_failures_seen > 0 or self.health_gate_halted:
             return False, {
                 "allowed": False,
                 "reason": "halted_due_to_prior_budget_contract_failure",
                 "budget_contract_failures_seen": int(self.budget_contract_failures_seen),
+                "health_gate_halted": True,
+                "ingested_failure_sources": list(self.ingested_failure_sources),
             }
         projected = self.committed_core_hours + add
-        ok = bool(projected <= self.hard_cap_core_hours + 1e-12)
+        ok = bool(projected <= self.hard_cap_core_hours)
         return ok, {
             "allowed": ok,
             "reason": "ok" if ok else "spent_plus_reserved_exceeds_hard_cap",
@@ -321,8 +500,9 @@ class Phase1BAdmissionGate:
         estimated_core_hours: float,
         n_items: int = 0,
         metadata: Optional[Mapping[str, Any]] = None,
+        work_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
-        """Atomically verify admission and record reservation BEFORE submitting any cluster shard."""
+        """Atomically ingest worker failure receipts/latch, verify admission, and record reservation BEFORE submitting any cluster shard."""
         rid = str(reservation_id).strip()
         if not rid:
             raise ValueError("reservation_id must be non-empty")
@@ -330,10 +510,12 @@ class Phase1BAdmissionGate:
         with self._ledger_lock():
             if self.ledger_path is not None and self.ledger_path.exists():
                 self._load_ledger()
+            eff_wd = Path(work_dir).resolve() if work_dir is not None else self.work_dir
+            self._ingest_work_dir_failures_unlocked(eff_wd)
             if rid in self.active_reservations:
                 raise ValueError(f"Duplicate active reservation_id={rid!r}")
 
-            ok, diag = self.can_admit(estimated_core_hours)
+            ok, diag = self.can_admit(estimated_core_hours, _skip_ingest=True)
             if not ok:
                 rej = {
                     "reservation_id": rid,
@@ -374,6 +556,7 @@ class Phase1BAdmissionGate:
         status: str = "complete",
         n_budget_contract_failures: int = 0,
         notes: Optional[str] = None,
+        source_receipt_paths: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         """Settle an active reservation using ACTUAL worker receipts (preserves failed wall costs!)."""
         rid = str(reservation_id)
@@ -383,6 +566,8 @@ class Phase1BAdmissionGate:
         n_bf = int(n_budget_contract_failures)
         if n_bf < 0:
             raise ValueError(f"n_budget_contract_failures must be >= 0, got {n_bf}")
+        st_str = str(status)
+        eff_n_bf = max(n_bf, 1) if st_str in HEALTH_GATE_HALT_STATUSES else n_bf
 
         with self._ledger_lock():
             if self.ledger_path is not None and self.ledger_path.exists():
@@ -392,21 +577,207 @@ class Phase1BAdmissionGate:
 
             ticket = self.active_reservations.pop(rid)
             self.spent_core_hours += spent
-            self.budget_contract_failures_seen += n_bf
+            self.budget_contract_failures_seen += eff_n_bf
+            if eff_n_bf > 0 or st_str in HEALTH_GATE_HALT_STATUSES:
+                self.health_gate_halted = True
             receipt = {
                 "reservation_id": rid,
                 "stage": ticket["stage"],
                 "n_items": ticket["n_items"],
                 "reserved_core_hours": ticket["reserved_core_hours"],
                 "actual_spent_core_hours": spent,
-                "status": str(status),
-                "n_budget_contract_failures": n_bf,
+                "status": st_str,
+                "n_budget_contract_failures": eff_n_bf,
+                "source_receipt_paths": list(source_receipt_paths) if source_receipt_paths else [],
                 "notes": notes,
                 "settled_utc": datetime.now(timezone.utc).isoformat(),
             }
             self.settled_receipts.append(receipt)
             self._save_ledger()
             return receipt
+
+    def settle_reservation_from_receipts(
+        self,
+        *,
+        reservation_id: str,
+        work_dir: Optional[Path] = None,
+        receipt_paths: Optional[Sequence[Path]] = None,
+        expected_n_receipts: int = 1,
+        allow_partial_failure_settlement: bool = False,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Receipt-driven settlement barrier with ownership, anti-reuse, and item-coverage checks.
+
+        Reads actual worker shard receipts from disk under `_ledger_lock()`, verifies:
+        1) Every receipt exists, matches the reservation's stage, and has NOT already been consumed
+           by another reservation (zero double-billing / cross-reservation reuse).
+        2) Total disjoint item coverage across the supplied receipts satisfies `ticket["n_items"]`
+           (unless `allow_partial_failure_settlement=True` for an explicitly failed partial shard),
+           so a single shard receipt can NEVER prematurely release a multi-shard reservation!
+        3) Missing or incomplete receipts raise `FileNotFoundError`/`ValueError` while keeping
+           `reservation_id` ACTIVE in `active_reservations`.
+        4) Complete `billable_core_hours` (incl. worker exceptions, startup & teardown) and any
+           `n_budget_contract_failed` / `failed_health_gate` trips are recorded atomically.
+        """
+        rid = str(reservation_id)
+        eff_wd = Path(work_dir).resolve() if work_dir is not None else self.work_dir
+
+        with self._ledger_lock():
+            if self.ledger_path is not None and self.ledger_path.exists():
+                self._load_ledger()
+            if rid not in self.active_reservations:
+                raise KeyError(f"Unknown active reservation_id={rid!r}")
+            ticket = self.active_reservations[rid]
+            stage = str(ticket["stage"])
+            expected_worker_stage = STAGE_WORKER_NAME_BY_GATE_STAGE.get(stage)
+            expected_items = int(ticket.get("n_items", 0))
+
+            resolved_paths: List[Path] = []
+            if receipt_paths is not None:
+                for rp in receipt_paths:
+                    p = Path(rp).resolve()
+                    if not p.exists():
+                        raise FileNotFoundError(
+                            f"Cannot settle {rid!r}: missing worker receipt {p}; reservation kept ACTIVE."
+                        )
+                    resolved_paths.append(p)
+            else:
+                if eff_wd is None:
+                    raise ValueError(
+                        f"Cannot settle {rid!r} from receipts without work_dir or receipt_paths."
+                    )
+                pattern = STAGE_RECEIPT_GLOB_BY_STAGE.get(stage, "*.json")
+                sdir = eff_wd / "shard_receipts"
+                if sdir.exists():
+                    resolved_paths = [
+                        p
+                        for p in sorted(sdir.glob(pattern))
+                        if p.name != FAILURE_LATCH_FILENAME
+                        and str(p.resolve()) not in self.consumed_receipt_files
+                    ]
+
+            if len(resolved_paths) < max(1, int(expected_n_receipts)):
+                raise FileNotFoundError(
+                    f"Cannot settle {rid!r} ({stage}): found {len(resolved_paths)} unconsumed worker receipts, "
+                    f"expected >= {max(1, int(expected_n_receipts))}; reservation kept ACTIVE."
+                )
+
+            # Deduplicate supplied paths and enforce anti-reuse ownership check
+            unique_paths: List[Path] = []
+            seen_local: set[str] = set()
+            for rp in resolved_paths:
+                rps = str(rp.resolve())
+                if rps in seen_local:
+                    raise ValueError(
+                        f"Cannot settle {rid!r}: duplicate receipt path {rps}; reservation kept ACTIVE."
+                    )
+                if rps in self.consumed_receipt_files:
+                    owner = self.consumed_receipt_files[rps]
+                    raise ValueError(
+                        f"Cannot settle {rid!r}: receipt {rps} was already consumed by {owner!r}; "
+                        "reservation kept ACTIVE."
+                    )
+                seen_local.add(rps)
+                unique_paths.append(rp.resolve())
+
+            total_billable_ch = 0.0
+            total_bf = 0
+            total_failures = 0
+            any_health_halt = False
+            covered_indices: set[int] = set()
+
+            for rp in unique_paths:
+                rdata = json.loads(rp.read_text(encoding="utf-8"), parse_constant=_reject_rfc8259_const)
+                r_stage = str(rdata.get("stage", ""))
+                if expected_worker_stage is not None and r_stage != expected_worker_stage:
+                    raise ValueError(
+                        f"Cannot settle {rid!r} ({stage}): receipt {rp.name} has stage={r_stage!r}, "
+                        f"expected {expected_worker_stage!r}; reservation kept ACTIVE."
+                    )
+                if "start" not in rdata or "end" not in rdata:
+                    raise ValueError(
+                        f"Cannot settle {rid!r}: receipt {rp.name} is missing mandatory integer "
+                        "'start'/'end' shard range bounds; reservation kept ACTIVE."
+                    )
+                s_lo, s_hi = int(rdata["start"]), int(rdata["end"])
+                if s_lo < 0 or s_hi <= s_lo:
+                    raise ValueError(
+                        f"Cannot settle {rid!r}: invalid shard range [{s_lo}, {s_hi}) in {rp.name}; "
+                        "reservation kept ACTIVE."
+                    )
+                shard_set = set(range(s_lo, s_hi))
+                overlap = covered_indices & shard_set
+                if overlap:
+                    raise ValueError(
+                        f"Cannot settle {rid!r}: overlapping shard range in {rp.name} "
+                        f"({len(overlap)} overlapping indices); reservation kept ACTIVE."
+                    )
+                covered_indices.update(shard_set)
+
+                total_billable_ch += _extract_receipt_billable_core_hours(rdata)
+                r_bf = int(rdata.get("n_budget_contract_failed", 0))
+                r_fail = int(rdata.get("n_failures", 0))
+                r_status = str(rdata.get("status", ""))
+                total_bf += r_bf
+                total_failures += r_fail
+                if r_bf > 0 or r_status in HEALTH_GATE_HALT_STATUSES:
+                    any_health_halt = True
+
+            total_covered_items = len(covered_indices)
+            if (
+                expected_items > 0
+                and total_covered_items < expected_items
+                and not (allow_partial_failure_settlement and (total_failures > 0 or any_health_halt))
+            ):
+                raise ValueError(
+                    f"Cannot settle {rid!r} ({stage}): receipts cover only {total_covered_items} of "
+                    f"{expected_items} reserved items; reservation kept ACTIVE."
+                )
+
+            # Also ingest latch/block receipts inside eff_wd (capture prev_bf first to avoid double-counting)
+            prev_bf = int(self.budget_contract_failures_seen)
+            self._ingest_work_dir_failures_unlocked(eff_wd)
+            if self.health_gate_halted:
+                any_health_halt = True
+
+            if any_health_halt:
+                eff_status = "failed_health_gate"
+                eff_bf = max(total_bf, 1)
+            elif total_failures > 0:
+                eff_status = "failed"
+                eff_bf = total_bf
+            else:
+                eff_status = "complete"
+                eff_bf = 0
+
+            self.active_reservations.pop(rid)
+            self.spent_core_hours += total_billable_ch
+            self.budget_contract_failures_seen = max(
+                self.budget_contract_failures_seen,
+                prev_bf + eff_bf,
+            )
+            if any_health_halt:
+                self.health_gate_halted = True
+            for rp in unique_paths:
+                self.consumed_receipt_files[str(rp)] = rid
+
+            settled = {
+                "reservation_id": rid,
+                "stage": stage,
+                "n_items": ticket["n_items"],
+                "n_items_covered_by_receipts": int(total_covered_items),
+                "reserved_core_hours": ticket["reserved_core_hours"],
+                "actual_spent_core_hours": total_billable_ch,
+                "status": eff_status,
+                "n_failures": int(total_failures),
+                "n_budget_contract_failures": int(eff_bf),
+                "source_receipt_paths": [str(p) for p in unique_paths],
+                "notes": notes,
+                "settled_utc": datetime.now(timezone.utc).isoformat(),
+            }
+            self.settled_receipts.append(settled)
+            self._save_ledger()
+            return settled
 
     @staticmethod
     def estimate_stage_shard_core_hours(
@@ -558,6 +929,60 @@ def _resolve_remote_work_dir(run_id: str, remote_run_dir: Optional[str]) -> str:
     return remote_run_dir if remote_run_dir else f"{REMOTE_BMP_ROOT}/{clean}"
 
 
+def _sync_remote_receipts_for_gate(remote_work_dir: str, local_mirror_dir: Path) -> Path:
+    """Fail-closed sync of remote `shard_receipts/` & `stage3_blocks/` BEFORE admission check.
+
+    Explicitly checks remote directory existence via SSH first; ONLY skips rsync when a remote
+    directory is verified absent (first stage before any worker runs). Whenever a remote receipt
+    directory exists, requires exact `rsync` returncode == 0 (never ignoring exit 23/24!).
+    """
+    mirror_root = Path(local_mirror_dir).resolve()
+    mirror_root.mkdir(parents=True, exist_ok=True)
+    for sub_name in ("shard_receipts", "stage3_blocks"):
+        remote_sub = f"{remote_work_dir}/{sub_name}"
+        probe = subprocess.run(
+            SSH_CMD
+            + [
+                REMOTE_HOST,
+                f"if [ -d {shlex.quote(remote_sub)} ]; then echo EXISTS; else echo MISSING; fi",
+            ],
+            text=True,
+            capture_output=True,
+        )
+        if probe.returncode != 0:
+            raise RuntimeError(
+                f"Failed probing remote {remote_sub} before admission gate "
+                f"(rc={probe.returncode}): {probe.stderr}"
+            )
+        state = probe.stdout.strip().splitlines()[-1] if probe.stdout.strip() else ""
+        if state == "MISSING":
+            continue
+        if state != "EXISTS":
+            raise RuntimeError(
+                f"Unexpected remote probe output for {remote_sub}: {probe.stdout!r}"
+            )
+        dest = mirror_root / sub_name
+        dest.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [
+                "rsync",
+                "-az",
+                "-e",
+                shlex.join(SSH_CMD),
+                f"{REMOTE_HOST}:{remote_sub}/",
+                f"{dest}/",
+            ],
+            text=True,
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Fail-closed: rsync of remote {remote_sub} failed before admission gate "
+                f"(rc={proc.returncode}): {proc.stderr}"
+            )
+    return mirror_root
+
+
 def _submit_batch_with_admission_gate(
     *,
     gate: Phase1BAdmissionGate,
@@ -571,10 +996,13 @@ def _submit_batch_with_admission_gate(
     ram_mb: int,
     dry_run: bool,
     dispatch_now: bool,
+    work_dir: Optional[Path] = None,
 ) -> int:
-    # Step 1: Verify admission gate BEFORE touching scheduler.py!
+    # Step 1: Ingest worker failure receipts/latch & verify admission gate BEFORE touching scheduler.py!
     if dry_run:
-        ok, diag = gate.can_admit(estimated_core_hours)
+        if work_dir is not None or gate.work_dir is not None:
+            gate.ingest_worker_receipts(work_dir)
+        ok, diag = gate.can_admit(estimated_core_hours, work_dir=work_dir)
         if not ok:
             raise AdmissionGateRejectedError(f"Dry-run admission REJECTED: {diag}")
     else:
@@ -584,6 +1012,7 @@ def _submit_batch_with_admission_gate(
             estimated_core_hours=estimated_core_hours,
             n_items=items,
             metadata={"signature": signature},
+            work_dir=work_dir,
         )
 
     cmd_template = shlex.join(cmd_parts)
@@ -729,11 +1158,20 @@ def cmd_sync_repo(args: argparse.Namespace) -> int:
 
 
 def cmd_submit_stage(args: argparse.Namespace) -> int:
+    _validate_hard_cap_core_hours(float(args.hard_cap))
     verify_launch_binding_before_dispatch(Path(args.binding_path))
     remote_work_dir = _resolve_remote_work_dir(args.run_id, args.remote_run_dir)
+    local_work_dir: Optional[Path] = (
+        Path(args.work_dir).resolve() if getattr(args, "work_dir", None) else None
+    )
+    if local_work_dir is None and not bool(getattr(args, "skip_remote_sync", False)):
+        mirror_dir = Path(args.ledger_path).resolve().parent / f".receipts_mirror_{args.run_id}"
+        local_work_dir = _sync_remote_receipts_for_gate(remote_work_dir, mirror_dir)
+
     gate = Phase1BAdmissionGate(
         hard_cap_core_hours=float(args.hard_cap),
         ledger_path=Path(args.ledger_path),
+        work_dir=local_work_dir,
     )
 
     stage_cfg = {
@@ -797,21 +1235,44 @@ def cmd_submit_stage(args: argparse.Namespace) -> int:
         ram_mb=ram_mb,
         dry_run=bool(args.dry_run),
         dispatch_now=bool(args.dispatch_now),
+        work_dir=local_work_dir,
     )
 
 
 def cmd_settle_stage(args: argparse.Namespace) -> int:
+    wd = Path(args.work_dir).resolve() if getattr(args, "work_dir", None) else None
     gate = Phase1BAdmissionGate(
         hard_cap_core_hours=float(args.hard_cap),
         ledger_path=Path(args.ledger_path),
+        work_dir=wd,
     )
-    receipt = gate.settle_reservation(
-        reservation_id=str(args.reservation_id),
-        actual_spent_core_hours=float(args.actual_core_hours),
-        status=str(args.status),
-        n_budget_contract_failures=int(args.budget_contract_failures),
-        notes=args.notes,
-    )
+    receipt_paths = [Path(p) for p in (getattr(args, "receipt_path", None) or [])]
+    if receipt_paths or wd is not None:
+        receipt = gate.settle_reservation_from_receipts(
+            reservation_id=str(args.reservation_id),
+            work_dir=wd,
+            receipt_paths=receipt_paths if receipt_paths else None,
+            expected_n_receipts=int(getattr(args, "expected_receipts", 1)),
+            allow_partial_failure_settlement=bool(
+                getattr(args, "allow_partial_failure_settlement", False)
+            ),
+            notes=args.notes,
+        )
+    else:
+        manual_reason = getattr(args, "manual_override_reason", None)
+        if not manual_reason or args.actual_core_hours is None or float(args.actual_core_hours) <= 0.0:
+            raise ValueError(
+                "CLI settle-stage requires --work-dir/--receipt-path (receipt-driven settlement). "
+                "Zero-cost or receipt-free manual settlement is forbidden without explicit "
+                "--manual-override-reason AND --actual-core-hours > 0."
+            )
+        receipt = gate.settle_reservation(
+            reservation_id=str(args.reservation_id),
+            actual_spent_core_hours=float(args.actual_core_hours),
+            status=str(args.status),
+            n_budget_contract_failures=int(args.budget_contract_failures),
+            notes=f"manual_override:{manual_reason}" + (f" | {args.notes}" if args.notes else ""),
+        )
     print(json.dumps({"settled": receipt, "gate": gate.snapshot()}, indent=2), flush=True)
     return 0
 
@@ -840,6 +1301,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p = sub.add_parser(act)
         p.add_argument("--run-id", default="phase1b_tracka_v1")
         p.add_argument("--remote-run-dir", default=None)
+        p.add_argument("--work-dir", default=None)
+        p.add_argument("--skip-remote-sync", action="store_true")
         p.add_argument("--binding-path", default=str(DEFAULT_BINDING_PATH))
         p.add_argument("--ledger-path", default=str(DEFAULT_LEDGER_PATH))
         p.add_argument("--hard-cap", type=float, default=HARD_CAP_CORE_HOURS)
@@ -853,7 +1316,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     pset.add_argument("--ledger-path", default=str(DEFAULT_LEDGER_PATH))
     pset.add_argument("--hard-cap", type=float, default=HARD_CAP_CORE_HOURS)
     pset.add_argument("--reservation-id", required=True)
-    pset.add_argument("--actual-core-hours", type=float, required=True)
+    pset.add_argument("--work-dir", default=None)
+    pset.add_argument("--receipt-path", action="append", default=None)
+    pset.add_argument("--expected-receipts", type=int, default=1)
+    pset.add_argument("--allow-partial-failure-settlement", action="store_true")
+    pset.add_argument("--actual-core-hours", type=float, default=None)
+    pset.add_argument("--manual-override-reason", default=None)
     pset.add_argument("--status", default="complete")
     pset.add_argument("--budget-contract-failures", type=int, default=0)
     pset.add_argument("--notes", default=None)

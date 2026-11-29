@@ -1,13 +1,13 @@
 {
   "binding_provenance": {
-    "binding_body_sha256": "6ff6637257ce010083915d37ff052d4052d9c1f8f26103a3c938cf10dd822b5e",
-    "generated_utc": "2026-11-29T03:40:52.442579+00:00"
+    "binding_body_sha256": "23d5b6215141ccf86eea7894c4fdabda1fc8d5dee6452213f7105138d706562b",
+    "generated_utc": "2026-11-29T04:24:01.908209+00:00"
   },
   "binding_version": "phase1b_tracka_launch_binding_v1",
   "protocol_authority": "GPT-6 Pro Round-5 Review \u00a7\u00a73.1\u20133.4, \u00a77 Item 3 (2026-11-29)",
   "git_provenance": {
-    "base_git_head": "89cc17972cf0cd04427e75ee0a19833f5d3f3455",
-    "working_tree_has_round6_patches": false,
+    "base_git_head": "f231abee58cc4a4764e76ce17266459860ba1001",
+    "working_tree_has_round6_patches": true,
     "note": "Execution snapshot is uniquely bound by exact per-file SHA-256 hashes in `finalized_core_module_hashes` (NOT mislabeled as unmodified base HEAD)."
   },
   "historic_manifest_binding": {
@@ -44,15 +44,15 @@
       "src/benchmarks/track_a_2sp_cflp.py": "7038e130513d8c12858cef4bd9a170e481f56e316f61fc434c7c7b5de4ce0c5c",
       "src/benchmarks/track_a_phase1a_adapter.py": "f310891c807a6b336c3178bc2b71a33468fd30e086185870839ab97dc9da43bf",
       "src/rendezvous/tracka_dynamic_protocol.py": "5ff441604b264212c52e423734628017f292cd4abd5696a76b68bcdfb2f3973c",
-      "experiments/run_phase1b_tracka_cluster.py": "d9cf909e21a046474852dca9a7e16862f48c95679efc87b42c1c0e7e5ef70545",
-      "experiments/dispatch_phase1b_tracka.py": "af7a3a8457244a68c230815f856a7d6519b0aca4274a3606610545f15faa7a12",
+      "experiments/run_phase1b_tracka_cluster.py": "51dc8bdcbe8165f719af80075243d66bb0b6a2aa2046f152f99b52e6b97e8b5e",
+      "experiments/dispatch_phase1b_tracka.py": "bcce01c6aae79ee31b460743ac0443321f1c1b01438e1aa210ee79637a940bb5",
       "src/stalagmite/l1_parametric_law.py": "8991861d6879de2b2dfc5d9f1758838ee89d734784b3f3c601a8a4b85857f5cb",
       "src/stalagmite/l2_neural_cfm.py": "e7139bd8a1f306f648f07aa25dd1ab67055eb83d2aa7d99cfb4bdf496a9daf40",
       "experiments/phase1b_tracka_manifest_spec.py": "b2a059fe9f6a502c333c7fea819a5418239d49ca121f2fefd34355bfbeff8dbe",
       "experiments/run_phase1a_tracka_cluster.py": "6606ac5c7b142dea66f78e3d453374890c6b64ad7c2687028d5c6b2dfab0f943"
     },
     "n_modules_hashed": 12,
-    "combined_core_modules_sha256": "7e016d192d38c933d074514e8d41a763826081f89e03a04bdce49fd113e427b1"
+    "combined_core_modules_sha256": "3908f661ab952253ea63a2ec996382a60b46898a3e8874dde98fc669870be5de"
   },
   "ten_arm_dispatch_mapping": [
     {

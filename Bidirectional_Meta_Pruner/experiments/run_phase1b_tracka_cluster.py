@@ -59,6 +59,7 @@ os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import math
@@ -948,6 +949,8 @@ def _run_arm_online_cold(
         and _is_available_within_deadline(tel.get("dual_t_available_monotonic"), arm_deadline)
     )
     ledger = CostBreakdown(oracle_calls=1, subsolve_sec=float(tel["observed_wall_sec"]), wall_sec=obs_wall)
+    full_sig = compute_domain_signature_hash(FullDomainCut(ctx))
+    out_t_rel = _mono_to_arm_rel(primal_t_avail, t_arm0, arm_deadline, config.total_horizon_sec)
 
     return {
         "arm_name": "Online-Cold",
@@ -955,6 +958,7 @@ def _run_arm_online_cold(
         "online_feedback_active": False,
         "target_id": str(target_id),
         "archive_id": str(archive_id),
+        "domain_signature_hash": full_sig,
         "milp_status": str(rec.status),
         "total_milp_nodes": int(tel["mip_node_count"]),
         "observed_wall_sec": float(obs_wall),
@@ -969,10 +973,14 @@ def _run_arm_online_cold(
         "final_primal_solution": sol_out,
         "output_solution": sol_out,
         "output_solution_hash": exact_vector_hash(sol_out),
+        "output_t_available_monotonic": primal_t_avail,
+        "output_t_available_rel_sec": out_t_rel,
         "achieved_primal_U": float(tel["achieved_primal_U"]),
         "achieved_dual_L": float(tel["achieved_dual_L"]),
         "actual_gap": float(tel["actual_gap"]),
         "bound_scope": "global",
+        "stat_cert_epoch": 0 if delivered_g2 else None,
+        "stat_cert_bound_scope": "global" if delivered_g2 else None,
         "T_stat_2pct": float(t_g2),
         "delivered_stat_2pct": delivered_g2,
         "T_global_2pct": float(t_g2),
@@ -1144,6 +1152,7 @@ def _run_arm_fulldom_lpcomp(
 
     obs_wall = time.perf_counter() - t_arm0
     ledger.wall_sec = obs_wall
+    out_t_rel = _mono_to_arm_rel(best_t_avail, t_arm0, arm_deadline, config.total_horizon_sec)
     return {
         "arm_name": str(arm_id),
         "dynamic_enabled": False,
@@ -1153,6 +1162,7 @@ def _run_arm_fulldom_lpcomp(
         "independent_proposal_stream": True,
         "target_id": str(target_id),
         "archive_id": str(archive_id),
+        "domain_signature_hash": full_sig,
         "total_lp_completed": int(lp_done),
         "proposal_provenance": proposal_log,
         "milp_status": milp_status,
@@ -1171,10 +1181,13 @@ def _run_arm_fulldom_lpcomp(
         "output_solution": best_x,
         "output_solution_hash": exact_vector_hash(best_x),
         "output_t_available_monotonic": best_t_avail,
+        "output_t_available_rel_sec": out_t_rel,
         "achieved_primal_U": achieved_u,
         "achieved_dual_L": achieved_l,
         "actual_gap": actual_gap,
         "bound_scope": "global",
+        "stat_cert_epoch": 0 if delivered_g2 else None,
+        "stat_cert_bound_scope": "global" if delivered_g2 else None,
         "T_stat_2pct": float(t_g2),
         "delivered_stat_2pct": delivered_g2,
         "T_global_2pct": float(t_g2),
@@ -1332,6 +1345,12 @@ def _run_arm_cut_only(
     scorer_fp_after = scorer.fingerprint()
     if scorer_fp_before != scorer_fp_after:
         raise RuntimeError("Frozen scorer mutated during cut-only execution!")
+    final_dom_sig = (
+        compute_domain_signature_hash(FullDomainCut(ctx)) if final_is_full else dom_0_sig
+    )
+    final_scope = "global" if final_is_full else "restricted_epoch"
+    stat_ep = (1 if fell_back_infeasible else 0) if delivered_stat else None
+    out_t_rel = _mono_to_arm_rel(p_avail, t_arm0, arm_deadline, config.total_horizon_sec)
 
     return {
         "arm_name": str(arm_id),
@@ -1343,7 +1362,8 @@ def _run_arm_cut_only(
         "scorer_fingerprint": scorer_fp_after,
         "scorer_immutable_ok": True,
         "initial_q_hat": float(scorer.q_0) if math.isfinite(scorer.q_0) else "+inf",
-        "domain_signature_hash": dom_0_sig,
+        "initial_domain_signature_hash": dom_0_sig,
+        "domain_signature_hash": final_dom_sig,
         "initial_is_full_domain": bool(dom_0_full),
         "fell_back_infeasible": bool(fell_back_infeasible),
         "n_fixed_binaries": int(round(vf["n_fixed_binaries"])),
@@ -1363,10 +1383,14 @@ def _run_arm_cut_only(
         "final_primal_solution": sol_out,
         "output_solution": sol_out,
         "output_solution_hash": exact_vector_hash(sol_out),
+        "output_t_available_monotonic": p_avail,
+        "output_t_available_rel_sec": out_t_rel,
         "achieved_primal_U": float(final_tel["achieved_primal_U"]),
         "achieved_dual_L": float(final_tel["achieved_dual_L"]),
         "actual_gap": float(final_tel["actual_gap"]),
-        "bound_scope": "global" if final_is_full else "restricted_epoch",
+        "bound_scope": final_scope,
+        "stat_cert_epoch": stat_ep,
+        "stat_cert_bound_scope": final_scope if delivered_stat else None,
         "T_stat_2pct": float(t_stat),
         "delivered_stat_2pct": delivered_stat,
         "T_global_2pct": float(t_g2),
@@ -1832,6 +1856,12 @@ def execute_single_phase1b_arm(
 
     cost_obj = raw.get("cost_ledger")
     cost_dict = _cost_to_dict(cost_obj) if isinstance(cost_obj, CostBreakdown) else None
+    execution_audit = _build_compact_execution_audit(
+        raw,
+        canon_arm=canon_arm,
+        ctx=ctx,
+        budget_failed=budget_failed,
+    )
 
     k_str = arm_run_key(regime_id, archive_id, target_id, slice_kind, canon_arm)
     return sanitize_json(
@@ -1892,7 +1922,269 @@ def execute_single_phase1b_arm(
             "binary_combinatorial_pruned_fraction": raw.get("binary_combinatorial_pruned_fraction"),
             "n_proposal_provenance_rows": len(raw.get("proposal_provenance", [])),
             "cost_breakdown": cost_dict,
+            "execution_audit": execution_audit,
             "completed_utc": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+
+def _compact_epoch_summaries(raw_summaries: Any) -> Optional[List[Dict[str, Any]]]:
+    """Project `epoch_summaries` into compact, strictly JSON-serializable audit dicts (R6-P1-1).
+
+    Preserves all scalar/list epoch metrics emitted by `tracka_dynamic_protocol.py` including
+    `milp_primal_U`, `milp_dual_L`, `milp_actual_gap`, `milp_bound_scope`, `domain_signature`,
+    `q_hat`, `is_full_domain`, `generator_state_hash`, `milp_status`, `milp_nodes`, and timings.
+    """
+    if not isinstance(raw_summaries, list):
+        return None
+    keep_keys = (
+        "epoch",
+        "window_sec",
+        "region_epoch",
+        "domain_signature_hash",
+        "domain_signature",
+        "q_hat",
+        "is_full_domain",
+        "generator_state_hash",
+        "update_performed",
+        "update_sec",
+        "lp_completed",
+        "probes_completed",
+        "in_region_lp_completed",
+        "proposal_rejection_rate",
+        "n_out_of_region_probes",
+        "milp_status",
+        "milp_wall_sec",
+        "milp_nodes",
+        "milp_bound_scope",
+        "milp_primal_U",
+        "milp_dual_L",
+        "milp_actual_gap",
+        "milp_warmstart_accepted",
+        "achieved_primal_U",
+        "achieved_dual_L",
+        "actual_gap",
+        "bound_scope",
+        "t_cert_stat_rel_sec",
+        "best_in_region_obj_start",
+        "best_in_region_obj_end",
+        "epoch_wall_sec",
+    )
+    out: List[Dict[str, Any]] = []
+    for item in raw_summaries:
+        if not isinstance(item, Mapping):
+            continue
+        row: Dict[str, Any] = {}
+        for k in keep_keys:
+            if k in item:
+                v = item[k]
+                if isinstance(v, float):
+                    row[k] = json_safe_float(v)
+                else:
+                    row[k] = sanitize_json(v)
+        # Normalize alias `domain_signature` -> `domain_signature_hash`
+        if "domain_signature_hash" not in row and "domain_signature" in row:
+            row["domain_signature_hash"] = row["domain_signature"]
+        out.append(row)
+    return out
+
+
+def _select_earliest_cert_by_key(
+    bound_ledger_audit: Any,
+    cert_list_key: str,
+) -> Optional[Dict[str, Any]]:
+    """Return earliest certificate dict strictly from `bound_ledger_audit[cert_list_key]` (no cross-conflation)."""
+    if not isinstance(bound_ledger_audit, Mapping):
+        return None
+    certs = bound_ledger_audit.get(cert_list_key)
+    if isinstance(certs, list) and certs:
+        valid = [c for c in certs if isinstance(c, Mapping)]
+        if valid:
+            return dict(
+                min(
+                    valid,
+                    key=lambda c: parse_safe_float(c.get("t_cert_rel_sec", math.inf)),
+                )
+            )
+    return None
+
+
+def _build_compact_execution_audit(
+    raw: Mapping[str, Any],
+    *,
+    canon_arm: str,
+    ctx: StructuredContext,
+    budget_failed: bool,
+) -> Dict[str, Any]:
+    """Build compact, strictly JSON-serializable post-hoc certificate & execution audit (R6-P1-1).
+
+    Preserves all already-computed certificate evidence (`bound_ledger_audit`, compact
+    `epoch_summaries` incl. `milp_primal_U`/`milp_dual_L`/`milp_actual_gap`/`milp_bound_scope`,
+    `domain_signature_hash`, `achieved_primal_U`, `achieved_dual_L`, `actual_gap`, `bound_scope`,
+    separated statistical vs global certificate provenance, `output_t_available_rel_sec`, and
+    `incumbent_events`) without serializing live Python objects or conflating global-only certs
+    into statistical certificate provenance.
+    """
+    bla_raw = raw.get("bound_ledger_audit")
+    bla = sanitize_json(dict(bla_raw)) if isinstance(bla_raw, Mapping) else None
+    ep_summaries = _compact_epoch_summaries(raw.get("epoch_summaries"))
+    earliest_stat_cert = _select_earliest_cert_by_key(bla, "historical_stat_certificates")
+    earliest_global_cert = _select_earliest_cert_by_key(bla, "global_certificates")
+    primary_evidence_cert = earliest_stat_cert if earliest_stat_cert is not None else earliest_global_cert
+    last_ep = ep_summaries[-1] if ep_summaries else None
+
+    # 1. Domain signature hash (raw -> certifying record -> last epoch summary -> recorded_bounds -> full domain)
+    dom_sig = raw.get("domain_signature_hash")
+    if dom_sig is None and primary_evidence_cert is not None:
+        dom_sig = primary_evidence_cert.get("domain_signature_hash")
+    if dom_sig is None and ep_summaries:
+        for es in reversed(ep_summaries):
+            if es.get("domain_signature_hash"):
+                dom_sig = es["domain_signature_hash"]
+                break
+    if dom_sig is None and isinstance(bla, Mapping):
+        rbs = bla.get("recorded_bounds")
+        if isinstance(rbs, list) and rbs:
+            dom_sig = rbs[-1].get("domain_signature_hash")
+    if dom_sig is None and canon_arm in (
+        "Online-Cold",
+        "FullDom-Q60-LPComp",
+        "FullDom-Q120-LPComp",
+        "NearestContext-LPComp",
+    ):
+        dom_sig = compute_domain_signature_hash(FullDomainCut(ctx))
+
+    # 2. Primal U, Dual L, actual gap & bound scope
+    if "achieved_primal_U" in raw and raw["achieved_primal_U"] is not None:
+        u_val = parse_safe_float(raw["achieved_primal_U"])
+    elif primary_evidence_cert is not None and primary_evidence_cert.get("achieved_primal_U") is not None:
+        u_val = parse_safe_float(primary_evidence_cert["achieved_primal_U"])
+    elif last_ep is not None and last_ep.get("milp_primal_U") is not None:
+        u_val = parse_safe_float(last_ep["milp_primal_U"])
+    else:
+        u_val = parse_safe_float(raw.get("J_out", math.inf))
+
+    if "achieved_dual_L" in raw and raw["achieved_dual_L"] is not None:
+        l_val = parse_safe_float(raw["achieved_dual_L"])
+    elif primary_evidence_cert is not None and primary_evidence_cert.get("achieved_dual_L") is not None:
+        l_val = parse_safe_float(primary_evidence_cert["achieved_dual_L"])
+    elif last_ep is not None and last_ep.get("milp_dual_L") is not None:
+        l_val = parse_safe_float(last_ep["milp_dual_L"])
+    else:
+        l_val = -math.inf
+        if isinstance(bla, Mapping):
+            rbs = bla.get("recorded_bounds")
+            if isinstance(rbs, list):
+                active_ls = [
+                    parse_safe_float(b.get("dual_bound", -math.inf))
+                    for b in rbs
+                    if isinstance(b, Mapping) and b.get("is_active", True)
+                ]
+                finite_ls = [x for x in active_ls if math.isfinite(x) and abs(x) < 1e18]
+                if finite_ls:
+                    l_val = max(finite_ls)
+
+    if "actual_gap" in raw and raw["actual_gap"] is not None:
+        gap_val = parse_safe_float(raw["actual_gap"])
+    elif math.isfinite(u_val) and math.isfinite(l_val) and abs(l_val) < 1e18:
+        gap_val = max(0.0, (u_val - l_val) / max(abs(u_val), 1e-12))
+    elif last_ep is not None and last_ep.get("milp_actual_gap") is not None:
+        gap_val = parse_safe_float(last_ep["milp_actual_gap"])
+    else:
+        gap_val = math.inf
+
+    bound_scope = raw.get("bound_scope")
+    if bound_scope is None and primary_evidence_cert is not None:
+        bound_scope = primary_evidence_cert.get("bound_scope")
+    if bound_scope is None and last_ep is not None:
+        bound_scope = last_ep.get("milp_bound_scope")
+    if bound_scope is None and isinstance(bla, Mapping):
+        rbs = bla.get("recorded_bounds")
+        if isinstance(rbs, list) and rbs:
+            bound_scope = rbs[-1].get("bound_scope")
+    if bound_scope is None and canon_arm in (
+        "Online-Cold",
+        "FullDom-Q60-LPComp",
+        "FullDom-Q120-LPComp",
+        "NearestContext-LPComp",
+    ):
+        bound_scope = "global"
+
+    # 3. Separated Statistical vs Global certificate provenance (ZERO cross-conflation!)
+    raw_deliv_stat = bool(raw.get("delivered_stat_2pct", False)) and (not budget_failed)
+    raw_deliv_g2 = bool(raw.get("delivered_global_2pct", False)) and (not budget_failed)
+
+    if budget_failed:
+        stat_cert_epoch = None
+        stat_cert_bound_scope = None
+        stat_cert_t_rel = math.inf
+        global_cert_epoch = None
+        global_cert_bound_scope = None
+        global_cert_t_rel = math.inf
+    else:
+        # Statistical certificate provenance strictly from `historical_stat_certificates` or delivered stat arm fields
+        if earliest_stat_cert is not None:
+            stat_cert_epoch = raw.get("stat_cert_epoch", earliest_stat_cert.get("region_epoch"))
+            stat_cert_bound_scope = raw.get(
+                "stat_cert_bound_scope", earliest_stat_cert.get("bound_scope")
+            )
+            stat_cert_t_rel = parse_safe_float(earliest_stat_cert.get("t_cert_rel_sec", math.inf))
+        elif raw_deliv_stat:
+            stat_cert_epoch = raw.get("stat_cert_epoch")
+            stat_cert_bound_scope = raw.get("stat_cert_bound_scope")
+            stat_cert_t_rel = parse_safe_float(raw.get("T_stat_2pct", math.inf))
+        else:
+            stat_cert_epoch = None
+            stat_cert_bound_scope = None
+            stat_cert_t_rel = math.inf
+
+        # Global certificate provenance strictly from `global_certificates` or delivered global arm fields
+        if earliest_global_cert is not None:
+            global_cert_epoch = earliest_global_cert.get("region_epoch")
+            global_cert_bound_scope = earliest_global_cert.get("bound_scope", "global")
+            global_cert_t_rel = parse_safe_float(earliest_global_cert.get("t_cert_rel_sec", math.inf))
+        elif raw_deliv_g2:
+            global_cert_epoch = raw.get("stat_cert_epoch", 0)
+            global_cert_bound_scope = "global"
+            global_cert_t_rel = parse_safe_float(raw.get("T_global_2pct", math.inf))
+        else:
+            global_cert_epoch = None
+            global_cert_bound_scope = None
+            global_cert_t_rel = math.inf
+
+    # 4. Output availability time & incumbent timeline events
+    out_t_raw = raw.get("output_t_available_rel_sec")
+    out_t_rel = json_safe_float(parse_safe_float(out_t_raw)) if out_t_raw is not None else None
+    raw_events = raw.get("incumbent_events", [])
+    clean_events: List[List[Any]] = []
+    if isinstance(raw_events, list):
+        for pair in raw_events:
+            if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                clean_events.append(
+                    [
+                        json_safe_float(parse_safe_float(pair[0])),
+                        json_safe_float(parse_safe_float(pair[1])),
+                    ]
+                )
+
+    return sanitize_json(
+        {
+            "domain_signature_hash": dom_sig,
+            "achieved_primal_U": json_safe_float(u_val),
+            "achieved_dual_L": json_safe_float(l_val),
+            "actual_gap": json_safe_float(gap_val),
+            "bound_scope": bound_scope,
+            "stat_cert_epoch": int(stat_cert_epoch) if stat_cert_epoch is not None else None,
+            "stat_cert_bound_scope": stat_cert_bound_scope,
+            "stat_cert_t_rel_sec": json_safe_float(stat_cert_t_rel),
+            "global_cert_epoch": int(global_cert_epoch) if global_cert_epoch is not None else None,
+            "global_cert_bound_scope": global_cert_bound_scope,
+            "global_cert_t_rel_sec": json_safe_float(global_cert_t_rel),
+            "output_t_available_rel_sec": out_t_rel,
+            "incumbent_events": clean_events,
+            "bound_ledger_audit": bla,
+            "epoch_summaries": ep_summaries,
+            "cert_revoked_by_budget_contract_failure": bool(budget_failed),
         }
     )
 
@@ -2253,6 +2545,88 @@ def _run_stage1_item(
     return payload
 
 
+FAILURE_LATCH_FILENAME = "budget_contract_failure_latch.json"
+SHARD_BILLING_ACCOUNTING_BASIS = "max(worker_busy_core_sec, allocated_workers_x_shard_wall_sec)"
+
+
+def failure_latch_path(work_dir: Path) -> Path:
+    """Canonical run-scoped persistent budget-contract failure latch path inside `work_dir`."""
+    return Path(work_dir).resolve() / "shard_receipts" / FAILURE_LATCH_FILENAME
+
+
+def record_budget_contract_failure_latch(
+    work_dir: Path,
+    *,
+    stage: str,
+    source_id: str,
+    n_budget_contract_failed: int,
+    failed_keys: Sequence[str] = (),
+    reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Atomically record a run-scoped budget-contract failure latch under an exclusive flock (R6-P1-2)."""
+    n_bf = int(n_budget_contract_failed)
+    if n_bf <= 0 and not failed_keys:
+        raise ValueError("record_budget_contract_failure_latch requires positive failure evidence")
+    lpath = failure_latch_path(work_dir)
+    lpath.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = lpath.with_suffix(lpath.suffix + ".lock")
+    with lock_path.open("a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            if lpath.exists():
+                cur = _strict_load_json(lpath)
+            else:
+                cur = {
+                    "latch_tripped": False,
+                    "total_budget_contract_failures": 0,
+                    "failed_keys": [],
+                    "events": [],
+                }
+            seen_keys = list(cur.get("failed_keys", []))
+            for k in failed_keys:
+                ks = str(k)
+                if ks not in seen_keys:
+                    seen_keys.append(ks)
+            events = list(cur.get("events", []))
+            events.append(
+                {
+                    "stage": str(stage),
+                    "source_id": str(source_id),
+                    "n_budget_contract_failed": max(n_bf, len(failed_keys)),
+                    "failed_keys": [str(k) for k in failed_keys],
+                    "reason": reason,
+                    "recorded_utc": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            eff_total = max(
+                int(cur.get("total_budget_contract_failures", 0)) + n_bf,
+                len(seen_keys),
+                1,
+            )
+            payload = sanitize_json(
+                {
+                    "latch_tripped": True,
+                    "total_budget_contract_failures": int(eff_total),
+                    "n_budget_contract_failed": int(eff_total),
+                    "failed_keys": seen_keys,
+                    "events": events,
+                    "updated_utc": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            write_json_atomic(lpath, payload)
+            return payload
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+class _Stage3BlockExecutionError(RuntimeError):
+    """Raised when a Stage-3 block fails mid-execution, preserving its persisted failure receipt."""
+
+    def __init__(self, message: str, block_receipt: Dict[str, Any]) -> None:
+        super().__init__(message)
+        self.block_receipt = block_receipt
+
+
 def cmd_stage1_archive_shard(args: argparse.Namespace) -> int:
     node = _ensure_cluster_or_smoke(bool(args.smoke), bool(args.allow_non_cluster_smoke))
     manifest, _ = _load_manifest_for_mode(bool(args.smoke))
@@ -2264,12 +2638,15 @@ def cmd_stage1_archive_shard(args: argparse.Namespace) -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
     tl = 5.0 if args.smoke else float(args.time_limit)
 
-    t0 = time.monotonic()
+    t0_mono = time.monotonic()
+    t0_perf = time.perf_counter()
     eff_workers = max(1, min(int(args.workers), MAX_WORKERS_PER_NODE))
-    total_wall_sum = 0.0
+    completed_wall_sum = 0.0
+    failed_wall_sum = 0.0
     failures: List[Dict[str, Any]] = []
 
-    def _work(idx: int) -> Tuple[int, float, Optional[str]]:
+    def _work(idx: int) -> Tuple[int, float, bool, Optional[str]]:
+        t_item0 = time.perf_counter()
         try:
             res = _run_stage1_item(
                 item=items[idx],
@@ -2279,18 +2656,26 @@ def cmd_stage1_archive_shard(args: argparse.Namespace) -> int:
                 run_id=str(args.run_id),
                 manifest_content_sha256=plan["manifest_content_sha256"],
             )
-            return idx, parse_safe_float(res["observed_wall_sec"]), None
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            wsec = max(parse_safe_float(res["observed_wall_sec"]), elapsed)
+            return idx, wsec, False, None
         except Exception as exc:
-            return idx, 0.0, repr(exc)
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            return idx, elapsed, True, repr(exc)
 
     with ThreadPoolExecutor(max_workers=eff_workers) as pool:
         futs = [pool.submit(_work, idx) for idx in range(start, end)]
         for fut in as_completed(futs):
-            idx, wsec, err = fut.result()
-            total_wall_sum += wsec
-            if err is not None:
-                failures.append({"item_index": idx, "error": err})
+            idx, wsec, is_failed, err = fut.result()
+            if is_failed:
+                failed_wall_sum += wsec
+                failures.append({"item_index": idx, "elapsed_wall_sec": wsec, "error": err})
+            else:
+                completed_wall_sum += wsec
 
+    total_worker_wall_sec = completed_wall_sum + failed_wall_sum
+    shard_wall_sec = max(0.0, time.monotonic() - t0_mono, time.perf_counter() - t0_perf)
+    billable_core_sec = max(total_worker_wall_sec, float(eff_workers) * shard_wall_sec)
     receipt = sanitize_json(
         {
             "stage": "stage1-archive-shard",
@@ -2298,12 +2683,19 @@ def cmd_stage1_archive_shard(args: argparse.Namespace) -> int:
             "node": node,
             "start": start,
             "end": end,
+            "eff_workers": eff_workers,
             "n_items": end - start,
             "n_failures": len(failures),
+            "n_budget_contract_failed": 0,
             "failures": failures,
-            "sum_item_wall_sec": total_wall_sum,
-            "sum_item_core_hours": total_wall_sum / 3600.0,
-            "shard_wall_sec": time.monotonic() - t0,
+            "completed_item_wall_sec": completed_wall_sum,
+            "failed_item_wall_sec": failed_wall_sum,
+            "sum_item_wall_sec": total_worker_wall_sec,
+            "sum_item_core_hours": total_worker_wall_sec / 3600.0,
+            "shard_wall_sec": shard_wall_sec,
+            "billable_core_sec": billable_core_sec,
+            "billable_core_hours": billable_core_sec / 3600.0,
+            "accounting_basis": SHARD_BILLING_ACCOUNTING_BASIS,
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
     )
@@ -2325,12 +2717,15 @@ def cmd_stage1_target_ref_shard(args: argparse.Namespace) -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
     tl = 5.0 if args.smoke else float(args.time_limit)
 
-    t0 = time.monotonic()
+    t0_mono = time.monotonic()
+    t0_perf = time.perf_counter()
     eff_workers = max(1, min(int(args.workers), MAX_WORKERS_PER_NODE))
-    total_wall_sum = 0.0
+    completed_wall_sum = 0.0
+    failed_wall_sum = 0.0
     failures: List[Dict[str, Any]] = []
 
-    def _work(idx: int) -> Tuple[int, float, Optional[str]]:
+    def _work(idx: int) -> Tuple[int, float, bool, Optional[str]]:
+        t_item0 = time.perf_counter()
         try:
             res = _run_stage1_item(
                 item=items[idx],
@@ -2340,18 +2735,26 @@ def cmd_stage1_target_ref_shard(args: argparse.Namespace) -> int:
                 run_id=str(args.run_id),
                 manifest_content_sha256=plan["manifest_content_sha256"],
             )
-            return idx, parse_safe_float(res["observed_wall_sec"]), None
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            wsec = max(parse_safe_float(res["observed_wall_sec"]), elapsed)
+            return idx, wsec, False, None
         except Exception as exc:
-            return idx, 0.0, repr(exc)
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            return idx, elapsed, True, repr(exc)
 
     with ThreadPoolExecutor(max_workers=eff_workers) as pool:
         futs = [pool.submit(_work, idx) for idx in range(start, end)]
         for fut in as_completed(futs):
-            idx, wsec, err = fut.result()
-            total_wall_sum += wsec
-            if err is not None:
-                failures.append({"target_ref_index": idx, "error": err})
+            idx, wsec, is_failed, err = fut.result()
+            if is_failed:
+                failed_wall_sum += wsec
+                failures.append({"target_ref_index": idx, "elapsed_wall_sec": wsec, "error": err})
+            else:
+                completed_wall_sum += wsec
 
+    total_worker_wall_sec = completed_wall_sum + failed_wall_sum
+    shard_wall_sec = max(0.0, time.monotonic() - t0_mono, time.perf_counter() - t0_perf)
+    billable_core_sec = max(total_worker_wall_sec, float(eff_workers) * shard_wall_sec)
     receipt = sanitize_json(
         {
             "stage": "stage1-target-ref-shard",
@@ -2359,12 +2762,19 @@ def cmd_stage1_target_ref_shard(args: argparse.Namespace) -> int:
             "node": node,
             "start": start,
             "end": end,
+            "eff_workers": eff_workers,
             "n_items": end - start,
             "n_failures": len(failures),
+            "n_budget_contract_failed": 0,
             "failures": failures,
-            "sum_item_wall_sec": total_wall_sum,
-            "sum_item_core_hours": total_wall_sum / 3600.0,
-            "shard_wall_sec": time.monotonic() - t0,
+            "completed_item_wall_sec": completed_wall_sum,
+            "failed_item_wall_sec": failed_wall_sum,
+            "sum_item_wall_sec": total_worker_wall_sec,
+            "sum_item_core_hours": total_worker_wall_sec / 3600.0,
+            "shard_wall_sec": shard_wall_sec,
+            "billable_core_sec": billable_core_sec,
+            "billable_core_hours": billable_core_sec / 3600.0,
+            "accounting_basis": SHARD_BILLING_ACCOUNTING_BASIS,
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
     )
@@ -2643,37 +3053,62 @@ def cmd_stage2_fit_cal(args: argparse.Namespace) -> int:
     start = max(0, int(args.start))
     end = min(len(items), int(args.end) if args.end is not None else len(items))
     work_dir = Path(args.work_dir).resolve()
-    t0 = time.monotonic()
+    t0_mono = time.monotonic()
+    t0_perf = time.perf_counter()
 
     receipts = []
+    completed_wall_sum = 0.0
+    failed_wall_sum = 0.0
+    failures: List[Dict[str, Any]] = []
     for idx in range(start, end):
-        receipts.append(
-            _fit_and_save_one_archive_stage2(
+        t_item0 = time.perf_counter()
+        try:
+            r = _fit_and_save_one_archive_stage2(
                 arch_item=items[idx],
                 work_dir=work_dir,
                 smoke=bool(args.smoke),
                 run_id=str(args.run_id),
                 manifest_content_sha256=plan["manifest_content_sha256"],
             )
-        )
-    sum_wall = sum(parse_safe_float(r["offline_costs"]["stage2_total_wall_sec"]) for r in receipts)
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            completed_wall_sum += max(
+                parse_safe_float(r["offline_costs"]["stage2_total_wall_sec"]), elapsed
+            )
+            receipts.append(r)
+        except Exception as exc:
+            elapsed = max(0.0, time.perf_counter() - t_item0)
+            failed_wall_sum += elapsed
+            failures.append({"archive_index": idx, "elapsed_wall_sec": elapsed, "error": repr(exc)})
+
+    total_worker_wall_sec = completed_wall_sum + failed_wall_sum
+    shard_wall_sec = max(0.0, time.monotonic() - t0_mono, time.perf_counter() - t0_perf)
+    billable_core_sec = max(total_worker_wall_sec, shard_wall_sec)
     out = sanitize_json(
         {
             "stage": "stage2-fit-cal",
-            "status": "complete",
+            "status": "complete" if not failures else "failed",
             "node": node,
             "start": start,
             "end": end,
+            "eff_workers": 1,
             "n_archives": len(receipts),
-            "sum_stage2_wall_sec": sum_wall,
-            "sum_stage2_core_hours": sum_wall / 3600.0,
-            "shard_wall_sec": time.monotonic() - t0,
+            "n_failures": len(failures),
+            "n_budget_contract_failed": 0,
+            "failures": failures,
+            "completed_stage2_wall_sec": completed_wall_sum,
+            "failed_stage2_wall_sec": failed_wall_sum,
+            "sum_stage2_wall_sec": total_worker_wall_sec,
+            "sum_stage2_core_hours": total_worker_wall_sec / 3600.0,
+            "shard_wall_sec": shard_wall_sec,
+            "billable_core_sec": billable_core_sec,
+            "billable_core_hours": billable_core_sec / 3600.0,
+            "accounting_basis": SHARD_BILLING_ACCOUNTING_BASIS,
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
     )
     write_json_atomic(work_dir / "shard_receipts" / f"stage2_fit_cal_{start:02d}_{end:02d}.json", out)
     print(json.dumps(out), flush=True)
-    return 0
+    return 0 if not failures else 1
 
 
 def _run_one_stage3_target_block(
@@ -2693,70 +3128,106 @@ def _run_one_stage3_target_block(
     is_exch = bool(block["is_exchangeable_id"])
     arm_order = list(block["arm_order"])
 
-    # Load verified target reference (ex-post L_ref ONLY — NEVER passed into online arms!)
-    tref = _strict_load_json(work_dir / str(block["target_ref_rel_path"]))
-    l_ref = parse_safe_float(tref.get("achieved_dual_L", math.inf))
-
-    inst = instantiate_phase1b_instance(
-        instance_id=tid,
-        seed=int(block["seed"]),
-        instance_params=block["instance_params"],
-        slice_kind=sk,
-        paired_id_target_id=pair_tid,
-        expected_ood_region_g=block.get("ood_region_g"),
-    )
-    ctx = build_structured_context(inst)
-
     arm_records: List[Dict[str, Any]] = []
     n_budget_failed = 0
-    for pos, arm_id in enumerate(arm_order):
-        out_path = work_dir / arm_run_rel_output_path(rid, aid, tid, sk, arm_id)
-        if out_path.exists():
-            rec = _strict_load_json(out_path)
-        else:
-            rec = execute_single_phase1b_arm(
-                arm_id=arm_id,
-                inst=inst,
-                ctx=ctx,
-                work_dir=work_dir,
-                regime_id=rid,
-                archive_id=aid,
-                target_id=tid,
-                paired_id_target_id=pair_tid,
-                slice_kind=sk,
-                base_seed=int(block["seed"]),
-                l_ref=l_ref,
-                config=config,
-                execution_position=pos,
-                block_arm_order=arm_order,
-                is_exchangeable_id=is_exch,
-            )
-            write_json_atomic(out_path, rec)
-        if rec.get("budget_contract_failed"):
-            n_budget_failed += 1
-        arm_records.append(rec)
+    budget_failed_keys: List[str] = []
+    block_error: Optional[str] = None
+    block_receipt: Optional[Dict[str, Any]] = None
 
-    block_wall = time.perf_counter() - t_b0
-    sum_arm_wall = sum(parse_safe_float(r.get("observed_wall_sec", 0.0)) for r in arm_records)
-    block_receipt = sanitize_json(
-        {
-            "run_id": str(run_id),
-            "manifest_content_sha256": str(manifest_content_sha256),
-            "block_index": int(block["block_index"]),
-            "regime_id": rid,
-            "archive_id": aid,
-            "target_id": tid,
-            "slice_kind": sk,
-            "is_exchangeable_id": is_exch,
-            "arm_order": arm_order,
-            "n_arms_completed": len(arm_records),
-            "n_budget_contract_failed": int(n_budget_failed),
-            "sum_arm_observed_wall_sec": sum_arm_wall,
-            "block_wall_sec": block_wall,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        }
-    )
-    write_json_atomic(work_dir / str(block["rel_block_receipt_path"]), block_receipt)
+    try:
+        # Load verified target reference (ex-post L_ref ONLY — NEVER passed into online arms!)
+        tref = _strict_load_json(work_dir / str(block["target_ref_rel_path"]))
+        l_ref = parse_safe_float(tref.get("achieved_dual_L", math.inf))
+
+        inst = instantiate_phase1b_instance(
+            instance_id=tid,
+            seed=int(block["seed"]),
+            instance_params=block["instance_params"],
+            slice_kind=sk,
+            paired_id_target_id=pair_tid,
+            expected_ood_region_g=block.get("ood_region_g"),
+        )
+        ctx = build_structured_context(inst)
+
+        for pos, arm_id in enumerate(arm_order):
+            out_path = work_dir / arm_run_rel_output_path(rid, aid, tid, sk, arm_id)
+            if out_path.exists():
+                rec = _strict_load_json(out_path)
+            else:
+                rec = execute_single_phase1b_arm(
+                    arm_id=arm_id,
+                    inst=inst,
+                    ctx=ctx,
+                    work_dir=work_dir,
+                    regime_id=rid,
+                    archive_id=aid,
+                    target_id=tid,
+                    paired_id_target_id=pair_tid,
+                    slice_kind=sk,
+                    base_seed=int(block["seed"]),
+                    l_ref=l_ref,
+                    config=config,
+                    execution_position=pos,
+                    block_arm_order=arm_order,
+                    is_exchangeable_id=is_exch,
+                )
+                write_json_atomic(out_path, rec)
+            if rec.get("budget_contract_failed"):
+                n_budget_failed += 1
+                bfk = str(rec.get("arm_run_key") or arm_run_key(rid, aid, tid, sk, arm_id))
+                budget_failed_keys.append(bfk)
+                # Persist run-scoped failure latch IMMEDIATELY upon observing a failed arm (do NOT wait for block end!)
+                record_budget_contract_failure_latch(
+                    work_dir,
+                    stage="stage3-eval-arm",
+                    source_id=str(arm_run_rel_output_path(rid, aid, tid, sk, arm_id)),
+                    n_budget_contract_failed=1,
+                    failed_keys=[bfk],
+                    reason=str(rec.get("budget_contract_failure_reason") or "budget_contract_failed_in_arm"),
+                )
+            arm_records.append(rec)
+    except Exception as exc:
+        block_error = repr(exc)
+    finally:
+        block_wall = max(0.0, time.perf_counter() - t_b0)
+        sum_arm_wall = sum(
+            parse_safe_float(r.get("observed_wall_sec", 0.0)) for r in arm_records
+        )
+        billable_block_wall = max(block_wall, sum_arm_wall)
+        if block_error is not None:
+            b_status = "failed_exception"
+        elif n_budget_failed > 0:
+            b_status = "failed_health_gate"
+        else:
+            b_status = "complete"
+        block_receipt = sanitize_json(
+            {
+                "run_id": str(run_id),
+                "manifest_content_sha256": str(manifest_content_sha256),
+                "block_index": int(block["block_index"]),
+                "status": b_status,
+                "error": block_error,
+                "regime_id": rid,
+                "archive_id": aid,
+                "target_id": tid,
+                "slice_kind": sk,
+                "is_exchangeable_id": is_exch,
+                "arm_order": arm_order,
+                "n_arms_completed": len(arm_records),
+                "n_budget_contract_failed": int(n_budget_failed),
+                "budget_contract_failed_keys": budget_failed_keys,
+                "sum_arm_observed_wall_sec": sum_arm_wall,
+                "block_wall_sec": block_wall,
+                "billable_block_wall_sec": billable_block_wall,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        write_json_atomic(work_dir / str(block["rel_block_receipt_path"]), block_receipt)
+
+    if block_error is not None:
+        assert block_receipt is not None
+        raise _Stage3BlockExecutionError(block_error, block_receipt)
+    assert block_receipt is not None
     return block_receipt
 
 
@@ -2769,14 +3240,19 @@ def cmd_stage3_eval_shard(args: argparse.Namespace) -> int:
     end = min(len(blocks), int(args.end) if args.end is not None else len(blocks))
     work_dir = Path(args.work_dir).resolve()
     cfg = _protocol_config(bool(args.smoke))
-    t0 = time.monotonic()
+    t0_mono = time.monotonic()
+    t0_perf = time.perf_counter()
     eff_workers = max(1, min(int(args.workers), MAX_WORKERS_PER_NODE))
 
-    sum_arm_wall = 0.0
+    completed_arm_wall = 0.0
+    completed_block_wall = 0.0
+    failed_worker_wall = 0.0
     n_budget_failed = 0
+    budget_failed_keys: List[str] = []
     failures: List[Dict[str, Any]] = []
 
-    def _work(idx: int) -> Tuple[int, float, int, Optional[str]]:
+    def _work(idx: int) -> Tuple[int, float, float, int, List[str], bool, Optional[str]]:
+        t_w0 = time.perf_counter()
         try:
             br = _run_one_stage3_target_block(
                 block=blocks[idx],
@@ -2785,43 +3261,106 @@ def cmd_stage3_eval_shard(args: argparse.Namespace) -> int:
                 run_id=str(args.run_id),
                 manifest_content_sha256=plan["manifest_content_sha256"],
             )
+            elapsed = max(0.0, time.perf_counter() - t_w0)
+            arm_w = parse_safe_float(br["sum_arm_observed_wall_sec"])
+            blk_w = max(parse_safe_float(br.get("billable_block_wall_sec", br["block_wall_sec"])), elapsed, arm_w)
             return (
                 idx,
-                parse_safe_float(br["sum_arm_observed_wall_sec"]),
+                arm_w,
+                blk_w,
                 int(br["n_budget_contract_failed"]),
+                list(br.get("budget_contract_failed_keys", [])),
+                False,
                 None,
             )
+        except _Stage3BlockExecutionError as bexc:
+            elapsed = max(0.0, time.perf_counter() - t_w0)
+            br = bexc.block_receipt
+            arm_w = parse_safe_float(br.get("sum_arm_observed_wall_sec", 0.0))
+            blk_w = max(parse_safe_float(br.get("billable_block_wall_sec", br.get("block_wall_sec", 0.0))), elapsed, arm_w)
+            return (
+                idx,
+                arm_w,
+                blk_w,
+                int(br.get("n_budget_contract_failed", 0)),
+                list(br.get("budget_contract_failed_keys", [])),
+                True,
+                str(bexc),
+            )
         except Exception as exc:
-            return idx, 0.0, 0, repr(exc)
+            elapsed = max(0.0, time.perf_counter() - t_w0)
+            return idx, 0.0, elapsed, 0, [], True, repr(exc)
 
     with ThreadPoolExecutor(max_workers=eff_workers) as pool:
         futs = [pool.submit(_work, idx) for idx in range(start, end)]
         for fut in as_completed(futs):
-            idx, wsec, bf, err = fut.result()
-            sum_arm_wall += wsec
+            idx, arm_w, blk_w, bf, bf_keys, is_failed, err = fut.result()
             n_budget_failed += bf
-            if err is not None:
-                failures.append({"block_index": idx, "error": err})
+            budget_failed_keys.extend(bf_keys)
+            if is_failed:
+                failed_worker_wall += blk_w
+                completed_arm_wall += arm_w
+                failures.append(
+                    {
+                        "block_index": idx,
+                        "elapsed_wall_sec": blk_w,
+                        "completed_arm_wall_sec": arm_w,
+                        "n_budget_contract_failed": bf,
+                        "error": err,
+                    }
+                )
+            else:
+                completed_arm_wall += arm_w
+                completed_block_wall += blk_w
+
+    shard_wall_sec = max(0.0, time.monotonic() - t0_mono, time.perf_counter() - t0_perf)
+    total_worker_wall_sec = completed_block_wall + failed_worker_wall
+    sum_arm_incl_failed_sec = max(completed_arm_wall, total_worker_wall_sec)
+    billable_core_sec = max(total_worker_wall_sec, float(eff_workers) * shard_wall_sec)
+    if n_budget_failed > 0:
+        status_str = "failed_health_gate"
+    elif failures:
+        status_str = "failed"
+    else:
+        status_str = "complete"
+    shard_rel = f"shard_receipts/stage3_eval_{start:04d}_{end:04d}.json"
 
     receipt = sanitize_json(
         {
             "stage": "stage3-eval-shard",
-            "status": "complete" if (not failures and n_budget_failed == 0) else "failed_health_gate",
+            "status": status_str,
             "node": node,
             "start": start,
             "end": end,
+            "eff_workers": eff_workers,
             "n_blocks": end - start,
             "n_arm_runs_expected": (end - start) * 10,
             "n_failures": len(failures),
             "n_budget_contract_failed": int(n_budget_failed),
+            "budget_contract_failed_keys": budget_failed_keys,
             "failures": failures,
-            "sum_arm_observed_wall_sec": sum_arm_wall,
-            "sum_arm_core_hours": sum_arm_wall / 3600.0,
-            "shard_wall_sec": time.monotonic() - t0,
+            "completed_arm_observed_wall_sec": completed_arm_wall,
+            "failed_worker_wall_sec": failed_worker_wall,
+            "total_worker_wall_sec": total_worker_wall_sec,
+            "sum_arm_observed_wall_sec": sum_arm_incl_failed_sec,
+            "sum_arm_core_hours": sum_arm_incl_failed_sec / 3600.0,
+            "shard_wall_sec": shard_wall_sec,
+            "billable_core_sec": billable_core_sec,
+            "billable_core_hours": billable_core_sec / 3600.0,
+            "accounting_basis": SHARD_BILLING_ACCOUNTING_BASIS,
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
     )
-    write_json_atomic(work_dir / "shard_receipts" / f"stage3_eval_{start:04d}_{end:04d}.json", receipt)
+    write_json_atomic(work_dir / shard_rel, receipt)
+    if n_budget_failed > 0:
+        record_budget_contract_failure_latch(
+            work_dir,
+            stage="stage3-eval-shard",
+            source_id=shard_rel,
+            n_budget_contract_failed=n_budget_failed,
+            failed_keys=budget_failed_keys,
+            reason="budget_contract_failed_in_stage3_eval_shard",
+        )
     print(json.dumps(receipt), flush=True)
     return 0 if (not failures and n_budget_failed == 0) else 1
 
@@ -2833,9 +3372,11 @@ def aggregate_phase1b_results(
     run_id: str,
     smoke: bool,
     summary_out: Optional[Path] = None,
+    admission_ledger_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Aggregate all Phase 1B receipts, verify 0 missing/duplicate keys & 0 budget failures,
-    enforce explicit ID/OOD exchangeability contract, and run frozen Welch-Satterthwaite Holm tests."""
+    enforce explicit ID/OOD exchangeability contract, reconcile complete settled/shard billing
+    against the 130h cap, and run frozen Welch-Satterthwaite Holm tests."""
     plan = enumerate_phase1b_execution_plan(manifest, expect_full_confirmation=not smoke)
     cfg = _protocol_config(smoke)
 
@@ -2868,7 +3409,7 @@ def aggregate_phase1b_results(
             f"Incomplete Phase 1B cohort: {len(missing_keys)} missing arm-run keys (e.g. {missing_keys[:5]})"
         )
 
-    # 2. Sum actual offline & target-ref wall costs from saved Stage-1/Stage-2 receipts
+    # 2. Compute completed-item subtotal (clearly labeled subtotal of saved outputs ONLY)
     s1_arch_sec = sum(
         parse_safe_float(_strict_load_json(work_dir / str(it["rel_output_path"]))["observed_wall_sec"])
         for it in plan["stage1_archive_items"]
@@ -2886,7 +3427,112 @@ def aggregate_phase1b_results(
         for it in plan["stage2_archive_items"]
         if (work_dir / str(it["rel_receipt_path"])).exists()
     )
-    total_core_hours = (s1_arch_sec + s1_tgt_sec + s2_sec + online_wall_sec) / 3600.0
+    completed_items_subtotal_ch = (s1_arch_sec + s1_tgt_sec + s2_sec + online_wall_sec) / 3600.0
+
+    # 2b. Reconcile against ALL worker shard receipts (incl. exceptions, startup, teardown) & latch
+    shard_receipts_dir = work_dir / "shard_receipts"
+    n_shard_receipts_loaded = 0
+    shard_billable_ch = 0.0
+    shard_failed_worker_ch = 0.0
+    shard_n_failures = 0
+    shard_n_budget_failed = 0
+    latch_tripped = False
+    latch_bf_count = 0
+    stage_covered_indices: Dict[str, set[int]] = {
+        "stage1-archive-shard": set(),
+        "stage1-target-ref-shard": set(),
+        "stage2-fit-cal": set(),
+        "stage3-eval-shard": set(),
+    }
+
+    if shard_receipts_dir.exists():
+        for sp in sorted(shard_receipts_dir.glob("*.json")):
+            if sp.name == FAILURE_LATCH_FILENAME:
+                ldata = _strict_load_json(sp)
+                latch_tripped = bool(ldata.get("latch_tripped", False))
+                latch_bf_count = int(
+                    ldata.get(
+                        "total_budget_contract_failures",
+                        ldata.get("n_budget_contract_failed", 0),
+                    )
+                )
+                continue
+            sdata = _strict_load_json(sp)
+            n_shard_receipts_loaded += 1
+            st_name = str(sdata.get("stage", ""))
+            if st_name in stage_covered_indices and "start" in sdata and "end" in sdata:
+                s_lo, s_hi = int(sdata["start"]), int(sdata["end"])
+                if s_hi > s_lo:
+                    stage_covered_indices[st_name].update(range(s_lo, s_hi))
+            if "billable_core_hours" in sdata:
+                b_ch = parse_safe_float(sdata["billable_core_hours"])
+            else:
+                b_ch = max(
+                    parse_safe_float(sdata.get("sum_arm_core_hours", 0.0)),
+                    parse_safe_float(sdata.get("sum_item_core_hours", 0.0)),
+                    parse_safe_float(sdata.get("sum_stage2_core_hours", 0.0)),
+                    parse_safe_float(sdata.get("shard_wall_sec", 0.0)) / 3600.0,
+                )
+            shard_billable_ch += b_ch
+            f_sec = (
+                parse_safe_float(sdata.get("failed_worker_wall_sec", 0.0))
+                + parse_safe_float(sdata.get("failed_item_wall_sec", 0.0))
+                + parse_safe_float(sdata.get("failed_stage2_wall_sec", 0.0))
+            )
+            shard_failed_worker_ch += f_sec / 3600.0
+            shard_n_failures += int(sdata.get("n_failures", 0))
+            shard_n_budget_failed += int(sdata.get("n_budget_contract_failed", 0))
+
+    expected_stage_counts = {
+        "stage1-archive-shard": len(plan["stage1_archive_items"]),
+        "stage1-target-ref-shard": len(plan["stage1_target_ref_items"]),
+        "stage2-fit-cal": len(plan["stage2_archive_items"]),
+        "stage3-eval-shard": len(plan["target_blocks"]),
+    }
+    shard_stage_coverage_ok = {
+        st_name: (set(range(exp_n)).issubset(stage_covered_indices[st_name]))
+        for st_name, exp_n in expected_stage_counts.items()
+    }
+    shard_receipts_complete_all_stages = all(shard_stage_coverage_ok.values())
+
+    # 2c. Reconcile against authoritative Phase1BAdmissionGate settlement ledger (STRICT for smoke=False!)
+    ledger_present = bool(admission_ledger_path is not None and Path(admission_ledger_path).exists())
+    ledger_spent_ch: Optional[float] = None
+    ledger_reserved_ch: Optional[float] = None
+    ledger_committed_ch: Optional[float] = None
+    ledger_active_count: Optional[int] = None
+    ledger_bf_seen: int = 0
+    ledger_reconciled_ok: Optional[bool] = None
+    if ledger_present:
+        ldata_gate = _strict_load_json(Path(admission_ledger_path))  # type: ignore[arg-type]
+        ledger_spent_ch = parse_safe_float(ldata_gate.get("spent_core_hours", 0.0))
+        ledger_reserved_ch = parse_safe_float(ldata_gate.get("reserved_core_hours", 0.0))
+        ledger_committed_ch = parse_safe_float(
+            ldata_gate.get("committed_core_hours", ledger_spent_ch + ledger_reserved_ch)
+        )
+        ledger_active_count = len(ldata_gate.get("active_reservations", {}))
+        ledger_bf_seen = int(ldata_gate.get("budget_contract_failures_seen", 0))
+        # Complete settlement requires ZERO unsettled active reservations AND settled spend >= shard billable!
+        ledger_reconciled_ok = bool(
+            ledger_active_count == 0
+            and ledger_spent_ch + 1e-9 >= shard_billable_ch
+            and ledger_spent_ch <= PHASE1B_HARD_CORE_HOUR_CAP
+            and ledger_bf_seen == 0
+            and not bool(ldata_gate.get("health_gate_halted", False))
+            and not bool(ldata_gate.get("admission_halted_due_to_budget_contract_failure", False))
+            and (smoke or shard_receipts_complete_all_stages)
+        )
+    elif not smoke:
+        # Confirmatory Phase 1B runs CANNOT pass reconciled 130h cap without a settled ledger & full shard coverage!
+        ledger_reconciled_ok = False
+
+    authoritative_total_ch = max(
+        completed_items_subtotal_ch,
+        shard_billable_ch,
+        ledger_committed_ch if ledger_committed_ch is not None else 0.0,
+        ledger_spent_ch if ledger_spent_ch is not None else 0.0,
+    )
+    total_core_hours = authoritative_total_ch
 
     # 3. Build per-(regime, slice_kind, arm_id) summary & ID matrix for Welch-Satterthwaite Holm test
     id_matrices: Dict[str, Dict[str, np.ndarray]] = {"F_primary": {}, "F_mixed": {}}
@@ -2980,11 +3626,20 @@ def aggregate_phase1b_results(
         n_bootstrap=200 if smoke else 2000,
     )
 
+    within_cap_exact = bool(
+        authoritative_total_ch <= PHASE1B_HARD_CORE_HOUR_CAP
+        and (smoke or (ledger_reconciled_ok is True and shard_receipts_complete_all_stages))
+    )
     health_ok = bool(
         len(missing_keys) == 0
         and len(budget_failed_keys) == 0
         and len(invalid_30s_keys) == 0
-        and total_core_hours <= PHASE1B_HARD_CORE_HOUR_CAP + 1e-9
+        and shard_n_budget_failed == 0
+        and (not latch_tripped)
+        and latch_bf_count == 0
+        and ledger_bf_seen == 0
+        and within_cap_exact
+        and (ledger_reconciled_ok is not False)
     )
 
     summary = sanitize_json(
@@ -3000,16 +3655,35 @@ def aggregate_phase1b_results(
                 "n_budget_contract_failed": len(budget_failed_keys),
                 "budget_contract_failed_keys": budget_failed_keys[:50],
                 "n_invalid_30s_service_results": len(invalid_30s_keys),
-                "within_130_core_hour_cap": bool(total_core_hours <= PHASE1B_HARD_CORE_HOUR_CAP + 1e-9),
+                "n_shard_receipts_loaded": int(n_shard_receipts_loaded),
+                "shard_receipts_complete_all_stages": bool(shard_receipts_complete_all_stages),
+                "shard_stage_coverage_ok": shard_stage_coverage_ok,
+                "n_shard_failures": int(shard_n_failures),
+                "n_shard_budget_contract_failed": int(shard_n_budget_failed),
+                "failure_latch_tripped": bool(latch_tripped),
+                "failure_latch_budget_contract_failures": int(latch_bf_count),
+                "admission_ledger_reconciled_ok": ledger_reconciled_ok,
+                "within_130_core_hour_cap": within_cap_exact,
             },
             "compute_ledger": {
                 "hard_cap_core_hours": PHASE1B_HARD_CORE_HOUR_CAP,
+                "accounting_basis": SHARD_BILLING_ACCOUNTING_BASIS,
                 "stage1_archive_core_hours": s1_arch_sec / 3600.0,
                 "stage1_target_ref_core_hours": s1_tgt_sec / 3600.0,
                 "stage2_fit_cal_core_hours": s2_sec / 3600.0,
                 "stage3_online_core_hours": online_wall_sec / 3600.0,
+                "completed_items_subtotal_core_hours": completed_items_subtotal_ch,
+                "shard_receipts_billable_core_hours": shard_billable_ch,
+                "shard_receipts_failed_worker_core_hours": shard_failed_worker_ch,
+                "shard_receipts_complete_all_stages": bool(shard_receipts_complete_all_stages),
+                "admission_ledger_spent_core_hours": ledger_spent_ch,
+                "admission_ledger_reserved_core_hours": ledger_reserved_ch,
+                "admission_ledger_committed_core_hours": ledger_committed_ch,
+                "admission_ledger_active_reservations_count": ledger_active_count,
+                "admission_ledger_reconciled_ok": ledger_reconciled_ok,
+                "authoritative_total_core_hours": authoritative_total_ch,
                 "total_core_hours": total_core_hours,
-                "within_cap": bool(total_core_hours <= PHASE1B_HARD_CORE_HOUR_CAP + 1e-9),
+                "within_cap": within_cap_exact,
             },
             "per_slice_arm_summary": per_slice_arm_summary,
             "primary_holm_tests": primary_holm,
@@ -3030,12 +3704,14 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
         if args.summary_out
         else (work_dir / "phase1b_tracka_summary.json")
     )
+    ledger_path = Path(args.admission_ledger).resolve() if getattr(args, "admission_ledger", None) else None
     summary = aggregate_phase1b_results(
         work_dir=work_dir,
         manifest=manifest,
         run_id=str(args.run_id),
         smoke=bool(args.smoke),
         summary_out=summary_out,
+        admission_ledger_path=ledger_path,
     )
     print(json.dumps(summary["health_gate"], indent=2), flush=True)
     return 0 if summary["health_gate"]["all_health_gates_ok"] else 1
@@ -3364,6 +4040,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     pa.add_argument("--run-id", default="phase1b_tracka_v1")
     pa.add_argument("--work-dir", default=DEFAULT_WORK_DIR)
     pa.add_argument("--summary-out", default=None)
+    pa.add_argument("--admission-ledger", default=None)
     pa.add_argument("--smoke", action="store_true")
     pa.add_argument("--allow-non-cluster-smoke", action="store_true")
 
