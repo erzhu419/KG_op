@@ -1134,6 +1134,10 @@ def solve_milp_with_discovery(
     incumbent_pool: List[np.ndarray] = []
     incumbent_events: List[Tuple[float, float]] = []
     best_seen_primal = math.inf
+    best_in_budget_x: Optional[np.ndarray] = None
+    best_in_budget_val: float = math.inf
+    late_post_deadline_primal_val: Optional[float] = None
+    primal_within_deadline: bool = True
     best_root_dual = -math.inf
     t_first_incumbent = math.inf
     t_gap_2pct = math.inf
@@ -1192,15 +1196,12 @@ def solve_milp_with_discovery(
             api_call_ok = bool(st_ws == highspy.HighsStatus.kOk)
             warmstart_prep_sec = time.perf_counter() - tw0
 
-        # P1-C: Compute remaining budget AFTER build & warm-start prep, RIGHT BEFORE h.run()!
+        # Pre-check before registering callbacks; final exact deduction occurs right before h.run() below!
         if math.isfinite(eff_deadline):
             rem_before_run = float(eff_deadline - time.perf_counter())
             if rem_before_run <= 0.005:
                 skipped_before_run = True
                 h.setOptionValue("log_file", "")
-            else:
-                solver_tl_passed = float(rem_before_run)
-                h.setOptionValue("time_limit", solver_tl_passed)
         else:
             rem_before_run = float(time_limit)
             solver_tl_passed = float(time_limit)
@@ -1246,7 +1247,7 @@ def solve_milp_with_discovery(
 
             def _on_improving_solution(event: Any) -> None:
                 nonlocal callback_error_count, best_seen_primal, t_first_incumbent
-                nonlocal post_deadline_events_censored
+                nonlocal post_deadline_events_censored, best_in_budget_x, best_in_budget_val
                 try:
                     t_abs = time.perf_counter()
                     if math.isfinite(eff_deadline) and t_abs > eff_deadline:
@@ -1268,14 +1269,14 @@ def solve_milp_with_discovery(
                         _update_gap_thresholds(t_now, t_abs, p_val, d_val)
                     if raw_sol is not None:
                         sol = np.asarray(raw_sol[: 2 * instance.n_fac], dtype=np.float64).copy()
-                        if (
-                            sol.size == 2 * instance.n_fac
-                            and np.all(np.isfinite(sol))
-                            and not any(np.array_equal(sol, old) for old in incumbent_pool)
-                        ):
-                            incumbent_pool.append(sol)
-                            if len(incumbent_pool) > 32:
-                                del incumbent_pool[:-32]
+                        if sol.size == 2 * instance.n_fac and np.all(np.isfinite(sol)):
+                            if math.isfinite(p_val) and abs(p_val) < 1e18 and p_val < best_in_budget_val - 1e-9:
+                                best_in_budget_val = float(p_val)
+                                best_in_budget_x = sol.copy()
+                            if not any(np.array_equal(sol, old) for old in incumbent_pool):
+                                incumbent_pool.append(sol)
+                                if len(incumbent_pool) > 32:
+                                    del incumbent_pool[:-32]
                 except Exception:
                     callback_error_count += 1
 
@@ -1317,20 +1318,31 @@ def solve_milp_with_discovery(
             except Exception:
                 cb_log_ok = False
 
-            t_run0 = time.perf_counter()
-            run_st = h.run()
-            t_run_end_abs = time.perf_counter()
-            solver_run_sec = t_run_end_abs - t_run0
-            terminated_within_deadline = bool(
-                (not math.isfinite(eff_deadline)) or (t_run_end_abs <= eff_deadline)
-            )
-            model_status = h.getModelStatus()
-            info = h.getInfo()
-            sol_out = h.getSolution()
+            # P1-C: Final remaining budget deduction AFTER callback registration, RIGHT BEFORE h.run()!
+            if math.isfinite(eff_deadline):
+                rem_before_run = float(eff_deadline - time.perf_counter())
+                if rem_before_run <= 0.005:
+                    skipped_before_run = True
+                    h.setOptionValue("log_file", "")
+                else:
+                    solver_tl_passed = float(rem_before_run)
+                    h.setOptionValue("time_limit", solver_tl_passed)
 
-            h.setOptionValue("log_file", "")
-            with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
-                log_text = lf.read()
+            if not skipped_before_run:
+                t_run0 = time.perf_counter()
+                run_st = h.run()
+                t_run_end_abs = time.perf_counter()
+                solver_run_sec = t_run_end_abs - t_run0
+                terminated_within_deadline = bool(
+                    (not math.isfinite(eff_deadline)) or (t_run_end_abs <= eff_deadline)
+                )
+                model_status = h.getModelStatus()
+                info = h.getInfo()
+                sol_out = h.getSolution()
+
+                h.setOptionValue("log_file", "")
+                with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
+                    log_text = lf.read()
     finally:
         if os.path.exists(log_path):
             try:
@@ -1434,14 +1446,42 @@ def solve_milp_with_discovery(
 
         # Only credit termination-time incumbent/certificate if termination occurred <= deadline!
         if terminated_within_deadline and domain_subject_ok:
+            primal_within_deadline = True
             if not math.isfinite(t_first_incumbent):
                 t_first_incumbent = solver_run_sec
             if primal_val < best_seen_primal - 1e-9:
                 incumbent_events.append((solver_run_sec, primal_val))
             _update_gap_thresholds(solver_run_sec, t_run_end_abs, primal_val, dual_bd)
         elif not terminated_within_deadline:
-            if primal_val < best_seen_primal - 1e-9:
+            # P1-C strict censoring: NEVER expose a strictly post-deadline incumbent as in-budget!
+            late_incumbent_detected = bool(
+                primal_val < best_in_budget_val - 1e-9
+                or (best_in_budget_x is None and not any(np.array_equal(primal_x, old) for old in incumbent_pool))
+            )
+            if late_incumbent_detected:
+                late_post_deadline_primal_val = float(primal_val)
                 post_deadline_events_censored += 1
+                if best_in_budget_x is not None and math.isfinite(best_in_budget_val):
+                    primal_x = best_in_budget_x.copy()
+                    primal_val = float(best_in_budget_val)
+                    f_ib, i_ib = check_first_stage_residuals(instance, primal_x)
+                    cut_ok_ib = (
+                        bool(cut_constraints.contains(primal_x, tol=1e-6))
+                        if isinstance(cut_constraints, CutDomain)
+                        else _check_cut_satisfaction(primal_x, cut_spec, tol=1e-6)
+                    )
+                    feas_res = f_ib
+                    int_res = i_ib
+                    domain_subject_ok = bool(f_ib <= 1e-6 and i_ib <= 1e-6 and cut_ok_ib)
+                    primal_within_deadline = True
+                else:
+                    primal_x = None
+                    primal_val = math.inf
+                    has_primal = False
+                    domain_subject_ok = False
+                    primal_within_deadline = False
+            else:
+                primal_within_deadline = True
     else:
         primal_x = None
         primal_val = math.inf
@@ -1449,6 +1489,7 @@ def solve_milp_with_discovery(
         mip_gap = math.inf
         feas_res = math.inf
         int_res = math.inf
+        primal_within_deadline = False
 
     if not domain_subject_ok:
         t_cert_stat_target = math.inf
@@ -1480,7 +1521,11 @@ def solve_milp_with_discovery(
         and ((not math.isfinite(eff_deadline)) or (t_cert_global_2pct_mono <= eff_deadline))
     )
 
-    if primal_x is not None and not any(np.array_equal(primal_x, x) for x in incumbent_pool):
+    if (
+        primal_x is not None
+        and primal_within_deadline
+        and not any(np.array_equal(primal_x, x) for x in incumbent_pool)
+    ):
         incumbent_pool.append(primal_x.copy())
 
     log_root_db = _parse_root_bound_from_log(log_text)
@@ -1591,6 +1636,8 @@ def solve_milp_with_discovery(
         "solver_time_limit_passed_sec": solver_tl_passed,
         "post_deadline_events_censored_count": int(post_deadline_events_censored),
         "terminated_within_deadline": terminated_within_deadline,
+        "primal_within_deadline": bool(primal_within_deadline),
+        "late_post_deadline_primal_value": late_post_deadline_primal_val,
     }
     return record, telemetry
 

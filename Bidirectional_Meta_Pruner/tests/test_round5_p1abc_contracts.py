@@ -1158,3 +1158,73 @@ def test_p1c_ya_trial_single_deadline_and_dual_clock_separation() -> None:
     assert res_zero["status"] == "time_limit"
     assert res_zero["solver_run_sec"] == 0.0
     assert res_zero["delivered_stat_within_deadline"] is False
+
+
+def test_codex_round5_p1_actual_gap_override_legacy_global_and_b0_protected_budget() -> None:
+    """Regression tests for all 3 Codex Round-5 Tier-1 P1 findings."""
+    # 1) P1-B: Restricted record with tight U_R/L_R BUT inconsistent actual_gap=0.5 MUST be denied!
+    inconsistent_gap_run = {
+        "status": "time_limit",
+        "is_restricted_domain": True,
+        "bound_scope": "restricted_epoch",
+        "domain_signature_hash": "sig_R_same",
+        "solver_subject_hash": "subj_123",
+        "solver_in_R": True,
+        "achieved_primal_U": 100.0,
+        "achieved_dual_L": 99.5,
+        "actual_gap": 0.5,  # Disagrees with U/L and exceeds 1/102!
+        "t_cert_stat_target": 5.0,
+        "total_wall_sec": 10.0,
+    }
+    ev_incons = evaluate_run_certificate_delivery(
+        inconsistent_gap_run, time_limit=30.0, r_cut=0.01, r_target=0.02
+    )
+    assert ev_incons["delivered_stat"] is False
+    assert ev_incons["stat_reason"] == "actual_gap_exceeds_stat_threshold"
+
+    # 2) P1-B: Legacy record with NO U or L fields MUST NOT be credited for global_2pct or global_opt!
+    legacy_no_bounds = {
+        "status": "optimal",
+        "is_restricted_domain": False,
+        "bound_scope": "global",
+        "T_cert_2pct": 5.0,
+        "total_wall_sec": 12.0,
+    }
+    ev_legacy = evaluate_run_certificate_delivery(
+        legacy_no_bounds, time_limit=30.0, r_cut=0.0, r_target=0.02
+    )
+    assert ev_legacy["delivered_global_2pct"] is False
+    assert ev_legacy["delivered_global_opt"] is False
+    assert ev_legacy["global_reason"] == "missing_explicit_global_bounds"
+
+    # 3) P1-C: MILP solve_milp_with_discovery exposes primal_within_deadline & late_post_deadline_primal_value
+    inst = _make_tiny_cflp(51901)
+    now = time.perf_counter()
+    _, tel_ok = solve_milp_with_discovery(
+        inst, time_limit=10.0, mip_rel_gap=1e-4, random_seed=1, deadline_monotonic=now + 10.0
+    )
+    assert tel_ok["primal_within_deadline"] is True
+    assert tel_ok["late_post_deadline_primal_value"] is None
+
+    # 4) Item 6: Protected B_0 branch ALWAYS receives full b0_budget_sec even if arm_deadline already passed!
+    from src.rendezvous.tracka_dynamic_protocol import RegionBoundLedger, _run_protected_b0_branch
+    ctx = build_structured_context(inst)
+    t_now = time.perf_counter()
+    b0_ledger = RegionBoundLedger()
+    # Pass an already-expired arm_deadline (simulating learning teardown past 24s!) with full b0_budget_sec=2.0
+    b0_out = _run_protected_b0_branch(
+        inst=inst,
+        ctx=ctx,
+        b0_seed=17,
+        b0_budget_sec=2.0,
+        arm_deadline=t_now - 0.5,
+        t_arm0=t_now - 30.5,
+        horizon_sec=30.0,
+        mip_rel_gap=1e-4,
+        r_target=0.02,
+        bound_ledger=b0_ledger,
+        b0_epoch_tag=3,
+    )
+    assert b0_out["b0_primal_solution"] is not None
+    assert math.isfinite(b0_out["b0_primal_obj"])
+    assert b0_out["b0_status"] in ("optimal", "time_limit")

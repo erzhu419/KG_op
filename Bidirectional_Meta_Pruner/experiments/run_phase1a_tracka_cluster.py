@@ -3607,7 +3607,10 @@ def evaluate_run_certificate_delivery(
         stat_gap_threshold = float(1.0 - 1.0 / (1.0 + rt_f)) if stat_spec_ok else -1.0
 
     final_bounds_meet_stat = bool(
-        stat_spec_ok and has_valid_bounds and (u_val <= stat_ratio * l_val + 1e-9)
+        stat_spec_ok
+        and has_valid_bounds
+        and (u_val <= stat_ratio * l_val + 1e-9)
+        and (actual_gap <= stat_gap_threshold + 1e-9)
     )
     t_cross_stat = parse_safe_float(arm_rec.get("t_cert_stat_target", "+inf"))
     if (not math.isfinite(t_cross_stat)) and (not is_restricted) and abs(rt_f - 0.02) <= 1e-12:
@@ -3679,8 +3682,11 @@ def evaluate_run_certificate_delivery(
             global_cert_time_kind = "undelivered_censored"
             global_reason = "post_deadline_censored"
         elif bounds_present:
+            g2_gap_tol = float(global_cert_rel_tol) / (1.0 + float(global_cert_rel_tol))
             final_meets_g2 = bool(
-                has_valid_bounds and (u_val <= (1.0 + float(global_cert_rel_tol)) * l_val + 1e-9)
+                has_valid_bounds
+                and (u_val <= (1.0 + float(global_cert_rel_tol)) * l_val + 1e-9)
+                and (actual_gap <= g2_gap_tol + 1e-9)
             )
             if not domain_subject_ok:
                 delivered_global_2pct = False
@@ -3719,22 +3725,11 @@ def evaluate_run_certificate_delivery(
                 global_cert_time_kind = "undelivered_censored"
                 global_reason = "global_certificate_after_deadline"
         else:
-            # Minimal legacy record without explicit U/L fields: accept ONLY if T_cert_2pct <= tau and not time_limit
-            if (
-                domain_subject_ok
-                and status not in ("time_limit", "infeasible", "unknown")
-                and math.isfinite(t_cross_g2)
-                and t_cross_g2 <= tau + 1e-9
-            ):
-                delivered_global_2pct = True
-                t_cert_global_2pct = float(t_cross_g2)
-                global_cert_time_kind = "legacy_crossing"
-                global_reason = "ok"
-            else:
-                delivered_global_2pct = False
-                t_cert_global_2pct = math.inf
-                global_cert_time_kind = "undelivered_censored"
-                global_reason = "no_global_certificate_evidence"
+            # P1-B strict contract: NEVER credit global certificate delivery without explicit valid (U, L) bounds!
+            delivered_global_2pct = False
+            t_cert_global_2pct = math.inf
+            global_cert_time_kind = "undelivered_censored"
+            global_reason = "missing_explicit_global_bounds"
 
         # Global optimality delivery (at opt_mip_rel_gap if specified)
         if bounds_present:
@@ -3751,12 +3746,7 @@ def evaluate_run_certificate_delivery(
                 and total_wall <= tau + 1e-9
             )
         else:
-            delivered_global_opt = bool(
-                delivered_global_2pct
-                and status in ("", "optimal")
-                and math.isfinite(total_wall)
-                and total_wall <= tau + 1e-9
-            )
+            delivered_global_opt = False
         t_cert_global_opt_censored = min(total_wall, tau) if delivered_global_opt else tau
 
     t_cert_global_2pct_censored = min(t_cert_global_2pct, tau) if delivered_global_2pct else tau
@@ -3939,21 +3929,66 @@ def compute_service_separated_breakeven_for_cell(
                 }
             else:
                 delta_c_r = max(0.0, c_off_excl - cut_adapt_c_excl)
-                r_sav = float(np.mean([b - a for b, a in zip(cut_adapt_walls, a_walls)]))
+                r_evals_a = [
+                    evaluate_run_certificate_delivery(
+                        r["arms"][aname],
+                        time_limit=time_limit,
+                        r_cut=r_cut,
+                        r_target=eff_r_target,
+                        expected_domain_signature=r["arms"][aname].get("domain_signature_hash"),
+                    )
+                    for r in recs
+                ]
+                r_evals_c = [
+                    evaluate_run_certificate_delivery(
+                        r["arms"]["Cut-Only-AdaptiveHybrid"],
+                        time_limit=time_limit,
+                        r_cut=r_cut,
+                        r_target=eff_r_target,
+                        expected_domain_signature=r["arms"]["Cut-Only-AdaptiveHybrid"].get("domain_signature_hash"),
+                    )
+                    for r in recs
+                ]
+                r_deliv_a = sum(1 for e in r_evals_a if e["delivered_stat"]) / float(max(1, len(r_evals_a)))
+                r_deliv_c = sum(1 for e in r_evals_c if e["delivered_stat"]) / float(max(1, len(r_evals_c)))
+                r_sav = float(
+                    np.mean(
+                        [
+                            ec["t_cert_stat_censored"] - ea["t_cert_stat_censored"]
+                            for ea, ec in zip(r_evals_a, r_evals_c)
+                        ]
+                    )
+                )
                 a_ret_r = parse_safe_float(a_sum.get("K_2pct_retained_in_R_rate", a_hit_rate))
-                r_qual_ok = bool(a_hit_rate >= cut_adapt_hit - 1e-9 and a_ret_r >= cut_adapt_ret_r - 1e-9)
+                r_qual_ok = bool(
+                    r_deliv_a > 0.0
+                    and r_deliv_a >= r_deliv_c - 1e-9
+                    and a_hit_rate >= cut_adapt_hit - 1e-9
+                    and a_ret_r >= cut_adapt_ret_r - 1e-9
+                )
+                r_qual_reason = (
+                    "ok"
+                    if r_qual_ok
+                    else (
+                        "restricted_certificate_not_delivered"
+                        if r_deliv_a <= 0.0 or r_deliv_a < r_deliv_c - 1e-9
+                        else "restricted_quality_below_cut_only"
+                    )
+                )
                 n_be_r = {
                     "service": "restricted_domain_solve",
                     "service_applicable": True,
                     "comparator": "Cut-Only-AdaptiveHybrid",
                     "n_targets_identical_domain_signature": int(n_same_sig),
                     "n_targets_total": int(len(recs)),
+                    "restricted_delivery_rate": json_safe_float(r_deliv_a),
+                    "comparator_restricted_delivery_rate": json_safe_float(r_deliv_c),
                     "marginal_offline_cost_sec": json_safe_float(delta_c_r),
                     "marginal_over_cut_only": _compute_breakeven(
                         c_off=delta_c_r,
                         online_savings=r_sav,
                         quality_dominates=r_qual_ok,
-                        quality_reason="ok" if r_qual_ok else "restricted_quality_below_cut_only",
+                        quality_reason=r_qual_reason,
                     ),
                 }
 

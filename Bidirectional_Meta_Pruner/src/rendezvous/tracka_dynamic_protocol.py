@@ -1156,7 +1156,8 @@ def _run_protected_b0_branch(
 ) -> Dict[str, Any]:
     """Run independent protected full-domain B_0 branch (ZERO warm-start, identical seed/budget)."""
     t_b0_start = time.perf_counter()
-    b0_deadline = min(t_b0_start + float(b0_budget_sec), float(arm_deadline))
+    # Protected B_0 budget is NEVER shortened by prior learning-branch solver teardown!
+    b0_deadline = t_b0_start + float(b0_budget_sec)
     full_sig = compute_domain_signature_hash(FullDomainCut(ctx))
 
     b0_rec, b0_tel = solve_milp_with_discovery(
@@ -1691,9 +1692,16 @@ def _run_epoch_structured_rq_arm(
         milp_ws_accepted: Optional[bool] = None
 
         need_milp = (not prev_epoch_domain_solved_optimal) or ep_new_in_region_incumbent
-        rem_milp = ep_deadline - time.perf_counter()
+        teardown_margin = 0.35 if (ep_idx == len(config.epoch_windows) - 1) else 0.0
+        now_pre_milp = time.perf_counter()
+        ep_milp_deadline = (
+            max(now_pre_milp + 0.01, ep_deadline - teardown_margin)
+            if (teardown_margin > 0.0 and (ep_deadline - now_pre_milp) > teardown_margin + 0.05)
+            else ep_deadline
+        )
+        rem_milp = ep_milp_deadline - now_pre_milp
         if need_milp and rem_milp > 0.01:
-            t_milp_start_rel = time.perf_counter() - t_arm0
+            t_milp_start_rel = now_pre_milp - t_arm0
             milp_seed = _det_seed("bmp_r5_epoch_milp", inst.instance_id, base_seed, f"ep{ep_idx}")
             ws_x = (
                 best_in_region_x
@@ -1711,7 +1719,7 @@ def _run_epoch_structured_rq_arm(
                 r_cut=0.0 if active_is_full else float(config.r_cut),
                 r_target=float(config.r_target),
                 region_epoch=int(ep_idx),
-                deadline_monotonic=ep_deadline,
+                deadline_monotonic=ep_milp_deadline,
             )
             milp_status = str(m_rec.status)
             milp_wall = float(m_tel["observed_wall_sec"])
@@ -1744,6 +1752,7 @@ def _run_epoch_structured_rq_arm(
                 m_rec.primal_solution is not None
                 and math.isfinite(float(m_rec.primal_value))
                 and m_tel.get("domain_subject_ok", False)
+                and m_tel.get("primal_within_deadline", True)
             ):
                 sol_m = m_rec.primal_solution.copy()
                 val_m = float(m_rec.primal_value)
@@ -2193,12 +2202,18 @@ def run_monolithic_static_rq_arm(
             }
         )
 
-    # (c) Single continuous restricted MILP within remaining 24s learning cap
-    rem_milp = learn_deadline - time.perf_counter()
+    # (c) Single continuous restricted MILP within remaining 24s learning cap (0.35s teardown guard before B_0)
+    now_mono = time.perf_counter()
+    mono_milp_deadline = (
+        max(now_mono + 0.01, learn_deadline - 0.35)
+        if (learn_deadline - now_mono) > 0.40
+        else learn_deadline
+    )
+    rem_milp = mono_milp_deadline - now_mono
     total_milp_nodes = 0
     milp_status = "deadline_exhausted_before_solve"
     if rem_milp > 0.01:
-        t_m0_rel = time.perf_counter() - t_arm0
+        t_m0_rel = now_mono - t_arm0
         milp_seed = _det_seed("bmp_r5_epoch_milp", inst.instance_id, base_seed, "ep0")
         ws_x = (
             best_in_region_x
@@ -2216,7 +2231,7 @@ def run_monolithic_static_rq_arm(
             r_cut=0.0 if dom_0_full else float(cfg.r_cut),
             r_target=float(cfg.r_target),
             region_epoch=0,
-            deadline_monotonic=learn_deadline,
+            deadline_monotonic=mono_milp_deadline,
         )
         milp_status = str(m_rec.status)
         total_milp_nodes += int(m_tel["mip_node_count"])
@@ -2243,6 +2258,7 @@ def run_monolithic_static_rq_arm(
             m_rec.primal_solution is not None
             and math.isfinite(float(m_rec.primal_value))
             and m_tel.get("domain_subject_ok", False)
+            and m_tel.get("primal_within_deadline", True)
         ):
             val_m = float(m_rec.primal_value)
             if val_m < best_any_obj - 1e-9:
