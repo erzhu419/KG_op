@@ -88,7 +88,11 @@ from src.stalagmite.l1_parametric_law import (
 TOTAL_HORIZON_SEC: float = 30.0
 LEARNING_CAP_SEC: float = 24.0
 PROTECTED_B0_SEC: float = 6.0
-LEARNING_TEARDOWN_BUFFER_SEC: float = 0.50
+# Round-7A empirical cluster calibration (478 B_0-arm runs under node002/node004 load):
+# HiGHS teardown overshoot past cutoff had median +0.103s, P99 +0.629s, max +0.870s.
+# Setting 2.00s (learning work cutoff = 22.00s, >= 2.3x observed max) symmetrically across
+# all four B_0-protected arms guarantees zero pre-B_0 24.0s boundary violations.
+LEARNING_TEARDOWN_BUFFER_SEC: float = 2.00
 FROZEN_EPOCH_WINDOWS: Tuple[Tuple[float, float], ...] = (
     (0.0, 4.0),
     (4.0, 12.0),

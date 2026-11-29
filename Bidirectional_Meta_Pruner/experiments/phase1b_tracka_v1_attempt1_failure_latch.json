@@ -1,0 +1,120 @@
+{
+  "latch_tripped": true,
+  "total_budget_contract_failures": 10,
+  "n_budget_contract_failed": 10,
+  "failed_keys": [
+    "F_primary|F_primary_arch_2|p1b_prim_ood_029|Spatial_OOD|CutGen-Portfolio",
+    "F_primary|F_primary_arch_2|p1b_prim_ood_033|Spatial_OOD|Dynamic-RstarQ",
+    "F_primary|F_primary_arch_2|p1b_prim_ood_051|Spatial_OOD|CutGen-Portfolio",
+    "F_primary|F_primary_arch_0|p1b_prim_id_023|ID|EpochMatched-Static-RstarQ",
+    "F_primary|F_primary_arch_0|p1b_prim_id_018|ID|EpochMatched-Static-RstarQ",
+    "F_primary|F_primary_arch_2|p1b_prim_ood_055|Spatial_OOD|EpochMatched-Static-RstarQ",
+    "F_primary|F_primary_arch_2|p1b_prim_ood_066|Spatial_OOD|EpochMatched-Static-RstarQ",
+    "F_primary|F_primary_arch_0|p1b_prim_id_045|ID|Dynamic-RstarQ",
+    "F_primary|F_primary_arch_3|p1b_prim_id_007|ID|EpochMatched-Static-RstarQ",
+    "F_primary|F_primary_arch_3|p1b_prim_id_012|ID|Dynamic-RstarQ"
+  ],
+  "events": [
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_2/Spatial_OOD/p1b_prim_ood_029/CutGen-Portfolio.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_2|p1b_prim_ood_029|Spatial_OOD|CutGen-Portfolio"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:02:29.596725+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_2/Spatial_OOD/p1b_prim_ood_033/Dynamic-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_2|p1b_prim_ood_033|Spatial_OOD|Dynamic-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:03:15.898745+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_2/Spatial_OOD/p1b_prim_ood_051/CutGen-Portfolio.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_2|p1b_prim_ood_051|Spatial_OOD|CutGen-Portfolio"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:07:42.037672+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_0/ID/p1b_prim_id_023/EpochMatched-Static-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_0|p1b_prim_id_023|ID|EpochMatched-Static-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:07:46.104358+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_0/ID/p1b_prim_id_018/EpochMatched-Static-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_0|p1b_prim_id_018|ID|EpochMatched-Static-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:08:10.085121+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_2/Spatial_OOD/p1b_prim_ood_055/EpochMatched-Static-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_2|p1b_prim_ood_055|Spatial_OOD|EpochMatched-Static-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:11:46.913057+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_2/Spatial_OOD/p1b_prim_ood_066/EpochMatched-Static-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_2|p1b_prim_ood_066|Spatial_OOD|EpochMatched-Static-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:13:50.614782+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_0/ID/p1b_prim_id_045/Dynamic-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_0|p1b_prim_id_045|ID|Dynamic-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:14:36.465814+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_3/ID/p1b_prim_id_007/EpochMatched-Static-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_3|p1b_prim_id_007|ID|EpochMatched-Static-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:17:07.790080+00:00"
+    },
+    {
+      "stage": "stage3-eval-arm",
+      "source_id": "stage3_arm_runs/F_primary/F_primary_arch_3/ID/p1b_prim_id_012/Dynamic-RstarQ.json",
+      "n_budget_contract_failed": 1,
+      "failed_keys": [
+        "F_primary|F_primary_arch_3|p1b_prim_id_012|ID|Dynamic-RstarQ"
+      ],
+      "reason": "b0_6s_reservation_violated_before_start",
+      "recorded_utc": "2026-11-29T05:18:18.028267+00:00"
+    }
+  ],
+  "updated_utc": "2026-11-29T05:18:18.028315+00:00"
+}

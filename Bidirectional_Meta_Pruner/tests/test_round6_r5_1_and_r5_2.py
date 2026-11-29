@@ -1211,3 +1211,129 @@ def test_r5_2_exact_zero_tolerance_deadline_comparisons() -> None:
     assert b0["valid_30s_service_result"] is False
     assert b0["b0_primal_solution"] is None
     assert b0["b0_primal_obj"] == math.inf
+
+
+@pytest.mark.parametrize("late_learning_rel_sec", [22.20, 23.95])
+def test_round7a_default_2p0s_teardown_buffer_symmetric_across_all_4_arms(
+    late_learning_rel_sec: float,
+) -> None:
+    """Round-7A engineering amendment: default LEARNING_TEARDOWN_BUFFER_SEC = 2.00s (cutoff 22.00s)
+    is symmetrically enforced across all 4 B_0-protected arms while preserving full 6.0s B_0."""
+    from src.rendezvous.tracka_dynamic_protocol import LEARNING_TEARDOWN_BUFFER_SEC
+
+    assert LEARNING_TEARDOWN_BUFFER_SEC == pytest.approx(2.00)
+    cfg = DynamicProtocolConfig()
+    assert cfg.total_horizon_sec == pytest.approx(30.0)
+    assert cfg.learning_cap_sec == pytest.approx(24.0)
+    assert cfg.b0_budget_sec == pytest.approx(6.0)
+    assert cfg.teardown_buffer_sec == pytest.approx(2.00)
+
+    t_arm0 = 9500.0
+    cutoff = compute_learning_work_cutoff(
+        t_arm0=t_arm0,
+        learning_cap_sec=cfg.learning_cap_sec,
+        teardown_buffer_sec=cfg.teardown_buffer_sec,
+    )
+    assert cutoff == pytest.approx(t_arm0 + 22.00)
+
+    inst = _make_small_cflp(60209)
+    ctx = build_structured_context(inst)
+    subj_a, _ = _make_two_distinct_feasible_subjects(inst)
+    scorer = FrozenScorerSpec(
+        geometry_tag="YA",
+        q_prob_bin=np.full(inst.n_fac, 0.5, dtype=np.float64),
+        pairs=(),
+        include_total=True,
+        q_0=100.0,
+    )
+
+    for arm_name, runner in (
+        ("Dynamic-RQ", run_dynamic_rq_arm),
+        ("Epoch-Matched Static-RQ", run_epoch_matched_static_rq_arm),
+        ("Monolithic Static-RQ", run_monolithic_static_rq_arm),
+        ("Cut/Gen Portfolio", run_cut_gen_portfolio_arm),
+    ):
+        gen = _DeterministicTinyGenerator(subj_a)
+        call_count = {"n": 0}
+        milp_calls: List[Dict[str, Any]] = []
+
+        def _clock_after_cutoff() -> float:
+            call_count["n"] += 1
+            return t_arm0 if call_count["n"] == 1 else (t_arm0 + late_learning_rel_sec)
+
+        def _spy_milp(_inst: Any, **kwargs: Any) -> Tuple[TruthRecord, Dict[str, Any]]:
+            milp_calls.append(dict(kwargs))
+            dl = float(kwargs["deadline_monotonic"])
+            rec = TruthRecord(
+                instance_hash=inst.instance_hash,
+                scenario_hash=inst.scenario_hash,
+                solver_name="HiGHS",
+                solver_version="test",
+                status="time_limit",
+                primal_value=130.0,
+                dual_bound=120.0,
+                mip_gap=10.0 / 130.0,
+                feasibility_residual=0.0,
+                integrality_residual=0.0,
+                optimality_tolerance=1e-4,
+                verification_cost=0.01,
+                primal_solution=subj_a.copy(),
+                warmstart_attempted=False,
+                is_restricted_domain=False,
+            )
+            tel = {
+                "observed_wall_sec": 0.01,
+                "solver_run_sec": 0.01,
+                "build_sec": 0.0,
+                "warmstart_prep_sec": 0.0,
+                "mip_node_count": 3,
+                "achieved_primal_U": 130.0,
+                "achieved_dual_L": 120.0,
+                "actual_gap": 10.0 / 130.0,
+                "bound_scope": "global",
+                "incumbent_events": [[0.005, 130.0]],
+                "domain_subject_ok": True,
+                "primal_within_deadline": True,
+                "primal_t_available_monotonic": dl - 0.5,
+                "dual_t_available_monotonic": dl - 0.5,
+                "terminated_within_deadline": True,
+                "in_budget_proven_optimal": False,
+                "t_cert_global_2pct_monotonic": None,
+                "delivered_global_2pct_within_deadline": False,
+            }
+            return rec, tel
+
+        with (
+            patch(
+                "src.rendezvous.tracka_dynamic_protocol.time.perf_counter",
+                side_effect=_clock_after_cutoff,
+            ),
+            patch(
+                "src.rendezvous.tracka_dynamic_protocol.solve_fixed_y_lp_completion",
+                side_effect=AssertionError(
+                    f"{arm_name} launched learning LPComp at {late_learning_rel_sec}s > 22.00s!"
+                ),
+            ),
+            patch(
+                "src.rendezvous.tracka_dynamic_protocol.solve_milp_with_discovery",
+                side_effect=_spy_milp,
+            ),
+        ):
+            out = runner(
+                inst=inst,
+                ctx=ctx,
+                scorer=scorer,
+                base_generator=gen,
+                target_id=f"r7a_cutoff_{late_learning_rel_sec}",
+                archive_id="arch_0",
+                base_seed=23,
+                config=cfg,
+            )
+
+        assert len(milp_calls) == 1, arm_name
+        assert milp_calls[0]["is_restricted_domain"] is False, arm_name
+        assert milp_calls[0]["time_limit"] == pytest.approx(6.0), arm_name
+        assert out["learning_work_cutoff_rel_sec"] == pytest.approx(22.00), arm_name
+        assert out["b0_reservation_ok"] is True, arm_name
+        assert out["budget_contract_failed"] is False, arm_name
+        assert out["valid_30s_service_result"] is True, arm_name

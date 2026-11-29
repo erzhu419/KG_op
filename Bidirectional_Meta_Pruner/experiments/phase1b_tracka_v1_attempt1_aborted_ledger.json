@@ -1,0 +1,112 @@
+{
+  "hard_cap_core_hours": 130.0,
+  "mandatory_overhead_buffer_core_hours": 0.0,
+  "work_dir": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1",
+  "spent_core_hours": 19.22967032,
+  "reserved_core_hours": 0.0,
+  "committed_core_hours": 19.22967032,
+  "remaining_admissible_core_hours": 110.77032968,
+  "within_hard_cap": true,
+  "budget_contract_failures_seen": 10,
+  "health_gate_halted": true,
+  "admission_halted_due_to_budget_contract_failure": true,
+  "ingested_failure_sources": [],
+  "consumed_receipt_files": {
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0000_0105.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0105_0332.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0332_0510.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0510_0745.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0745_0843.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0843_0960.json": "phase1b_tracka_v1/stage1-archive",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0000_0027.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0027_0094.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0094_0158.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0158_0220.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0220_0251.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0251_0288.json": "phase1b_tracka_v1/stage1-target-ref",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_00_01.json": "phase1b_tracka_v1/stage2-fit-cal",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_01_03.json": "phase1b_tracka_v1/stage2-fit-cal",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_03_05.json": "phase1b_tracka_v1/stage2-fit-cal",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_05_07.json": "phase1b_tracka_v1/stage2-fit-cal",
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_07_08.json": "phase1b_tracka_v1/stage2-fit-cal"
+  },
+  "active_reservations": {},
+  "settled_receipts": [
+    {
+      "reservation_id": "phase1b_tracka_v1/stage1-archive",
+      "stage": "stage1-archive",
+      "n_items": 960,
+      "n_items_covered_by_receipts": 960,
+      "reserved_core_hours": 16.133333333333333,
+      "actual_spent_core_hours": 7.29533558,
+      "status": "complete",
+      "n_failures": 0,
+      "n_budget_contract_failures": 0,
+      "source_receipt_paths": [
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0000_0105.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0105_0332.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0332_0510.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0510_0745.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0745_0843.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_archive_0843_0960.json"
+      ],
+      "notes": null,
+      "settled_utc": "2026-11-29T04:49:02.183907+00:00"
+    },
+    {
+      "reservation_id": "phase1b_tracka_v1/stage1-target-ref",
+      "stage": "stage1-target-ref",
+      "n_items": 288,
+      "n_items_covered_by_receipts": 288,
+      "reserved_core_hours": 4.84,
+      "actual_spent_core_hours": 2.7830105299999994,
+      "status": "complete",
+      "n_failures": 0,
+      "n_budget_contract_failures": 0,
+      "source_receipt_paths": [
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0000_0027.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0027_0094.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0094_0158.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0158_0220.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0220_0251.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage1_target_ref_0251_0288.json"
+      ],
+      "notes": null,
+      "settled_utc": "2026-11-29T04:54:53.545971+00:00"
+    },
+    {
+      "reservation_id": "phase1b_tracka_v1/stage2-fit-cal",
+      "stage": "stage2-fit-cal",
+      "n_items": 8,
+      "n_items_covered_by_receipts": 8,
+      "reserved_core_hours": 0.40444444444444444,
+      "actual_spent_core_hours": 0.05027896,
+      "status": "complete",
+      "n_failures": 0,
+      "n_budget_contract_failures": 0,
+      "source_receipt_paths": [
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_00_01.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_01_03.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_03_05.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_05_07.json",
+        "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/.receipts_mirror_phase1b_tracka_v1/shard_receipts/stage2_fit_cal_07_08.json"
+      ],
+      "notes": null,
+      "settled_utc": "2026-11-29T04:57:45.345336+00:00"
+    },
+    {
+      "reservation_id": "phase1b_tracka_v1/stage3-eval",
+      "stage": "stage3-eval",
+      "n_items": 1152,
+      "reserved_core_hours": 97.6,
+      "actual_spent_core_hours": 9.10104525,
+      "status": "failed_health_gate",
+      "n_budget_contract_failures": 10,
+      "source_receipt_paths": [],
+      "notes": "manual_override:aborted_stage3_attempt1_highs_teardown_buffer_050_health_gate_halted | User-approved force-cancel of t227237/t227238/t227240 (+ queued cancel t227239) after budget_contract_failure_latch tripped (10/478 B0 arms > 24.0s, max 24.3696s under LEARNING_TEARDOWN_BUFFER_SEC=0.50s). eff_workers*wall=9.10104525h (declared-slot upper bound=20.93348117h). Stage 1A/1B/2 (10.12862507h) 100pct valid & untouched.",
+      "settled_utc": "2026-11-29T05:23:32.858304+00:00"
+    }
+  ],
+  "rejected_attempts": [],
+  "updated_utc": "2026-11-29T05:23:32.858338+00:00"
+}
