@@ -454,17 +454,32 @@ def solve_fixed_y_lp_completion(
     feas_tol: float = 1e-6,
     int_tol: float = 1e-6,
     time_limit: Optional[float] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """GPT-6 Pro §5.2 & P1-5 Metered Completion LP: given binary `y`, jointly optimize `e` & recourse LPs.
+    """GPT-6 Pro §5.2, P1-5 & P1-C Metered Completion LP: given binary `y`, jointly optimize `e` & recourse LPs.
 
     Explicitly billed as `CostBreakdown.subsolve_sec` (NEVER free verification).
-    P1-5 hardening:
+    P1-5 / P1-C hardening:
     - Does NOT silently zero positive caller `e_lb` when `y_i = 0`; returns `status_ok=False`
       with contract infeasibility instead.
     - Verifies finite solution, finite objective, and finite solver/first-stage residuals
       against declared tolerances BEFORE clipping or `max(0.0, ...)`.
+    - Computes remaining time `rem = deadline_monotonic - time.perf_counter()` AFTER model build
+      and RIGHT BEFORE `h.run()`; skips `h.run()` if `rem <= 0.005` and censors completions
+      finishing strictly after `deadline_monotonic` while recording full `observed_wall_sec`.
     """
     t0 = time.perf_counter()
+    eff_deadline = math.inf
+    if deadline_monotonic is not None:
+        dl_val = float(deadline_monotonic)
+        eff_deadline = dl_val if math.isfinite(dl_val) else (t0 - 1.0)
+    if time_limit is not None:
+        tl_f = float(time_limit)
+        if not math.isfinite(tl_f) or tl_f <= 0.0:
+            eff_deadline = t0 - 1.0
+        else:
+            eff_deadline = min(eff_deadline, t0 + tl_f)
+
     n_fac = instance.n_fac
     n_cust = instance.n_cust
     n_scen = instance.n_scen
@@ -605,11 +620,20 @@ def solve_fixed_y_lp_completion(
         }
     eff_e_lb = np.minimum(eff_e_lb, eff_e_ub)
 
-    if time_limit is not None and (not math.isfinite(float(time_limit)) or float(time_limit) <= 0.0):
+    explicit_nonpos_tl = bool(
+        time_limit is not None and (not math.isfinite(float(time_limit)) or float(time_limit) <= 0.0)
+    )
+    pre_build_rem = (eff_deadline - time.perf_counter()) if math.isfinite(eff_deadline) else math.inf
+    if explicit_nonpos_tl or (math.isfinite(eff_deadline) and pre_build_rem <= 0.005):
         wall = time.perf_counter() - t0
         return {
             "status_ok": False,
-            "failure_reason": "deadline_exhausted_before_lp",
+            "status": "time_limit",
+            "failure_reason": (
+                "deadline_exhausted_before_lp"
+                if explicit_nonpos_tl
+                else "deadline_exhausted_before_solve"
+            ),
             "solution": None,
             "objective": float(np.inf),
             "fixed_opening_cost": fixed_open_cost,
@@ -618,7 +642,12 @@ def solve_fixed_y_lp_completion(
             "feasibility_residual": float(np.inf),
             "integrality_residual": 0.0,
             "wall_sec": wall,
+            "observed_wall_sec": wall,
             "solver_run_sec": 0.0,
+            "remaining_budget_before_run_sec": max(0.0, pre_build_rem) if math.isfinite(pre_build_rem) else None,
+            "solver_time_limit_passed_sec": None,
+            "skipped_run_before_solve": True,
+            "completed_within_deadline": False,
             "cost_ledger": CostBreakdown(
                 oracle_calls=0,
                 verification_samples=0,
@@ -634,8 +663,6 @@ def solve_fixed_y_lp_completion(
     h.setOptionValue("threads", 1)
     h.setOptionValue("primal_feasibility_tolerance", 1e-8)
     h.setOptionValue("dual_feasibility_tolerance", 1e-8)
-    if time_limit is not None:
-        h.setOptionValue("time_limit", max(0.005, float(time_limit)))
 
     col_lb = np.zeros(n_cols, dtype=np.float64)
     col_ub = np.full(n_cols, inf, dtype=np.float64)
@@ -712,11 +739,78 @@ def solve_fixed_y_lp_completion(
         csr.data,
     )
 
+    rem_before_run: Optional[float] = None
+    solver_tl_passed: Optional[float] = None
+    if math.isfinite(eff_deadline):
+        rem_before_run = float(eff_deadline - time.perf_counter())
+        if rem_before_run <= 0.005:
+            wall = time.perf_counter() - t0
+            return {
+                "status_ok": False,
+                "status": "time_limit",
+                "failure_reason": "deadline_exhausted_before_solve",
+                "solution": None,
+                "objective": float(np.inf),
+                "fixed_opening_cost": fixed_open_cost,
+                "expansion_plus_recourse_cost": float(np.inf),
+                "max_lp_infeas": float(np.inf),
+                "feasibility_residual": float(np.inf),
+                "integrality_residual": 0.0,
+                "wall_sec": wall,
+                "observed_wall_sec": wall,
+                "solver_run_sec": 0.0,
+                "remaining_budget_before_run_sec": max(0.0, rem_before_run),
+                "solver_time_limit_passed_sec": None,
+                "skipped_run_before_solve": True,
+                "completed_within_deadline": False,
+                "cost_ledger": CostBreakdown(
+                    oracle_calls=0,
+                    verification_samples=0,
+                    wall_sec=wall,
+                    subsolve_sec=wall,
+                    failed_retries=1,
+                ),
+            }
+        solver_tl_passed = float(rem_before_run)
+        h.setOptionValue("time_limit", solver_tl_passed)
+
     t_solve0 = time.perf_counter()
     st = h.run()
-    solver_run_sec = time.perf_counter() - t_solve0
+    t_solve_end = time.perf_counter()
+    solver_run_sec = t_solve_end - t_solve0
+    completed_within_deadline = bool(
+        (not math.isfinite(eff_deadline)) or (t_solve_end <= eff_deadline)
+    )
     model_status = h.getModelStatus()
     sol = h.getSolution()
+    if not completed_within_deadline:
+        wall = time.perf_counter() - t0
+        return {
+            "status_ok": False,
+            "status": "time_limit",
+            "failure_reason": "completed_after_deadline",
+            "solution": None,
+            "objective": float(np.inf),
+            "fixed_opening_cost": fixed_open_cost,
+            "expansion_plus_recourse_cost": float(np.inf),
+            "max_lp_infeas": float(np.inf),
+            "feasibility_residual": float(np.inf),
+            "integrality_residual": 0.0,
+            "wall_sec": wall,
+            "observed_wall_sec": wall,
+            "solver_run_sec": solver_run_sec,
+            "remaining_budget_before_run_sec": rem_before_run,
+            "solver_time_limit_passed_sec": solver_tl_passed,
+            "skipped_run_before_solve": False,
+            "completed_within_deadline": False,
+            "cost_ledger": CostBreakdown(
+                oracle_calls=1,
+                verification_samples=n_scen,
+                wall_sec=wall,
+                subsolve_sec=wall,
+                failed_retries=1,
+            ),
+        }
     if (
         st != highspy.HighsStatus.kOk
         or model_status != highspy.HighsModelStatus.kOptimal
@@ -726,6 +820,11 @@ def solve_fixed_y_lp_completion(
         wall = time.perf_counter() - t0
         return {
             "status_ok": False,
+            "status": (
+                "time_limit"
+                if model_status == highspy.HighsModelStatus.kTimeLimit
+                else str(model_status)
+            ),
             "failure_reason": f"solver_not_optimal_{model_status}",
             "solution": None,
             "objective": float(np.inf),
@@ -735,7 +834,12 @@ def solve_fixed_y_lp_completion(
             "feasibility_residual": float(np.inf),
             "integrality_residual": 0.0,
             "wall_sec": wall,
+            "observed_wall_sec": wall,
             "solver_run_sec": solver_run_sec,
+            "remaining_budget_before_run_sec": rem_before_run,
+            "solver_time_limit_passed_sec": solver_tl_passed,
+            "skipped_run_before_solve": False,
+            "completed_within_deadline": completed_within_deadline,
             "cost_ledger": CostBreakdown(
                 oracle_calls=1,
                 verification_samples=n_scen,
@@ -763,6 +867,7 @@ def solve_fixed_y_lp_completion(
     if not valid_ok or x_comp is None:
         return {
             "status_ok": False,
+            "status": "numerical_failure",
             "failure_reason": val_meta["failure_reason"],
             "solution": None,
             "objective": float(np.inf),
@@ -772,7 +877,12 @@ def solve_fixed_y_lp_completion(
             "feasibility_residual": val_meta["feasibility_residual"],
             "integrality_residual": val_meta["integrality_residual"],
             "wall_sec": wall,
+            "observed_wall_sec": wall,
             "solver_run_sec": solver_run_sec,
+            "remaining_budget_before_run_sec": rem_before_run,
+            "solver_time_limit_passed_sec": solver_tl_passed,
+            "skipped_run_before_solve": False,
+            "completed_within_deadline": completed_within_deadline,
             "cost_ledger": CostBreakdown(
                 oracle_calls=1,
                 verification_samples=n_scen,
@@ -784,6 +894,7 @@ def solve_fixed_y_lp_completion(
 
     return {
         "status_ok": True,
+        "status": "optimal",
         "failure_reason": None,
         "solution": x_comp,
         "objective": fixed_open_cost + lp_var_obj,
@@ -793,7 +904,12 @@ def solve_fixed_y_lp_completion(
         "feasibility_residual": val_meta["feasibility_residual"],
         "integrality_residual": val_meta["integrality_residual"],
         "wall_sec": wall,
+        "observed_wall_sec": wall,
         "solver_run_sec": solver_run_sec,
+        "remaining_budget_before_run_sec": rem_before_run,
+        "solver_time_limit_passed_sec": solver_tl_passed,
+        "skipped_run_before_solve": False,
+        "completed_within_deadline": completed_within_deadline,
         "cost_ledger": CostBreakdown(
             oracle_calls=1,
             verification_samples=n_scen,
@@ -850,36 +966,213 @@ def solve_milp_with_discovery(
     is_restricted_domain: bool = False,
     baseline_cold_record: Optional[TruthRecord] = None,
     baseline_cold_nodes: Optional[int] = None,
+    r_cut: float = 0.01,
+    r_target: float = 0.02,
+    region_epoch: int = 0,
+    deadline_monotonic: Optional[float] = None,
 ) -> Tuple[TruthRecord, Dict[str, Any]]:
-    """Single-threaded HiGHS solve with direct scalar discovery timestamps & warm-start audit.
+    """Single-threaded HiGHS solve with direct scalar discovery timestamps, P1-B certificate delivery & P1-C deadline.
 
     NEVER receives `L_ref`; ex-post `T_K_2pct` is evaluated externally from `incumbent_events`.
+    P1-B: Tracks live `t_cert_stat_target` and `t_cert_global_2pct` crossings inside HiGHS callbacks
+    and at solver termination, recording explicit per-run certificate delivery telemetry.
+    P1-C: Computes remaining time `rem = eff_deadline - time.perf_counter()` AFTER model build and
+    warm-start preparation, RIGHT BEFORE calling `h.run()`. Skips `h.run()` when `rem <= 0.005`,
+    censors strictly post-deadline incumbents/certificates, and records full `observed_wall_sec`.
     """
+    t0 = time.perf_counter()
+    eff_deadline = math.inf
+    if deadline_monotonic is not None:
+        dl_val = float(deadline_monotonic)
+        eff_deadline = dl_val if math.isfinite(dl_val) else (t0 - 1.0)
+    tl_f = float(time_limit)
+    if math.isfinite(tl_f):
+        if tl_f <= 0.0:
+            eff_deadline = t0 - 1.0
+        else:
+            eff_deadline = min(eff_deadline, t0 + tl_f)
+
+    is_rest = bool(is_restricted_domain)
+    bound_scope = "restricted_epoch" if is_rest else "global"
+    rc_f = float(r_cut)
+    rt_f = float(r_target)
+    if is_rest:
+        stat_valid_spec = bool(
+            math.isfinite(rc_f) and math.isfinite(rt_f) and rc_f >= 0.0 and rt_f >= rc_f
+        )
+        stat_gap_threshold = (
+            float(1.0 - (1.0 + rc_f) / (1.0 + rt_f)) if stat_valid_spec else -1.0
+        )
+        stat_ratio = float((1.0 + rt_f) / (1.0 + rc_f)) if stat_valid_spec else -1.0
+    else:
+        stat_valid_spec = bool(math.isfinite(rt_f) and rt_f >= 0.0)
+        stat_gap_threshold = (
+            float(1.0 - 1.0 / (1.0 + rt_f)) if stat_valid_spec else -1.0
+        )
+        stat_ratio = float(1.0 + rt_f) if stat_valid_spec else -1.0
+
+    def _make_deadline_skipped_result(
+        *,
+        build_sec_val: float,
+        warmstart_prep_sec_val: float,
+        rem_sec_val: float,
+        ws_attempted: bool,
+        api_ok: Optional[bool],
+        api_status: Optional[str],
+        cand_feas: Optional[bool],
+        cand_f_res: Optional[float],
+        cand_i_res: Optional[float],
+    ) -> Tuple[TruthRecord, Dict[str, Any]]:
+        obs_wall = time.perf_counter() - t0
+        rec_skip = TruthRecord(
+            instance_hash=instance.instance_hash,
+            scenario_hash=instance.scenario_hash,
+            solver_name="HiGHS",
+            solver_version=get_highspy_version(),
+            status="time_limit",
+            primal_value=math.inf,
+            dual_bound=-math.inf,
+            mip_gap=math.inf,
+            feasibility_residual=math.inf,
+            integrality_residual=math.inf,
+            optimality_tolerance=float(mip_rel_gap),
+            verification_cost=obs_wall,
+            primal_solution=None,
+            warmstart_attempted=ws_attempted,
+            warmstart_accepted=False if ws_attempted else None,
+            warmstart_improved=False if (ws_attempted and baseline_cold_record is not None) else None,
+            is_restricted_domain=is_rest,
+        )
+        tel_skip: Dict[str, Any] = {
+            "callback_registered_ok": False,
+            "callback_error_count": 0,
+            "mip_node_count": 0,
+            "build_sec": float(build_sec_val),
+            "warmstart_prep_sec": float(warmstart_prep_sec_val),
+            "solver_run_sec": 0.0,
+            "total_wall_sec": obs_wall,
+            "observed_wall_sec": obs_wall,
+            "T_first_incumbent": math.inf,
+            "T_gap_2pct": math.inf,
+            "T_cert_2pct": math.inf,
+            "T_gap_1pct": math.inf,
+            "T_cert_1pct": math.inf,
+            "root_dual_bound": -math.inf,
+            "root_bound_gap_to_final_incumbent": math.inf,
+            "incumbent_events": [],
+            "incumbent_pool": [],
+            "api_call_ok": api_ok,
+            "api_return_status": api_status,
+            "candidate_feasible": cand_feas,
+            "candidate_feasibility_residual": cand_f_res,
+            "candidate_integrality_residual": cand_i_res,
+            "highs_assessed_exact_feasible": None,
+            "highs_mip_start_feasible": None,
+            "warmstart_accepted": False if ws_attempted else None,
+            "warmstart_improved": False if (ws_attempted and baseline_cold_record is not None) else None,
+            "expansion_summary": None,
+            "is_restricted_domain": is_rest,
+            # P1-B certificate delivery telemetry
+            "actual_gap": math.inf,
+            "achieved_primal_U": math.inf,
+            "achieved_dual_L": -math.inf,
+            "bound_scope": bound_scope,
+            "region_epoch": int(region_epoch),
+            "r_cut": rc_f,
+            "r_target": rt_f,
+            "stat_gap_threshold": stat_gap_threshold,
+            "t_cert_stat_target": math.inf,
+            "t_cert_global_2pct": math.inf,
+            "t_cert_stat_target_monotonic": None,
+            "t_cert_global_2pct_monotonic": None,
+            "delivered_stat_within_deadline": False,
+            "delivered_global_2pct_within_deadline": False,
+            "domain_subject_ok": False,
+            # P1-C deadline telemetry
+            "failure_reason": "deadline_exhausted_before_solve",
+            "skipped_run_before_solve": True,
+            "remaining_budget_before_run_sec": max(0.0, float(rem_sec_val)),
+            "solver_time_limit_passed_sec": None,
+            "post_deadline_events_censored_count": 0,
+            "terminated_within_deadline": False,
+        }
+        return rec_skip, tel_skip
+
+    if math.isfinite(eff_deadline):
+        pre_rem = float(eff_deadline - time.perf_counter())
+        if pre_rem <= 0.005:
+            return _make_deadline_skipped_result(
+                build_sec_val=0.0,
+                warmstart_prep_sec_val=0.0,
+                rem_sec_val=pre_rem,
+                ws_attempted=warmstart_x is not None,
+                api_ok=None,
+                api_status=None,
+                cand_feas=None,
+                cand_f_res=None,
+                cand_i_res=None,
+            )
+
     cut_spec = _extract_cut_spec(cut_constraints)
     log_fd, log_path = tempfile.mkstemp(prefix="highs_p1a_", suffix=".log")
     os.close(log_fd)
 
+    skipped_before_run = False
+    rem_before_run: float = float(time_limit)
+    solver_tl_passed: Optional[float] = None
+    build_sec = 0.0
+    warmstart_prep_sec = 0.0
+    warmstart_attempted = warmstart_x is not None
+    api_call_ok: Optional[bool] = None
+    api_return_status: Optional[str] = None
+    candidate_feasible: Optional[bool] = None
+    warmstart_accepted: Optional[bool] = None
+    warmstart_improved: Optional[bool] = None
+    cand_feas_res: Optional[float] = None
+    cand_int_res: Optional[float] = None
+
+    incumbent_pool: List[np.ndarray] = []
+    incumbent_events: List[Tuple[float, float]] = []
+    best_seen_primal = math.inf
+    best_root_dual = -math.inf
+    t_first_incumbent = math.inf
+    t_gap_2pct = math.inf
+    t_cert_2pct = math.inf
+    t_gap_1pct = math.inf
+    t_cert_1pct = math.inf
+    t_cert_stat_target = math.inf
+    t_cert_stat_target_mono: Optional[float] = None
+    t_cert_global_2pct = math.inf
+    t_cert_global_2pct_mono: Optional[float] = None
+    callback_error_count = 0
+    post_deadline_events_censored = 0
+    cb_imp_ok = False
+    cb_log_ok = False
+    solver_run_sec = 0.0
+    t_run_end_abs = t0
+    terminated_within_deadline = False
+    run_st = highspy.HighsStatus.kOk
+    model_status = highspy.HighsModelStatus.kTimeLimit
+    info = None
+    sol_out = None
+    log_text = ""
+
     try:
-        t0 = time.perf_counter()
+        t_build0 = time.perf_counter()
+        init_tl = (
+            max(0.005, float(eff_deadline - t_build0))
+            if math.isfinite(eff_deadline)
+            else float(time_limit)
+        )
         h, _, _ = _build_extensive_milp(
             instance=instance,
-            time_limit=time_limit,
+            time_limit=init_tl,
             mip_rel_gap=mip_rel_gap,
             cut_spec=cut_spec,
             log_path=log_path,
         )
         h.setOptionValue("random_seed", int(random_seed) % 2147483647)
-        build_sec = time.perf_counter() - t0
-
-        warmstart_attempted = warmstart_x is not None
-        api_call_ok: Optional[bool] = None
-        api_return_status: Optional[str] = None
-        candidate_feasible: Optional[bool] = None
-        warmstart_accepted: Optional[bool] = None
-        warmstart_improved: Optional[bool] = None
-        cand_feas_res: Optional[float] = None
-        cand_int_res: Optional[float] = None
-        warmstart_prep_sec = 0.0
+        build_sec = time.perf_counter() - t_build0
 
         if warmstart_x is not None:
             tw0 = time.perf_counter()
@@ -899,116 +1192,164 @@ def solve_milp_with_discovery(
             api_call_ok = bool(st_ws == highspy.HighsStatus.kOk)
             warmstart_prep_sec = time.perf_counter() - tw0
 
-        incumbent_pool: List[np.ndarray] = []
-        incumbent_events: List[Tuple[float, float]] = []
-        best_seen_primal = math.inf
-        best_root_dual = -math.inf
-        t_first_incumbent = math.inf
-        t_gap_2pct = math.inf
-        t_cert_2pct = math.inf
-        t_gap_1pct = math.inf
-        t_cert_1pct = math.inf
-        callback_error_count = 0
-        t_run0 = time.perf_counter()
+        # P1-C: Compute remaining budget AFTER build & warm-start prep, RIGHT BEFORE h.run()!
+        if math.isfinite(eff_deadline):
+            rem_before_run = float(eff_deadline - time.perf_counter())
+            if rem_before_run <= 0.005:
+                skipped_before_run = True
+                h.setOptionValue("log_file", "")
+            else:
+                solver_tl_passed = float(rem_before_run)
+                h.setOptionValue("time_limit", solver_tl_passed)
+        else:
+            rem_before_run = float(time_limit)
+            solver_tl_passed = float(time_limit)
 
-        def _update_gap_thresholds(t_now: float, p_val: float, d_val: float) -> None:
-            nonlocal t_gap_2pct, t_cert_2pct, t_gap_1pct, t_cert_1pct
-            if not (math.isfinite(p_val) and math.isfinite(d_val)):
-                return
-            if abs(p_val) > 1e18 or abs(d_val) > 1e18:
-                return
-            rel_gap = max(0.0, (p_val - d_val) / max(abs(p_val), 1e-12))
-            if rel_gap <= 0.02 + 1e-12 and not math.isfinite(t_gap_2pct):
-                t_gap_2pct = t_now
-            if d_val >= 0.0 and p_val <= 1.02 * d_val + 1e-12 and not math.isfinite(t_cert_2pct):
-                t_cert_2pct = t_now
-            if rel_gap <= 0.01 + 1e-12 and not math.isfinite(t_gap_1pct):
-                t_gap_1pct = t_now
-            if d_val >= 0.0 and p_val <= 1.01 * d_val + 1e-12 and not math.isfinite(t_cert_1pct):
-                t_cert_1pct = t_now
+        if not skipped_before_run:
+            t_run0 = time.perf_counter()
 
-        def _on_improving_solution(event: Any) -> None:
-            nonlocal callback_error_count, best_seen_primal, t_first_incumbent
-            try:
-                t_now = time.perf_counter() - t_run0
-                data = getattr(event, "data_out", None)
-                if data is None:
+            def _update_gap_thresholds(t_now: float, t_abs: float, p_val: float, d_val: float) -> None:
+                nonlocal t_gap_2pct, t_cert_2pct, t_gap_1pct, t_cert_1pct
+                nonlocal t_cert_stat_target, t_cert_stat_target_mono
+                nonlocal t_cert_global_2pct, t_cert_global_2pct_mono
+                if math.isfinite(eff_deadline) and t_abs > eff_deadline:
                     return
-                raw_sol = getattr(data, "mip_solution", None)
-                p_val = float(getattr(data, "mip_primal_bound", math.inf))
-                d_val = float(getattr(data, "mip_dual_bound", -math.inf))
-                if math.isfinite(p_val) and abs(p_val) < 1e18:
-                    if not math.isfinite(t_first_incumbent):
-                        t_first_incumbent = t_now
-                    if p_val < best_seen_primal - 1e-9:
-                        best_seen_primal = p_val
-                        incumbent_events.append((t_now, p_val))
-                    _update_gap_thresholds(t_now, p_val, d_val)
-                if raw_sol is not None:
-                    sol = np.asarray(raw_sol[: 2 * instance.n_fac], dtype=np.float64).copy()
-                    if (
-                        sol.size == 2 * instance.n_fac
-                        and np.all(np.isfinite(sol))
-                        and not any(np.array_equal(sol, old) for old in incumbent_pool)
-                    ):
-                        incumbent_pool.append(sol)
-                        if len(incumbent_pool) > 32:
-                            del incumbent_pool[:-32]
-            except Exception:
-                callback_error_count += 1
-
-        def _on_mip_logging(event: Any) -> None:
-            nonlocal callback_error_count, best_root_dual, best_seen_primal, t_first_incumbent
-            try:
-                t_now = time.perf_counter() - t_run0
-                data = getattr(event, "data_out", None)
-                if data is None:
+                if not (math.isfinite(p_val) and math.isfinite(d_val)):
                     return
-                nodes = int(getattr(data, "mip_node_count", 0))
-                p_val = float(getattr(data, "mip_primal_bound", math.inf))
-                d_val = float(getattr(data, "mip_dual_bound", -math.inf))
-                if nodes == 0 and math.isfinite(d_val) and abs(d_val) < 1e18:
-                    best_root_dual = max(best_root_dual, d_val)
-                if math.isfinite(p_val) and abs(p_val) < 1e18:
-                    if not math.isfinite(t_first_incumbent):
-                        t_first_incumbent = t_now
-                    if p_val < best_seen_primal - 1e-9:
-                        best_seen_primal = p_val
-                        incumbent_events.append((t_now, p_val))
-                _update_gap_thresholds(t_now, p_val, d_val)
+                if abs(p_val) > 1e18 or abs(d_val) > 1e18:
+                    return
+                rel_gap = max(0.0, (p_val - d_val) / max(abs(p_val), 1e-12))
+                if rel_gap <= 0.02 + 1e-12 and not math.isfinite(t_gap_2pct):
+                    t_gap_2pct = t_now
+                if d_val >= 0.0 and p_val <= 1.02 * d_val + 1e-12 and not math.isfinite(t_cert_2pct):
+                    t_cert_2pct = t_now
+                if rel_gap <= 0.01 + 1e-12 and not math.isfinite(t_gap_1pct):
+                    t_gap_1pct = t_now
+                if d_val >= 0.0 and p_val <= 1.01 * d_val + 1e-12 and not math.isfinite(t_cert_1pct):
+                    t_cert_1pct = t_now
+                if (
+                    (not is_rest)
+                    and d_val >= 0.0
+                    and p_val <= 1.02 * d_val + 1e-12
+                    and not math.isfinite(t_cert_global_2pct)
+                ):
+                    t_cert_global_2pct = float(t_abs - t0)
+                    t_cert_global_2pct_mono = float(t_abs)
+                if (
+                    stat_valid_spec
+                    and d_val >= 0.0
+                    and p_val <= stat_ratio * d_val + 1e-12
+                    and not math.isfinite(t_cert_stat_target)
+                ):
+                    t_cert_stat_target = float(t_abs - t0)
+                    t_cert_stat_target_mono = float(t_abs)
+
+            def _on_improving_solution(event: Any) -> None:
+                nonlocal callback_error_count, best_seen_primal, t_first_incumbent
+                nonlocal post_deadline_events_censored
+                try:
+                    t_abs = time.perf_counter()
+                    if math.isfinite(eff_deadline) and t_abs > eff_deadline:
+                        post_deadline_events_censored += 1
+                        return
+                    t_now = t_abs - t_run0
+                    data = getattr(event, "data_out", None)
+                    if data is None:
+                        return
+                    raw_sol = getattr(data, "mip_solution", None)
+                    p_val = float(getattr(data, "mip_primal_bound", math.inf))
+                    d_val = float(getattr(data, "mip_dual_bound", -math.inf))
+                    if math.isfinite(p_val) and abs(p_val) < 1e18:
+                        if not math.isfinite(t_first_incumbent):
+                            t_first_incumbent = t_now
+                        if p_val < best_seen_primal - 1e-9:
+                            best_seen_primal = p_val
+                            incumbent_events.append((t_now, p_val))
+                        _update_gap_thresholds(t_now, t_abs, p_val, d_val)
+                    if raw_sol is not None:
+                        sol = np.asarray(raw_sol[: 2 * instance.n_fac], dtype=np.float64).copy()
+                        if (
+                            sol.size == 2 * instance.n_fac
+                            and np.all(np.isfinite(sol))
+                            and not any(np.array_equal(sol, old) for old in incumbent_pool)
+                        ):
+                            incumbent_pool.append(sol)
+                            if len(incumbent_pool) > 32:
+                                del incumbent_pool[:-32]
+                except Exception:
+                    callback_error_count += 1
+
+            def _on_mip_logging(event: Any) -> None:
+                nonlocal callback_error_count, best_root_dual, best_seen_primal, t_first_incumbent
+                nonlocal post_deadline_events_censored
+                try:
+                    t_abs = time.perf_counter()
+                    if math.isfinite(eff_deadline) and t_abs > eff_deadline:
+                        post_deadline_events_censored += 1
+                        return
+                    t_now = t_abs - t_run0
+                    data = getattr(event, "data_out", None)
+                    if data is None:
+                        return
+                    nodes = int(getattr(data, "mip_node_count", 0))
+                    p_val = float(getattr(data, "mip_primal_bound", math.inf))
+                    d_val = float(getattr(data, "mip_dual_bound", -math.inf))
+                    if nodes == 0 and math.isfinite(d_val) and abs(d_val) < 1e18:
+                        best_root_dual = max(best_root_dual, d_val)
+                    if math.isfinite(p_val) and abs(p_val) < 1e18:
+                        if not math.isfinite(t_first_incumbent):
+                            t_first_incumbent = t_now
+                        if p_val < best_seen_primal - 1e-9:
+                            best_seen_primal = p_val
+                            incumbent_events.append((t_now, p_val))
+                    _update_gap_thresholds(t_now, t_abs, p_val, d_val)
+                except Exception:
+                    callback_error_count += 1
+
+            try:
+                h.cbMipImprovingSolution.subscribe(_on_improving_solution)
+                cb_imp_ok = True
             except Exception:
-                callback_error_count += 1
+                cb_imp_ok = False
+            try:
+                h.cbMipLogging.subscribe(_on_mip_logging)
+                cb_log_ok = True
+            except Exception:
+                cb_log_ok = False
 
-        cb_imp_ok = False
-        cb_log_ok = False
-        try:
-            h.cbMipImprovingSolution.subscribe(_on_improving_solution)
-            cb_imp_ok = True
-        except Exception:
-            cb_imp_ok = False
-        try:
-            h.cbMipLogging.subscribe(_on_mip_logging)
-            cb_log_ok = True
-        except Exception:
-            cb_log_ok = False
+            t_run0 = time.perf_counter()
+            run_st = h.run()
+            t_run_end_abs = time.perf_counter()
+            solver_run_sec = t_run_end_abs - t_run0
+            terminated_within_deadline = bool(
+                (not math.isfinite(eff_deadline)) or (t_run_end_abs <= eff_deadline)
+            )
+            model_status = h.getModelStatus()
+            info = h.getInfo()
+            sol_out = h.getSolution()
 
-        t_run0 = time.perf_counter()
-        run_st = h.run()
-        solver_run_sec = time.perf_counter() - t_run0
-        total_wall_sec = time.perf_counter() - t0
-        model_status = h.getModelStatus()
-        info = h.getInfo()
-        sol_out = h.getSolution()
-
-        h.setOptionValue("log_file", "")
-        with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
-            log_text = lf.read()
+            h.setOptionValue("log_file", "")
+            with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
+                log_text = lf.read()
     finally:
         if os.path.exists(log_path):
             try:
                 os.remove(log_path)
             except OSError:
                 pass
+
+    if skipped_before_run:
+        return _make_deadline_skipped_result(
+            build_sec_val=build_sec,
+            warmstart_prep_sec_val=warmstart_prep_sec,
+            rem_sec_val=rem_before_run,
+            ws_attempted=warmstart_attempted,
+            api_ok=api_call_ok,
+            api_status=api_return_status,
+            cand_feas=candidate_feasible,
+            cand_f_res=cand_feas_res,
+            cand_i_res=cand_int_res,
+        )
 
     ws_log_lines = [
         ln.strip()
@@ -1044,12 +1385,14 @@ def solve_milp_with_discovery(
     else:
         status_str = "unknown" if run_st == highspy.HighsStatus.kOk else "unknown"
 
+    assert sol_out is not None and info is not None
     has_primal = bool(
         sol_out.value_valid
         and len(sol_out.col_value) >= 2 * instance.n_fac
         and status_str != "infeasible"
     )
 
+    domain_subject_ok = False
     if has_primal:
         full_col = np.asarray(sol_out.col_value, dtype=np.float64)
         primal_x = full_col[: 2 * instance.n_fac].copy()
@@ -1075,11 +1418,30 @@ def solve_milp_with_discovery(
         feas_res = max(f_res_1, max(0.0, h_infeas))
         int_res = max(i_res_1, max(0.0, h_int))
 
-        if not math.isfinite(t_first_incumbent):
-            t_first_incumbent = solver_run_sec
-        if primal_val < best_seen_primal - 1e-9:
-            incumbent_events.append((solver_run_sec, primal_val))
-        _update_gap_thresholds(solver_run_sec, primal_val, dual_bd)
+        cut_ok_final = (
+            bool(cut_constraints.contains(primal_x, tol=1e-6))
+            if isinstance(cut_constraints, CutDomain)
+            else _check_cut_satisfaction(primal_x, cut_spec, tol=1e-6)
+        )
+        domain_subject_ok = bool(
+            math.isfinite(primal_val)
+            and math.isfinite(feas_res)
+            and math.isfinite(int_res)
+            and feas_res <= 1e-6
+            and int_res <= 1e-6
+            and cut_ok_final
+        )
+
+        # Only credit termination-time incumbent/certificate if termination occurred <= deadline!
+        if terminated_within_deadline and domain_subject_ok:
+            if not math.isfinite(t_first_incumbent):
+                t_first_incumbent = solver_run_sec
+            if primal_val < best_seen_primal - 1e-9:
+                incumbent_events.append((solver_run_sec, primal_val))
+            _update_gap_thresholds(solver_run_sec, t_run_end_abs, primal_val, dual_bd)
+        elif not terminated_within_deadline:
+            if primal_val < best_seen_primal - 1e-9:
+                post_deadline_events_censored += 1
     else:
         primal_x = None
         primal_val = math.inf
@@ -1087,6 +1449,36 @@ def solve_milp_with_discovery(
         mip_gap = math.inf
         feas_res = math.inf
         int_res = math.inf
+
+    if not domain_subject_ok:
+        t_cert_stat_target = math.inf
+        t_cert_stat_target_mono = None
+        t_cert_global_2pct = math.inf
+        t_cert_global_2pct_mono = None
+
+    actual_gap = (
+        max(0.0, (primal_val - dual_bd) / max(abs(primal_val), 1e-12))
+        if (
+            has_primal
+            and math.isfinite(primal_val)
+            and math.isfinite(dual_bd)
+            and abs(dual_bd) < 1e18
+        )
+        else math.inf
+    )
+    delivered_stat_within_deadline = bool(
+        domain_subject_ok
+        and math.isfinite(t_cert_stat_target)
+        and t_cert_stat_target_mono is not None
+        and ((not math.isfinite(eff_deadline)) or (t_cert_stat_target_mono <= eff_deadline))
+    )
+    delivered_global_2pct_within_deadline = bool(
+        (not is_rest)
+        and domain_subject_ok
+        and math.isfinite(t_cert_global_2pct)
+        and t_cert_global_2pct_mono is not None
+        and ((not math.isfinite(eff_deadline)) or (t_cert_global_2pct_mono <= eff_deadline))
+    )
 
     if primal_x is not None and not any(np.array_equal(primal_x, x) for x in incumbent_pool):
         incumbent_pool.append(primal_x.copy())
@@ -1099,6 +1491,10 @@ def solve_milp_with_discovery(
         if (math.isfinite(primal_val) and math.isfinite(best_root_dual))
         else math.inf
     )
+
+    # Measure FULL actual wall-clock AFTER log cleanup (P1-C)
+    observed_wall_sec = time.perf_counter() - t0
+    total_wall_sec = observed_wall_sec
 
     mip_nodes = int(max(0, getattr(info, "mip_node_count", 0)))
     if warmstart_attempted and baseline_cold_record is not None:
@@ -1140,7 +1536,7 @@ def solve_milp_with_discovery(
         warmstart_attempted=warmstart_attempted,
         warmstart_accepted=warmstart_accepted,
         warmstart_improved=warmstart_improved,
-        is_restricted_domain=bool(is_restricted_domain),
+        is_restricted_domain=is_rest,
     )
 
     telemetry: Dict[str, Any] = {
@@ -1151,6 +1547,7 @@ def solve_milp_with_discovery(
         "warmstart_prep_sec": warmstart_prep_sec,
         "solver_run_sec": solver_run_sec,
         "total_wall_sec": total_wall_sec,
+        "observed_wall_sec": observed_wall_sec,
         "T_first_incumbent": t_first_incumbent,
         "T_gap_2pct": t_gap_2pct,
         "T_cert_2pct": t_cert_2pct,
@@ -1170,7 +1567,30 @@ def solve_milp_with_discovery(
         "warmstart_accepted": warmstart_accepted,
         "warmstart_improved": warmstart_improved,
         "expansion_summary": exp_summary,
-        "is_restricted_domain": bool(is_restricted_domain),
+        "is_restricted_domain": is_rest,
+        # P1-B certificate delivery telemetry
+        "actual_gap": actual_gap,
+        "achieved_primal_U": primal_val,
+        "achieved_dual_L": dual_bd,
+        "bound_scope": bound_scope,
+        "region_epoch": int(region_epoch),
+        "r_cut": rc_f,
+        "r_target": rt_f,
+        "stat_gap_threshold": stat_gap_threshold,
+        "t_cert_stat_target": t_cert_stat_target,
+        "t_cert_global_2pct": t_cert_global_2pct,
+        "t_cert_stat_target_monotonic": t_cert_stat_target_mono,
+        "t_cert_global_2pct_monotonic": t_cert_global_2pct_mono,
+        "delivered_stat_within_deadline": delivered_stat_within_deadline,
+        "delivered_global_2pct_within_deadline": delivered_global_2pct_within_deadline,
+        "domain_subject_ok": domain_subject_ok,
+        # P1-C deadline telemetry
+        "failure_reason": None,
+        "skipped_run_before_solve": False,
+        "remaining_budget_before_run_sec": max(0.0, float(rem_before_run)),
+        "solver_time_limit_passed_sec": solver_tl_passed,
+        "post_deadline_events_censored_count": int(post_deadline_events_censored),
+        "terminated_within_deadline": terminated_within_deadline,
     }
     return record, telemetry
 
@@ -1542,13 +1962,31 @@ class SharedCRNProposalStream:
     def draw_slice(self, start_idx: int, count: int) -> List[Dict[str, Any]]:
         return [self.get_proposal(start_idx + offset) for offset in range(int(count))]
 
-    def consume_base(self, n: int, *, batch_size: Optional[int] = None) -> SampleResult:
+    def consume_base(
+        self,
+        n: int,
+        *,
+        batch_size: Optional[int] = None,
+        deadline_monotonic: Optional[float] = None,
+    ) -> SampleResult:
         """Consume proposals 0..n-1 from the shared CRN stream (independent of batch_size)."""
         if n <= 0:
             raise ValueError(f"n must be >= 1, got {n}")
         _ = batch_size
-        items = self.draw_slice(0, n)
-        samples = np.stack([it["raw_x"].copy() for it in items], axis=0)
+        t_obs0 = time.perf_counter()
+        items: List[Dict[str, Any]] = []
+        deadline_hit = False
+        for offset in range(int(n)):
+            if deadline_monotonic is not None and time.perf_counter() >= float(deadline_monotonic):
+                deadline_hit = True
+                break
+            items.append(self.get_proposal(offset))
+        obs_wall = time.perf_counter() - t_obs0
+        samples = (
+            np.stack([it["raw_x"].copy() for it in items], axis=0)
+            if items
+            else np.zeros((0, self.context.dim), dtype=np.float64)
+        )
         gen_wall = float(sum(it["gen_sec"] for it in items))
         return SampleResult(
             samples=samples,
@@ -1561,11 +1999,13 @@ class SharedCRNProposalStream:
                 "model_id": self.model_id,
                 "replicate": self.replicate,
                 "generation_sec": gen_wall,
+                "observed_wall_sec": obs_wall,
+                "deadline_exhausted": deadline_hit,
                 "proposal_indices": [int(it["proposal_index"]) for it in items],
                 "proposal_ids": [str(it["proposal_id"]) for it in items],
                 "raw_candidate_hashes": [str(it["raw_candidate_hash"]) for it in items],
                 "per_proposal_gen_sec": [float(it["gen_sec"]) for it in items],
-                "effective_cost_per_returned_sample": gen_wall / float(n),
+                "effective_cost_per_returned_sample": gen_wall / float(max(1, len(items))),
             },
         )
 
@@ -1579,6 +2019,7 @@ class SharedCRNProposalStream:
         accept_fn: Optional[Callable[[np.ndarray], bool]] = None,
         repair_fn: Optional[Callable[[StructuredContext, np.ndarray, float], Any]] = None,
         repair_budget: float = 1.0,
+        deadline_monotonic: Optional[float] = None,
     ) -> SampleResult:
         """Rejection-filter the EXACT same shared CRN stream in chunks of `batch_size` (P1-1).
 
@@ -1587,6 +2028,7 @@ class SharedCRNProposalStream:
         """
         if n <= 0:
             raise ValueError(f"n must be >= 1, got {n}")
+        t_obs0 = time.perf_counter()
         check_fn = accept_fn if accept_fn is not None else (lambda x: bool(cut_domain.contains(x)))
 
         max_draws = max(n, n * int(max_rejection_factor))
@@ -1601,8 +2043,12 @@ class SharedCRNProposalStream:
         total_batch_drawn = 0
         total_gen_sec = 0.0
         cursor = 0
+        deadline_hit = False
 
         while len(accepted_rows) < n and total_batch_drawn < max_draws:
+            if deadline_monotonic is not None and time.perf_counter() >= float(deadline_monotonic):
+                deadline_hit = True
+                break
             k_draw = min(eff_batch, max_draws - total_batch_drawn)
             batch_items = self.draw_slice(cursor, k_draw)
             cursor += k_draw
@@ -1626,8 +2072,13 @@ class SharedCRNProposalStream:
             else None
         )
 
-        if len(accepted_rows) == n:
-            samples = np.stack(accepted_rows, axis=0)
+        if len(accepted_rows) == n or deadline_hit:
+            obs_wall = time.perf_counter() - t_obs0
+            samples = (
+                np.stack(accepted_rows, axis=0)
+                if accepted_rows
+                else np.zeros((0, self.context.dim), dtype=np.float64)
+            )
             return SampleResult(
                 samples=samples,
                 sampling_semantics=SamplingSemantics.EXACT_CONDITIONAL_REJECTION,
@@ -1640,15 +2091,17 @@ class SharedCRNProposalStream:
                     "replicate": self.replicate,
                     "batch_size": eff_batch,
                     "requested_n": int(n),
-                    "accepted_count": int(n),
+                    "accepted_count": int(len(accepted_rows)),
                     "examined_until_n": int(examined_until_n),
                     "total_batch_accepted": int(total_batch_accepted),
                     "total_batch_drawn": int(total_batch_drawn),
                     "haldane_rho_hat": haldane_rho,
                     "haldane_condition": "conditional_on_non_truncated_completion",
                     "empirical_run_acceptance_ratio": acc_ratio,
-                    "rejection_exhausted": False,
+                    "rejection_exhausted": bool(deadline_hit and len(accepted_rows) < n),
+                    "deadline_exhausted": deadline_hit,
                     "generation_sec": total_gen_sec,
+                    "observed_wall_sec": obs_wall,
                     "projection_sec": 0.0,
                     "repair_sec": 0.0,
                     "n_failed_projections": 0,
@@ -1656,7 +2109,7 @@ class SharedCRNProposalStream:
                     "proposal_indices": accepted_indices,
                     "proposal_ids": accepted_ids,
                     "raw_candidate_hashes": accepted_hashes,
-                    "effective_cost_per_returned_sample": total_gen_sec / float(n),
+                    "effective_cost_per_returned_sample": total_gen_sec / float(max(1, len(accepted_rows))),
                 },
             )
 
@@ -1669,6 +2122,9 @@ class SharedCRNProposalStream:
         fallback_rows: List[np.ndarray] = []
         fallback_receipts: List[Dict[str, Any]] = []
         for item in fb_items:
+            if deadline_monotonic is not None and time.perf_counter() >= float(deadline_monotonic):
+                deadline_hit = True
+                break
             total_gen_sec += float(item["gen_sec"])
             pr = cut_domain.project_continuous(item["raw_x"])
             proj_sec += float(pr.wall_sec)
@@ -1698,7 +2154,12 @@ class SharedCRNProposalStream:
             accepted_indices.append(int(item["proposal_index"]))
 
         all_rows = accepted_rows + fallback_rows
-        samples = np.stack(all_rows, axis=0)
+        obs_wall = time.perf_counter() - t_obs0
+        samples = (
+            np.stack(all_rows, axis=0)
+            if all_rows
+            else np.zeros((0, self.context.dim), dtype=np.float64)
+        )
         total_wall = total_gen_sec + proj_sec + rep_sec
         sem = (
             SamplingSemantics.REPAIRED_PUSHFORWARD
@@ -1730,7 +2191,9 @@ class SharedCRNProposalStream:
                 "haldane_condition": "conditional_on_non_truncated_completion",
                 "empirical_run_acceptance_ratio": acc_ratio,
                 "rejection_exhausted": True,
+                "deadline_exhausted": deadline_hit,
                 "generation_sec": total_gen_sec,
+                "observed_wall_sec": obs_wall,
                 "projection_sec": proj_sec,
                 "repair_sec": rep_sec,
                 "projection_receipts": fallback_receipts,
@@ -1739,7 +2202,7 @@ class SharedCRNProposalStream:
                 "proposal_indices": accepted_indices,
                 "proposal_ids": accepted_ids,
                 "raw_candidate_hashes": accepted_hashes,
-                "effective_cost_per_returned_sample": total_wall / float(n),
+                "effective_cost_per_returned_sample": total_wall / float(max(1, len(all_rows))),
             },
         )
 

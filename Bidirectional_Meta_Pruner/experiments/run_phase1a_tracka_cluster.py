@@ -99,6 +99,7 @@ from src.core.interfaces import (
 from src.stalactite.calibration import (
     compute_combined_stat_quality_gap,
     decompose_mixed_score,
+    required_eps_r_for_stat_quality,
 )
 from src.stalactite.explicit_cuts import (
     FullDomainCut,
@@ -1387,6 +1388,8 @@ def _run_cut_only_arm(
     seed: int,
 ) -> Dict[str, Any]:
     arm_limit = float(time_limit)
+    t_arm0 = time.perf_counter()
+    deadline_mono = t_arm0 + arm_limit
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     tracker = MonotoneRegionTracker(initial_domain=cut_domain, initial_q_hat=q_hat)
     fell_back_init = bool(getattr(cut_domain, "fell_back_to_full_domain", False))
@@ -1444,7 +1447,7 @@ def _run_cut_only_arm(
             ),
         }
 
-    # Active finite cut -> solve restricted MILP under ONE unified arm-level deadline (P1-5)
+    # Active finite cut -> solve restricted MILP under ONE unified arm-level deadline (P1-5 / P1-C)
     rest_rec, rest_tel = solve_milp_with_discovery(
         inst,
         time_limit=arm_limit,
@@ -1453,6 +1456,7 @@ def _run_cut_only_arm(
         warmstart_x=None,
         cut_constraints=tracker.current_domain,
         is_restricted_domain=True,
+        deadline_monotonic=deadline_mono,
     )
     assert rest_rec.is_restricted_domain is True
     rest_wall = float(rest_tel["total_wall_sec"])
@@ -1521,6 +1525,7 @@ def _run_cut_only_arm(
             warmstart_x=None,
             cut_constraints=None,
             is_restricted_domain=False,
+            deadline_monotonic=deadline_mono,
         )
         assert fb_rec.is_restricted_domain is False
         total_wall = rest_wall + float(fb_tel["total_wall_sec"])
@@ -1723,6 +1728,7 @@ def _run_fulldom_warmstart_arm(
         is_restricted_domain=False,
         baseline_cold_record=cold_truth,
         baseline_cold_nodes=cold_nodes,
+        deadline_monotonic=time.perf_counter() + rem_milp,
     )
     assert rec.is_restricted_domain is False
 
@@ -1822,6 +1828,8 @@ def _run_bi_pruner_arm(
 ) -> Dict[str, Any]:
     """Static localization + conditional generation + warm-started restricted MILP (P1-1, P1-4, P1-5)."""
     arm_limit = float(time_limit)
+    t_arm0 = time.perf_counter()
+    deadline_mono = t_arm0 + arm_limit
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     k5_thresh = 1.05 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     dom_sig_hash = compute_domain_signature_hash(cut_domain)
@@ -2043,6 +2051,7 @@ def _run_bi_pruner_arm(
             warmstart_x=best_in_dom_x,
             cut_constraints=active_domain,
             is_restricted_domain=True,
+            deadline_monotonic=deadline_mono,
         )
         assert rest_rec.is_restricted_domain is True
         rest_wall = float(rest_tel["total_wall_sec"])
@@ -2116,6 +2125,7 @@ def _run_bi_pruner_arm(
                 is_restricted_domain=False,
                 baseline_cold_record=cold_truth,
                 baseline_cold_nodes=cold_nodes,
+                deadline_monotonic=deadline_mono,
             )
             assert fb_rec.is_restricted_domain is False
 
@@ -2333,6 +2343,7 @@ def _run_bi_pruner_arm(
         is_restricted_domain=False,
         baseline_cold_record=cold_truth,
         baseline_cold_nodes=cold_nodes,
+        deadline_monotonic=deadline_mono,
     )
     assert fb_rec.is_restricted_domain is False
     total_wall = pre_solve_total_sec + float(fb_tel["total_wall_sec"])
@@ -2546,7 +2557,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             sigma_cont=l1_stats["cont_std"],
             a_b=a_b,
             a_c=a_c,
-            empty_binary_fallback="relax_coord_to_full",
+            empty_binary_fallback="monotone_nearest_union",
         )
         cut_domains[cm_name] = cd
         cut_q_hats[cm_name] = q_val
@@ -2729,13 +2740,18 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
     )
     lpcomp_cache: Dict[str, Dict[str, Any]] = {}
     if run_lpcomp:
+        arm_tl_lp = float(args.time_limit)
         for mk in ("L1", "L2A", "L2N"):
+            t_lp_arm0 = time.perf_counter()
             gc = gen_cache[mk]
+            gen_sec_acc = float(gc["generation_sec"])
+            rem_start_lp = max(0.0, arm_tl_lp - gen_sec_acc)
+            lp_deadline_mono = t_lp_arm0 + rem_start_lp
             ledger_lp = CostBreakdown(
-                wall_sec=float(gc["generation_sec"]),
-                generation_sec=float(gc["generation_sec"]),
+                wall_sec=gen_sec_acc,
+                generation_sec=gen_sec_acc,
             )
-            elapsed_cum = float(gc["generation_sec"])
+            elapsed_cum = gen_sec_acc
             y_cache: Dict[bytes, Dict[str, Any]] = {}
             best_x_lp: Optional[np.ndarray] = None
             best_obj_lp = math.inf
@@ -2744,13 +2760,24 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
             n_k2_lp = 0
 
             for y_k, r_sec in zip(gc["repaired_ys"], gc["repair_secs"]):
+                rem_lp = min(arm_tl_lp - elapsed_cum, lp_deadline_mono - time.perf_counter())
+                if rem_lp <= 0.005:
+                    break
                 ledger_lp.repair_sec += r_sec
                 ledger_lp.wall_sec += r_sec
                 elapsed_cum += r_sec
 
                 y_key = np.round(y_k).astype(np.int8).tobytes()
                 if y_key not in y_cache:
-                    comp = solve_fixed_y_lp_completion(inst, y_k)
+                    rem_lp = min(arm_tl_lp - elapsed_cum, lp_deadline_mono - time.perf_counter())
+                    if rem_lp <= 0.005:
+                        break
+                    comp = solve_fixed_y_lp_completion(
+                        inst,
+                        y_k,
+                        time_limit=rem_lp,
+                        deadline_monotonic=lp_deadline_mono,
+                    )
                     c_led: CostBreakdown = comp["cost_ledger"]
                     if c_led.verification_sec != 0.0:
                         raise AssertionError(
@@ -2762,7 +2789,11 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 else:
                     comp = y_cache[y_key]
 
-                if comp["status_ok"] and comp["solution"] is not None:
+                if (
+                    comp["status_ok"]
+                    and comp["solution"] is not None
+                    and elapsed_cum <= arm_tl_lp + 1e-9
+                ):
                     obj_lp = float(comp["objective"])
                     if obj_lp < best_obj_lp:
                         best_obj_lp = obj_lp
@@ -2774,6 +2805,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                         if not math.isfinite(t_k2_lp):
                             t_k2_lp = elapsed_cum
 
+            obs_wall_lp = time.perf_counter() - t_lp_arm0
             gen_best = float(gc["best_obj"])
             obj_improv = (
                 (gen_best - best_obj_lp)
@@ -2785,6 +2817,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 "best_obj": best_obj_lp,
                 "T_K_2pct": t_k2_lp,
                 "total_wall_sec": float(ledger_lp.wall_sec),
+                "observed_wall_sec": float(obs_wall_lp),
+                "accounted_standalone_sec": float(ledger_lp.wall_sec),
                 "ledger": ledger_lp,
             }
             arms[f"Gen-Only-LPComp-{mk}"] = {
@@ -2803,6 +2837,8 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
                 "lpcomp_subsolve_sec": json_safe_float(ledger_lp.subsolve_sec),
                 "verification_sec": json_safe_float(ledger_lp.verification_sec),
                 "total_wall_sec": json_safe_float(ledger_lp.wall_sec),
+                "observed_wall_sec": json_safe_float(obs_wall_lp),
+                "accounted_standalone_sec": json_safe_float(ledger_lp.wall_sec),
                 "obj_improvement_vs_gen_only": json_safe_float(obj_improv),
                 "rel_obj_improvement_vs_gen_only": json_safe_float(
                     obj_improv / max(abs(gen_best), 1e-12) if math.isfinite(gen_best) else 0.0
@@ -3455,6 +3491,301 @@ def compute_guarded_witness_breakeven(
     }
 
 
+def evaluate_run_certificate_delivery(
+    arm_rec: Dict[str, Any],
+    *,
+    time_limit: float,
+    r_cut: float = 0.01,
+    r_target: float = 0.02,
+    expected_domain_signature: Optional[str] = None,
+    global_cert_rel_tol: float = 0.02,
+    opt_mip_rel_gap: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Verify per-run actual certificate delivery (GPT-6 Pro §2 P1-B).
+
+    NEVER trusts configured `mip_rel_gap` or offline K_0.02 hit rate!
+    Verifies actual finite compatible (U, L), domain/subject identity, actual bound relation,
+    and certificate timestamp <= tau (censoring undelivered runs at tau).
+    Allows `status="time_limit"` runs that ALREADY crossed the required bound relation at
+    `t_cert <= tau` to count as delivered.
+    """
+    tau = float(time_limit)
+    status = str(arm_rec.get("status", "")).strip().lower()
+    is_restricted = bool(arm_rec.get("is_restricted_domain", False))
+    bound_scope = str(
+        arm_rec.get("bound_scope") or ("restricted_epoch" if is_restricted else "global")
+    )
+    if bound_scope == "restricted_epoch":
+        is_restricted = True
+
+    total_wall = parse_safe_float(arm_rec.get("total_wall_sec", "+inf"))
+    obs_wall = parse_safe_float(arm_rec.get("observed_wall_sec", total_wall))
+
+    def _first_present(keys: Sequence[str]) -> Tuple[bool, float]:
+        for k in keys:
+            if k in arm_rec and arm_rec[k] is not None:
+                return True, parse_safe_float(arm_rec[k])
+        return False, math.inf
+
+    if is_restricted:
+        has_u_key, u_val = _first_present(
+            ("achieved_primal_U", "U_R", "solver_primal_value", "primal_value")
+        )
+        has_l_key, l_val = _first_present(
+            ("achieved_dual_L", "L_R", "restricted_dual_bound")
+        )
+    else:
+        has_u_key, u_val = _first_present(
+            ("achieved_primal_U", "solver_primal_value", "primal_value")
+        )
+        has_l_key, l_val = _first_present(("achieved_dual_L", "dual_bound"))
+    bounds_present = bool(has_u_key or has_l_key)
+
+    has_valid_bounds = bool(
+        has_u_key
+        and has_l_key
+        and math.isfinite(u_val)
+        and math.isfinite(l_val)
+        and abs(u_val) < 1e18
+        and abs(l_val) < 1e18
+        and l_val >= 0.0
+        and u_val >= 0.0
+        and (u_val + 1e-6 * max(1.0, abs(u_val)) >= l_val)
+    )
+    if has_valid_bounds:
+        computed_gap = (
+            0.0
+            if (u_val <= 0.0 and l_val <= 0.0)
+            else max(0.0, (u_val - l_val) / max(abs(u_val), 1e-12))
+        )
+        rec_gap = parse_safe_float(arm_rec.get("actual_gap", "+inf"))
+        actual_gap = max(computed_gap, rec_gap) if math.isfinite(rec_gap) else computed_gap
+    else:
+        actual_gap = math.inf
+
+    # Domain & subject match checks
+    domain_subject_ok = True
+    domain_mismatch_reason: Optional[str] = None
+    if status == "infeasible":
+        domain_subject_ok = False
+        domain_mismatch_reason = "infeasible_status"
+    if expected_domain_signature is not None:
+        run_sig = arm_rec.get("domain_signature_hash")
+        if run_sig is None or str(run_sig) != str(expected_domain_signature):
+            domain_subject_ok = False
+            domain_mismatch_reason = "domain_signature_mismatch"
+    if is_restricted:
+        if arm_rec.get("solver_in_R") is False:
+            domain_subject_ok = False
+            domain_mismatch_reason = "solver_incumbent_outside_R"
+        elif arm_rec.get("returned_in_R") is False and arm_rec.get("solver_in_R") is not True:
+            domain_subject_ok = False
+            domain_mismatch_reason = "returned_subject_outside_R"
+        if "solver_subject_hash" in arm_rec and arm_rec["solver_subject_hash"] is None:
+            domain_subject_ok = False
+            domain_mismatch_reason = "missing_solver_subject_hash"
+    if arm_rec.get("domain_subject_ok") is False:
+        domain_subject_ok = False
+        domain_mismatch_reason = domain_mismatch_reason or "domain_subject_check_failed"
+    for res_key in ("feasibility_residual", "integrality_residual"):
+        if res_key in arm_rec and arm_rec[res_key] is not None:
+            rv = parse_safe_float(arm_rec[res_key])
+            if not math.isfinite(rv) or rv > 1e-6:
+                domain_subject_ok = False
+                domain_mismatch_reason = f"{res_key}_exceeds_tol"
+
+    # 1) Statistical quality certificate evaluation
+    rc_f = float(r_cut)
+    rt_f = float(r_target)
+    if is_restricted:
+        stat_spec_ok = bool(math.isfinite(rc_f) and math.isfinite(rt_f) and rc_f >= 0.0 and rt_f >= rc_f)
+        stat_ratio = float((1.0 + rt_f) / (1.0 + rc_f)) if stat_spec_ok else -1.0
+        stat_gap_threshold = float(1.0 - (1.0 + rc_f) / (1.0 + rt_f)) if stat_spec_ok else -1.0
+    else:
+        stat_spec_ok = bool(math.isfinite(rt_f) and rt_f >= 0.0)
+        stat_ratio = float(1.0 + rt_f) if stat_spec_ok else -1.0
+        stat_gap_threshold = float(1.0 - 1.0 / (1.0 + rt_f)) if stat_spec_ok else -1.0
+
+    final_bounds_meet_stat = bool(
+        stat_spec_ok and has_valid_bounds and (u_val <= stat_ratio * l_val + 1e-9)
+    )
+    t_cross_stat = parse_safe_float(arm_rec.get("t_cert_stat_target", "+inf"))
+    if (not math.isfinite(t_cross_stat)) and (not is_restricted) and abs(rt_f - 0.02) <= 1e-12:
+        t_cross_stat = parse_safe_float(
+            arm_rec.get("t_cert_global_2pct", arm_rec.get("T_cert_2pct", "+inf"))
+        )
+
+    explicit_stat_denied = arm_rec.get("delivered_stat_within_deadline") is False
+    if explicit_stat_denied:
+        delivered_stat = False
+        t_cert_stat = math.inf
+        stat_cert_time_kind = "undelivered_censored"
+        stat_reason = "post_deadline_censored"
+    elif not domain_subject_ok:
+        delivered_stat = False
+        t_cert_stat = math.inf
+        stat_cert_time_kind = "undelivered_censored"
+        stat_reason = domain_mismatch_reason or "domain_or_subject_mismatch"
+    elif not has_valid_bounds:
+        delivered_stat = False
+        t_cert_stat = math.inf
+        stat_cert_time_kind = "undelivered_censored"
+        stat_reason = "missing_or_invalid_bounds"
+    elif not final_bounds_meet_stat:
+        delivered_stat = False
+        t_cert_stat = math.inf
+        stat_cert_time_kind = "undelivered_censored"
+        stat_reason = "actual_gap_exceeds_stat_threshold"
+    elif math.isfinite(t_cross_stat):
+        if t_cross_stat <= tau + 1e-9:
+            delivered_stat = True
+            t_cert_stat = float(t_cross_stat)
+            stat_cert_time_kind = "exact_crossing"
+            stat_reason = "ok"
+        else:
+            delivered_stat = False
+            t_cert_stat = math.inf
+            stat_cert_time_kind = "undelivered_censored"
+            stat_reason = "certificate_after_deadline"
+    elif math.isfinite(total_wall) and total_wall <= tau + 1e-9:
+        delivered_stat = True
+        t_cert_stat = float(total_wall)
+        stat_cert_time_kind = "final_termination_upper_bound"
+        stat_reason = "ok"
+    else:
+        delivered_stat = False
+        t_cert_stat = math.inf
+        stat_cert_time_kind = "undelivered_censored"
+        stat_reason = "certificate_after_deadline"
+
+    t_cert_stat_censored = min(t_cert_stat, tau) if delivered_stat else tau
+
+    # 2) Global 2% certificate & global optimality evaluation
+    explicit_g2_denied = arm_rec.get("delivered_global_2pct_within_deadline") is False
+    if is_restricted or bound_scope != "global":
+        delivered_global_2pct = False
+        t_cert_global_2pct = math.inf
+        global_cert_time_kind = "not_applicable_restricted"
+        global_reason = "restricted_domain_no_global_dual"
+        delivered_global_opt = False
+        t_cert_global_opt_censored = tau
+    else:
+        t_cross_g2 = parse_safe_float(
+            arm_rec.get("t_cert_global_2pct", arm_rec.get("T_cert_2pct", "+inf"))
+        )
+        if explicit_g2_denied:
+            delivered_global_2pct = False
+            t_cert_global_2pct = math.inf
+            global_cert_time_kind = "undelivered_censored"
+            global_reason = "post_deadline_censored"
+        elif bounds_present:
+            final_meets_g2 = bool(
+                has_valid_bounds and (u_val <= (1.0 + float(global_cert_rel_tol)) * l_val + 1e-9)
+            )
+            if not domain_subject_ok:
+                delivered_global_2pct = False
+                t_cert_global_2pct = math.inf
+                global_cert_time_kind = "undelivered_censored"
+                global_reason = domain_mismatch_reason or "domain_or_subject_mismatch"
+            elif not has_valid_bounds:
+                delivered_global_2pct = False
+                t_cert_global_2pct = math.inf
+                global_cert_time_kind = "undelivered_censored"
+                global_reason = "missing_or_invalid_global_bounds"
+            elif not final_meets_g2:
+                delivered_global_2pct = False
+                t_cert_global_2pct = math.inf
+                global_cert_time_kind = "undelivered_censored"
+                global_reason = "actual_global_gap_exceeds_2pct"
+            elif math.isfinite(t_cross_g2):
+                if t_cross_g2 <= tau + 1e-9:
+                    delivered_global_2pct = True
+                    t_cert_global_2pct = float(t_cross_g2)
+                    global_cert_time_kind = "exact_crossing"
+                    global_reason = "ok"
+                else:
+                    delivered_global_2pct = False
+                    t_cert_global_2pct = math.inf
+                    global_cert_time_kind = "undelivered_censored"
+                    global_reason = "global_certificate_after_deadline"
+            elif math.isfinite(total_wall) and total_wall <= tau + 1e-9:
+                delivered_global_2pct = True
+                t_cert_global_2pct = float(total_wall)
+                global_cert_time_kind = "final_termination_upper_bound"
+                global_reason = "ok"
+            else:
+                delivered_global_2pct = False
+                t_cert_global_2pct = math.inf
+                global_cert_time_kind = "undelivered_censored"
+                global_reason = "global_certificate_after_deadline"
+        else:
+            # Minimal legacy record without explicit U/L fields: accept ONLY if T_cert_2pct <= tau and not time_limit
+            if (
+                domain_subject_ok
+                and status not in ("time_limit", "infeasible", "unknown")
+                and math.isfinite(t_cross_g2)
+                and t_cross_g2 <= tau + 1e-9
+            ):
+                delivered_global_2pct = True
+                t_cert_global_2pct = float(t_cross_g2)
+                global_cert_time_kind = "legacy_crossing"
+                global_reason = "ok"
+            else:
+                delivered_global_2pct = False
+                t_cert_global_2pct = math.inf
+                global_cert_time_kind = "undelivered_censored"
+                global_reason = "no_global_certificate_evidence"
+
+        # Global optimality delivery (at opt_mip_rel_gap if specified)
+        if bounds_present:
+            opt_gap_ok = (
+                bool(has_valid_bounds and actual_gap <= float(opt_mip_rel_gap) + 1e-9)
+                if opt_mip_rel_gap is not None
+                else bool(status == "optimal" and has_valid_bounds)
+            )
+            delivered_global_opt = bool(
+                domain_subject_ok
+                and (not explicit_g2_denied)
+                and opt_gap_ok
+                and math.isfinite(total_wall)
+                and total_wall <= tau + 1e-9
+            )
+        else:
+            delivered_global_opt = bool(
+                delivered_global_2pct
+                and status in ("", "optimal")
+                and math.isfinite(total_wall)
+                and total_wall <= tau + 1e-9
+            )
+        t_cert_global_opt_censored = min(total_wall, tau) if delivered_global_opt else tau
+
+    t_cert_global_2pct_censored = min(t_cert_global_2pct, tau) if delivered_global_2pct else tau
+
+    return {
+        "bound_scope": bound_scope,
+        "is_restricted_domain": is_restricted,
+        "has_valid_bounds": has_valid_bounds,
+        "achieved_primal_U": u_val if has_u_key else math.inf,
+        "achieved_dual_L": l_val if has_l_key else -math.inf,
+        "actual_gap": actual_gap,
+        "domain_subject_ok": domain_subject_ok,
+        "stat_gap_threshold": stat_gap_threshold,
+        "delivered_stat": delivered_stat,
+        "t_cert_stat": t_cert_stat,
+        "t_cert_stat_censored": t_cert_stat_censored,
+        "stat_cert_time_kind": stat_cert_time_kind,
+        "stat_reason": stat_reason,
+        "delivered_global_2pct": delivered_global_2pct,
+        "t_cert_global_2pct": t_cert_global_2pct,
+        "t_cert_global_2pct_censored": t_cert_global_2pct_censored,
+        "global_cert_time_kind": global_cert_time_kind,
+        "global_reason": global_reason,
+        "delivered_global_opt": delivered_global_opt,
+        "t_cert_global_opt_censored": t_cert_global_opt_censored,
+        "observed_wall_sec": obs_wall,
+    }
+
+
 def compute_service_separated_breakeven_for_cell(
     *,
     cell_key: str,
@@ -3466,36 +3797,50 @@ def compute_service_separated_breakeven_for_cell(
     mip_rel_gap: float,
     delta_cut: float,
     r_cut: float = 0.02,
+    r_target: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Compute P1-3 service-separated break-even: N_BE_K, N_BE_R, N_BE_global, N_BE_stat_quality."""
+    """Compute P1-3 & Round-5 P1-B service-separated break-even: N_BE_K, N_BE_R, N_BE_global, N_BE_stat_quality."""
+    _ = cell_key
+    r_total = (
+        float(r_target)
+        if r_target is not None
+        else compute_combined_stat_quality_gap(r_cut, mip_rel_gap)
+    )
+    eff_r_target = float(r_total)
+    stat_gap_req = required_eps_r_for_stat_quality(eff_r_target, r_cut)
+    exchangeability_holds = bool(slice_id != "OOD_demand_1p25x")
+
     to_sum = arms_cell["Target-Only"]
-    to_walls = [parse_safe_float(r["arms"]["Target-Only"]["total_wall_sec"]) for r in recs]
+    to_evals = [
+        evaluate_run_certificate_delivery(
+            r["arms"]["Target-Only"],
+            time_limit=time_limit,
+            r_cut=r_cut,
+            r_target=eff_r_target,
+            opt_mip_rel_gap=mip_rel_gap,
+        )
+        for r in recs
+    ]
     to_tk2_capped = [
         min(parse_safe_float(r["arms"]["Target-Only"]["T_K_2pct"]), time_limit)
         if math.isfinite(parse_safe_float(r["arms"]["Target-Only"]["T_K_2pct"]))
         else time_limit
         for r in recs
     ]
-    to_tcert2_capped = [
-        min(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")), time_limit)
-        if math.isfinite(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")))
-        else time_limit
-        for r in recs
-    ]
+    to_tcert2_capped = [ev["t_cert_global_2pct_censored"] for ev in to_evals]
+    to_opt_censored = [ev["t_cert_global_opt_censored"] for ev in to_evals]
     to_hit_rate = parse_safe_float(to_sum["hit_K_2pct_rate"])
-    to_med_gap = parse_safe_float(to_sum["rel_gap_to_L_ref"]["median"])
-    to_cert2_rate = sum(
-        1
-        for r in recs
-        if math.isfinite(parse_safe_float(r["arms"]["Target-Only"].get("T_cert_2pct", "+inf")))
-    ) / float(max(1, len(recs)))
-
-    r_total = compute_combined_stat_quality_gap(r_cut, mip_rel_gap)
-    exchangeability_holds = bool(slice_id != "OOD_demand_1p25x")
+    to_cert2_rate = sum(1 for ev in to_evals if ev["delivered_global_2pct"]) / float(max(1, len(recs)))
+    to_opt_rate = sum(1 for ev in to_evals if ev["delivered_global_opt"]) / float(max(1, len(recs)))
 
     has_cut_adapt = "Cut-Only-AdaptiveHybrid" in arms_cell
     cut_adapt_walls = (
         [parse_safe_float(r["arms"]["Cut-Only-AdaptiveHybrid"]["total_wall_sec"]) for r in recs]
+        if has_cut_adapt
+        else []
+    )
+    cut_adapt_sigs = (
+        [r["arms"]["Cut-Only-AdaptiveHybrid"].get("domain_signature_hash") for r in recs]
         if has_cut_adapt
         else []
     )
@@ -3528,7 +3873,6 @@ def compute_service_separated_breakeven_for_cell(
             for r in recs
         ]
         a_hit_rate = parse_safe_float(a_sum["hit_K_2pct_rate"])
-        a_med_gap = parse_safe_float(a_sum["rel_gap_to_L_ref"]["median"])
         is_rest_rate = parse_safe_float(a_sum["is_restricted_domain_rate"])
         is_gen_only = aname.startswith("Gen-Only-")
 
@@ -3555,7 +3899,7 @@ def compute_service_separated_breakeven_for_cell(
             ),
         }
 
-        # 2) N_BE_R: same restricted-domain solve service (comparator = Cut-Only-AdaptiveHybrid when active)
+        # 2) N_BE_R: same restricted-domain solve service (P1-B: MUST require per-target identical domain_signature!)
         if is_gen_only or is_rest_rate == 0.0:
             n_be_r: Dict[str, Any] = {
                 "service": "restricted_domain_solve",
@@ -3576,25 +3920,56 @@ def compute_service_separated_breakeven_for_cell(
                 "reason": "restricted_service_baseline_arm",
             }
         else:
-            # Incremental offline cost above Cut-Only-AdaptiveHybrid (marginal generator fit)
-            delta_c_r = max(0.0, c_off_excl - cut_adapt_c_excl)
-            r_sav = float(np.mean([b - a for b, a in zip(cut_adapt_walls, a_walls)]))
-            a_ret_r = parse_safe_float(a_sum.get("K_2pct_retained_in_R_rate", a_hit_rate))
-            r_qual_ok = bool(a_hit_rate >= cut_adapt_hit - 1e-9 and a_ret_r >= cut_adapt_ret_r - 1e-9)
-            n_be_r = {
-                "service": "restricted_domain_solve",
-                "service_applicable": True,
-                "comparator": "Cut-Only-AdaptiveHybrid",
-                "marginal_offline_cost_sec": json_safe_float(delta_c_r),
-                "marginal_over_cut_only": _compute_breakeven(
-                    c_off=delta_c_r,
-                    online_savings=r_sav,
-                    quality_dominates=r_qual_ok,
-                    quality_reason="ok" if r_qual_ok else "restricted_quality_below_cut_only",
-                ),
-            }
+            a_sigs = [r["arms"][aname].get("domain_signature_hash") for r in recs]
+            n_same_sig = sum(
+                1
+                for sa, sc in zip(a_sigs, cut_adapt_sigs)
+                if sa is not None and sc is not None and str(sa) == str(sc)
+            )
+            all_same_domain = bool(len(recs) > 0 and n_same_sig == len(recs))
+            if not all_same_domain:
+                n_be_r = {
+                    "service": "restricted_domain_solve",
+                    "service_applicable": False,
+                    "comparator": "Cut-Only-AdaptiveHybrid",
+                    "N_BE": None,
+                    "reason": "different_restricted_domains_not_same_R_service",
+                    "n_targets_identical_domain_signature": int(n_same_sig),
+                    "n_targets_total": int(len(recs)),
+                }
+            else:
+                delta_c_r = max(0.0, c_off_excl - cut_adapt_c_excl)
+                r_sav = float(np.mean([b - a for b, a in zip(cut_adapt_walls, a_walls)]))
+                a_ret_r = parse_safe_float(a_sum.get("K_2pct_retained_in_R_rate", a_hit_rate))
+                r_qual_ok = bool(a_hit_rate >= cut_adapt_hit - 1e-9 and a_ret_r >= cut_adapt_ret_r - 1e-9)
+                n_be_r = {
+                    "service": "restricted_domain_solve",
+                    "service_applicable": True,
+                    "comparator": "Cut-Only-AdaptiveHybrid",
+                    "n_targets_identical_domain_signature": int(n_same_sig),
+                    "n_targets_total": int(len(recs)),
+                    "marginal_offline_cost_sec": json_safe_float(delta_c_r),
+                    "marginal_over_cut_only": _compute_breakeven(
+                        c_off=delta_c_r,
+                        online_savings=r_sav,
+                        quality_dominates=r_qual_ok,
+                        quality_reason="ok" if r_qual_ok else "restricted_quality_below_cut_only",
+                    ),
+                }
 
-        # 3) N_BE_global: same global certificate service (ONLY when is_restricted_domain_rate == 0 and solver dual exists!)
+        # Per-run certificate delivery audit (P1-B: NEVER trust configured mip_rel_gap!)
+        a_evals = [
+            evaluate_run_certificate_delivery(
+                r["arms"][aname],
+                time_limit=time_limit,
+                r_cut=r_cut,
+                r_target=eff_r_target,
+                opt_mip_rel_gap=mip_rel_gap,
+            )
+            for r in recs
+        ]
+
+        # 3) N_BE_global: same global certificate service (P1-B: actual delivered global cert + censoring!)
         has_global_cert = (not is_gen_only) and (is_rest_rate <= 1e-12)
         if not has_global_cert:
             n_be_global: Dict[str, Any] = {
@@ -3608,52 +3983,65 @@ def compute_service_separated_breakeven_for_cell(
                 ),
             }
         else:
-            mean_wall_sav = float(np.mean([t - a for t, a in zip(to_walls, a_walls)]))
-            a_tcert2_capped = [
-                min(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")), time_limit)
-                if math.isfinite(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")))
-                else time_limit
-                for r in recs
-            ]
-            a_cert2_rate = sum(
-                1
-                for r in recs
-                if math.isfinite(parse_safe_float(r["arms"][aname].get("T_cert_2pct", "+inf")))
-            ) / float(max(1, len(recs)))
+            a_tcert2_capped = [ev["t_cert_global_2pct_censored"] for ev in a_evals]
+            a_opt_censored = [ev["t_cert_global_opt_censored"] for ev in a_evals]
+            a_cert2_rate = sum(1 for ev in a_evals if ev["delivered_global_2pct"]) / float(
+                max(1, len(recs))
+            )
+            a_opt_rate = sum(1 for ev in a_evals if ev["delivered_global_opt"]) / float(
+                max(1, len(recs))
+            )
+            mean_opt_sav = float(np.mean([t - a for t, a in zip(to_opt_censored, a_opt_censored)]))
             mean_cert2_sav = float(np.mean([t - a for t, a in zip(to_tcert2_capped, a_tcert2_capped)]))
-            g_qual_ok = bool(
-                a_hit_rate >= to_hit_rate - 1e-9
-                and (
-                    (math.isfinite(a_med_gap) and math.isfinite(to_med_gap) and a_med_gap <= to_med_gap + 0.005)
-                    or (not math.isfinite(to_med_gap))
+            g_qual_ok = bool(a_opt_rate > 0.0 and a_opt_rate >= to_opt_rate - 1e-9)
+            g_reason = (
+                "ok"
+                if g_qual_ok
+                else (
+                    "no_global_opt_certificate_delivered"
+                    if a_opt_rate <= 0.0
+                    else "global_opt_delivery_rate_below_cold"
                 )
             )
-            cert2_qual_ok = bool(a_cert2_rate >= to_cert2_rate - 1e-9)
+            cert2_qual_ok = bool(a_cert2_rate > 0.0 and a_cert2_rate >= to_cert2_rate - 1e-9)
+            cert2_reason = (
+                "ok"
+                if cert2_qual_ok
+                else (
+                    "no_global_cert_2pct_delivered"
+                    if a_cert2_rate <= 0.0
+                    else "global_cert_2pct_rate_below_cold"
+                )
+            )
             n_be_global = {
                 "service": "global_dual_certificate",
                 "service_applicable": True,
                 "comparator": "Target-Only",
+                "global_cert_2pct_delivery_rate": json_safe_float(a_cert2_rate),
+                "comparator_global_cert_2pct_delivery_rate": json_safe_float(to_cert2_rate),
+                "global_opt_delivery_rate": json_safe_float(a_opt_rate),
+                "comparator_global_opt_delivery_rate": json_safe_float(to_opt_rate),
                 "global_opt_wall_full_archive": _compute_breakeven(
                     c_off=c_off_full,
-                    online_savings=mean_wall_sav,
+                    online_savings=mean_opt_sav,
                     quality_dominates=g_qual_ok,
-                    quality_reason="ok" if g_qual_ok else "global_opt_quality_below_cold",
+                    quality_reason=g_reason,
                 ),
                 "global_opt_wall_excl_archive": _compute_breakeven(
                     c_off=c_off_excl,
-                    online_savings=mean_wall_sav,
+                    online_savings=mean_opt_sav,
                     quality_dominates=g_qual_ok,
-                    quality_reason="ok" if g_qual_ok else "global_opt_quality_below_cold",
+                    quality_reason=g_reason,
                 ),
                 "global_cert_2pct_full_archive": _compute_breakeven(
                     c_off=c_off_full,
                     online_savings=mean_cert2_sav,
                     quality_dominates=cert2_qual_ok,
-                    quality_reason="ok" if cert2_qual_ok else "global_cert_2pct_rate_below_cold",
+                    quality_reason=cert2_reason,
                 ),
             }
 
-        # 4) N_BE_stat_quality: combined statistical global quality gap r_total = (1+r_cut)/(1-eps_R) - 1
+        # 4) N_BE_stat_quality: combined statistical global quality gap (P1-B: per-run actual delivery gate!)
         if is_gen_only:
             n_be_stat: Dict[str, Any] = {
                 "service": "statistical_global_quality_combined",
@@ -3662,38 +4050,64 @@ def compute_service_separated_breakeven_for_cell(
                 "reason": "no_restricted_solver_certificate",
             }
         else:
-            # Restricted solve completion delivers r_total = (1+r_cut)/(1-eps_R)-1 at risk delta_cut (ID only!)
-            # Compare against Cold's global 2% cert time T_cert_2pct AND Cold's full solve wall time (labeled clearly)
-            sav_vs_cold_cert2 = float(np.mean([t - a for t, a in zip(to_tcert2_capped, a_walls)]))
-            sav_vs_cold_opt = float(np.mean([t - a for t, a in zip(to_walls, a_walls)]))
+            a_stat_times_censored = [ev["t_cert_stat_censored"] for ev in a_evals]
+            stat_delivery_rate = sum(1 for ev in a_evals if ev["delivered_stat"]) / float(
+                max(1, len(recs))
+            )
+            sav_vs_cold_cert2 = float(
+                np.mean([t - a for t, a in zip(to_tcert2_capped, a_stat_times_censored)])
+            )
+            sav_vs_cold_opt = float(
+                np.mean([t - a for t, a in zip(to_opt_censored, a_stat_times_censored)])
+            )
             ret_rate = parse_safe_float(a_sum.get("K_2pct_retained_rate", a_hit_rate))
-            stat_qual_ok = bool(
-                exchangeability_holds
-                and a_sum.get("validity_kind") in (ValidityKind.FINITE_SAMPLE.value, ValidityKind.DETERMINISTIC.value)
-                and ret_rate >= 1.0 - float(delta_cut) - 1e-9
-            )
-            stat_reason = (
-                "ok"
-                if stat_qual_ok
-                else (
-                    "ood_no_exchangeability_coverage_claim"
-                    if not exchangeability_holds
-                    else (
-                        "model_based_not_finite_sample"
-                        if a_sum.get("validity_kind") == ValidityKind.MODEL_BASED.value
-                        else "empirical_retention_below_1_minus_delta_cut"
-                    )
-                )
-            )
+            val_kind = a_sum.get("validity_kind")
+            if not exchangeability_holds:
+                stat_qual_ok = False
+                stat_reason = "ood_no_exchangeability_coverage_claim"
+            elif val_kind == ValidityKind.MODEL_BASED.value or val_kind not in (
+                ValidityKind.FINITE_SAMPLE.value,
+                ValidityKind.DETERMINISTIC.value,
+            ):
+                stat_qual_ok = False
+                stat_reason = "model_based_not_finite_sample"
+            elif stat_delivery_rate <= 0.0:
+                stat_qual_ok = False
+                stat_reason = "stat_quality_certificate_not_delivered"
+            elif stat_delivery_rate < to_cert2_rate - 1e-9:
+                stat_qual_ok = False
+                stat_reason = "stat_quality_delivery_rate_below_cold"
+            elif ret_rate < 1.0 - float(delta_cut) - 1e-9:
+                stat_qual_ok = False
+                stat_reason = "empirical_retention_below_1_minus_delta_cut"
+            else:
+                stat_qual_ok = True
+                stat_reason = "ok"
+
             n_be_stat = {
                 "service": "statistical_global_quality_combined",
                 "service_applicable": True,
                 "r_cut": json_safe_float(r_cut),
-                "eps_R": json_safe_float(mip_rel_gap),
+                "eps_R": json_safe_float(stat_gap_req),
+                "configured_mip_rel_gap": json_safe_float(mip_rel_gap),
                 "r_total": json_safe_float(r_total),
+                "r_target": json_safe_float(eff_r_target),
                 "delta_cut": json_safe_float(delta_cut),
-                "validity_kind": a_sum.get("validity_kind"),
+                "validity_kind": val_kind,
                 "exchangeability_holds": exchangeability_holds,
+                "stat_delivery_rate": json_safe_float(stat_delivery_rate),
+                "comparator_global_cert_2pct_delivery_rate": json_safe_float(to_cert2_rate),
+                "per_run_delivery": [
+                    {
+                        "delivered_stat": bool(ev["delivered_stat"]),
+                        "actual_gap": json_safe_float(ev["actual_gap"]),
+                        "t_cert_stat": json_safe_float(ev["t_cert_stat"]),
+                        "t_cert_stat_censored": json_safe_float(ev["t_cert_stat_censored"]),
+                        "stat_cert_time_kind": ev["stat_cert_time_kind"],
+                        "reason": ev["stat_reason"],
+                    }
+                    for ev in a_evals
+                ],
                 "vs_cold_T_cert_2pct_full_archive": _compute_breakeven(
                     c_off=c_off_full,
                     online_savings=sav_vs_cold_cert2,
@@ -4514,7 +4928,7 @@ def cmd_derived_reaggregate(args: argparse.Namespace) -> int:
                 sigma_cont=l1_st["cont_std"],
                 a_b=a_b_exact,
                 a_c=a_c_exact,
-                empty_binary_fallback="relax_coord_to_full",
+                empty_binary_fallback="monotone_nearest_union",
             )
             sigs_u[mode_k] = compute_domain_signature_hash(cd)
             nfix_u[mode_k] = int(round(cd.log_volume_and_fixing()["n_fixed_binaries"]))

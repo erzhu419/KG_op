@@ -1,0 +1,62 @@
+{
+  "job_id": "7f62f9a809c44e68",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622377600,
+  "thread_url": "https://chatgpt.com/c/6b0aeb89-6474-83e8-8cb3-9c68d4c79c1f",
+  "client_id": "prof-mx01rcqe-o3jy3ctc",
+  "expected_model": "6 Pro",
+  "model_label": "6 Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-bmp-review-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622377600,
+    "thread_url": "https://chatgpt.com/c/6b0aeb89-6474-83e8-8cb3-9c68d4c79c1f",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/03_diagnosis/batch_004_round4_p1_ya_trackbc/01_handoff.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "manuscript.txt",
+      "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/attachments/manuscript.txt",
+      "size_bytes": 128471,
+      "sha256": "0c87eb508d9994a68ff01281743e73d6e606681503d9965da632e8245f63a6d9",
+      "mime": "application/octet-stream"
+    }
+  ],
+  "output_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261129_0618_round4_p1_ya_trackbc_gpt6pro_review.md",
+  "response_chars": 20360,
+  "duration_sec": 1924.0,
+  "captured_at": "2026-11-29T06:50:27+0800",
+  "thoughts_chars": 10,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 1,
+        "directCount": 0,
+        "hookedCount": 1,
+        "interceptedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/8358c90c-6d88-4a1b-8bec-1dbdbe7dd694",
+      "attempts": [
+        "tab(include):ok:128471B"
+      ]
+    }
+  ]
+}

@@ -22,6 +22,7 @@ from src.core.interfaces import (
     VerificationScope,
 )
 from .explicit_cuts import (
+    BinaryAggregateCutDomain,
     ContinuousPolytopeCutDomain,
     FullDomainCut,
     MixedBoxCutDomain,
@@ -98,6 +99,8 @@ def is_superset_domain(
 
     if isinstance(reference_inner, FullDomainCut):
         # A proper sub-family domain covers FullDomainCut iff its bounds & binary sets match X(C)
+        if isinstance(candidate_outer, BinaryAggregateCutDomain):
+            return candidate_outer.is_superset_of(reference_inner, tol=tol)
         if isinstance(candidate_outer, MixedBoxCutDomain):
             c_idx = reference_inner.context.cont_indices
             if c_idx.size > 0:
@@ -112,6 +115,25 @@ def is_superset_domain(
                     return False
             return True
         return False
+
+    if isinstance(candidate_outer, BinaryAggregateCutDomain):
+        return candidate_outer.is_superset_of(reference_inner, tol=tol)
+
+    if isinstance(reference_inner, BinaryAggregateCutDomain) and isinstance(
+        candidate_outer, MixedBoxCutDomain
+    ):
+        c_idx = reference_inner.context.cont_indices
+        if c_idx.size > 0:
+            if np.any(candidate_outer.lb_cut[c_idx] > reference_inner.ctx_lb[c_idx] + tol):
+                return False
+            if np.any(candidate_outer.ub_cut[c_idx] < reference_inner.ctx_ub[c_idx] - tol):
+                return False
+        for j, ref_allowed in reference_inner.binary_allowed_sets.items():
+            if not set(ref_allowed).issubset(
+                set(candidate_outer.binary_allowed_sets.get(j, []))
+            ):
+                return False
+        return True
 
     if isinstance(reference_inner, MixedBoxCutDomain) and isinstance(
         candidate_outer, MixedBoxCutDomain
@@ -187,6 +209,23 @@ class MonotoneRegionTracker:
                 pt_low[j] = float(min(allowed))
                 pt_high[j] = float(max(allowed))
             self.register_anchor_points([pt_low, pt_high, 0.5 * (pt_low + pt_high)])
+        elif isinstance(domain, BinaryAggregateCutDomain):
+            anchors: List[np.ndarray] = []
+            c_idx = domain.cont_indices
+            b_idx = domain.bin_indices
+            mid_pt = 0.5 * (domain.ctx_lb + domain.ctx_ub)
+            mid_pt[b_idx] = domain.q_prob_bin
+            low_pt = domain.ctx_lb.copy()
+            low_pt[b_idx] = 0.0
+            high_pt = domain.ctx_ub.copy()
+            high_pt[b_idx] = 1.0
+            for raw_cand in (mid_pt, low_pt, high_pt):
+                rep = domain.repair_discrete(raw_cand)
+                if rep.status == "feasible" and domain.contains(rep.solution, tol=self.tol):
+                    if not any(np.allclose(rep.solution, old, atol=self.tol) for old in anchors):
+                        anchors.append(rep.solution)
+            if anchors:
+                self.register_anchor_points(anchors)
         elif isinstance(domain, UnionOfBoxesCutDomain):
             for mode in domain.modes:
                 self._seed_characteristic_anchors(mode)
@@ -276,6 +315,9 @@ class MonotoneRegionTracker:
         if isinstance(self.current_domain, MixedBoxCutDomain):
             rebuilt = self.current_domain.rebuild_with_q_hat(nq)
             return self.expand_to_domain(rebuilt, new_q_hat=nq, reason=reason)
+        if isinstance(self.current_domain, BinaryAggregateCutDomain):
+            rebuilt_ba = self.current_domain.rebuild_with_q_hat(nq)
+            return self.expand_to_domain(rebuilt_ba, new_q_hat=nq, reason=reason)
         if isinstance(self.current_domain, UnionOfBoxesCutDomain):
             rebuilt_u = self.current_domain.rebuild_with_q_hat(nq)
             return self.expand_to_domain(rebuilt_u, new_q_hat=nq, reason=reason)
@@ -283,8 +325,8 @@ class MonotoneRegionTracker:
             return self.expand_to_domain(self.current_domain, new_q_hat=nq, reason=reason)
 
         raise TypeError(
-            f"widen_threshold requires MixedBoxCutDomain, UnionOfBoxesCutDomain, or FullDomainCut; "
-            f"got {type(self.current_domain)!r}"
+            f"widen_threshold requires MixedBoxCutDomain, BinaryAggregateCutDomain, "
+            f"UnionOfBoxesCutDomain, or FullDomainCut; got {type(self.current_domain)!r}"
         )
 
     def fallback_to_full_domain(self, reason: str = "full_domain_fallback") -> FullDomainCut:

@@ -348,15 +348,63 @@ class FullDomainCut(CutDomain):
         return compute_domain_signature_hash(self)
 
 
+_MONOTONE_NEAREST_UNION_STRATEGIES = frozenset(
+    ("monotone_nearest_union", "relax_to_nearest_or_full", "relax_to_nearest")
+)
+
+
+def _nearest_binary_set(
+    q_j: float, ctx_valid: Sequence[int], tie_tol: float = 1e-12
+) -> List[int]:
+    """Fixed nearest binary subset N_j(p_j) independent of q_hat (GPT-6 Pro §2 P1-A)."""
+    valid = sorted({int(b) for b in ctx_valid})
+    if len(valid) <= 1:
+        return valid
+    d0 = abs(0.0 - float(q_j))
+    d1 = abs(1.0 - float(q_j))
+    if abs(d0 - d1) <= tie_tol:
+        return valid
+    if d0 < d1:
+        return [0] if 0 in valid else valid
+    return [1] if 1 in valid else valid
+
+
+def _nearest_int_interval(
+    mu_val: float, max_int: int, tie_tol: float = 1e-12
+) -> Tuple[int, int]:
+    """Fixed nearest integer interval [l_N, u_N] in [0, max_int] independent of q_hat (GPT-6 Pro §2 P1-A)."""
+    mu = float(mu_val)
+    lo_n = max(0, min(int(max_int), int(math.floor(mu))))
+    hi_n = max(0, min(int(max_int), int(math.ceil(mu))))
+    d_lo = abs(mu - float(lo_n))
+    d_hi = abs(float(hi_n) - mu)
+    if d_lo < d_hi - tie_tol:
+        return (lo_n, lo_n)
+    if d_hi < d_lo - tie_tol:
+        return (hi_n, hi_n)
+    return (lo_n, hi_n)
+
+
+def _union_int_interval(
+    raw_lb: int, raw_ub: int, nearest_lb: int, nearest_ub: int
+) -> Tuple[int, int]:
+    """Monotone union hull of raw integer interval and fixed nearest interval [l_N, u_N]."""
+    if raw_lb > raw_ub:
+        return (int(nearest_lb), int(nearest_ub))
+    return (int(min(raw_lb, nearest_lb)), int(max(raw_ub, nearest_ub)))
+
+
 class MixedBoxCutDomain(CutDomain):
     """Axis-aligned continuous box + set-defined binary fixing B_j(C) (v1.2.1 §2.3).
 
     Explicitly handles q_b >= 1.0, 0.5 <= q_b < 1.0, and q_b < 0.5 where
     B_j(C) = {b in {0,1} : |b - q_hat_j(C)| <= q_b} can be EMPTY, flagging
-    empty_binary_coords and applying a pre-registered deterministic fallback.
+    empty_binary_coords and applying a pre-registered deterministic monotone union rule
+    A_bar(q) = A_raw(q) U N (GPT-6 Pro §2 P1-A).
     """
 
     VALID_EMPTY_FALLBACKS = (
+        "monotone_nearest_union",
         "relax_to_nearest_or_full",
         "relax_to_nearest",
         "fallback_full_domain",
@@ -373,7 +421,7 @@ class MixedBoxCutDomain(CutDomain):
         a_b: float = 1.0,
         a_c: float = 1.0,
         scale_floor: float = 1e-6,
-        empty_binary_fallback: str = "relax_to_nearest_or_full",
+        empty_binary_fallback: str = "monotone_nearest_union",
         protected_reference_rule: ProtectedReferenceRule = ProtectedReferenceRule.SET_EPSILON_NEAR_OPT,
         lipschitz_j: Optional[float] = None,
     ) -> None:
@@ -469,32 +517,25 @@ class MixedBoxCutDomain(CutDomain):
                     b for b in (0, 1) if self.ctx_lb[jj] - 1e-9 <= b <= self.ctx_ub[jj] + 1e-9
                 ]
         else:
+            use_monotone_union = self.empty_binary_fallback in _MONOTONE_NEAREST_UNION_STRATEGIES
             for local_k, j_raw in enumerate(b_idx.tolist()):
                 j = int(j_raw)
                 raw_allowed = self.raw_binary_allowed_sets[j]
-                if len(raw_allowed) > 0:
+                ctx_valid = [
+                    b
+                    for b in (0, 1)
+                    if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
+                ]
+                q_j = float(self.q_prob_bin[local_k])
+                if use_monotone_union:
+                    # Strictly universal monotone union closure: A_bar(q) = A_raw(q) U N (P1-A)
+                    nearest_set = _nearest_binary_set(q_j, ctx_valid)
+                    self.binary_allowed_sets[j] = sorted(set(raw_allowed) | set(nearest_set))
+                elif len(raw_allowed) > 0:
                     self.binary_allowed_sets[j] = list(raw_allowed)
                 else:
-                    ctx_valid = [
-                        b
-                        for b in (0, 1)
-                        if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
-                    ]
-                    q_j = float(self.q_prob_bin[local_k])
-                    if self.empty_binary_fallback == "relax_coord_to_full":
-                        self.binary_allowed_sets[j] = list(ctx_valid)
-                    else:
-                        # "relax_to_nearest_or_full" / "relax_to_nearest"
-                        d0 = abs(0.0 - q_j)
-                        d1 = abs(1.0 - q_j)
-                        if abs(d0 - d1) <= 1e-12 or len(ctx_valid) == 1:
-                            self.binary_allowed_sets[j] = list(ctx_valid)
-                        elif d0 < d1 and 0 in ctx_valid:
-                            self.binary_allowed_sets[j] = [0]
-                        elif 1 in ctx_valid:
-                            self.binary_allowed_sets[j] = [1]
-                        else:
-                            self.binary_allowed_sets[j] = list(ctx_valid)
+                    # Legacy "relax_coord_to_full" (explicit opt-in only)
+                    self.binary_allowed_sets[j] = list(ctx_valid)
 
             if c_idx.size > 0 and not np.isinf(self.q_c):
                 eff_sigma = np.maximum(self.sigma_cont, self.scale_floor)
@@ -503,24 +544,32 @@ class MixedBoxCutDomain(CutDomain):
                 raw_ub = np.minimum(self.ctx_ub[c_idx], self.mu_cont + half_w)
                 for local_l, c_raw in enumerate(c_idx.tolist()):
                     col = int(c_raw)
+                    clamped = float(
+                        np.clip(
+                            self.mu_cont[local_l],
+                            self.ctx_lb[col],
+                            self.ctx_ub[col],
+                        )
+                    )
                     if raw_lb[local_l] > raw_ub[local_l] + 1e-12:
                         self.empty_continuous_coords.append(col)
                         if self.empty_binary_fallback == "fallback_full_domain":
                             self.fell_back_to_full_domain = True
                         else:
-                            clamped = float(
-                                np.clip(
-                                    self.mu_cont[local_l],
-                                    self.ctx_lb[col],
-                                    self.ctx_ub[col],
-                                )
-                            )
                             raw_lb[local_l] = clamped
                             raw_ub[local_l] = clamped
                     elif raw_lb[local_l] > raw_ub[local_l]:
-                        mid = 0.5 * (raw_lb[local_l] + raw_ub[local_l])
-                        raw_lb[local_l] = mid
-                        raw_ub[local_l] = mid
+                        if use_monotone_union:
+                            raw_lb[local_l] = clamped
+                            raw_ub[local_l] = clamped
+                        else:
+                            mid = 0.5 * (raw_lb[local_l] + raw_ub[local_l])
+                            raw_lb[local_l] = mid
+                            raw_ub[local_l] = mid
+                    elif use_monotone_union:
+                        # Union hull with fixed nearest clamped point preserves universal monotonicity
+                        raw_lb[local_l] = min(float(raw_lb[local_l]), clamped)
+                        raw_ub[local_l] = max(float(raw_ub[local_l]), clamped)
                 if self.fell_back_to_full_domain:
                     for j in b_idx.tolist():
                         self.binary_allowed_sets[int(j)] = [b for b in (0, 1) if self.ctx_lb[int(j)] - 1e-9 <= b <= self.ctx_ub[int(j)] + 1e-9]
@@ -1239,9 +1288,11 @@ class BinaryAggregateCutDomain(CutDomain):
     """
 
     VALID_EMPTY_FALLBACKS = (
-        "relax_coord_to_full",
-        "fallback_full_domain",
+        "monotone_nearest_union",
         "relax_to_nearest_or_full",
+        "relax_to_nearest",
+        "fallback_full_domain",
+        "relax_coord_to_full",
     )
 
     def __init__(
@@ -1256,7 +1307,7 @@ class BinaryAggregateCutDomain(CutDomain):
         s_pair: float = 1.0,
         s_total: float = 1.0,
         scale_floor: float = 1e-6,
-        empty_binary_fallback: str = "relax_to_nearest_or_full",
+        empty_binary_fallback: str = "monotone_nearest_union",
         protected_reference_rule: ProtectedReferenceRule = ProtectedReferenceRule.SET_EPSILON_NEAR_OPT,
         lipschitz_j: Optional[float] = None,
     ) -> None:
@@ -1397,63 +1448,49 @@ class BinaryAggregateCutDomain(CutDomain):
                 self.pair_bounds[pair] = (0, 2)
             self.total_bounds = (0, self.d_bin)
         else:
+            use_monotone_union = self.empty_binary_fallback in _MONOTONE_NEAREST_UNION_STRATEGIES
             for local_k, j_raw in enumerate(self.bin_indices.tolist()):
                 j = int(j_raw)
                 raw_allowed = self.raw_binary_allowed_sets[j]
-                if len(raw_allowed) > 0:
+                ctx_valid = [
+                    b for b in (0, 1) if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
+                ]
+                q_j = float(self.q_prob_bin[local_k])
+                if use_monotone_union:
+                    # Strictly universal monotone union closure: A_bar(q) = A_raw(q) U N (P1-A)
+                    nearest_set = _nearest_binary_set(q_j, ctx_valid)
+                    self.binary_allowed_sets[j] = sorted(set(raw_allowed) | set(nearest_set))
+                elif len(raw_allowed) > 0:
                     self.binary_allowed_sets[j] = list(raw_allowed)
                 else:
-                    ctx_valid = [
-                        b for b in (0, 1) if self.ctx_lb[j] - 1e-9 <= b <= self.ctx_ub[j] + 1e-9
-                    ]
-                    q_j = float(self.q_prob_bin[local_k])
-                    if self.empty_binary_fallback == "relax_coord_to_full":
-                        self.binary_allowed_sets[j] = list(ctx_valid)
-                    else:
-                        d0 = abs(0.0 - q_j)
-                        d1 = abs(1.0 - q_j)
-                        if abs(d0 - d1) <= 1e-12 or len(ctx_valid) == 1:
-                            self.binary_allowed_sets[j] = list(ctx_valid)
-                        elif d0 < d1 and 0 in ctx_valid:
-                            self.binary_allowed_sets[j] = [0]
-                        elif 1 in ctx_valid:
-                            self.binary_allowed_sets[j] = [1]
-                        else:
-                            self.binary_allowed_sets[j] = list(ctx_valid)
-
-            def _nearest_int_interval(mu_val: float, max_int: int) -> Tuple[int, int]:
-                """Unique monotone empty-interval closure: nearest integer(s) in [0, max_int]."""
-                lo_n = max(0, min(max_int, int(math.floor(mu_val))))
-                hi_n = max(0, min(max_int, int(math.ceil(mu_val))))
-                d_lo = abs(mu_val - float(lo_n))
-                d_hi = abs(float(hi_n) - mu_val)
-                if d_lo < d_hi - 1e-12:
-                    return (lo_n, lo_n)
-                if d_hi < d_lo - 1e-12:
-                    return (hi_n, hi_n)
-                return (lo_n, hi_n)
+                    self.binary_allowed_sets[j] = list(ctx_valid)
 
             for pair, (lb_p, ub_p) in raw_pair_bounds.items():
                 if lb_p > ub_p:
                     self.fallback_applied = self.empty_binary_fallback
-                    if self.empty_binary_fallback == "relax_coord_to_full":
-                        self.pair_bounds[pair] = (0, 2)
-                    else:
-                        mu_p = float(self.q_prob_bin[pair[0]] + self.q_prob_bin[pair[1]])
-                        self.pair_bounds[pair] = _nearest_int_interval(mu_p, 2)
+                if use_monotone_union:
+                    mu_p = float(self.q_prob_bin[pair[0]] + self.q_prob_bin[pair[1]])
+                    n_lb, n_ub = _nearest_int_interval(mu_p, 2)
+                    self.pair_bounds[pair] = _union_int_interval(lb_p, ub_p, n_lb, n_ub)
+                elif lb_p > ub_p:
+                    self.pair_bounds[pair] = (0, 2)
                 else:
                     self.pair_bounds[pair] = (lb_p, ub_p)
 
             lb_t, ub_t = raw_total_bounds
-            if lb_t > ub_t:
-                self.fallback_applied = self.empty_binary_fallback
-                if self.empty_binary_fallback == "relax_coord_to_full":
+            if self.include_total:
+                if lb_t > ub_t:
+                    self.fallback_applied = self.empty_binary_fallback
+                if use_monotone_union:
+                    mu_t = float(np.sum(self.q_prob_bin))
+                    n_lt, n_ut = _nearest_int_interval(mu_t, self.d_bin)
+                    self.total_bounds = _union_int_interval(lb_t, ub_t, n_lt, n_ut)
+                elif lb_t > ub_t:
                     self.total_bounds = (0, self.d_bin)
                 else:
-                    mu_t = float(np.sum(self.q_prob_bin))
-                    self.total_bounds = _nearest_int_interval(mu_t, self.d_bin)
+                    self.total_bounds = (lb_t, ub_t)
             else:
-                self.total_bounds = (lb_t, ub_t)
+                self.total_bounds = (0, self.d_bin)
 
         for j, allowed in self.binary_allowed_sets.items():
             self.lb_cut[j] = float(min(allowed))
@@ -1571,7 +1608,26 @@ class BinaryAggregateCutDomain(CutDomain):
             return False
 
         other_spec = other.export_solver_constraints()
-        other_bin = other_spec.get("binary_allowed_sets", {})
+        if self.cont_indices.size > 0:
+            o_lb_raw = other_spec.get("lb")
+            o_ub_raw = other_spec.get("ub")
+            if o_lb_raw is not None and o_ub_raw is not None:
+                o_lb_arr = np.asarray(o_lb_raw, dtype=np.float64).ravel()
+                o_ub_arr = np.asarray(o_ub_raw, dtype=np.float64).ravel()
+                if np.any(self.ctx_lb[self.cont_indices] > o_lb_arr[self.cont_indices] + tol):
+                    return False
+                if np.any(self.ctx_ub[self.cont_indices] < o_ub_arr[self.cont_indices] - tol):
+                    return False
+            else:
+                o_ctx_lb, o_ctx_ub = other_ctx.bounds
+                if np.any(self.ctx_lb[self.cont_indices] > np.asarray(o_ctx_lb)[self.cont_indices] + tol):
+                    return False
+                if np.any(self.ctx_ub[self.cont_indices] < np.asarray(o_ctx_ub)[self.cont_indices] - tol):
+                    return False
+
+        other_bin = other_spec.get("binary_allowed_sets")
+        if other_bin is None:
+            other_bin = other_spec.get("union_binary_allowed_sets", {})
         for j, self_allowed in self.binary_allowed_sets.items():
             o_allowed = other_bin.get(j, [0, 1])
             if not set(o_allowed).issubset(set(self_allowed)):
@@ -1581,19 +1637,18 @@ class BinaryAggregateCutDomain(CutDomain):
             return True
 
         if isinstance(other, BinaryAggregateCutDomain):
-            if self.pairs != other.pairs and any(
-                b != (0, 2) for b in self.pair_bounds.values()
-            ):
-                return False
             for pair, (self_lb, self_ub) in self.pair_bounds.items():
+                if self_lb <= 0 and self_ub >= 2:
+                    continue
                 o_lb, o_ub = other.pair_bounds.get(pair, (0, 2))
                 if self_lb > o_lb or self_ub < o_ub:
                     return False
             if self.include_total:
                 s_lt, s_ut = self.total_bounds
-                o_lt, o_ut = other.total_bounds if other.include_total else (0, self.d_bin)
-                if s_lt > o_lt or s_ut < o_ut:
-                    return False
+                if s_lt > 0 or s_ut < self.d_bin:
+                    o_lt, o_ut = other.total_bounds if other.include_total else (0, self.d_bin)
+                    if s_lt > o_lt or s_ut < o_ut:
+                        return False
             return True
 
         return False

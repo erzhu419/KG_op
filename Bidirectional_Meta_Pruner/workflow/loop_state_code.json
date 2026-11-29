@@ -1,61 +1,45 @@
 {
   "schema_version": 4,
   "loop_id": "loop_cd71085cd7",
-  "state_version": 11,
+  "state_version": 14,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 4,
-  "rounds_since_human_ack": 3,
+  "current_round": 5,
+  "rounds_since_human_ack": 0,
   "open_issues": [
     {
-      "id": "P1-1",
+      "id": "P1-A",
       "severity": "P1",
       "source": "audit",
       "summary": "",
       "status": "open",
-      "opened_round": 3
+      "opened_round": 4
     },
     {
-      "id": "P1-2",
+      "id": "P1-B",
       "severity": "P1",
       "source": "audit",
       "summary": "",
       "status": "open",
-      "opened_round": 3
+      "opened_round": 4
     },
     {
-      "id": "P1-3",
+      "id": "P1-C",
       "severity": "P1",
       "source": "audit",
       "summary": "",
       "status": "open",
-      "opened_round": 3
+      "opened_round": 4
     },
     {
-      "id": "P1-4",
+      "id": "P1-D",
       "severity": "P1",
       "source": "audit",
       "summary": "",
       "status": "open",
-      "opened_round": 3
-    },
-    {
-      "id": "P1-5",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "",
-      "status": "open",
-      "opened_round": 3
-    },
-    {
-      "id": "P1-6",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "",
-      "status": "open",
-      "opened_round": 3
+      "opened_round": 4
     }
   ],
   "rounds": [
@@ -275,6 +259,122 @@
       ],
       "summary": "G0 formally PASS. 0 P0. 6 targeted P1 fixes required before Phase 1B. Approved <=3 core-hr Track A J/Y/YA binary+aggregate trial, <=10 core-hr Track B Paper 1 residual arena, and <=2 core-hr Track C Rover micro-gate.",
       "recorded_at": "2026-11-29T05:16:18+0800"
+    },
+    {
+      "round": 4,
+      "batch": "03_diagnosis/batch_004_round4_p1_ya_trackbc",
+      "verdict": "needs_targeted_fix",
+      "p0_count": 0,
+      "p1_count": 4,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 4,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "P1-1",
+        "P1-2",
+        "P1-3",
+        "P1-4",
+        "P1-5",
+        "P1-6"
+      ],
+      "added_issues": [
+        {
+          "id": "P1-A",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "P1-B",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "P1-C",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "P1-D",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "",
+          "status": "open",
+          "opened_round": 4
+        }
+      ],
+      "new_issues_count": 4,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": true,
+      "commit_sha": "624ee7bc7dac1a822c1ec64dcfb096ff3cc9b980",
+      "tests_verified": true,
+      "tier1_verdict": "FAIL_P1_HARDENED_IN_4B",
+      "tier2_verdict": "NEEDS_TARGETED_FIX",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_summary_derived_v1p1.json",
+          "name": "phase1a_tracka_summary_derived_v1p1.json",
+          "size_bytes": 262307,
+          "sha256": "883eaa280392623243146c87f7db0dd422c8657f8b0c10e5c43cbcecd13afdf4",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_tracka_ya_trial_summary.json",
+          "name": "phase1a_tracka_ya_trial_summary.json",
+          "size_bytes": 44005,
+          "sha256": "e4e7922ca54d4da921663972345d1ae59d4d43c5963abf2aef19f3b6446ca191",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_trackb_residual_summary.json",
+          "name": "phase1a_trackb_residual_summary.json",
+          "size_bytes": 658418,
+          "sha256": "f1c1fadc2028dc73aef5d15d5f19d32fefea8f7b192f7297bbcc1ca8de1a5dba",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/phase1a_trackc_gate_summary.json",
+          "name": "phase1a_trackc_gate_summary.json",
+          "size_bytes": 48580,
+          "sha256": "e8e3ac4c381e8e390dc65ba9870835926771bfbf5ba643ec204a144360b8dd77",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261129_0618_round4_p1_ya_trackbc_gpt6pro_review.md",
+          "name": "20261129_0618_round4_p1_ya_trackbc_gpt6pro_review.md",
+          "size_bytes": 36772,
+          "sha256": "c2838d0a525f4e06f054b185c91bbfa25715f6e94f26f2811560cd4dfc416544",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Strategic convergence endorsed by GPT-6 Pro Max: focus Paper 2 Phase 1B confirmation on Track A (130 core-hr cap), stop Track B/C compute expansion (with honest relabeling), complete 6 pre-Phase-1B items (P1-A..P1-D + <=1 core-hr Y/YP/YA screen + dynamic protocol micro-verification) before launching Phase 1B.",
+      "recorded_at": "2026-11-29T06:51:34+0800"
     }
   ],
   "loop_type": "code",
@@ -360,8 +460,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-11-29T05:17:03+0800",
-  "active_batch": "03_diagnosis/batch_004_round4_p1_ya_trackbc",
+  "updated_at": "2026-11-29T09:21:37+0800",
+  "active_batch": "03_diagnosis/batch_005_round5_pre_phase1b_clearance",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -446,5 +546,8 @@
     ],
     "resolved_at": "2026-11-29T02:16:50+0800"
   },
-  "last_stop_reasons": []
+  "last_stop_reasons": [
+    "strategic fork requires human decision"
+  ],
+  "last_human_ack_at": "2026-11-29T09:21:36+0800"
 }

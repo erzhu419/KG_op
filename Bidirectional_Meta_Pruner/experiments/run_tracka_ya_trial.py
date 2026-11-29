@@ -1024,6 +1024,17 @@ def _check_any_pool_k2pct_in_r(
     return False
 
 
+def _arm_rel_time(mono_ts: Optional[float], t_arm0: float, arm_limit: float) -> float:
+    if mono_ts is None or not math.isfinite(float(mono_ts)):
+        return math.inf
+    rel = float(mono_ts) - float(t_arm0)
+    return rel if (0.0 <= rel <= float(arm_limit) + 1e-9) else math.inf
+
+
+def _censor_arm_time(t_val: float, arm_limit: float) -> float:
+    return float(t_val) if (math.isfinite(t_val) and t_val <= float(arm_limit) + 1e-9) else math.inf
+
+
 def _run_online_cold_arm(
     *,
     inst: TrackACFLPInstance,
@@ -1031,8 +1042,12 @@ def _run_online_cold_arm(
     arm_time_limit: float,
     mip_rel_gap: float,
     seed: int,
+    r_cut: float = 0.01,
+    r_target: float = 0.02,
 ) -> Dict[str, Any]:
-    """Fresh online cold full-domain HiGHS MILP inside the randomized target block."""
+    """Fresh online cold full-domain HiGHS MILP inside the randomized target block (P1-B/P1-C)."""
+    t_arm0 = time.perf_counter()
+    deadline_mono = t_arm0 + float(arm_time_limit)
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     rec, tel = solve_milp_with_discovery(
         inst,
@@ -1042,24 +1057,36 @@ def _run_online_cold_arm(
         warmstart_x=None,
         cut_constraints=None,
         is_restricted_domain=False,
+        r_cut=r_cut,
+        r_target=r_target,
+        region_epoch=0,
+        deadline_monotonic=deadline_mono,
     )
     assert rec.is_restricted_domain is False
     raw_tk2 = first_hit_from_events(tel["incumbent_events"], k2_thresh)
-    tk2 = float(tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf
-    t_cert2 = (
-        float(tel["build_sec"]) + float(tel["T_cert_2pct"])
-        if math.isfinite(tel["T_cert_2pct"])
-        else math.inf
+    tk2 = _censor_arm_time(
+        float(tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf,
+        arm_time_limit,
     )
+    t_cert_g2 = _arm_rel_time(tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_time_limit)
+    t_cert_stat = _arm_rel_time(tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+    delivered_g2 = bool(tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_cert_g2))
+    delivered_stat = bool(tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat))
     p_val = float(rec.primal_value)
+    obs_wall = time.perf_counter() - t_arm0
     return {
         "arm_role": "online_cold_baseline",
         "validity_kind": ValidityKind.DETERMINISTIC.value,
         "arm_time_limit_sec": json_safe_float(arm_time_limit),
         "is_restricted_domain": False,
+        "bound_scope": str(tel["bound_scope"]),
+        "region_epoch": int(tel["region_epoch"]),
         "status": str(rec.status),
         "primal_value": json_safe_float(p_val),
         "solver_primal_value": json_safe_float(p_val),
+        "achieved_primal_U": json_safe_float(tel["achieved_primal_U"]),
+        "achieved_dual_L": json_safe_float(tel["achieved_dual_L"]),
+        "actual_gap": json_safe_float(tel["actual_gap"]),
         "returned_subject_hash": exact_vector_hash(rec.primal_solution),
         "returned_in_R": bool(rec.primal_solution is not None),
         "returned_source": "online_cold_solver_incumbent" if rec.primal_solution is not None else "none",
@@ -1069,15 +1096,21 @@ def _run_online_cold_arm(
         "rel_gap_to_L_ref": json_safe_float(_rel_gap_to_l_ref(p_val, l_ref)),
         "hit_K_2pct": bool(math.isfinite(tk2)),
         "T_K_2pct": json_safe_float(tk2),
-        "T_cert_2pct": json_safe_float(t_cert2),
-        "total_wall_sec": json_safe_float(tel["total_wall_sec"]),
+        "T_cert_2pct": json_safe_float(t_cert_g2),
+        "t_cert_global_2pct": json_safe_float(t_cert_g2),
+        "t_cert_stat_target": json_safe_float(t_cert_stat),
+        "delivered_global_2pct_within_deadline": delivered_g2,
+        "delivered_stat_within_deadline": delivered_stat,
+        "total_wall_sec": json_safe_float(obs_wall),
+        "observed_wall_sec": json_safe_float(obs_wall),
+        "accounted_standalone_sec": json_safe_float(obs_wall),
         "solver_run_sec": json_safe_float(tel["solver_run_sec"]),
         "mip_node_count": int(tel["mip_node_count"]),
         "cost_breakdown": _cost_to_dict(
             CostBreakdown(
                 oracle_calls=1,
-                wall_sec=float(tel["total_wall_sec"]),
-                subsolve_sec=float(tel["total_wall_sec"]),
+                wall_sec=obs_wall,
+                subsolve_sec=obs_wall,
             )
         ),
     }
@@ -1093,8 +1126,12 @@ def _run_fresh_cut_only_arm(
     arm_time_limit: float,
     mip_rel_gap: float,
     seed: int,
+    r_cut: float = 0.01,
+    r_target: float = 0.02,
 ) -> Dict[str, Any]:
-    """Run fresh Cut-Only MILP under unified arm_time_limit with remaining-budget fallback."""
+    """Run fresh Cut-Only MILP under unified arm_time_limit with single deadline_monotonic (P1-B/P1-C)."""
+    t_arm0 = time.perf_counter()
+    deadline_mono = t_arm0 + float(arm_time_limit)
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
     dom_sig = compute_domain_signature_hash(cut_domain)
     tracker = MonotoneRegionTracker(initial_domain=cut_domain, initial_q_hat=q_hat)
@@ -1111,11 +1148,23 @@ def _run_fresh_cut_only_arm(
             warmstart_x=None,
             cut_constraints=None,
             is_restricted_domain=False,
+            r_cut=r_cut,
+            r_target=r_target,
+            region_epoch=0,
+            deadline_monotonic=deadline_mono,
         )
         raw_tk2 = first_hit_from_events(tel["incumbent_events"], k2_thresh)
-        tk2 = float(tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf
+        tk2 = _censor_arm_time(
+            float(tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf,
+            arm_time_limit,
+        )
+        t_cert_g2 = _arm_rel_time(tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_time_limit)
+        t_cert_stat = _arm_rel_time(tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+        delivered_g2 = bool(tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_cert_g2))
+        delivered_stat = bool(tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat))
         p_val = float(rec.primal_value)
         k2_ret = bool(math.isfinite(p_val) and math.isfinite(k2_thresh) and p_val <= k2_thresh + 1e-9)
+        obs_wall = time.perf_counter() - t_arm0
         return {
             "geometry_tag": geometry_tag,
             "validity_kind": ValidityKind.FINITE_SAMPLE.value,
@@ -1126,9 +1175,14 @@ def _run_fresh_cut_only_arm(
             "fell_back_to_full_domain": True,
             "fallback_reason": "infinite_calibrated_q_hat",
             "is_restricted_domain": False,
+            "bound_scope": str(tel["bound_scope"]),
+            "region_epoch": int(tel["region_epoch"]),
             "status": str(rec.status),
             "primal_value": json_safe_float(p_val),
             "solver_primal_value": json_safe_float(p_val),
+            "achieved_primal_U": json_safe_float(tel["achieved_primal_U"]),
+            "achieved_dual_L": json_safe_float(tel["achieved_dual_L"]),
+            "actual_gap": json_safe_float(tel["actual_gap"]),
             "returned_subject_hash": exact_vector_hash(rec.primal_solution),
             "returned_in_R": bool(rec.primal_solution is not None),
             "returned_source": "full_domain_solver_incumbent" if rec.primal_solution is not None else "none",
@@ -1140,19 +1194,21 @@ def _run_fresh_cut_only_arm(
             "K_2pct_retained_in_R": k2_ret,
             "hit_K_2pct": bool(math.isfinite(tk2)),
             "T_K_2pct": json_safe_float(tk2),
-            "T_cert_2pct": json_safe_float(
-                float(tel["build_sec"]) + float(tel["T_cert_2pct"])
-                if math.isfinite(tel["T_cert_2pct"])
-                else math.inf
-            ),
-            "total_wall_sec": json_safe_float(tel["total_wall_sec"]),
+            "T_cert_2pct": json_safe_float(t_cert_g2),
+            "t_cert_global_2pct": json_safe_float(t_cert_g2),
+            "t_cert_stat_target": json_safe_float(t_cert_stat),
+            "delivered_global_2pct_within_deadline": delivered_g2,
+            "delivered_stat_within_deadline": delivered_stat,
+            "total_wall_sec": json_safe_float(obs_wall),
+            "observed_wall_sec": json_safe_float(obs_wall),
+            "accounted_standalone_sec": json_safe_float(obs_wall),
             "solver_run_sec": json_safe_float(tel["solver_run_sec"]),
             "mip_node_count": int(tel["mip_node_count"]),
             "cost_breakdown": _cost_to_dict(
                 CostBreakdown(
                     oracle_calls=1,
-                    wall_sec=float(tel["total_wall_sec"]),
-                    subsolve_sec=float(tel["total_wall_sec"]),
+                    wall_sec=obs_wall,
+                    subsolve_sec=obs_wall,
                 )
             ),
         }
@@ -1165,6 +1221,10 @@ def _run_fresh_cut_only_arm(
         warmstart_x=None,
         cut_constraints=tracker.current_domain,
         is_restricted_domain=True,
+        r_cut=r_cut,
+        r_target=r_target,
+        region_epoch=0,
+        deadline_monotonic=deadline_mono,
     )
     assert rest_rec.is_restricted_domain is True
     rest_wall = float(rest_tel["total_wall_sec"])
@@ -1177,8 +1237,9 @@ def _run_fresh_cut_only_arm(
     )
     if needs_fb:
         tracker.fallback_to_full_domain(reason=f"restricted_milp_{rest_rec.status}")
-        rem_fb = max(0.0, arm_time_limit - rest_wall)
-        if rem_fb <= 1e-3:
+        rem_fb = max(0.0, deadline_mono - time.perf_counter())
+        if rem_fb <= 0.005:
+            obs_wall = time.perf_counter() - t_arm0
             return {
                 "geometry_tag": geometry_tag,
                 "validity_kind": ValidityKind.FINITE_SAMPLE.value,
@@ -1189,9 +1250,14 @@ def _run_fresh_cut_only_arm(
                 "fell_back_to_full_domain": True,
                 "fallback_reason": f"restricted_milp_{rest_rec.status}_fallback_skipped_no_budget",
                 "is_restricted_domain": False,
+                "bound_scope": "global",
+                "region_epoch": 1,
                 "status": "time_limit",
                 "primal_value": "+inf",
                 "solver_primal_value": "+inf",
+                "achieved_primal_U": "+inf",
+                "achieved_dual_L": "-inf",
+                "actual_gap": "+inf",
                 "returned_subject_hash": None,
                 "returned_in_R": False,
                 "returned_source": "none_budget_exhausted",
@@ -1204,14 +1270,21 @@ def _run_fresh_cut_only_arm(
                 "hit_K_2pct": False,
                 "T_K_2pct": "+inf",
                 "T_cert_2pct": "+inf",
-                "total_wall_sec": json_safe_float(rest_wall),
+                "t_cert_global_2pct": "+inf",
+                "t_cert_stat_target": "+inf",
+                "delivered_global_2pct_within_deadline": False,
+                "delivered_stat_within_deadline": False,
+                "total_wall_sec": json_safe_float(obs_wall),
+                "observed_wall_sec": json_safe_float(obs_wall),
+                "accounted_standalone_sec": json_safe_float(obs_wall),
                 "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
                 "mip_node_count": int(rest_tel["mip_node_count"]),
                 "cost_breakdown": _cost_to_dict(
-                    CostBreakdown(oracle_calls=1, wall_sec=rest_wall, subsolve_sec=rest_wall, failed_retries=1)
+                    CostBreakdown(oracle_calls=1, wall_sec=obs_wall, subsolve_sec=obs_wall, failed_retries=1)
                 ),
             }
 
+        t_fb_start_rel = time.perf_counter() - t_arm0
         fb_rec, fb_tel = solve_milp_with_discovery(
             inst,
             time_limit=rem_fb,
@@ -1220,10 +1293,21 @@ def _run_fresh_cut_only_arm(
             warmstart_x=None,
             cut_constraints=None,
             is_restricted_domain=False,
+            r_cut=r_cut,
+            r_target=r_target,
+            region_epoch=1,
+            deadline_monotonic=deadline_mono,
         )
-        total_wall = rest_wall + float(fb_tel["total_wall_sec"])
+        obs_wall = time.perf_counter() - t_arm0
         fb_tk2 = first_hit_from_events(fb_tel["incumbent_events"], k2_thresh)
-        end_tk2 = rest_wall + float(fb_tel["build_sec"]) + fb_tk2 if math.isfinite(fb_tk2) else math.inf
+        end_tk2 = _censor_arm_time(
+            t_fb_start_rel + float(fb_tel["build_sec"]) + fb_tk2 if math.isfinite(fb_tk2) else math.inf,
+            arm_time_limit,
+        )
+        t_cert_g2 = _arm_rel_time(fb_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_time_limit)
+        t_cert_stat = _arm_rel_time(fb_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+        delivered_g2 = bool(fb_tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_cert_g2))
+        delivered_stat = bool(fb_tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat))
         final_p = float(fb_rec.primal_value)
         k2_final = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
         return {
@@ -1236,9 +1320,14 @@ def _run_fresh_cut_only_arm(
             "fell_back_to_full_domain": True,
             "fallback_reason": f"restricted_milp_{rest_rec.status}",
             "is_restricted_domain": False,
+            "bound_scope": str(fb_tel["bound_scope"]),
+            "region_epoch": int(fb_tel["region_epoch"]),
             "status": str(fb_rec.status),
             "primal_value": json_safe_float(final_p),
             "solver_primal_value": json_safe_float(final_p),
+            "achieved_primal_U": json_safe_float(fb_tel["achieved_primal_U"]),
+            "achieved_dual_L": json_safe_float(fb_tel["achieved_dual_L"]),
+            "actual_gap": json_safe_float(fb_tel["actual_gap"]),
             "returned_subject_hash": exact_vector_hash(fb_rec.primal_solution),
             "returned_in_R": bool(
                 fb_rec.primal_solution is not None and cut_domain.contains(fb_rec.primal_solution, tol=1e-6)
@@ -1252,25 +1341,35 @@ def _run_fresh_cut_only_arm(
             "K_2pct_retained_in_R": False,
             "hit_K_2pct": bool(math.isfinite(end_tk2)),
             "T_K_2pct": json_safe_float(end_tk2),
-            "T_cert_2pct": json_safe_float(
-                rest_wall + float(fb_tel["build_sec"]) + float(fb_tel["T_cert_2pct"])
-                if math.isfinite(fb_tel["T_cert_2pct"])
-                else math.inf
-            ),
-            "total_wall_sec": json_safe_float(total_wall),
+            "T_cert_2pct": json_safe_float(t_cert_g2),
+            "t_cert_global_2pct": json_safe_float(t_cert_g2),
+            "t_cert_stat_target": json_safe_float(t_cert_stat),
+            "delivered_global_2pct_within_deadline": delivered_g2,
+            "delivered_stat_within_deadline": delivered_stat,
+            "total_wall_sec": json_safe_float(obs_wall),
+            "observed_wall_sec": json_safe_float(obs_wall),
+            "accounted_standalone_sec": json_safe_float(obs_wall),
             "solver_run_sec": json_safe_float(
                 float(rest_tel["solver_run_sec"]) + float(fb_tel["solver_run_sec"])
             ),
             "mip_node_count": int(rest_tel["mip_node_count"]) + int(fb_tel["mip_node_count"]),
             "cost_breakdown": _cost_to_dict(
-                CostBreakdown(oracle_calls=2, wall_sec=total_wall, subsolve_sec=total_wall, failed_retries=1)
+                CostBreakdown(oracle_calls=2, wall_sec=obs_wall, subsolve_sec=obs_wall, failed_retries=1)
             ),
         }
 
     raw_tk2 = first_hit_from_events(rest_tel["incumbent_events"], k2_thresh)
-    tk2 = float(rest_tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf
+    tk2 = _censor_arm_time(
+        float(rest_tel["build_sec"]) + raw_tk2 if math.isfinite(raw_tk2) else math.inf,
+        arm_time_limit,
+    )
+    t_cert_stat = _arm_rel_time(rest_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+    delivered_stat = bool(
+        rest_in_r and rest_tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat)
+    )
     final_p = float(rest_rec.primal_value)
     k2_ret = bool(math.isfinite(final_p) and math.isfinite(k2_thresh) and final_p <= k2_thresh + 1e-9)
+    obs_wall = time.perf_counter() - t_arm0
     return {
         "geometry_tag": geometry_tag,
         "validity_kind": ValidityKind.FINITE_SAMPLE.value,
@@ -1281,12 +1380,19 @@ def _run_fresh_cut_only_arm(
         "fell_back_to_full_domain": False,
         "fallback_reason": None,
         "is_restricted_domain": True,
+        "bound_scope": str(rest_tel["bound_scope"]),
+        "region_epoch": int(rest_tel["region_epoch"]),
         "status": str(rest_rec.status),
         "primal_value": json_safe_float(final_p),
         "solver_primal_value": json_safe_float(final_p),
+        "achieved_primal_U": json_safe_float(rest_tel["achieved_primal_U"]),
+        "achieved_dual_L": json_safe_float(rest_tel["achieved_dual_L"]),
+        "actual_gap": json_safe_float(rest_tel["actual_gap"]),
         "returned_subject_hash": rest_hash,
         "returned_in_R": rest_in_r,
         "returned_source": "restricted_solver_incumbent",
+        "solver_subject_hash": rest_hash,
+        "solver_in_R": rest_in_r,
         "dual_bound": None,
         "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
         "restricted_gap": json_safe_float(rest_gap) if rest_gap is not None else None,
@@ -1296,11 +1402,17 @@ def _run_fresh_cut_only_arm(
         "hit_K_2pct": bool(math.isfinite(tk2)),
         "T_K_2pct": json_safe_float(tk2),
         "T_cert_2pct": "+inf",
-        "total_wall_sec": json_safe_float(rest_wall),
+        "t_cert_global_2pct": "+inf",
+        "t_cert_stat_target": json_safe_float(t_cert_stat),
+        "delivered_global_2pct_within_deadline": False,
+        "delivered_stat_within_deadline": delivered_stat,
+        "total_wall_sec": json_safe_float(obs_wall),
+        "observed_wall_sec": json_safe_float(obs_wall),
+        "accounted_standalone_sec": json_safe_float(obs_wall),
         "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
         "mip_node_count": int(rest_tel["mip_node_count"]),
         "cost_breakdown": _cost_to_dict(
-            CostBreakdown(oracle_calls=1, wall_sec=rest_wall, subsolve_sec=rest_wall)
+            CostBreakdown(oracle_calls=1, wall_sec=obs_wall, subsolve_sec=obs_wall)
         ),
     }
 
@@ -1316,17 +1428,23 @@ def _run_qy_lpcomp_arm(
     arm_time_limit: float,
     mip_rel_gap: float,
     seed: int,
+    r_cut: float = 0.01,
+    r_target: float = 0.02,
 ) -> Dict[str, Any]:
     """Run FullDom-Qy-LPComp (cut_domain=None) or YA-Qy-LPComp (cut_domain=dom_YA).
 
     Consumes frozen L2N y-marginal from the shared CRN proposal stream (discarding L2N's e),
     applies metered Fixed-y LP Completion (subsolve_sec, NEVER verification_sec), and runs
-    HiGHS MILP under ONE unified arm-level deadline!
+    HiGHS MILP under ONE unified arm-start deadline_monotonic = t_arm0 + arm_time_limit (P1-C),
+    explicitly separating `observed_wall_sec` vs `accounted_standalone_sec`!
     """
+    t_arm0 = time.perf_counter()
+    deadline_mono = t_arm0 + float(arm_time_limit)
     n_fac = inst.n_fac
     k2_thresh = 1.02 * l_ref if (math.isfinite(l_ref) and l_ref > 0.0) else math.inf
 
     is_restricted_arm = cut_domain is not None
+    t_gen0 = time.perf_counter()
     if is_restricted_arm:
         assert cut_domain is not None and q_hat is not None
         dom_sig = compute_domain_signature_hash(cut_domain)
@@ -1344,26 +1462,32 @@ def _run_qy_lpcomp_arm(
                     np.round(np.clip(row[:n_fac], 0.0, 1.0)), tol=1e-6
                 ),
                 repair_fn=None,
+                deadline_monotonic=deadline_mono,
             )
         else:
-            sr = proposal_stream.consume_base(n=k_samples, batch_size=k_samples)
+            sr = proposal_stream.consume_base(
+                n=k_samples, batch_size=k_samples, deadline_monotonic=deadline_mono
+            )
     else:
         dom_sig = None
         tracker = None
         is_cut_active = False
         active_dom = FullDomainCut(proposal_stream.context)
-        sr = proposal_stream.consume_base(n=k_samples, batch_size=k_samples)
+        sr = proposal_stream.consume_base(
+            n=k_samples, batch_size=k_samples, deadline_monotonic=deadline_mono
+        )
+    obs_gen_sec = time.perf_counter() - t_gen0
 
+    accounted_gen_sec = float(sr.wall_sec)
     sr_proj_sec = float(sr.metadata.get("projection_sec", 0.0))
     sr_rep_sec = float(sr.metadata.get("repair_sec", 0.0))
-    sr_gen_sec = max(0.0, float(sr.wall_sec) - sr_proj_sec - sr_rep_sec)
+    sr_gen_sec = max(0.0, accounted_gen_sec - sr_proj_sec - sr_rep_sec)
     ledger = CostBreakdown(
-        wall_sec=float(sr.wall_sec),
+        wall_sec=obs_gen_sec,
         generation_sec=sr_gen_sec,
         projection_sec=sr_proj_sec,
         repair_sec=sr_rep_sec,
     )
-    elapsed_cum = float(sr.wall_sec)
 
     # Extract y-marginal ONLY (discard L2N's continuous e!) and run metered Fixed-y LP Completion
     y_cache: Dict[bytes, Dict[str, Any]] = {}
@@ -1377,25 +1501,30 @@ def _run_qy_lpcomp_arm(
     n_k2 = 0
 
     for row in sr.samples:
-        if elapsed_cum >= arm_time_limit - 1e-3:
+        rem_lp = deadline_mono - time.perf_counter()
+        if rem_lp <= 0.005:
             break
         y_cand = np.round(np.clip(np.asarray(row[:n_fac], dtype=np.float64), 0.0, 1.0))
         y_key = y_cand.astype(np.int8).tobytes()
         if y_key not in y_cache:
-            rem_lp = float(arm_time_limit - elapsed_cum)
-            if rem_lp <= 1e-3:
-                break
-            comp = solve_fixed_y_lp_completion(inst, y_cand, time_limit=rem_lp)
+            comp = solve_fixed_y_lp_completion(
+                inst, y_cand, time_limit=rem_lp, deadline_monotonic=deadline_mono
+            )
             c_led: CostBreakdown = comp["cost_ledger"]
             if c_led.verification_sec != 0.0:
                 raise AssertionError("LPComp billed verification_sec instead of subsolve_sec!")
             ledger.add(c_led)
-            elapsed_cum += float(comp["wall_sec"])
             y_cache[y_key] = comp
         else:
             comp = y_cache[y_key]
 
-        if comp["status_ok"] and comp["solution"] is not None:
+        t_now_obs = time.perf_counter() - t_arm0
+        if (
+            comp["status_ok"]
+            and comp["solution"] is not None
+            and comp.get("completed_within_deadline", True)
+            and t_now_obs <= float(arm_time_limit) + 1e-9
+        ):
             n_lp_ok += 1
             sol_x = np.asarray(comp["solution"], dtype=np.float64)
             obj_val = float(comp["objective"])
@@ -1411,12 +1540,17 @@ def _run_qy_lpcomp_arm(
             if math.isfinite(k2_thresh) and obj_val <= k2_thresh + 1e-9:
                 n_k2 += 1
                 if not math.isfinite(pre_solve_tk2):
-                    pre_solve_tk2 = elapsed_cum
+                    pre_solve_tk2 = t_now_obs
 
-    pre_solve_sec = float(ledger.wall_sec)
-    rem_milp = max(0.0, arm_time_limit - pre_solve_sec)
+    pre_solve_obs_sec = time.perf_counter() - t_arm0
+    rem_milp = max(0.0, deadline_mono - time.perf_counter())
     prop_ids = list(sr.metadata.get("proposal_ids", []))
     raw_hashes = list(sr.metadata.get("raw_candidate_hashes", []))
+
+    def _finalize_clocks() -> Tuple[float, float]:
+        obs_w = time.perf_counter() - t_arm0
+        acc_w = obs_w + max(0.0, accounted_gen_sec - obs_gen_sec)
+        return obs_w, acc_w
 
     base_meta: Dict[str, Any] = {
         "validity_kind": (
@@ -1433,11 +1567,13 @@ def _run_qy_lpcomp_arm(
         "online_update_count": 0,
         "arm_time_limit_sec": json_safe_float(arm_time_limit),
         "remaining_budget_before_milp_sec": json_safe_float(rem_milp),
+        "observed_generation_sec": json_safe_float(obs_gen_sec),
+        "accounted_generation_sec": json_safe_float(accounted_gen_sec),
         "k_samples": int(k_samples),
         "n_unique_y": int(len(y_cache)),
         "n_lpcomp_ok": int(n_lp_ok),
-        "sample_in_R_rate": json_safe_float(n_in_r / float(k_samples)),
-        "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(k_samples)),
+        "sample_in_R_rate": json_safe_float(n_in_r / float(max(1, k_samples))),
+        "sample_in_K_0p02_rate": json_safe_float(n_k2 / float(max(1, k_samples))),
         "y_sampling_semantics": sr.sampling_semantics.value,
         "sampling_semantics": SamplingSemantics.REPAIRED_PUSHFORWARD.value,
         "accepted_ratio": (
@@ -1446,7 +1582,7 @@ def _run_qy_lpcomp_arm(
         "rejection_exhausted": bool(sr.metadata.get("rejection_exhausted", False)),
         "lpcomp_subsolve_sec": json_safe_float(ledger.subsolve_sec),
         "pre_solve_verification_sec": json_safe_float(ledger.verification_sec),
-        "pre_solve_sec": json_safe_float(pre_solve_sec),
+        "pre_solve_sec": json_safe_float(pre_solve_obs_sec),
         "pre_solve_T_K_2pct": json_safe_float(pre_solve_tk2),
         "pre_solve_best_obj": json_safe_float(best_any_obj),
         "proposal_ids": prop_ids,
@@ -1472,21 +1608,30 @@ def _run_qy_lpcomp_arm(
     # Restricted MILP branch (YA-Qy-LPComp when cut active)
     if is_cut_active:
         assert cut_domain is not None and tracker is not None
-        if rem_milp <= 1e-3:
+        if rem_milp <= 0.005:
             fp, rh, rin, rsrc = _pick_ret(None, math.inf, "none", active_dom)
+            obs_wall, acc_wall = _finalize_clocks()
+            ledger.wall_sec = obs_wall
             return {
                 **base_meta,
                 "is_cut_active": True,
                 "is_restricted_domain": True,
+                "bound_scope": "restricted_epoch",
+                "region_epoch": 0,
                 "fell_back_to_full_domain": False,
                 "fallback_reason": "time_limit_exhausted_pre_solve",
                 "remaining_budget_before_fallback_sec": None,
                 "status": "time_limit",
                 "primal_value": json_safe_float(fp),
                 "solver_primal_value": "+inf",
+                "achieved_primal_U": "+inf",
+                "achieved_dual_L": "-inf",
+                "actual_gap": "+inf",
                 "returned_subject_hash": rh,
                 "returned_in_R": rin,
                 "returned_source": rsrc,
+                "solver_subject_hash": None,
+                "solver_in_R": False,
                 "dual_bound": None,
                 "restricted_dual_bound": "-inf",
                 "restricted_gap": None,
@@ -1499,7 +1644,13 @@ def _run_qy_lpcomp_arm(
                 "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
                 "T_K_2pct": json_safe_float(pre_solve_tk2),
                 "T_cert_2pct": "+inf",
-                "total_wall_sec": json_safe_float(pre_solve_sec),
+                "t_cert_global_2pct": "+inf",
+                "t_cert_stat_target": "+inf",
+                "delivered_global_2pct_within_deadline": False,
+                "delivered_stat_within_deadline": False,
+                "total_wall_sec": json_safe_float(obs_wall),
+                "observed_wall_sec": json_safe_float(obs_wall),
+                "accounted_standalone_sec": json_safe_float(acc_wall),
                 "solver_run_sec": 0.0,
                 "mip_node_count": 0,
                 "warmstart_attempted": False,
@@ -1507,6 +1658,7 @@ def _run_qy_lpcomp_arm(
                 "cost_breakdown": _cost_to_dict(ledger),
             }
 
+        t_rest_start_rel = time.perf_counter() - t_arm0
         rest_rec, rest_tel = solve_milp_with_discovery(
             inst,
             time_limit=rem_milp,
@@ -1515,6 +1667,10 @@ def _run_qy_lpcomp_arm(
             warmstart_x=best_in_r_x,
             cut_constraints=active_dom,
             is_restricted_domain=True,
+            r_cut=r_cut,
+            r_target=r_target,
+            region_epoch=0,
+            deadline_monotonic=deadline_mono,
         )
         assert rest_rec.is_restricted_domain is True
         rest_wall = float(rest_tel["total_wall_sec"])
@@ -1527,27 +1683,34 @@ def _run_qy_lpcomp_arm(
         )
         if needs_fb:
             tracker.fallback_to_full_domain(reason=f"restricted_milp_{rest_rec.status}")
-            rem_fb = max(0.0, arm_time_limit - (pre_solve_sec + rest_wall))
-            if rem_fb <= 1e-3:
-                total_wall = pre_solve_sec + rest_wall
+            rem_fb = max(0.0, deadline_mono - time.perf_counter())
+            if rem_fb <= 0.005:
+                obs_wall, acc_wall = _finalize_clocks()
                 ledger.oracle_calls += 1
                 ledger.subsolve_sec += rest_wall
                 ledger.failed_retries += 1
-                ledger.wall_sec = total_wall
+                ledger.wall_sec = obs_wall
                 fp, rh, rin, rsrc = _pick_ret(None, math.inf, "none", active_dom)
                 return {
                     **base_meta,
                     "is_cut_active": True,
                     "is_restricted_domain": False,
+                    "bound_scope": "global",
+                    "region_epoch": 1,
                     "fell_back_to_full_domain": True,
                     "fallback_reason": f"restricted_milp_{rest_rec.status}_fallback_skipped_no_budget",
                     "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
                     "status": "time_limit",
                     "primal_value": json_safe_float(fp),
                     "solver_primal_value": "+inf",
+                    "achieved_primal_U": "+inf",
+                    "achieved_dual_L": "-inf",
+                    "actual_gap": "+inf",
                     "returned_subject_hash": rh,
                     "returned_in_R": rin,
                     "returned_source": rsrc,
+                    "solver_subject_hash": None,
+                    "solver_in_R": False,
                     "dual_bound": "-inf",
                     "restricted_dual_bound": json_safe_float(rest_rec.dual_bound),
                     "restricted_gap": None,
@@ -1558,7 +1721,13 @@ def _run_qy_lpcomp_arm(
                     "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
                     "T_K_2pct": json_safe_float(pre_solve_tk2),
                     "T_cert_2pct": "+inf",
-                    "total_wall_sec": json_safe_float(total_wall),
+                    "t_cert_global_2pct": "+inf",
+                    "t_cert_stat_target": "+inf",
+                    "delivered_global_2pct_within_deadline": False,
+                    "delivered_stat_within_deadline": False,
+                    "total_wall_sec": json_safe_float(obs_wall),
+                    "observed_wall_sec": json_safe_float(obs_wall),
+                    "accounted_standalone_sec": json_safe_float(acc_wall),
                     "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
                     "mip_node_count": int(rest_tel["mip_node_count"]),
                     "warmstart_attempted": bool(rest_rec.warmstart_attempted),
@@ -1566,6 +1735,7 @@ def _run_qy_lpcomp_arm(
                     "cost_breakdown": _cost_to_dict(ledger),
                 }
 
+            t_fb_start_rel = time.perf_counter() - t_arm0
             fb_rec, fb_tel = solve_milp_with_discovery(
                 inst,
                 time_limit=rem_fb,
@@ -1574,28 +1744,36 @@ def _run_qy_lpcomp_arm(
                 warmstart_x=best_any_x,
                 cut_constraints=None,
                 is_restricted_domain=False,
+                r_cut=r_cut,
+                r_target=r_target,
+                region_epoch=1,
+                deadline_monotonic=deadline_mono,
             )
-            total_wall = pre_solve_sec + rest_wall + float(fb_tel["total_wall_sec"])
+            obs_wall, acc_wall = _finalize_clocks()
             ledger.oracle_calls += 2
             ledger.subsolve_sec += rest_wall + float(fb_tel["total_wall_sec"])
             ledger.failed_retries += 1
-            ledger.wall_sec = total_wall
+            ledger.wall_sec = obs_wall
             fb_tk2 = first_hit_from_events(fb_tel["incumbent_events"], k2_thresh)
             if math.isfinite(pre_solve_tk2):
                 end_tk2 = pre_solve_tk2
                 hit_phase = "pre_solve"
             elif math.isfinite(fb_tk2):
-                end_tk2 = (
-                    pre_solve_sec
-                    + rest_wall
+                end_tk2 = _censor_arm_time(
+                    t_fb_start_rel
                     + float(fb_tel["build_sec"])
                     + float(fb_tel["warmstart_prep_sec"])
-                    + fb_tk2
+                    + fb_tk2,
+                    arm_time_limit,
                 )
-                hit_phase = "fallback_milp"
+                hit_phase = "fallback_milp" if math.isfinite(end_tk2) else "unreached"
             else:
                 end_tk2 = math.inf
                 hit_phase = "unreached"
+            t_cert_g2 = _arm_rel_time(fb_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_time_limit)
+            t_cert_stat = _arm_rel_time(fb_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+            delivered_g2 = bool(fb_tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_cert_g2))
+            delivered_stat = bool(fb_tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat))
             fp, rh, rin, rsrc = _pick_ret(
                 fb_rec.primal_solution, float(fb_rec.primal_value), "fallback_full_solver_incumbent", active_dom
             )
@@ -1603,12 +1781,17 @@ def _run_qy_lpcomp_arm(
                 **base_meta,
                 "is_cut_active": True,
                 "is_restricted_domain": False,
+                "bound_scope": str(fb_tel["bound_scope"]),
+                "region_epoch": int(fb_tel["region_epoch"]),
                 "fell_back_to_full_domain": True,
                 "fallback_reason": f"restricted_milp_{rest_rec.status}",
                 "remaining_budget_before_fallback_sec": json_safe_float(rem_fb),
                 "status": str(fb_rec.status),
                 "primal_value": json_safe_float(fp),
                 "solver_primal_value": json_safe_float(fb_rec.primal_value),
+                "achieved_primal_U": json_safe_float(fb_tel["achieved_primal_U"]),
+                "achieved_dual_L": json_safe_float(fb_tel["achieved_dual_L"]),
+                "actual_gap": json_safe_float(fb_tel["actual_gap"]),
                 "returned_subject_hash": rh,
                 "returned_in_R": rin,
                 "returned_source": rsrc,
@@ -1621,12 +1804,14 @@ def _run_qy_lpcomp_arm(
                 "hit_K_2pct": bool(math.isfinite(end_tk2)),
                 "K_2pct_hit_phase": hit_phase,
                 "T_K_2pct": json_safe_float(end_tk2),
-                "T_cert_2pct": json_safe_float(
-                    pre_solve_sec + rest_wall + float(fb_tel["build_sec"]) + float(fb_tel["warmstart_prep_sec"]) + float(fb_tel["T_cert_2pct"])
-                    if math.isfinite(fb_tel["T_cert_2pct"])
-                    else math.inf
-                ),
-                "total_wall_sec": json_safe_float(total_wall),
+                "T_cert_2pct": json_safe_float(t_cert_g2),
+                "t_cert_global_2pct": json_safe_float(t_cert_g2),
+                "t_cert_stat_target": json_safe_float(t_cert_stat),
+                "delivered_global_2pct_within_deadline": delivered_g2,
+                "delivered_stat_within_deadline": delivered_stat,
+                "total_wall_sec": json_safe_float(obs_wall),
+                "observed_wall_sec": json_safe_float(obs_wall),
+                "accounted_standalone_sec": json_safe_float(acc_wall),
                 "solver_run_sec": json_safe_float(
                     float(rest_tel["solver_run_sec"]) + float(fb_tel["solver_run_sec"])
                 ),
@@ -1637,25 +1822,30 @@ def _run_qy_lpcomp_arm(
             }
 
         # Restricted MILP succeeded inside YA
-        total_wall = pre_solve_sec + rest_wall
+        obs_wall, acc_wall = _finalize_clocks()
         ledger.oracle_calls += 1
         ledger.subsolve_sec += rest_wall
-        ledger.wall_sec = total_wall
+        ledger.wall_sec = obs_wall
         rest_tk2 = first_hit_from_events(rest_tel["incumbent_events"], k2_thresh)
         if math.isfinite(pre_solve_tk2):
             end_tk2 = pre_solve_tk2
             hit_phase = "pre_solve"
         elif math.isfinite(rest_tk2):
-            end_tk2 = (
-                pre_solve_sec
+            end_tk2 = _censor_arm_time(
+                t_rest_start_rel
                 + float(rest_tel["build_sec"])
                 + float(rest_tel["warmstart_prep_sec"])
-                + rest_tk2
+                + rest_tk2,
+                arm_time_limit,
             )
-            hit_phase = "restricted_milp"
+            hit_phase = "restricted_milp" if math.isfinite(end_tk2) else "unreached"
         else:
             end_tk2 = math.inf
             hit_phase = "unreached"
+        t_cert_stat = _arm_rel_time(rest_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+        delivered_stat = bool(
+            rest_in_r and rest_tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat)
+        )
         fp, rh, rin, rsrc = _pick_ret(
             rest_rec.primal_solution, float(rest_rec.primal_value), "restricted_solver_incumbent", active_dom
         )
@@ -1663,12 +1853,17 @@ def _run_qy_lpcomp_arm(
             **base_meta,
             "is_cut_active": True,
             "is_restricted_domain": True,
+            "bound_scope": str(rest_tel["bound_scope"]),
+            "region_epoch": int(rest_tel["region_epoch"]),
             "fell_back_to_full_domain": False,
             "fallback_reason": None,
             "remaining_budget_before_fallback_sec": None,
             "status": str(rest_rec.status),
             "primal_value": json_safe_float(fp),
             "solver_primal_value": json_safe_float(rest_rec.primal_value),
+            "achieved_primal_U": json_safe_float(rest_tel["achieved_primal_U"]),
+            "achieved_dual_L": json_safe_float(rest_tel["achieved_dual_L"]),
+            "actual_gap": json_safe_float(rest_tel["actual_gap"]),
             "returned_subject_hash": rh,
             "returned_in_R": rin,
             "returned_source": rsrc,
@@ -1689,7 +1884,13 @@ def _run_qy_lpcomp_arm(
             "K_2pct_hit_phase": hit_phase,
             "T_K_2pct": json_safe_float(end_tk2),
             "T_cert_2pct": "+inf",
-            "total_wall_sec": json_safe_float(total_wall),
+            "t_cert_global_2pct": "+inf",
+            "t_cert_stat_target": json_safe_float(t_cert_stat),
+            "delivered_global_2pct_within_deadline": False,
+            "delivered_stat_within_deadline": delivered_stat,
+            "total_wall_sec": json_safe_float(obs_wall),
+            "observed_wall_sec": json_safe_float(obs_wall),
+            "accounted_standalone_sec": json_safe_float(acc_wall),
             "solver_run_sec": json_safe_float(rest_tel["solver_run_sec"]),
             "mip_node_count": int(rest_tel["mip_node_count"]),
             "warmstart_attempted": bool(rest_rec.warmstart_attempted),
@@ -1698,18 +1899,25 @@ def _run_qy_lpcomp_arm(
         }
 
     # Full-domain MILP branch (FullDom-Qy-LPComp or YA with q_hat == +inf)
-    if rem_milp <= 1e-3:
+    if rem_milp <= 0.005:
         fp, rh, rin, rsrc = _pick_ret(None, math.inf, "none", active_dom)
+        obs_wall, acc_wall = _finalize_clocks()
+        ledger.wall_sec = obs_wall
         return {
             **base_meta,
             "is_cut_active": False,
             "is_restricted_domain": False,
+            "bound_scope": "global",
+            "region_epoch": 0,
             "fell_back_to_full_domain": bool(is_restricted_arm),
             "fallback_reason": "time_limit_exhausted_pre_solve",
             "remaining_budget_before_fallback_sec": None,
             "status": "time_limit",
             "primal_value": json_safe_float(fp),
             "solver_primal_value": "+inf",
+            "achieved_primal_U": "+inf",
+            "achieved_dual_L": "-inf",
+            "actual_gap": "+inf",
             "returned_subject_hash": rh,
             "returned_in_R": rin,
             "returned_source": rsrc,
@@ -1723,7 +1931,13 @@ def _run_qy_lpcomp_arm(
             "K_2pct_hit_phase": "pre_solve" if math.isfinite(pre_solve_tk2) else "unreached",
             "T_K_2pct": json_safe_float(pre_solve_tk2),
             "T_cert_2pct": "+inf",
-            "total_wall_sec": json_safe_float(pre_solve_sec),
+            "t_cert_global_2pct": "+inf",
+            "t_cert_stat_target": "+inf",
+            "delivered_global_2pct_within_deadline": False,
+            "delivered_stat_within_deadline": False,
+            "total_wall_sec": json_safe_float(obs_wall),
+            "observed_wall_sec": json_safe_float(obs_wall),
+            "accounted_standalone_sec": json_safe_float(acc_wall),
             "solver_run_sec": 0.0,
             "mip_node_count": 0,
             "warmstart_attempted": False,
@@ -1731,6 +1945,7 @@ def _run_qy_lpcomp_arm(
             "cost_breakdown": _cost_to_dict(ledger),
         }
 
+    t_full_start_rel = time.perf_counter() - t_arm0
     rec, tel = solve_milp_with_discovery(
         inst,
         time_limit=rem_milp,
@@ -1739,23 +1954,31 @@ def _run_qy_lpcomp_arm(
         warmstart_x=best_any_x,
         cut_constraints=None,
         is_restricted_domain=False,
+        r_cut=r_cut,
+        r_target=r_target,
+        region_epoch=0,
+        deadline_monotonic=deadline_mono,
     )
     assert rec.is_restricted_domain is False
-    total_wall = pre_solve_sec + float(tel["total_wall_sec"])
+    obs_wall, acc_wall = _finalize_clocks()
     ledger.oracle_calls += 1
     ledger.subsolve_sec += float(tel["total_wall_sec"])
-    ledger.wall_sec = total_wall
+    ledger.wall_sec = obs_wall
     s_tk2 = first_hit_from_events(tel["incumbent_events"], k2_thresh)
     milp_pre = float(tel["build_sec"]) + float(tel["warmstart_prep_sec"])
     if math.isfinite(pre_solve_tk2):
         end_tk2 = pre_solve_tk2
         hit_phase = "pre_solve"
     elif math.isfinite(s_tk2):
-        end_tk2 = pre_solve_sec + milp_pre + s_tk2
-        hit_phase = "full_domain_milp"
+        end_tk2 = _censor_arm_time(t_full_start_rel + milp_pre + s_tk2, arm_time_limit)
+        hit_phase = "full_domain_milp" if math.isfinite(end_tk2) else "unreached"
     else:
         end_tk2 = math.inf
         hit_phase = "unreached"
+    t_cert_g2 = _arm_rel_time(tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_time_limit)
+    t_cert_stat = _arm_rel_time(tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_time_limit)
+    delivered_g2 = bool(tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_cert_g2))
+    delivered_stat = bool(tel.get("delivered_stat_within_deadline") and math.isfinite(t_cert_stat))
     fp, rh, rin, rsrc = _pick_ret(
         rec.primal_solution, float(rec.primal_value), "full_domain_solver_incumbent", active_dom
     )
@@ -1763,12 +1986,17 @@ def _run_qy_lpcomp_arm(
         **base_meta,
         "is_cut_active": False,
         "is_restricted_domain": False,
+        "bound_scope": str(tel["bound_scope"]),
+        "region_epoch": int(tel["region_epoch"]),
         "fell_back_to_full_domain": bool(is_restricted_arm),
         "fallback_reason": "infinite_calibrated_q_hat" if is_restricted_arm else None,
         "remaining_budget_before_fallback_sec": None,
         "status": str(rec.status),
         "primal_value": json_safe_float(fp),
         "solver_primal_value": json_safe_float(rec.primal_value),
+        "achieved_primal_U": json_safe_float(tel["achieved_primal_U"]),
+        "achieved_dual_L": json_safe_float(tel["achieved_dual_L"]),
+        "actual_gap": json_safe_float(tel["actual_gap"]),
         "returned_subject_hash": rh,
         "returned_in_R": rin,
         "returned_source": rsrc,
@@ -1781,12 +2009,14 @@ def _run_qy_lpcomp_arm(
         "hit_K_2pct": bool(math.isfinite(end_tk2)),
         "K_2pct_hit_phase": hit_phase,
         "T_K_2pct": json_safe_float(end_tk2),
-        "T_cert_2pct": json_safe_float(
-            pre_solve_sec + milp_pre + float(tel["T_cert_2pct"])
-            if math.isfinite(tel["T_cert_2pct"])
-            else math.inf
-        ),
-        "total_wall_sec": json_safe_float(total_wall),
+        "T_cert_2pct": json_safe_float(t_cert_g2),
+        "t_cert_global_2pct": json_safe_float(t_cert_g2),
+        "t_cert_stat_target": json_safe_float(t_cert_stat),
+        "delivered_global_2pct_within_deadline": delivered_g2,
+        "delivered_stat_within_deadline": delivered_stat,
+        "total_wall_sec": json_safe_float(obs_wall),
+        "observed_wall_sec": json_safe_float(obs_wall),
+        "accounted_standalone_sec": json_safe_float(acc_wall),
         "solver_run_sec": json_safe_float(tel["solver_run_sec"]),
         "mip_node_count": int(tel["mip_node_count"]),
         "warmstart_attempted": bool(rec.warmstart_attempted),
@@ -1881,7 +2111,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
         sigma_cont=st["cont_std"],
         a_b=a_b,
         a_c=a_c,
-        empty_binary_fallback="relax_coord_to_full",
+        empty_binary_fallback="monotone_nearest_union",
     )
     dom_Y = BinaryAggregateCutDomain(
         context=ctx,
@@ -1892,7 +2122,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
         s_ind=1.0,
         s_pair=1.0,
         s_total=1.0,
-        empty_binary_fallback="relax_coord_to_full",
+        empty_binary_fallback="monotone_nearest_union",
     )
     dom_YA = BinaryAggregateCutDomain(
         context=ctx,
@@ -1903,7 +2133,7 @@ def cmd_stage3_single(args: argparse.Namespace) -> int:
         s_ind=s_ind,
         s_pair=s_pair,
         s_total=s_total,
-        empty_binary_fallback="relax_coord_to_full",
+        empty_binary_fallback="monotone_nearest_union",
     )
 
     # Geometry & retention audit across J, Y, YA
