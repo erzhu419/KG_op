@@ -1,12 +1,12 @@
 {
   "binding_provenance": {
-    "binding_body_sha256": "0812275cc13c95adbc5be9bb6850974bb7ce5fe06f4bd6a43e4d1f579cda1537",
-    "generated_utc": "2026-11-29T04:26:42.379671+00:00"
+    "binding_body_sha256": "f0a8af8a6f8159482488b23ec93dfb0a9342783061f98f4915475b9841df34b4",
+    "generated_utc": "2026-11-29T05:27:13.068536+00:00"
   },
   "binding_version": "phase1b_tracka_launch_binding_v1",
   "protocol_authority": "GPT-6 Pro Round-5 Review \u00a7\u00a73.1\u20133.4, \u00a77 Item 3 (2026-11-29)",
   "git_provenance": {
-    "base_git_head": "c97c89aec9c8b219f75b972a8cdf49ff79d8e689",
+    "base_git_head": "23d74a8057858202526b7c5e568592ad88d28add",
     "working_tree_has_round6_patches": false,
     "note": "Execution snapshot is uniquely bound by exact per-file SHA-256 hashes in `finalized_core_module_hashes` (NOT mislabeled as unmodified base HEAD)."
   },
@@ -43,7 +43,7 @@
       "src/stalactite/monotone_relaxation.py": "0f642d60085a82f9e5ac807419c64a052602a324a1215fe6f83e2b88703551af",
       "src/benchmarks/track_a_2sp_cflp.py": "7038e130513d8c12858cef4bd9a170e481f56e316f61fc434c7c7b5de4ce0c5c",
       "src/benchmarks/track_a_phase1a_adapter.py": "f310891c807a6b336c3178bc2b71a33468fd30e086185870839ab97dc9da43bf",
-      "src/rendezvous/tracka_dynamic_protocol.py": "5ff441604b264212c52e423734628017f292cd4abd5696a76b68bcdfb2f3973c",
+      "src/rendezvous/tracka_dynamic_protocol.py": "e73fa39d8182e99c06d6e5a9e6e2051d484b71cf1bee90e44e709a550e59ac01",
       "experiments/run_phase1b_tracka_cluster.py": "51dc8bdcbe8165f719af80075243d66bb0b6a2aa2046f152f99b52e6b97e8b5e",
       "experiments/dispatch_phase1b_tracka.py": "bcce01c6aae79ee31b460743ac0443321f1c1b01438e1aa210ee79637a940bb5",
       "src/stalagmite/l1_parametric_law.py": "8991861d6879de2b2dfc5d9f1758838ee89d734784b3f3c601a8a4b85857f5cb",
@@ -52,7 +52,7 @@
       "experiments/run_phase1a_tracka_cluster.py": "6606ac5c7b142dea66f78e3d453374890c6b64ad7c2687028d5c6b2dfab0f943"
     },
     "n_modules_hashed": 12,
-    "combined_core_modules_sha256": "3908f661ab952253ea63a2ec996382a60b46898a3e8874dde98fc669870be5de"
+    "combined_core_modules_sha256": "36a263218afa06eb9c32d7d726e50fd71a8a8f4137031dabf4b190da696d45bd"
   },
   "ten_arm_dispatch_mapping": [
     {
