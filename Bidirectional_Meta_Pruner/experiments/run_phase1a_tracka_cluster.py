@@ -3776,6 +3776,31 @@ def evaluate_run_certificate_delivery(
     }
 
 
+EXCHANGEABLE_ID_SLICE_IDS = frozenset({"ID", "ID_primary", "ID_mixed"})
+
+
+def resolve_is_exchangeable_id(
+    slice_id: str, is_exchangeable_id: Optional[bool] = None
+) -> bool:
+    """Explicit ID/OOD exchangeability validity contract (Round-6 R5-3).
+
+    Only explicitly declared confirmatory ID slices (`ID`, `ID_primary`, `ID_mixed`) are
+    eligible to be `True`. `Spatial_OOD`, `OOD_demand_1p25x`, and ANY unknown slice default
+    strictly to `False` and CANNOT be promoted to `True` even via an explicit override.
+    Demoting an ID slice via `is_exchangeable_id=False` remains permitted (conservative).
+    """
+    is_declared_id = str(slice_id) in EXCHANGEABLE_ID_SLICE_IDS
+    if is_exchangeable_id is None:
+        return is_declared_id
+    flag = bool(is_exchangeable_id)
+    if flag and not is_declared_id:
+        raise ValueError(
+            f"Refusing to promote non-declared-ID slice {slice_id!r} to is_exchangeable_id=True; "
+            f"only {sorted(EXCHANGEABLE_ID_SLICE_IDS)} may carry exchangeable ID validity."
+        )
+    return flag
+
+
 def compute_service_separated_breakeven_for_cell(
     *,
     cell_key: str,
@@ -3788,6 +3813,7 @@ def compute_service_separated_breakeven_for_cell(
     delta_cut: float,
     r_cut: float = 0.02,
     r_target: Optional[float] = None,
+    is_exchangeable_id: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Compute P1-3 & Round-5 P1-B service-separated break-even: N_BE_K, N_BE_R, N_BE_global, N_BE_stat_quality."""
     _ = cell_key
@@ -3798,7 +3824,9 @@ def compute_service_separated_breakeven_for_cell(
     )
     eff_r_target = float(r_total)
     stat_gap_req = required_eps_r_for_stat_quality(eff_r_target, r_cut)
-    exchangeability_holds = bool(slice_id != "OOD_demand_1p25x")
+    exchangeability_holds = resolve_is_exchangeable_id(
+        slice_id, is_exchangeable_id=is_exchangeable_id
+    )
 
     to_sum = arms_cell["Target-Only"]
     to_evals = [
@@ -4121,7 +4149,7 @@ def compute_service_separated_breakeven_for_cell(
 
             n_be_stat = {
                 "service": "statistical_global_quality_combined",
-                "service_applicable": True,
+                "service_applicable": exchangeability_holds,
                 "r_cut": json_safe_float(r_cut),
                 "eps_R": json_safe_float(stat_gap_req),
                 "configured_mip_rel_gap": json_safe_float(mip_rel_gap),
@@ -4129,6 +4157,7 @@ def compute_service_separated_breakeven_for_cell(
                 "r_target": json_safe_float(eff_r_target),
                 "delta_cut": json_safe_float(delta_cut),
                 "validity_kind": val_kind,
+                "is_exchangeable_id": exchangeability_holds,
                 "exchangeability_holds": exchangeability_holds,
                 "stat_delivery_rate": json_safe_float(stat_delivery_rate),
                 "comparator_global_cert_2pct_delivery_rate": json_safe_float(to_cert2_rate),

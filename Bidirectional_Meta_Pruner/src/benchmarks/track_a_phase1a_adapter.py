@@ -20,6 +20,7 @@ Implements GPT-6 Pro Round-2 Review §2.4, §3.2, §4.2-4.5, §5.1-5.2 contracts
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import math
 import os
@@ -648,6 +649,7 @@ def solve_fixed_y_lp_completion(
             "solver_time_limit_passed_sec": None,
             "skipped_run_before_solve": True,
             "completed_within_deadline": False,
+            "t_available_monotonic": None,
             "cost_ledger": CostBreakdown(
                 oracle_calls=0,
                 verification_samples=0,
@@ -763,6 +765,7 @@ def solve_fixed_y_lp_completion(
                 "solver_time_limit_passed_sec": None,
                 "skipped_run_before_solve": True,
                 "completed_within_deadline": False,
+                "t_available_monotonic": None,
                 "cost_ledger": CostBreakdown(
                     oracle_calls=0,
                     verification_samples=0,
@@ -803,6 +806,7 @@ def solve_fixed_y_lp_completion(
             "solver_time_limit_passed_sec": solver_tl_passed,
             "skipped_run_before_solve": False,
             "completed_within_deadline": False,
+            "t_available_monotonic": None,
             "cost_ledger": CostBreakdown(
                 oracle_calls=1,
                 verification_samples=n_scen,
@@ -840,6 +844,7 @@ def solve_fixed_y_lp_completion(
             "solver_time_limit_passed_sec": solver_tl_passed,
             "skipped_run_before_solve": False,
             "completed_within_deadline": completed_within_deadline,
+            "t_available_monotonic": None,
             "cost_ledger": CostBreakdown(
                 oracle_calls=1,
                 verification_samples=n_scen,
@@ -883,6 +888,7 @@ def solve_fixed_y_lp_completion(
             "solver_time_limit_passed_sec": solver_tl_passed,
             "skipped_run_before_solve": False,
             "completed_within_deadline": completed_within_deadline,
+            "t_available_monotonic": None,
             "cost_ledger": CostBreakdown(
                 oracle_calls=1,
                 verification_samples=n_scen,
@@ -910,6 +916,7 @@ def solve_fixed_y_lp_completion(
         "solver_time_limit_passed_sec": solver_tl_passed,
         "skipped_run_before_solve": False,
         "completed_within_deadline": completed_within_deadline,
+        "t_available_monotonic": float(t_solve_end),
         "cost_ledger": CostBreakdown(
             oracle_calls=1,
             verification_samples=n_scen,
@@ -955,6 +962,31 @@ def _parse_root_bound_from_log(log_text: str) -> Optional[float]:
     return best_root_db
 
 
+@dataclass
+class InBudgetSolverStateSnapshot:
+    """Atomic in-budget solver state S_{<=D} updated strictly when t_abs <= eff_deadline (R5-1).
+
+    Unifies `(x, U, L, gap, proof_status, t_available, region_epoch, subject_hash)` so post-deadline
+    solver returns can NEVER leak a different equal-objective subject, a late dual bound, a mixed
+    gap, or a post-deadline `optimal` status into online records, pools, ledgers, or feedback.
+    """
+
+    primal_x: Optional[np.ndarray] = None
+    primal_val: float = math.inf
+    dual_bound: float = -math.inf
+    mip_gap: float = math.inf
+    proof_status: str = "time_limit"
+    t_available_monotonic: Optional[float] = None
+    primal_t_available_monotonic: Optional[float] = None
+    dual_t_available_monotonic: Optional[float] = None
+    region_epoch: int = 0
+    subject_hash: Optional[str] = None
+    feas_res: float = math.inf
+    int_res: float = math.inf
+    domain_subject_ok: bool = False
+    in_budget_proven_optimal: bool = False
+
+
 def solve_milp_with_discovery(
     instance: TrackACFLPInstance,
     *,
@@ -971,14 +1003,17 @@ def solve_milp_with_discovery(
     region_epoch: int = 0,
     deadline_monotonic: Optional[float] = None,
 ) -> Tuple[TruthRecord, Dict[str, Any]]:
-    """Single-threaded HiGHS solve with direct scalar discovery timestamps, P1-B certificate delivery & P1-C deadline.
+    """Single-threaded HiGHS solve with direct scalar discovery timestamps, P1-B certificate delivery, P1-C & R5-1 deadline snapshot.
 
     NEVER receives `L_ref`; ex-post `T_K_2pct` is evaluated externally from `incumbent_events`.
     P1-B: Tracks live `t_cert_stat_target` and `t_cert_global_2pct` crossings inside HiGHS callbacks
     and at solver termination, recording explicit per-run certificate delivery telemetry.
-    P1-C: Computes remaining time `rem = eff_deadline - time.perf_counter()` AFTER model build and
+    P1-C / R5-1: Computes remaining time `rem = eff_deadline - time.perf_counter()` AFTER model build and
     warm-start preparation, RIGHT BEFORE calling `h.run()`. Skips `h.run()` when `rem <= 0.005`,
-    censors strictly post-deadline incumbents/certificates, and records full `observed_wall_sec`.
+    maintains a single atomic in-budget state snapshot S_{<=D} updated strictly when `t_abs <= eff_deadline`,
+    unconditionally restores `(x, U, L, gap, status)` from S_{<=D} whenever `t_run_end_abs > eff_deadline`,
+    quarantines raw late terminal state exclusively in `telemetry["late_post_deadline_audit"]`,
+    and records full `observed_wall_sec`.
     """
     t0 = time.perf_counter()
     eff_deadline = math.inf
@@ -1088,13 +1123,30 @@ def solve_milp_with_discovery(
             "delivered_stat_within_deadline": False,
             "delivered_global_2pct_within_deadline": False,
             "domain_subject_ok": False,
-            # P1-C deadline telemetry
+            # P1-C / R5-1 deadline & atomic in-budget snapshot telemetry
             "failure_reason": "deadline_exhausted_before_solve",
             "skipped_run_before_solve": True,
             "remaining_budget_before_run_sec": max(0.0, float(rem_sec_val)),
             "solver_time_limit_passed_sec": None,
             "post_deadline_events_censored_count": 0,
             "terminated_within_deadline": False,
+            "primal_within_deadline": False,
+            "primal_t_available_monotonic": None,
+            "dual_t_available_monotonic": None,
+            "in_budget_subject_hash": None,
+            "in_budget_proven_optimal": False,
+            "in_budget_state_snapshot": {
+                "primal_value": math.inf,
+                "dual_bound": -math.inf,
+                "mip_gap": math.inf,
+                "proof_status": "time_limit",
+                "t_available_monotonic": None,
+                "primal_t_available_monotonic": None,
+                "dual_t_available_monotonic": None,
+                "region_epoch": int(region_epoch),
+                "subject_hash": None,
+            },
+            "late_post_deadline_audit": None,
         }
         return rec_skip, tel_skip
 
@@ -1117,6 +1169,22 @@ def solve_milp_with_discovery(
     log_fd, log_path = tempfile.mkstemp(prefix="highs_p1a_", suffix=".log")
     os.close(log_fd)
 
+    def _check_subject_in_domain(x_vec: np.ndarray) -> Tuple[bool, float, float]:
+        f_r, i_r = check_first_stage_residuals(instance, x_vec)
+        cut_ok = (
+            bool(cut_constraints.contains(x_vec, tol=1e-6))
+            if isinstance(cut_constraints, CutDomain)
+            else _check_cut_satisfaction(x_vec, cut_spec, tol=1e-6)
+        )
+        ok_dom = bool(
+            math.isfinite(f_r)
+            and math.isfinite(i_r)
+            and f_r <= 1e-6
+            and i_r <= 1e-6
+            and cut_ok
+        )
+        return ok_dom, float(f_r), float(i_r)
+
     skipped_before_run = False
     rem_before_run: float = float(time_limit)
     solver_tl_passed: Optional[float] = None
@@ -1134,10 +1202,12 @@ def solve_milp_with_discovery(
     incumbent_pool: List[np.ndarray] = []
     incumbent_events: List[Tuple[float, float]] = []
     best_seen_primal = math.inf
-    best_in_budget_x: Optional[np.ndarray] = None
-    best_in_budget_val: float = math.inf
-    late_post_deadline_primal_val: Optional[float] = None
-    primal_within_deadline: bool = True
+    snapshot = InBudgetSolverStateSnapshot(region_epoch=int(region_epoch))
+    late_post_deadline_audit: Optional[Dict[str, Any]] = None
+    primal_within_deadline: bool = False
+    primal_t_available_mono: Optional[float] = None
+    dual_t_available_mono: Optional[float] = None
+    in_budget_proven_optimal: bool = False
     best_root_dual = -math.inf
     t_first_incumbent = math.inf
     t_gap_2pct = math.inf
@@ -1160,6 +1230,55 @@ def solve_milp_with_discovery(
     info = None
     sol_out = None
     log_text = ""
+
+    def _update_snapshot_in_budget(
+        t_abs: float,
+        *,
+        sol_x: Optional[np.ndarray] = None,
+        p_val: float = math.inf,
+        d_val: float = -math.inf,
+    ) -> None:
+        if math.isfinite(eff_deadline) and t_abs > eff_deadline:
+            return
+        if math.isfinite(d_val) and abs(d_val) < 1e18:
+            if d_val > snapshot.dual_bound:
+                snapshot.dual_bound = float(d_val)
+                snapshot.dual_t_available_monotonic = float(t_abs)
+                snapshot.t_available_monotonic = float(t_abs)
+        if sol_x is not None:
+            sol_arr = np.asarray(sol_x[: 2 * instance.n_fac], dtype=np.float64).copy()
+            if sol_arr.size == 2 * instance.n_fac and np.all(np.isfinite(sol_arr)):
+                ok_dom, f_s, i_s = _check_subject_in_domain(sol_arr)
+                if ok_dom:
+                    if math.isfinite(p_val) and abs(p_val) < 1e18:
+                        if snapshot.primal_x is None or p_val < snapshot.primal_val - 1e-9:
+                            snapshot.primal_x = sol_arr.copy()
+                            snapshot.primal_val = float(p_val)
+                            snapshot.subject_hash = exact_vector_hash(sol_arr)
+                            snapshot.primal_t_available_monotonic = float(t_abs)
+                            snapshot.t_available_monotonic = float(t_abs)
+                            snapshot.feas_res = f_s
+                            snapshot.int_res = i_s
+                            snapshot.domain_subject_ok = True
+                    if not any(np.array_equal(sol_arr, old) for old in incumbent_pool):
+                        incumbent_pool.append(sol_arr)
+                        if len(incumbent_pool) > 32:
+                            del incumbent_pool[:-32]
+        if (
+            snapshot.primal_x is not None
+            and snapshot.domain_subject_ok
+            and math.isfinite(snapshot.primal_val)
+            and math.isfinite(snapshot.dual_bound)
+            and abs(snapshot.dual_bound) < 1e18
+        ):
+            snap_gap = max(
+                0.0,
+                (snapshot.primal_val - snapshot.dual_bound) / max(abs(snapshot.primal_val), 1e-12),
+            )
+            snapshot.mip_gap = snap_gap
+            if snap_gap <= float(mip_rel_gap) + 1e-12:
+                snapshot.in_budget_proven_optimal = True
+                snapshot.proof_status = "optimal"
 
     try:
         t_build0 = time.perf_counter()
@@ -1247,7 +1366,7 @@ def solve_milp_with_discovery(
 
             def _on_improving_solution(event: Any) -> None:
                 nonlocal callback_error_count, best_seen_primal, t_first_incumbent
-                nonlocal post_deadline_events_censored, best_in_budget_x, best_in_budget_val
+                nonlocal post_deadline_events_censored
                 try:
                     t_abs = time.perf_counter()
                     if math.isfinite(eff_deadline) and t_abs > eff_deadline:
@@ -1258,25 +1377,24 @@ def solve_milp_with_discovery(
                     if data is None:
                         return
                     raw_sol = getattr(data, "mip_solution", None)
-                    p_val = float(getattr(data, "mip_primal_bound", math.inf))
-                    d_val = float(getattr(data, "mip_dual_bound", -math.inf))
+                    raw_p = getattr(data, "mip_primal_bound", math.inf)
+                    raw_d = getattr(data, "mip_dual_bound", -math.inf)
+                    p_val = float(raw_p) if raw_p is not None else math.inf
+                    d_val = float(raw_d) if raw_d is not None else -math.inf
+                    _update_snapshot_in_budget(t_abs, sol_x=raw_sol, p_val=p_val, d_val=d_val)
                     if math.isfinite(p_val) and abs(p_val) < 1e18:
                         if not math.isfinite(t_first_incumbent):
                             t_first_incumbent = t_now
                         if p_val < best_seen_primal - 1e-9:
                             best_seen_primal = p_val
                             incumbent_events.append((t_now, p_val))
-                        _update_gap_thresholds(t_now, t_abs, p_val, d_val)
-                    if raw_sol is not None:
-                        sol = np.asarray(raw_sol[: 2 * instance.n_fac], dtype=np.float64).copy()
-                        if sol.size == 2 * instance.n_fac and np.all(np.isfinite(sol)):
-                            if math.isfinite(p_val) and abs(p_val) < 1e18 and p_val < best_in_budget_val - 1e-9:
-                                best_in_budget_val = float(p_val)
-                                best_in_budget_x = sol.copy()
-                            if not any(np.array_equal(sol, old) for old in incumbent_pool):
-                                incumbent_pool.append(sol)
-                                if len(incumbent_pool) > 32:
-                                    del incumbent_pool[:-32]
+                        eff_p = (
+                            snapshot.primal_val
+                            if (snapshot.primal_x is not None and math.isfinite(snapshot.primal_val))
+                            else p_val
+                        )
+                        eff_d = snapshot.dual_bound if math.isfinite(snapshot.dual_bound) else d_val
+                        _update_gap_thresholds(t_now, t_abs, eff_p, eff_d)
                 except Exception:
                     callback_error_count += 1
 
@@ -1293,17 +1411,26 @@ def solve_milp_with_discovery(
                     if data is None:
                         return
                     nodes = int(getattr(data, "mip_node_count", 0))
-                    p_val = float(getattr(data, "mip_primal_bound", math.inf))
-                    d_val = float(getattr(data, "mip_dual_bound", -math.inf))
+                    raw_p = getattr(data, "mip_primal_bound", math.inf)
+                    raw_d = getattr(data, "mip_dual_bound", -math.inf)
+                    p_val = float(raw_p) if raw_p is not None else math.inf
+                    d_val = float(raw_d) if raw_d is not None else -math.inf
                     if nodes == 0 and math.isfinite(d_val) and abs(d_val) < 1e18:
                         best_root_dual = max(best_root_dual, d_val)
+                    _update_snapshot_in_budget(t_abs, sol_x=None, p_val=p_val, d_val=d_val)
                     if math.isfinite(p_val) and abs(p_val) < 1e18:
                         if not math.isfinite(t_first_incumbent):
                             t_first_incumbent = t_now
                         if p_val < best_seen_primal - 1e-9:
                             best_seen_primal = p_val
                             incumbent_events.append((t_now, p_val))
-                    _update_gap_thresholds(t_now, t_abs, p_val, d_val)
+                    eff_p = (
+                        snapshot.primal_val
+                        if (snapshot.primal_x is not None and math.isfinite(snapshot.primal_val))
+                        else p_val
+                    )
+                    eff_d = snapshot.dual_bound if math.isfinite(snapshot.dual_bound) else d_val
+                    _update_gap_thresholds(t_now, t_abs, eff_p, eff_d)
                 except Exception:
                     callback_error_count += 1
 
@@ -1389,34 +1516,51 @@ def solve_milp_with_discovery(
         )
 
     if model_status == highspy.HighsModelStatus.kOptimal:
-        status_str = "optimal"
+        raw_status_str = "optimal"
     elif model_status == highspy.HighsModelStatus.kTimeLimit:
-        status_str = "time_limit"
+        raw_status_str = "time_limit"
     elif model_status == highspy.HighsModelStatus.kInfeasible:
-        status_str = "infeasible"
+        raw_status_str = "infeasible"
     else:
-        status_str = "unknown" if run_st == highspy.HighsStatus.kOk else "unknown"
+        raw_status_str = "unknown" if run_st == highspy.HighsStatus.kOk else "unknown"
 
     assert sol_out is not None and info is not None
-    has_primal = bool(
+    raw_has_primal = bool(
         sol_out.value_valid
         and len(sol_out.col_value) >= 2 * instance.n_fac
-        and status_str != "infeasible"
+        and raw_status_str != "infeasible"
     )
 
-    domain_subject_ok = False
-    if has_primal:
+    raw_primal_x: Optional[np.ndarray] = None
+    raw_primal_val: float = math.inf
+    raw_dual_bd: float = (
+        math.inf
+        if raw_status_str == "infeasible"
+        else float(getattr(info, "mip_dual_bound", -math.inf))
+    )
+    raw_subject_hash: Optional[str] = None
+    raw_mip_gap: float = math.inf
+    raw_feas_res: float = math.inf
+    raw_int_res: float = math.inf
+    raw_domain_subject_ok: bool = False
+
+    if raw_has_primal:
         full_col = np.asarray(sol_out.col_value, dtype=np.float64)
-        primal_x = full_col[: 2 * instance.n_fac].copy()
-        primal_val = float(info.objective_function_value)
-        dual_bd = float(info.mip_dual_bound)
-        raw_gap = float(info.mip_gap)
-        if not np.isfinite(raw_gap):
-            denom = max(abs(primal_val), 1e-12)
-            mip_gap = abs(primal_val - dual_bd) / denom if np.isfinite(dual_bd) else math.inf
+        raw_primal_x = full_col[: 2 * instance.n_fac].copy()
+        raw_subject_hash = exact_vector_hash(raw_primal_x)
+        raw_primal_val = float(info.objective_function_value)
+        raw_dual_bd = float(info.mip_dual_bound)
+        info_gap = float(info.mip_gap)
+        if not np.isfinite(info_gap):
+            denom = max(abs(raw_primal_val), 1e-12)
+            raw_mip_gap = (
+                abs(raw_primal_val - raw_dual_bd) / denom
+                if (math.isfinite(raw_dual_bd) and abs(raw_dual_bd) < 1e18)
+                else math.inf
+            )
         else:
-            mip_gap = raw_gap
-        f_res_1, i_res_1 = check_first_stage_residuals(instance, primal_x)
+            raw_mip_gap = info_gap
+        f_res_1, i_res_1 = check_first_stage_residuals(instance, raw_primal_x)
         h_infeas = (
             float(info.max_primal_infeasibility)
             if np.isfinite(info.max_primal_infeasibility)
@@ -1427,75 +1571,180 @@ def solve_milp_with_discovery(
             if np.isfinite(info.max_integrality_violation)
             else math.inf
         )
-        feas_res = max(f_res_1, max(0.0, h_infeas))
-        int_res = max(i_res_1, max(0.0, h_int))
-
+        raw_feas_res = max(f_res_1, max(0.0, h_infeas))
+        raw_int_res = max(i_res_1, max(0.0, h_int))
         cut_ok_final = (
-            bool(cut_constraints.contains(primal_x, tol=1e-6))
+            bool(cut_constraints.contains(raw_primal_x, tol=1e-6))
             if isinstance(cut_constraints, CutDomain)
-            else _check_cut_satisfaction(primal_x, cut_spec, tol=1e-6)
+            else _check_cut_satisfaction(raw_primal_x, cut_spec, tol=1e-6)
         )
-        domain_subject_ok = bool(
-            math.isfinite(primal_val)
-            and math.isfinite(feas_res)
-            and math.isfinite(int_res)
-            and feas_res <= 1e-6
-            and int_res <= 1e-6
+        raw_domain_subject_ok = bool(
+            math.isfinite(raw_primal_val)
+            and math.isfinite(raw_feas_res)
+            and math.isfinite(raw_int_res)
+            and raw_feas_res <= 1e-6
+            and raw_int_res <= 1e-6
             and cut_ok_final
         )
 
-        # Only credit termination-time incumbent/certificate if termination occurred <= deadline!
-        if terminated_within_deadline and domain_subject_ok:
-            primal_within_deadline = True
-            if not math.isfinite(t_first_incumbent):
-                t_first_incumbent = solver_run_sec
-            if primal_val < best_seen_primal - 1e-9:
-                incumbent_events.append((solver_run_sec, primal_val))
-            _update_gap_thresholds(solver_run_sec, t_run_end_abs, primal_val, dual_bd)
-        elif not terminated_within_deadline:
-            # P1-C strict censoring: NEVER expose a strictly post-deadline incumbent as in-budget!
-            late_incumbent_detected = bool(
-                primal_val < best_in_budget_val - 1e-9
-                or (best_in_budget_x is None and not any(np.array_equal(primal_x, old) for old in incumbent_pool))
-            )
-            if late_incumbent_detected:
-                late_post_deadline_primal_val = float(primal_val)
-                post_deadline_events_censored += 1
-                if best_in_budget_x is not None and math.isfinite(best_in_budget_val):
-                    primal_x = best_in_budget_x.copy()
-                    primal_val = float(best_in_budget_val)
-                    f_ib, i_ib = check_first_stage_residuals(instance, primal_x)
-                    cut_ok_ib = (
-                        bool(cut_constraints.contains(primal_x, tol=1e-6))
-                        if isinstance(cut_constraints, CutDomain)
-                        else _check_cut_satisfaction(primal_x, cut_spec, tol=1e-6)
-                    )
-                    feas_res = f_ib
-                    int_res = i_ib
-                    domain_subject_ok = bool(f_ib <= 1e-6 and i_ib <= 1e-6 and cut_ok_ib)
-                    primal_within_deadline = True
-                else:
-                    primal_x = None
-                    primal_val = math.inf
-                    has_primal = False
-                    domain_subject_ok = False
-                    primal_within_deadline = False
-            else:
-                primal_within_deadline = True
-    else:
-        primal_x = None
-        primal_val = math.inf
-        dual_bd = math.inf if status_str == "infeasible" else float(getattr(info, "mip_dual_bound", -math.inf))
-        mip_gap = math.inf
-        feas_res = math.inf
-        int_res = math.inf
-        primal_within_deadline = False
+    if terminated_within_deadline:
+        status_str = raw_status_str
+        has_primal = raw_has_primal
+        primal_x = raw_primal_x
+        primal_val = raw_primal_val
+        feas_res = raw_feas_res
+        int_res = raw_int_res
+        domain_subject_ok = raw_domain_subject_ok
+        mip_gap = raw_mip_gap
 
-    if not domain_subject_ok:
-        t_cert_stat_target = math.inf
-        t_cert_stat_target_mono = None
-        t_cert_global_2pct = math.inf
-        t_cert_global_2pct_mono = None
+        if raw_status_str == "infeasible":
+            dual_bd = math.inf
+            primal_within_deadline = False
+            primal_t_available_mono = None
+            dual_t_available_mono = float(t_run_end_abs)
+            in_budget_proven_optimal = False
+        else:
+            if math.isfinite(raw_dual_bd) and abs(raw_dual_bd) < 1e18:
+                if (
+                    snapshot.dual_t_available_monotonic is not None
+                    and raw_dual_bd <= snapshot.dual_bound + 1e-12
+                ):
+                    dual_bd = float(max(raw_dual_bd, snapshot.dual_bound))
+                    dual_t_available_mono = float(snapshot.dual_t_available_monotonic)
+                else:
+                    dual_bd = float(raw_dual_bd)
+                    dual_t_available_mono = float(t_run_end_abs)
+            elif math.isfinite(snapshot.dual_bound) and abs(snapshot.dual_bound) < 1e18:
+                dual_bd = float(snapshot.dual_bound)
+                dual_t_available_mono = snapshot.dual_t_available_monotonic
+            else:
+                dual_bd = -math.inf
+                dual_t_available_mono = None
+
+            if has_primal and domain_subject_ok and primal_x is not None:
+                primal_within_deadline = True
+                if (
+                    snapshot.primal_x is not None
+                    and np.array_equal(primal_x, snapshot.primal_x)
+                    and abs(primal_val - snapshot.primal_val) <= 1e-9
+                    and snapshot.primal_t_available_monotonic is not None
+                ):
+                    primal_t_available_mono = float(snapshot.primal_t_available_monotonic)
+                else:
+                    primal_t_available_mono = float(t_run_end_abs)
+                if not math.isfinite(t_first_incumbent):
+                    t_first_incumbent = solver_run_sec
+                if primal_val < best_seen_primal - 1e-9:
+                    incumbent_events.append((solver_run_sec, primal_val))
+                _update_gap_thresholds(solver_run_sec, t_run_end_abs, primal_val, dual_bd)
+                in_budget_proven_optimal = bool(
+                    status_str == "optimal" or snapshot.in_budget_proven_optimal
+                )
+            else:
+                primal_within_deadline = False
+                primal_t_available_mono = None
+                in_budget_proven_optimal = False
+    else:
+        # R5-1: Strict atomic rollback to S_{<=D} whenever t_run_end_abs > eff_deadline!
+        # Quarantine raw late terminal state exclusively in telemetry["late_post_deadline_audit"].
+        late_post_deadline_audit = {
+            "status": raw_status_str,
+            "primal_val": (
+                float(raw_primal_val)
+                if (raw_has_primal and math.isfinite(raw_primal_val))
+                else None
+            ),
+            "dual_bd": (
+                float(raw_dual_bd)
+                if (math.isfinite(raw_dual_bd) and abs(raw_dual_bd) < 1e18)
+                else None
+            ),
+            "subject_hash": raw_subject_hash,
+            "t_run_end_abs": float(t_run_end_abs),
+            "eff_deadline": float(eff_deadline) if math.isfinite(eff_deadline) else None,
+        }
+        late_primal_differs = bool(
+            raw_has_primal
+            and math.isfinite(raw_primal_val)
+            and (
+                snapshot.primal_x is None
+                or raw_subject_hash != snapshot.subject_hash
+                or raw_primal_val < snapshot.primal_val - 1e-9
+            )
+        )
+        late_dual_differs = bool(
+            math.isfinite(raw_dual_bd)
+            and abs(raw_dual_bd) < 1e18
+            and raw_dual_bd > snapshot.dual_bound + 1e-9
+        )
+        late_status_differs = bool(
+            raw_status_str in ("optimal", "infeasible")
+            and not snapshot.in_budget_proven_optimal
+        )
+        if late_primal_differs or late_dual_differs or late_status_differs:
+            post_deadline_events_censored += 1
+
+        # 1. UNCONDITIONALLY restore primal_x, primal_val, subject_hash from S_{<=D}
+        if (
+            snapshot.primal_x is not None
+            and math.isfinite(snapshot.primal_val)
+            and snapshot.domain_subject_ok
+        ):
+            primal_x = snapshot.primal_x.copy()
+            primal_val = float(snapshot.primal_val)
+            feas_res = float(snapshot.feas_res)
+            int_res = float(snapshot.int_res)
+            has_primal = True
+            domain_subject_ok = True
+            primal_within_deadline = True
+            primal_t_available_mono = snapshot.primal_t_available_monotonic
+        else:
+            primal_x = None
+            primal_val = math.inf
+            feas_res = math.inf
+            int_res = math.inf
+            has_primal = False
+            domain_subject_ok = False
+            primal_within_deadline = False
+            primal_t_available_mono = None
+
+        # 2. UNCONDITIONALLY restore dual_bd ONLY from best_in_budget_dual (-math.inf if none <= D)
+        if math.isfinite(snapshot.dual_bound) and abs(snapshot.dual_bound) < 1e18:
+            dual_bd = float(snapshot.dual_bound)
+            dual_t_available_mono = snapshot.dual_t_available_monotonic
+        else:
+            dual_bd = -math.inf
+            dual_t_available_mono = None
+
+        # 3. Recompute mip_gap strictly from the restored in-budget (primal_val, dual_bd) pair
+        if (
+            has_primal
+            and math.isfinite(primal_val)
+            and math.isfinite(dual_bd)
+            and abs(dual_bd) < 1e18
+        ):
+            mip_gap = max(0.0, (primal_val - dual_bd) / max(abs(primal_val), 1e-12))
+        else:
+            mip_gap = math.inf
+
+        # 4. NEVER expose status="optimal" unless in_budget_proven_optimal was established <= D
+        in_budget_proven_optimal = bool(
+            snapshot.in_budget_proven_optimal
+            and has_primal
+            and domain_subject_ok
+            and math.isfinite(mip_gap)
+            and mip_gap <= float(mip_rel_gap) + 1e-12
+        )
+        status_str = "optimal" if in_budget_proven_optimal else "time_limit"
+
+        # Keep incumbent_events strictly consistent with restored S_{<=D}
+        if has_primal and math.isfinite(primal_val):
+            incumbent_events = [
+                (ev_t, ev_u) for ev_t, ev_u in incumbent_events if ev_u >= primal_val - 1e-9
+            ]
+        else:
+            incumbent_events = []
+            t_first_incumbent = math.inf
 
     actual_gap = (
         max(0.0, (primal_val - dual_bd) / max(abs(primal_val), 1e-12))
@@ -1507,6 +1756,33 @@ def solve_milp_with_discovery(
         )
         else math.inf
     )
+
+    if not (
+        domain_subject_ok
+        and has_primal
+        and math.isfinite(primal_val)
+        and math.isfinite(dual_bd)
+        and abs(dual_bd) < 1e18
+        and dual_bd >= 0.0
+        and stat_valid_spec
+        and primal_val <= stat_ratio * dual_bd + 1e-12
+    ):
+        t_cert_stat_target = math.inf
+        t_cert_stat_target_mono = None
+
+    if not (
+        (not is_rest)
+        and domain_subject_ok
+        and has_primal
+        and math.isfinite(primal_val)
+        and math.isfinite(dual_bd)
+        and abs(dual_bd) < 1e18
+        and dual_bd >= 0.0
+        and primal_val <= 1.02 * dual_bd + 1e-12
+    ):
+        t_cert_global_2pct = math.inf
+        t_cert_global_2pct_mono = None
+
     delivered_stat_within_deadline = bool(
         domain_subject_ok
         and math.isfinite(t_cert_stat_target)
@@ -1524,13 +1800,17 @@ def solve_milp_with_discovery(
     if (
         primal_x is not None
         and primal_within_deadline
+        and domain_subject_ok
         and not any(np.array_equal(primal_x, x) for x in incumbent_pool)
     ):
         incumbent_pool.append(primal_x.copy())
 
-    log_root_db = _parse_root_bound_from_log(log_text)
-    if log_root_db is not None:
-        best_root_dual = max(best_root_dual, log_root_db) if math.isfinite(best_root_dual) else log_root_db
+    if terminated_within_deadline:
+        log_root_db = _parse_root_bound_from_log(log_text)
+        if log_root_db is not None:
+            best_root_dual = (
+                max(best_root_dual, log_root_db) if math.isfinite(best_root_dual) else log_root_db
+            )
     root_bound_gap_to_final_incumbent = (
         max(0.0, (primal_val - best_root_dual) / max(abs(primal_val), 1e-12))
         if (math.isfinite(primal_val) and math.isfinite(best_root_dual))
@@ -1563,6 +1843,14 @@ def solve_milp_with_discovery(
         if primal_x is not None
         else None
     )
+
+    in_budget_subject_hash = (
+        exact_vector_hash(primal_x) if (primal_x is not None and primal_within_deadline) else None
+    )
+    snap_avail_times = [
+        t for t in (primal_t_available_mono, dual_t_available_mono) if t is not None
+    ]
+    snapshot_t_available_mono = max(snap_avail_times) if snap_avail_times else None
 
     record = TruthRecord(
         instance_hash=instance.instance_hash,
@@ -1629,7 +1917,7 @@ def solve_milp_with_discovery(
         "delivered_stat_within_deadline": delivered_stat_within_deadline,
         "delivered_global_2pct_within_deadline": delivered_global_2pct_within_deadline,
         "domain_subject_ok": domain_subject_ok,
-        # P1-C deadline telemetry
+        # P1-C / R5-1 deadline & atomic in-budget snapshot telemetry
         "failure_reason": None,
         "skipped_run_before_solve": False,
         "remaining_budget_before_run_sec": max(0.0, float(rem_before_run)),
@@ -1637,7 +1925,22 @@ def solve_milp_with_discovery(
         "post_deadline_events_censored_count": int(post_deadline_events_censored),
         "terminated_within_deadline": terminated_within_deadline,
         "primal_within_deadline": bool(primal_within_deadline),
-        "late_post_deadline_primal_value": late_post_deadline_primal_val,
+        "primal_t_available_monotonic": primal_t_available_mono,
+        "dual_t_available_monotonic": dual_t_available_mono,
+        "in_budget_subject_hash": in_budget_subject_hash,
+        "in_budget_proven_optimal": bool(in_budget_proven_optimal),
+        "in_budget_state_snapshot": {
+            "primal_value": primal_val,
+            "dual_bound": dual_bd,
+            "mip_gap": mip_gap,
+            "proof_status": status_str,
+            "t_available_monotonic": snapshot_t_available_mono,
+            "primal_t_available_monotonic": primal_t_available_mono,
+            "dual_t_available_monotonic": dual_t_available_mono,
+            "region_epoch": int(region_epoch),
+            "subject_hash": in_budget_subject_hash,
+        },
+        "late_post_deadline_audit": late_post_deadline_audit,
     }
     return record, telemetry
 

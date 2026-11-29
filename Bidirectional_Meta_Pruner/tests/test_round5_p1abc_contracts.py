@@ -990,10 +990,20 @@ def test_p1c_post_deadline_incumbent_and_cert_censored_while_full_wall_recorded(
             deadline_monotonic=deadline,
             is_restricted_domain=False,
         )
-    # Even though HiGHS returned optimal after the deadline, NO in-budget hit or cert is credited!
-    assert rec.status == "optimal"
+    # R5-1: Even though HiGHS returned optimal after the deadline, NO in-budget hit, dual, optimal status, or cert is credited!
+    assert rec.status == "time_limit"
+    assert rec.primal_solution is None
+    assert math.isinf(rec.primal_value)
+    assert rec.dual_bound == -math.inf
     assert tel["terminated_within_deadline"] is False
+    assert tel["primal_within_deadline"] is False
+    assert tel["in_budget_proven_optimal"] is False
+    assert tel["primal_t_available_monotonic"] is None
+    assert tel["dual_t_available_monotonic"] is None
+    assert tel["late_post_deadline_audit"] is not None
+    assert tel["late_post_deadline_audit"]["status"] == "optimal"
     assert tel["incumbent_events"] == []
+    assert tel["incumbent_pool"] == []
     assert math.isinf(tel["T_first_incumbent"])
     assert math.isinf(tel["t_cert_stat_target"])
     assert math.isinf(tel["t_cert_global_2pct"])
@@ -1197,21 +1207,22 @@ def test_codex_round5_p1_actual_gap_override_legacy_global_and_b0_protected_budg
     assert ev_legacy["delivered_global_opt"] is False
     assert ev_legacy["global_reason"] == "missing_explicit_global_bounds"
 
-    # 3) P1-C: MILP solve_milp_with_discovery exposes primal_within_deadline & late_post_deadline_primal_value
+    # 3) P1-C / R5-1: MILP solve_milp_with_discovery exposes primal_within_deadline & quarantines late state strictly in late_post_deadline_audit
     inst = _make_tiny_cflp(51901)
     now = time.perf_counter()
     _, tel_ok = solve_milp_with_discovery(
         inst, time_limit=10.0, mip_rel_gap=1e-4, random_seed=1, deadline_monotonic=now + 10.0
     )
     assert tel_ok["primal_within_deadline"] is True
-    assert tel_ok["late_post_deadline_primal_value"] is None
+    assert "late_post_deadline_primal_value" not in tel_ok
+    assert tel_ok["late_post_deadline_audit"] is None
 
-    # 4) Item 6: Protected B_0 branch ALWAYS receives full b0_budget_sec even if arm_deadline already passed!
+    # 4) R5-2: Expired arm_deadline violates the protected B_0 reservation BEFORE start -> budget_contract_failed!
     from src.rendezvous.tracka_dynamic_protocol import RegionBoundLedger, _run_protected_b0_branch
     ctx = build_structured_context(inst)
     t_now = time.perf_counter()
     b0_ledger = RegionBoundLedger()
-    # Pass an already-expired arm_deadline (simulating learning teardown past 24s!) with full b0_budget_sec=2.0
+    # Pass an already-expired arm_deadline (simulating learning teardown past 24s!) with b0_budget_sec=2.0
     b0_out = _run_protected_b0_branch(
         inst=inst,
         ctx=ctx,
@@ -1225,6 +1236,11 @@ def test_codex_round5_p1_actual_gap_override_legacy_global_and_b0_protected_budg
         bound_ledger=b0_ledger,
         b0_epoch_tag=3,
     )
-    assert b0_out["b0_primal_solution"] is not None
-    assert math.isfinite(b0_out["b0_primal_obj"])
-    assert b0_out["b0_status"] in ("optimal", "time_limit")
+    assert b0_out["b0_reservation_ok"] is False
+    assert b0_out["budget_contract_failed"] is True
+    assert b0_out["budget_contract_failure_reason"] == "b0_6s_reservation_violated_before_start"
+    assert b0_out["valid_30s_service_result"] is False
+    assert b0_out["b0_primal_solution"] is None
+    assert math.isinf(b0_out["b0_primal_obj"])
+    assert b0_out["b0_t_available_monotonic"] is None
+    assert b0_out["b0_status"] == "budget_contract_failed"

@@ -88,6 +88,7 @@ from src.stalagmite.l1_parametric_law import (
 TOTAL_HORIZON_SEC: float = 30.0
 LEARNING_CAP_SEC: float = 24.0
 PROTECTED_B0_SEC: float = 6.0
+LEARNING_TEARDOWN_BUFFER_SEC: float = 0.50
 FROZEN_EPOCH_WINDOWS: Tuple[Tuple[float, float], ...] = (
     (0.0, 4.0),
     (4.0, 12.0),
@@ -125,7 +126,7 @@ def _exog_seed(
 def _censor_rel_time(rel_t: float, horizon_sec: float) -> float:
     if not math.isfinite(rel_t):
         return math.inf
-    if rel_t > float(horizon_sec) + 1e-12:
+    if rel_t > float(horizon_sec):
         return math.inf
     return max(0.0, float(rel_t))
 
@@ -136,9 +137,34 @@ def _mono_to_arm_rel(
     if t_mono is None:
         return math.inf
     tm = float(t_mono)
-    if not math.isfinite(tm) or tm > deadline_mono + 1e-12:
+    if not math.isfinite(tm) or tm > float(deadline_mono):
         return math.inf
     return _censor_rel_time(tm - t_arm0, horizon_sec)
+
+
+def compute_learning_work_cutoff(
+    *,
+    t_arm0: float,
+    learning_cap_sec: float,
+    teardown_buffer_sec: float = LEARNING_TEARDOWN_BUFFER_SEC,
+) -> float:
+    """Compute strict monotone final learning cutoff `learn_deadline - teardown_buffer_sec` (R5-2).
+
+    NEVER relaxes back toward `learn_deadline` when remaining time is smaller than the buffer.
+    All final-stage learning actions (generation, LP completion, online update, Epoch-2 MILP,
+    Monolithic MILP, and Portfolio last MILP) share this single cutoff and skip starting new
+    work once `now >= learning_work_cutoff - 0.01`.
+    """
+    learn_deadline = float(t_arm0) + float(learning_cap_sec)
+    buf = max(0.0, float(teardown_buffer_sec))
+    return float(learn_deadline - buf)
+
+
+def _is_available_within_deadline(t_mono: Optional[float], deadline_mono: float) -> bool:
+    if t_mono is None:
+        return False
+    tm = float(t_mono)
+    return bool(math.isfinite(tm) and tm <= float(deadline_mono))
 
 
 def _domain_is_effectively_full(domain: CutDomain, ctx: StructuredContext) -> bool:
@@ -285,12 +311,15 @@ class DynamicProtocolConfig:
     portfolio_gen_budget_sec: float = 12.0
     portfolio_gen_lp_quota: int = 16
     nn_lp_quota: int = 16
+    teardown_buffer_sec: float = LEARNING_TEARDOWN_BUFFER_SEC
 
     def __post_init__(self) -> None:
         if self.total_horizon_sec <= 0.0:
             raise ValueError("total_horizon_sec must be > 0")
         if self.learning_cap_sec < 0.0 or self.b0_budget_sec < 0.0:
             raise ValueError("learning_cap_sec and b0_budget_sec must be >= 0")
+        if not math.isfinite(self.teardown_buffer_sec) or self.teardown_buffer_sec < 0.0:
+            raise ValueError("teardown_buffer_sec must be finite and >= 0")
         if self.learning_cap_sec + self.b0_budget_sec > self.total_horizon_sec + 1e-9:
             raise ValueError(
                 f"learning_cap_sec ({self.learning_cap_sec}) + b0_budget_sec ({self.b0_budget_sec}) "
@@ -1154,15 +1183,65 @@ def _run_protected_b0_branch(
     bound_ledger: RegionBoundLedger,
     b0_epoch_tag: int,
 ) -> Dict[str, Any]:
-    """Run independent protected full-domain B_0 branch (ZERO warm-start, identical seed/budget)."""
+    """Run independent protected full-domain B_0 branch with strict 6s reservation & arm deadline (R5-2).
+
+    Captures ONE timestamp `t_b0_start = time.perf_counter()` and verifies:
+      `t_b0_start + b0_budget_sec <= arm_deadline`.
+    - If violated, refuses to salvage post-deadline credit: marks `budget_contract_failed=True`,
+      `budget_contract_failure_reason="b0_6s_reservation_violated_before_start"`,
+      `valid_30s_service_result=False`, and returns cleanly with `b0_primal_solution=None`,
+      `b0_primal_obj=math.inf`, `b0_t_available_monotonic=None`.
+    - If satisfied, executes the full `b0_budget_sec` branch with `deadline_monotonic = min(t_b0_start + b0_budget_sec, arm_deadline)`.
+    """
     t_b0_start = time.perf_counter()
-    # Protected B_0 budget is NEVER shortened by prior learning-branch solver teardown!
-    b0_deadline = t_b0_start + float(b0_budget_sec)
+    b0_budget = float(b0_budget_sec)
+    arm_dl = float(arm_deadline)
+    b0_deadline = t_b0_start + b0_budget
+    b0_start_rel = t_b0_start - float(t_arm0)
+    b0_deadline_rel = b0_deadline - float(t_arm0)
+    b0_reservation_ok = bool(
+        math.isfinite(b0_budget)
+        and math.isfinite(arm_dl)
+        and (b0_deadline <= arm_dl)
+    )
+
+    if not b0_reservation_ok:
+        obs_b0 = max(0.0, time.perf_counter() - t_b0_start)
+        return {
+            "b0_seed": int(b0_seed),
+            "b0_budget_sec": b0_budget,
+            "b0_start_rel_sec": float(b0_start_rel),
+            "b0_deadline_rel_sec": float(b0_deadline_rel),
+            "b0_reservation_ok": False,
+            "budget_contract_failed": True,
+            "budget_contract_failure_reason": "b0_6s_reservation_violated_before_start",
+            "valid_30s_service_result": False,
+            "b0_observed_wall_sec": float(obs_b0),
+            "b0_solver_run_sec": 0.0,
+            "b0_status": "budget_contract_failed",
+            "b0_warmstart_attempted": False,
+            "b0_is_restricted_domain": False,
+            "b0_bound_scope": "global",
+            "b0_primal_obj": math.inf,
+            "b0_primal_solution": None,
+            "b0_primal_hash": None,
+            "b0_t_available_monotonic": None,
+            "b0_dual_bound": -math.inf,
+            "b0_dual_t_available_monotonic": None,
+            "b0_actual_gap": math.inf,
+            "b0_mip_node_count": 0,
+            "b0_events_rel": [],
+            "b0_t_cert_global_2pct": math.inf,
+            "b0_delivered_global_2pct": False,
+        }
+
+    eff_b0_deadline = min(b0_deadline, arm_dl)
+    eff_b0_deadline_rel = eff_b0_deadline - float(t_arm0)
     full_sig = compute_domain_signature_hash(FullDomainCut(ctx))
 
     b0_rec, b0_tel = solve_milp_with_discovery(
         inst,
-        time_limit=float(b0_budget_sec),
+        time_limit=b0_budget,
         mip_rel_gap=float(mip_rel_gap),
         random_seed=int(b0_seed),
         warmstart_x=None,  # ZERO learning warm-start!
@@ -1171,14 +1250,20 @@ def _run_protected_b0_branch(
         r_cut=0.0,
         r_target=float(r_target),
         region_epoch=int(b0_epoch_tag),
-        deadline_monotonic=b0_deadline,
+        deadline_monotonic=eff_b0_deadline,
     )
     assert b0_rec.warmstart_attempted is False
     assert b0_rec.is_restricted_domain is False
 
-    # Record B_0's global lower bound into RegionBoundLedger (valid across ALL epochs!)
+    # Record B_0's global lower bound into RegionBoundLedger ONLY if available <= arm_deadline!
     b0_dual = float(b0_tel["achieved_dual_L"])
-    if math.isfinite(b0_dual) and abs(b0_dual) < 1e18:
+    b0_dual_t_avail = b0_tel.get("dual_t_available_monotonic")
+    b0_dual_in_budget = bool(
+        math.isfinite(b0_dual)
+        and abs(b0_dual) < 1e18
+        and _is_available_within_deadline(b0_dual_t_avail, arm_dl)
+    )
+    if b0_dual_in_budget:
         bound_ledger.record_lower_bound(
             region_epoch=int(b0_epoch_tag),
             bound_scope="global",
@@ -1186,16 +1271,26 @@ def _run_protected_b0_branch(
             domain_signature_hash=full_sig,
             source="protected_b0_branch",
         )
+    else:
+        b0_dual = -math.inf
+        b0_dual_t_avail = None
 
+    b0_t_avail = b0_tel.get("primal_t_available_monotonic")
     b0_valid_primal = bool(
         b0_rec.primal_solution is not None
         and math.isfinite(float(b0_rec.primal_value))
         and b0_tel.get("domain_subject_ok", False)
+        and b0_tel.get("primal_within_deadline", False)
+        and _is_available_within_deadline(b0_t_avail, arm_dl)
     )
     b0_obj = float(b0_rec.primal_value) if b0_valid_primal else math.inf
-    b0_sol = b0_rec.primal_solution.copy() if b0_valid_primal and b0_rec.primal_solution is not None else None
+    b0_sol = (
+        b0_rec.primal_solution.copy()
+        if (b0_valid_primal and b0_rec.primal_solution is not None)
+        else None
+    )
+    b0_t_avail_out = float(b0_t_avail) if (b0_valid_primal and b0_t_avail is not None) else None
 
-    b0_start_rel = t_b0_start - t_arm0
     b0_pre = float(b0_tel["build_sec"]) + float(b0_tel["warmstart_prep_sec"])
     b0_events_rel: List[Tuple[float, float]] = []
     for ev_t, ev_u in b0_tel.get("incumbent_events", []):
@@ -1204,10 +1299,15 @@ def _run_protected_b0_branch(
             b0_events_rel.append((rel_t, float(ev_u)))
 
     t_g2 = _mono_to_arm_rel(
-        b0_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_deadline, horizon_sec
+        b0_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_dl, horizon_sec
     )
-    delivered_g2 = bool(b0_tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_g2))
-    if delivered_g2 and b0_valid_primal and math.isfinite(b0_dual):
+    delivered_g2 = bool(
+        b0_tel.get("delivered_global_2pct_within_deadline")
+        and math.isfinite(t_g2)
+        and b0_valid_primal
+        and b0_dual_in_budget
+    )
+    if delivered_g2:
         try:
             bound_ledger.record_global_certificate(
                 region_epoch=int(b0_epoch_tag),
@@ -1232,8 +1332,13 @@ def _run_protected_b0_branch(
 
     return {
         "b0_seed": int(b0_seed),
-        "b0_budget_sec": float(b0_budget_sec),
+        "b0_budget_sec": b0_budget,
         "b0_start_rel_sec": float(b0_start_rel),
+        "b0_deadline_rel_sec": float(eff_b0_deadline_rel),
+        "b0_reservation_ok": True,
+        "budget_contract_failed": False,
+        "budget_contract_failure_reason": None,
+        "valid_30s_service_result": True,
         "b0_observed_wall_sec": float(b0_tel["observed_wall_sec"]),
         "b0_solver_run_sec": float(b0_tel["solver_run_sec"]),
         "b0_status": str(b0_rec.status),
@@ -1243,8 +1348,12 @@ def _run_protected_b0_branch(
         "b0_primal_obj": b0_obj,
         "b0_primal_solution": b0_sol,
         "b0_primal_hash": exact_vector_hash(b0_sol),
+        "b0_t_available_monotonic": b0_t_avail_out,
         "b0_dual_bound": b0_dual,
-        "b0_actual_gap": float(b0_tel["actual_gap"]),
+        "b0_dual_t_available_monotonic": (
+            float(b0_dual_t_avail) if (b0_dual_in_budget and b0_dual_t_avail is not None) else None
+        ),
+        "b0_actual_gap": float(b0_tel["actual_gap"]) if (b0_valid_primal and b0_dual_in_budget) else math.inf,
         "b0_mip_node_count": int(b0_tel["mip_node_count"]),
         "b0_events_rel": b0_events_rel,
         "b0_t_cert_global_2pct": t_g2,
@@ -1260,17 +1369,40 @@ def _select_pathwise_protected_output(
     learn_source: str,
     b0_sol: Optional[np.ndarray],
     b0_obj: float,
+    learn_t_available_monotonic: Optional[float] = None,
+    b0_t_available_monotonic: Optional[float] = None,
+    arm_deadline: Optional[float] = None,
+    b0_reservation_ok: bool = True,
 ) -> Dict[str, Any]:
-    """Enforce pathwise protection `J_out = min(J_learn, J_{B_0, actual}) <= J_{B_0, actual}`."""
+    """Enforce pathwise protection `J_out = min(J_learn, J_{B_0, actual}) <= J_{B_0, actual}`
+    STRICTLY over candidates available at `t_available_monotonic <= arm_deadline` (R5-2).
+    """
+    enforce_deadline = arm_deadline is not None
+    arm_dl = float(arm_deadline) if arm_deadline is not None else math.inf
+
+    learn_has_candidate = bool(learn_sol is not None and math.isfinite(float(learn_obj)))
+    learn_time_ok = (
+        _is_available_within_deadline(learn_t_available_monotonic, arm_dl)
+        if enforce_deadline
+        else True
+    )
+    learn_rejected_late = bool(learn_has_candidate and enforce_deadline and (not learn_time_ok))
     l_ok = False
-    if learn_sol is not None and math.isfinite(float(learn_obj)):
-        f_res, i_res = check_first_stage_residuals(inst, learn_sol)
+    if learn_has_candidate and learn_time_ok:
+        f_res, i_res = check_first_stage_residuals(inst, learn_sol)  # type: ignore[arg-type]
         l_ok = bool(f_res <= 1e-6 and i_res <= 1e-6)
     eff_l_obj = float(learn_obj) if l_ok else math.inf
 
+    b0_has_candidate = bool(b0_sol is not None and math.isfinite(float(b0_obj)))
+    b0_time_ok = (
+        bool(b0_reservation_ok and _is_available_within_deadline(b0_t_available_monotonic, arm_dl))
+        if enforce_deadline
+        else bool(b0_reservation_ok)
+    )
+    b0_rejected_late = bool(b0_has_candidate and enforce_deadline and (not b0_time_ok))
     b_ok = False
-    if b0_sol is not None and math.isfinite(float(b0_obj)):
-        f_res, i_res = check_first_stage_residuals(inst, b0_sol)
+    if b0_has_candidate and b0_time_ok:
+        f_res, i_res = check_first_stage_residuals(inst, b0_sol)  # type: ignore[arg-type]
         b_ok = bool(f_res <= 1e-6 and i_res <= 1e-6)
     eff_b_obj = float(b0_obj) if b_ok else math.inf
 
@@ -1278,14 +1410,21 @@ def _select_pathwise_protected_output(
         out_sol = learn_sol.copy()  # type: ignore[union-attr]
         out_obj = eff_l_obj
         out_src = str(learn_source)
+        out_t_avail = (
+            float(learn_t_available_monotonic) if learn_t_available_monotonic is not None else None
+        )
     elif math.isfinite(eff_b_obj):
         out_sol = b0_sol.copy()  # type: ignore[union-attr]
         out_obj = eff_b_obj
         out_src = "protected_b0_branch"
+        out_t_avail = (
+            float(b0_t_available_monotonic) if b0_t_available_monotonic is not None else None
+        )
     else:
         out_sol = None
         out_obj = math.inf
         out_src = "none"
+        out_t_avail = None
 
     if math.isfinite(eff_b_obj) and out_obj > eff_b_obj + 1e-9:
         raise AssertionError(
@@ -1296,10 +1435,27 @@ def _select_pathwise_protected_output(
         "J_learn": eff_l_obj,
         "J_b0_actual": eff_b_obj,
         "J_out": out_obj,
+        "final_primal_value": out_obj,
+        "final_primal_solution": out_sol,
         "output_solution": out_sol,
         "output_solution_hash": exact_vector_hash(out_sol),
         "output_source": out_src,
-        "b0_pathwise_protected": bool((not math.isfinite(eff_b_obj)) or (out_obj <= eff_b_obj + 1e-9)),
+        "output_t_available_monotonic": out_t_avail,
+        "learn_t_available_monotonic": (
+            float(learn_t_available_monotonic)
+            if (l_ok and learn_t_available_monotonic is not None)
+            else None
+        ),
+        "b0_t_available_monotonic": (
+            float(b0_t_available_monotonic)
+            if (b_ok and b0_t_available_monotonic is not None)
+            else None
+        ),
+        "learn_rejected_post_deadline": learn_rejected_late,
+        "b0_rejected_post_deadline": b0_rejected_late,
+        "b0_pathwise_protected": bool(
+            b0_reservation_ok and ((not math.isfinite(eff_b_obj)) or (out_obj <= eff_b_obj + 1e-9))
+        ),
     }
 
 
@@ -1339,6 +1495,11 @@ def _run_epoch_structured_rq_arm(
     t_arm0 = time.perf_counter()
     arm_deadline = t_arm0 + float(config.total_horizon_sec)
     learn_deadline = t_arm0 + float(config.learning_cap_sec)
+    learning_work_cutoff = compute_learning_work_cutoff(
+        t_arm0=t_arm0,
+        learning_cap_sec=config.learning_cap_sec,
+        teardown_buffer_sec=config.teardown_buffer_sec,
+    )
 
     # Clone generator so online updates NEVER mutate shared frozen base model
     gen_model = _clone_generator_for_arm(base_generator, ctx.instance_id)
@@ -1363,8 +1524,14 @@ def _run_epoch_structured_rq_arm(
     # Verified feasible feedback pool (deduplicated by exact_vector_hash) for online Q_t updates
     verified_pool_by_hash: Dict[str, Tuple[np.ndarray, float]] = {}
 
-    def _add_verified_feedback(x_vec: Optional[np.ndarray], obj_val: float) -> None:
+    def _add_verified_feedback(
+        x_vec: Optional[np.ndarray],
+        obj_val: float,
+        t_available_monotonic: Optional[float],
+    ) -> None:
         if x_vec is None or not math.isfinite(float(obj_val)):
+            return
+        if not _is_available_within_deadline(t_available_monotonic, arm_deadline):
             return
         arr = np.asarray(x_vec, dtype=np.float64).ravel()
         f_r, i_r = check_first_stage_residuals(inst, arr)
@@ -1378,6 +1545,7 @@ def _run_epoch_structured_rq_arm(
     best_any_x: Optional[np.ndarray] = None
     best_any_obj: float = math.inf
     best_any_source: str = "none"
+    best_any_t_avail: Optional[float] = None
 
     best_in_region_x: Optional[np.ndarray] = None
     best_in_region_obj: float = math.inf
@@ -1397,7 +1565,9 @@ def _run_epoch_structured_rq_arm(
         zip(config.epoch_windows, config.epoch_lp_quotas, config.epoch_unfiltered_probes)
     ):
         ep_start_mono = time.perf_counter()
-        ep_deadline = min(t_arm0 + float(win_end), learn_deadline)
+        # R5-2: Unified monotone learning_work_cutoff clamps EVERY action in the final learning stage!
+        # NEVER falls back to full learn_deadline (24.0s) when remaining time is smaller than buffer.
+        ep_deadline = min(t_arm0 + float(win_end), learning_work_cutoff)
         state_hash_before_update = stream.current_state_hash()
         update_sec = 0.0
         update_stats: Optional[Dict[str, Any]] = None
@@ -1502,7 +1672,7 @@ def _run_epoch_structured_rq_arm(
 
         # (a) Unfiltered cross-boundary raw probes (proposal_idx = 0 .. n_probes - 1)
         for p_idx in range(int(n_probes)):
-            if time.perf_counter() >= ep_deadline - 0.02:
+            if time.perf_counter() >= ep_deadline - 0.01:
                 break
             prop = stream.draw_proposal(
                 epoch=ep_idx,
@@ -1528,18 +1698,24 @@ def _run_epoch_structured_rq_arm(
             total_lp_completed += 1
             total_unfiltered_probes_completed += 1
 
-            lp_ok = bool(lp_res["status_ok"] and lp_res["solution"] is not None)
+            lp_t_avail = lp_res.get("t_available_monotonic")
+            lp_ok = bool(
+                lp_res["status_ok"]
+                and lp_res["solution"] is not None
+                and _is_available_within_deadline(lp_t_avail, arm_deadline)
+            )
             lp_obj = float(lp_res["objective"]) if lp_ok else math.inf
             if lp_ok and lp_res["solution"] is not None:
                 sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
-                _add_verified_feedback(sol_x, lp_obj)
-                t_rel = _censor_rel_time(time.perf_counter() - t_arm0, config.total_horizon_sec)
+                _add_verified_feedback(sol_x, lp_obj, lp_t_avail)
+                t_rel = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, config.total_horizon_sec)
                 if math.isfinite(t_rel):
                     all_incumbent_events.append((t_rel, lp_obj))
                 if lp_obj < best_any_obj - 1e-9:
                     best_any_obj = lp_obj
                     best_any_x = sol_x.copy()
                     best_any_source = f"epoch{ep_idx}_unfiltered_probe_lpcomp"
+                    best_any_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
                 if in_reg and active_dom.contains(sol_x, tol=1e-6):
                     if lp_obj < best_in_region_obj - 1e-9:
                         best_in_region_obj = lp_obj
@@ -1579,7 +1755,7 @@ def _run_epoch_structured_rq_arm(
             ep_in_region_lp_completed < in_region_target
             and ep_screened_for_in_region < int(config.max_rejection_draws_per_epoch)
         ):
-            if time.perf_counter() >= ep_deadline - 0.02:
+            if time.perf_counter() >= ep_deadline - 0.01:
                 break
             prop = stream.draw_proposal(
                 epoch=ep_idx,
@@ -1632,18 +1808,24 @@ def _run_epoch_structured_rq_arm(
             ep_in_region_lp_completed += 1
             total_lp_completed += 1
 
-            lp_ok = bool(lp_res["status_ok"] and lp_res["solution"] is not None)
+            lp_t_avail = lp_res.get("t_available_monotonic")
+            lp_ok = bool(
+                lp_res["status_ok"]
+                and lp_res["solution"] is not None
+                and _is_available_within_deadline(lp_t_avail, arm_deadline)
+            )
             lp_obj = float(lp_res["objective"]) if lp_ok else math.inf
             if lp_ok and lp_res["solution"] is not None:
                 sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
-                _add_verified_feedback(sol_x, lp_obj)
-                t_rel = _censor_rel_time(time.perf_counter() - t_arm0, config.total_horizon_sec)
+                _add_verified_feedback(sol_x, lp_obj, lp_t_avail)
+                t_rel = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, config.total_horizon_sec)
                 if math.isfinite(t_rel):
                     all_incumbent_events.append((t_rel, lp_obj))
                 if lp_obj < best_any_obj - 1e-9:
                     best_any_obj = lp_obj
                     best_any_x = sol_x.copy()
                     best_any_source = f"epoch{ep_idx}_in_region_lpcomp"
+                    best_any_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
                 if active_dom.contains(sol_x, tol=1e-6) and lp_obj < best_in_region_obj - 1e-9:
                     best_in_region_obj = lp_obj
                     best_in_region_x = sol_x.copy()
@@ -1692,13 +1874,9 @@ def _run_epoch_structured_rq_arm(
         milp_ws_accepted: Optional[bool] = None
 
         need_milp = (not prev_epoch_domain_solved_optimal) or ep_new_in_region_incumbent
-        teardown_margin = 0.35 if (ep_idx == len(config.epoch_windows) - 1) else 0.0
         now_pre_milp = time.perf_counter()
-        ep_milp_deadline = (
-            max(now_pre_milp + 0.01, ep_deadline - teardown_margin)
-            if (teardown_margin > 0.0 and (ep_deadline - now_pre_milp) > teardown_margin + 0.05)
-            else ep_deadline
-        )
+        # R5-2: ep_deadline is ALREADY clamped by learning_work_cutoff; NEVER relax back to 24.0s!
+        ep_milp_deadline = ep_deadline
         rem_milp = ep_milp_deadline - now_pre_milp
         if need_milp and rem_milp > 0.01:
             t_milp_start_rel = now_pre_milp - t_arm0
@@ -1733,7 +1911,12 @@ def _run_epoch_structured_rq_arm(
             ledger.oracle_calls += 1
             ledger.subsolve_sec += milp_wall
 
-            if math.isfinite(milp_dual) and abs(milp_dual) < 1e18:
+            m_dual_t_avail = m_tel.get("dual_t_available_monotonic")
+            if (
+                math.isfinite(milp_dual)
+                and abs(milp_dual) < 1e18
+                and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+            ):
                 bound_ledger.record_lower_bound(
                     region_epoch=int(ep_idx),
                     bound_scope=milp_bound_scope,
@@ -1748,19 +1931,22 @@ def _run_epoch_structured_rq_arm(
                 if math.isfinite(rel_t) and math.isfinite(float(ev_u)):
                     all_incumbent_events.append((rel_t, float(ev_u)))
 
+            m_primal_t_avail = m_tel.get("primal_t_available_monotonic")
             if (
                 m_rec.primal_solution is not None
                 and math.isfinite(float(m_rec.primal_value))
                 and m_tel.get("domain_subject_ok", False)
-                and m_tel.get("primal_within_deadline", True)
+                and m_tel.get("primal_within_deadline", False)
+                and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
             ):
                 sol_m = m_rec.primal_solution.copy()
                 val_m = float(m_rec.primal_value)
-                _add_verified_feedback(sol_m, val_m)
+                _add_verified_feedback(sol_m, val_m, m_primal_t_avail)
                 if val_m < best_any_obj - 1e-9:
                     best_any_obj = val_m
                     best_any_x = sol_m.copy()
                     best_any_source = f"epoch{ep_idx}_milp_incumbent"
+                    best_any_t_avail = float(m_primal_t_avail)  # type: ignore[arg-type]
                 if active_dom.contains(sol_m, tol=1e-6) and val_m < best_in_region_obj - 1e-9:
                     best_in_region_obj = val_m
                     best_in_region_x = sol_m.copy()
@@ -1786,6 +1972,8 @@ def _run_epoch_structured_rq_arm(
                 and math.isfinite(milp_t_stat_rel)
                 and math.isfinite(milp_primal)
                 and math.isfinite(milp_dual)
+                and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+                and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
             ):
                 try:
                     bound_ledger.record_stat_certificate(
@@ -1806,6 +1994,8 @@ def _run_epoch_structured_rq_arm(
                 and math.isfinite(milp_t_g2_rel)
                 and math.isfinite(milp_primal)
                 and math.isfinite(milp_dual)
+                and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+                and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
             ):
                 try:
                     bound_ledger.record_global_certificate(
@@ -1819,7 +2009,13 @@ def _run_epoch_structured_rq_arm(
                 except ValueError:
                     pass
 
-            prev_epoch_domain_solved_optimal = bool(milp_status == "optimal")
+            prev_epoch_domain_solved_optimal = bool(
+                milp_status == "optimal"
+                and (
+                    m_tel.get("terminated_within_deadline", False)
+                    or m_tel.get("in_budget_proven_optimal", False)
+                )
+            )
         elif need_milp:
             milp_status = "deadline_exhausted_before_solve"
 
@@ -1890,7 +2086,8 @@ def _run_epoch_structured_rq_arm(
     )
     all_incumbent_events.extend(b0_res["b0_events_rel"])
     total_milp_nodes += int(b0_res["b0_mip_node_count"])
-    ledger.oracle_calls += 1
+    if b0_res["b0_reservation_ok"]:
+        ledger.oracle_calls += 1
     ledger.subsolve_sec += float(b0_res["b0_observed_wall_sec"])
 
     pathwise = _select_pathwise_protected_output(
@@ -1900,6 +2097,10 @@ def _run_epoch_structured_rq_arm(
         learn_source=best_any_source,
         b0_sol=b0_res["b0_primal_solution"],
         b0_obj=b0_res["b0_primal_obj"],
+        learn_t_available_monotonic=best_any_t_avail,
+        b0_t_available_monotonic=b0_res["b0_t_available_monotonic"],
+        arm_deadline=arm_deadline,
+        b0_reservation_ok=b0_res["b0_reservation_ok"],
     )
 
     observed_wall_sec = time.perf_counter() - t_arm0
@@ -1956,14 +2157,30 @@ def _run_epoch_structured_rq_arm(
         "observed_wall_sec": float(observed_wall_sec),
         "total_horizon_sec": float(config.total_horizon_sec),
         "learning_cap_sec": float(config.learning_cap_sec),
+        "learning_work_cutoff_rel_sec": float(learning_work_cutoff - t_arm0),
         "b0_budget_sec": float(config.b0_budget_sec),
+        "b0_reservation_ok": bool(b0_res["b0_reservation_ok"]),
+        "b0_start_rel_sec": float(b0_res["b0_start_rel_sec"]),
+        "b0_deadline_rel_sec": float(b0_res["b0_deadline_rel_sec"]),
+        "budget_contract_failed": bool(b0_res["budget_contract_failed"]),
+        "budget_contract_failure_reason": b0_res["budget_contract_failure_reason"],
+        "valid_30s_service_result": bool(b0_res["valid_30s_service_result"]),
         "b0_audit": {k: v for k, v in b0_res.items() if k != "b0_primal_solution"},
         "J_learn": pathwise["J_learn"],
         "J_b0_actual": pathwise["J_b0_actual"],
         "J_out": pathwise["J_out"],
+        "final_primal_value": pathwise["J_out"],
+        "final_primal_solution": pathwise["output_solution"],
         "output_solution": pathwise["output_solution"],
         "output_solution_hash": pathwise["output_solution_hash"],
         "output_source": pathwise["output_source"],
+        "output_t_available_monotonic": pathwise["output_t_available_monotonic"],
+        "output_t_available_rel_sec": _mono_to_arm_rel(
+            pathwise["output_t_available_monotonic"],
+            t_arm0,
+            arm_deadline,
+            config.total_horizon_sec,
+        ),
         "b0_pathwise_protected": pathwise["b0_pathwise_protected"],
         "T_stat_2pct": float(t_stat_2pct),
         "delivered_stat_2pct": bool(math.isfinite(t_stat_2pct)),
@@ -2056,6 +2273,11 @@ def run_monolithic_static_rq_arm(
     t_arm0 = time.perf_counter()
     arm_deadline = t_arm0 + float(cfg.total_horizon_sec)
     learn_deadline = t_arm0 + float(cfg.learning_cap_sec)
+    learning_work_cutoff = compute_learning_work_cutoff(
+        t_arm0=t_arm0,
+        learning_cap_sec=cfg.learning_cap_sec,
+        teardown_buffer_sec=cfg.teardown_buffer_sec,
+    )
 
     gen_model = _clone_generator_for_arm(base_generator, ctx.instance_id)
     stream = ExogenousInnovationGeneratorStream(
@@ -2075,6 +2297,7 @@ def run_monolithic_static_rq_arm(
     best_any_x: Optional[np.ndarray] = None
     best_any_obj = math.inf
     best_any_source = "none"
+    best_any_t_avail: Optional[float] = None
     best_in_region_x: Optional[np.ndarray] = None
     best_in_region_obj = math.inf
 
@@ -2086,7 +2309,7 @@ def run_monolithic_static_rq_arm(
     # (a) Exact 6 unfiltered probes matching the 3 epochs' (ep, 0..n_probes-1) innovation seeds
     for ep_idx, n_probes in enumerate(cfg.epoch_unfiltered_probes):
         for p_idx in range(int(n_probes)):
-            if time.perf_counter() >= learn_deadline - 0.02:
+            if time.perf_counter() >= learning_work_cutoff - 0.01:
                 break
             prop = stream.draw_proposal(
                 epoch=ep_idx,
@@ -2098,21 +2321,27 @@ def run_monolithic_static_rq_arm(
             y_bin = prop["y_bin"]
             in_reg = bool(dom_0_full or dom_0.contains_binary(y_bin, tol=1e-6))
 
-            lp_res = solve_fixed_y_lp_completion(inst, y_bin, deadline_monotonic=learn_deadline)
+            lp_res = solve_fixed_y_lp_completion(inst, y_bin, deadline_monotonic=learning_work_cutoff)
             ledger.add(lp_res["cost_ledger"])
             total_lp += 1
             total_probes += 1
-            lp_ok = bool(lp_res["status_ok"] and lp_res["solution"] is not None)
+            lp_t_avail = lp_res.get("t_available_monotonic")
+            lp_ok = bool(
+                lp_res["status_ok"]
+                and lp_res["solution"] is not None
+                and _is_available_within_deadline(lp_t_avail, arm_deadline)
+            )
             lp_obj = float(lp_res["objective"]) if lp_ok else math.inf
             if lp_ok and lp_res["solution"] is not None:
                 sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
-                t_rel = _censor_rel_time(time.perf_counter() - t_arm0, cfg.total_horizon_sec)
+                t_rel = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, cfg.total_horizon_sec)
                 if math.isfinite(t_rel):
                     all_incumbent_events.append((t_rel, lp_obj))
                 if lp_obj < best_any_obj - 1e-9:
                     best_any_obj = lp_obj
                     best_any_x = sol_x.copy()
                     best_any_source = "monolithic_unfiltered_probe_lpcomp"
+                    best_any_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
                 if in_reg and dom_0.contains(sol_x, tol=1e-6) and lp_obj < best_in_region_obj - 1e-9:
                     best_in_region_obj = lp_obj
                     best_in_region_x = sol_x.copy()
@@ -2145,7 +2374,7 @@ def run_monolithic_static_rq_arm(
     max_draws = int(cfg.max_rejection_draws_per_epoch) * len(cfg.epoch_windows)
     next_idx = int(cfg.epoch_unfiltered_probes[0])
     while total_in_region_lp < total_in_region_target and screened < max_draws:
-        if time.perf_counter() >= learn_deadline - 0.02:
+        if time.perf_counter() >= learning_work_cutoff - 0.01:
             break
         prop = stream.draw_proposal(
             epoch=0,
@@ -2161,21 +2390,27 @@ def run_monolithic_static_rq_arm(
         if not in_reg:
             rejected += 1
             continue
-        lp_res = solve_fixed_y_lp_completion(inst, y_bin, deadline_monotonic=learn_deadline)
+        lp_res = solve_fixed_y_lp_completion(inst, y_bin, deadline_monotonic=learning_work_cutoff)
         ledger.add(lp_res["cost_ledger"])
         total_lp += 1
         total_in_region_lp += 1
-        lp_ok = bool(lp_res["status_ok"] and lp_res["solution"] is not None)
+        lp_t_avail = lp_res.get("t_available_monotonic")
+        lp_ok = bool(
+            lp_res["status_ok"]
+            and lp_res["solution"] is not None
+            and _is_available_within_deadline(lp_t_avail, arm_deadline)
+        )
         lp_obj = float(lp_res["objective"]) if lp_ok else math.inf
         if lp_ok and lp_res["solution"] is not None:
             sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
-            t_rel = _censor_rel_time(time.perf_counter() - t_arm0, cfg.total_horizon_sec)
+            t_rel = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, cfg.total_horizon_sec)
             if math.isfinite(t_rel):
                 all_incumbent_events.append((t_rel, lp_obj))
             if lp_obj < best_any_obj - 1e-9:
                 best_any_obj = lp_obj
                 best_any_x = sol_x.copy()
                 best_any_source = "monolithic_in_region_lpcomp"
+                best_any_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
             if dom_0.contains(sol_x, tol=1e-6) and lp_obj < best_in_region_obj - 1e-9:
                 best_in_region_obj = lp_obj
                 best_in_region_x = sol_x.copy()
@@ -2202,13 +2437,9 @@ def run_monolithic_static_rq_arm(
             }
         )
 
-    # (c) Single continuous restricted MILP within remaining 24s learning cap (0.35s teardown guard before B_0)
+    # (c) Single continuous restricted MILP within unified learning_work_cutoff (NEVER relaxes to 24.0s!)
     now_mono = time.perf_counter()
-    mono_milp_deadline = (
-        max(now_mono + 0.01, learn_deadline - 0.35)
-        if (learn_deadline - now_mono) > 0.40
-        else learn_deadline
-    )
+    mono_milp_deadline = learning_work_cutoff
     rem_milp = mono_milp_deadline - now_mono
     total_milp_nodes = 0
     milp_status = "deadline_exhausted_before_solve"
@@ -2241,7 +2472,12 @@ def run_monolithic_static_rq_arm(
         m_dual = float(m_tel["achieved_dual_L"])
         m_primal = float(m_tel["achieved_primal_U"])
         m_scope = str(m_tel["bound_scope"])
-        if math.isfinite(m_dual) and abs(m_dual) < 1e18:
+        m_dual_t_avail = m_tel.get("dual_t_available_monotonic")
+        if (
+            math.isfinite(m_dual)
+            and abs(m_dual) < 1e18
+            and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+        ):
             bound_ledger.record_lower_bound(
                 region_epoch=0,
                 bound_scope=m_scope,
@@ -2254,17 +2490,20 @@ def run_monolithic_static_rq_arm(
             rel_t = _censor_rel_time(t_m0_rel + m_pre + float(ev_t), cfg.total_horizon_sec)
             if math.isfinite(rel_t) and math.isfinite(float(ev_u)):
                 all_incumbent_events.append((rel_t, float(ev_u)))
+        m_primal_t_avail = m_tel.get("primal_t_available_monotonic")
         if (
             m_rec.primal_solution is not None
             and math.isfinite(float(m_rec.primal_value))
             and m_tel.get("domain_subject_ok", False)
-            and m_tel.get("primal_within_deadline", True)
+            and m_tel.get("primal_within_deadline", False)
+            and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
         ):
             val_m = float(m_rec.primal_value)
             if val_m < best_any_obj - 1e-9:
                 best_any_obj = val_m
                 best_any_x = m_rec.primal_solution.copy()
                 best_any_source = "monolithic_milp_incumbent"
+                best_any_t_avail = float(m_primal_t_avail)  # type: ignore[arg-type]
 
         t_stat_rel = _mono_to_arm_rel(
             m_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_deadline, cfg.total_horizon_sec
@@ -2272,7 +2511,12 @@ def run_monolithic_static_rq_arm(
         t_g2_rel = _mono_to_arm_rel(
             m_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_deadline, cfg.total_horizon_sec
         )
-        if m_tel.get("delivered_stat_within_deadline") and math.isfinite(t_stat_rel):
+        if (
+            m_tel.get("delivered_stat_within_deadline")
+            and math.isfinite(t_stat_rel)
+            and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+            and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
+        ):
             try:
                 bound_ledger.record_stat_certificate(
                     region_epoch=0,
@@ -2286,7 +2530,13 @@ def run_monolithic_static_rq_arm(
                 )
             except ValueError:
                 pass
-        if dom_0_full and m_tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_g2_rel):
+        if (
+            dom_0_full
+            and m_tel.get("delivered_global_2pct_within_deadline")
+            and math.isfinite(t_g2_rel)
+            and _is_available_within_deadline(m_dual_t_avail, arm_deadline)
+            and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
+        ):
             try:
                 bound_ledger.record_global_certificate(
                     region_epoch=0,
@@ -2318,7 +2568,8 @@ def run_monolithic_static_rq_arm(
     )
     all_incumbent_events.extend(b0_res["b0_events_rel"])
     total_milp_nodes += int(b0_res["b0_mip_node_count"])
-    ledger.oracle_calls += 1
+    if b0_res["b0_reservation_ok"]:
+        ledger.oracle_calls += 1
     ledger.subsolve_sec += float(b0_res["b0_observed_wall_sec"])
 
     pathwise = _select_pathwise_protected_output(
@@ -2328,6 +2579,10 @@ def run_monolithic_static_rq_arm(
         learn_source=best_any_source,
         b0_sol=b0_res["b0_primal_solution"],
         b0_obj=b0_res["b0_primal_obj"],
+        learn_t_available_monotonic=best_any_t_avail,
+        b0_t_available_monotonic=b0_res["b0_t_available_monotonic"],
+        arm_deadline=arm_deadline,
+        b0_reservation_ok=b0_res["b0_reservation_ok"],
     )
 
     observed_wall_sec = time.perf_counter() - t_arm0
@@ -2366,14 +2621,30 @@ def run_monolithic_static_rq_arm(
         "observed_wall_sec": float(observed_wall_sec),
         "total_horizon_sec": float(cfg.total_horizon_sec),
         "learning_cap_sec": float(cfg.learning_cap_sec),
+        "learning_work_cutoff_rel_sec": float(learning_work_cutoff - t_arm0),
         "b0_budget_sec": float(cfg.b0_budget_sec),
+        "b0_reservation_ok": bool(b0_res["b0_reservation_ok"]),
+        "b0_start_rel_sec": float(b0_res["b0_start_rel_sec"]),
+        "b0_deadline_rel_sec": float(b0_res["b0_deadline_rel_sec"]),
+        "budget_contract_failed": bool(b0_res["budget_contract_failed"]),
+        "budget_contract_failure_reason": b0_res["budget_contract_failure_reason"],
+        "valid_30s_service_result": bool(b0_res["valid_30s_service_result"]),
         "b0_audit": {k: v for k, v in b0_res.items() if k != "b0_primal_solution"},
         "J_learn": pathwise["J_learn"],
         "J_b0_actual": pathwise["J_b0_actual"],
         "J_out": pathwise["J_out"],
+        "final_primal_value": pathwise["J_out"],
+        "final_primal_solution": pathwise["output_solution"],
         "output_solution": pathwise["output_solution"],
         "output_solution_hash": pathwise["output_solution_hash"],
         "output_source": pathwise["output_source"],
+        "output_t_available_monotonic": pathwise["output_t_available_monotonic"],
+        "output_t_available_rel_sec": _mono_to_arm_rel(
+            pathwise["output_t_available_monotonic"],
+            t_arm0,
+            arm_deadline,
+            cfg.total_horizon_sec,
+        ),
         "b0_pathwise_protected": pathwise["b0_pathwise_protected"],
         "T_stat_2pct": float(t_stat_2pct),
         "delivered_stat_2pct": bool(math.isfinite(t_stat_2pct)),
@@ -2410,8 +2681,13 @@ def run_cut_gen_portfolio_arm(
     scorer_fp_before = scorer.fingerprint()
     t_arm0 = time.perf_counter()
     arm_deadline = t_arm0 + float(cfg.total_horizon_sec)
-    cut_deadline = t_arm0 + float(cfg.portfolio_cut_budget_sec)
     learn_deadline = t_arm0 + float(cfg.learning_cap_sec)
+    learning_work_cutoff = compute_learning_work_cutoff(
+        t_arm0=t_arm0,
+        learning_cap_sec=cfg.learning_cap_sec,
+        teardown_buffer_sec=cfg.teardown_buffer_sec,
+    )
+    cut_deadline = min(t_arm0 + float(cfg.portfolio_cut_budget_sec), learning_work_cutoff)
 
     dom_0 = scorer.build_domain(ctx, q_hat=scorer.q_0)
     dom_0_sig = compute_domain_signature_hash(dom_0)
@@ -2426,12 +2702,13 @@ def run_cut_gen_portfolio_arm(
     best_any_x: Optional[np.ndarray] = None
     best_any_obj = math.inf
     best_any_source = "none"
+    best_any_t_avail: Optional[float] = None
     total_nodes = 0
 
     # Half 1 (0–12s): R_0 Cut-Only restricted MILP
     t_c0_rel = time.perf_counter() - t_arm0
     rem_cut = cut_deadline - time.perf_counter()
-    cut_status = "skipped"
+    cut_status = "deadline_exhausted_before_solve"
     if rem_cut > 0.01:
         c_rec, c_tel = solve_milp_with_discovery(
             inst,
@@ -2453,7 +2730,12 @@ def run_cut_gen_portfolio_arm(
         c_dual = float(c_tel["achieved_dual_L"])
         c_primal = float(c_tel["achieved_primal_U"])
         c_scope = str(c_tel["bound_scope"])
-        if math.isfinite(c_dual) and abs(c_dual) < 1e18:
+        c_dual_t_avail = c_tel.get("dual_t_available_monotonic")
+        if (
+            math.isfinite(c_dual)
+            and abs(c_dual) < 1e18
+            and _is_available_within_deadline(c_dual_t_avail, arm_deadline)
+        ):
             bound_ledger.record_lower_bound(
                 0, c_scope, c_dual, domain_signature_hash=dom_0_sig, source="portfolio_cut_half"
             )
@@ -2462,19 +2744,28 @@ def run_cut_gen_portfolio_arm(
             rt = _censor_rel_time(t_c0_rel + c_pre + float(ev_t), cfg.total_horizon_sec)
             if math.isfinite(rt) and math.isfinite(float(ev_u)):
                 all_incumbent_events.append((rt, float(ev_u)))
+        c_primal_t_avail = c_tel.get("primal_t_available_monotonic")
         if (
             c_rec.primal_solution is not None
             and math.isfinite(float(c_rec.primal_value))
             and c_tel.get("domain_subject_ok", False)
+            and c_tel.get("primal_within_deadline", False)
+            and _is_available_within_deadline(c_primal_t_avail, arm_deadline)
             and float(c_rec.primal_value) < best_any_obj - 1e-9
         ):
             best_any_obj = float(c_rec.primal_value)
             best_any_x = c_rec.primal_solution.copy()
             best_any_source = "portfolio_cut_half"
+            best_any_t_avail = float(c_primal_t_avail)  # type: ignore[arg-type]
         t_st = _mono_to_arm_rel(
             c_tel.get("t_cert_stat_target_monotonic"), t_arm0, arm_deadline, cfg.total_horizon_sec
         )
-        if c_tel.get("delivered_stat_within_deadline") and math.isfinite(t_st):
+        if (
+            c_tel.get("delivered_stat_within_deadline")
+            and math.isfinite(t_st)
+            and _is_available_within_deadline(c_dual_t_avail, arm_deadline)
+            and _is_available_within_deadline(c_primal_t_avail, arm_deadline)
+        ):
             try:
                 bound_ledger.record_stat_certificate(
                     region_epoch=0,
@@ -2489,17 +2780,17 @@ def run_cut_gen_portfolio_arm(
             except ValueError:
                 pass
 
-    # Half 2 (12–24s): Full-Domain Q_0 + LPComp + Full-Domain MILP
+    # Half 2 (12–24s): Full-Domain Q_0 + LPComp + Full-Domain MILP clamped by unified learning_work_cutoff!
     gen_model = _clone_generator_for_arm(base_generator, ctx.instance_id)
     stream = ExogenousInnovationGeneratorStream(
         gen_model, ctx, target_id=target_id, archive_id=archive_id
     )
-    gen_deadline = min(time.perf_counter() + float(cfg.portfolio_gen_budget_sec), learn_deadline)
+    gen_deadline = min(time.perf_counter() + float(cfg.portfolio_gen_budget_sec), learning_work_cutoff)
     best_gen_x: Optional[np.ndarray] = None
     best_gen_obj = math.inf
     lp_done = 0
     for p_idx in range(int(cfg.portfolio_gen_lp_quota)):
-        if time.perf_counter() >= gen_deadline - 0.02:
+        if time.perf_counter() >= gen_deadline - 0.01:
             break
         prop = stream.draw_proposal(
             epoch=0, proposal_idx=p_idx, region_epoch=1, domain_signature=full_sig
@@ -2508,10 +2799,15 @@ def run_cut_gen_portfolio_arm(
         lp_res = solve_fixed_y_lp_completion(inst, prop["y_bin"], deadline_monotonic=gen_deadline)
         ledger.add(lp_res["cost_ledger"])
         lp_done += 1
-        if lp_res["status_ok"] and lp_res["solution"] is not None:
+        lp_t_avail = lp_res.get("t_available_monotonic")
+        if (
+            lp_res["status_ok"]
+            and lp_res["solution"] is not None
+            and _is_available_within_deadline(lp_t_avail, arm_deadline)
+        ):
             sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
             lp_obj = float(lp_res["objective"])
-            rt = _censor_rel_time(time.perf_counter() - t_arm0, cfg.total_horizon_sec)
+            rt = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, cfg.total_horizon_sec)
             if math.isfinite(rt):
                 all_incumbent_events.append((rt, lp_obj))
             if lp_obj < best_gen_obj - 1e-9:
@@ -2521,8 +2817,9 @@ def run_cut_gen_portfolio_arm(
                 best_any_obj = lp_obj
                 best_any_x = sol_x.copy()
                 best_any_source = "portfolio_gen_lpcomp"
+                best_any_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
 
-    gen_milp_status = "skipped"
+    gen_milp_status = "deadline_exhausted_before_solve"
     rem_gen = gen_deadline - time.perf_counter()
     if rem_gen > 0.01:
         t_g0_rel = time.perf_counter() - t_arm0
@@ -2545,7 +2842,12 @@ def run_cut_gen_portfolio_arm(
         ledger.subsolve_sec += float(g_tel["observed_wall_sec"])
         g_dual = float(g_tel["achieved_dual_L"])
         g_primal = float(g_tel["achieved_primal_U"])
-        if math.isfinite(g_dual) and abs(g_dual) < 1e18:
+        g_dual_t_avail = g_tel.get("dual_t_available_monotonic")
+        if (
+            math.isfinite(g_dual)
+            and abs(g_dual) < 1e18
+            and _is_available_within_deadline(g_dual_t_avail, arm_deadline)
+        ):
             bound_ledger.record_lower_bound(
                 1, "global", g_dual, domain_signature_hash=full_sig, source="portfolio_gen_half"
             )
@@ -2554,19 +2856,28 @@ def run_cut_gen_portfolio_arm(
             rt = _censor_rel_time(t_g0_rel + g_pre + float(ev_t), cfg.total_horizon_sec)
             if math.isfinite(rt) and math.isfinite(float(ev_u)):
                 all_incumbent_events.append((rt, float(ev_u)))
+        g_primal_t_avail = g_tel.get("primal_t_available_monotonic")
         if (
             g_rec.primal_solution is not None
             and math.isfinite(float(g_rec.primal_value))
             and g_tel.get("domain_subject_ok", False)
+            and g_tel.get("primal_within_deadline", False)
+            and _is_available_within_deadline(g_primal_t_avail, arm_deadline)
             and float(g_rec.primal_value) < best_any_obj - 1e-9
         ):
             best_any_obj = float(g_rec.primal_value)
             best_any_x = g_rec.primal_solution.copy()
             best_any_source = "portfolio_gen_milp"
+            best_any_t_avail = float(g_primal_t_avail)  # type: ignore[arg-type]
         t_g2 = _mono_to_arm_rel(
             g_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_deadline, cfg.total_horizon_sec
         )
-        if g_tel.get("delivered_global_2pct_within_deadline") and math.isfinite(t_g2):
+        if (
+            g_tel.get("delivered_global_2pct_within_deadline")
+            and math.isfinite(t_g2)
+            and _is_available_within_deadline(g_dual_t_avail, arm_deadline)
+            and _is_available_within_deadline(g_primal_t_avail, arm_deadline)
+        ):
             try:
                 bound_ledger.record_global_certificate(
                     region_epoch=1,
@@ -2608,7 +2919,8 @@ def run_cut_gen_portfolio_arm(
     )
     all_incumbent_events.extend(b0_res["b0_events_rel"])
     total_nodes += int(b0_res["b0_mip_node_count"])
-    ledger.oracle_calls += 1
+    if b0_res["b0_reservation_ok"]:
+        ledger.oracle_calls += 1
     ledger.subsolve_sec += float(b0_res["b0_observed_wall_sec"])
 
     pathwise = _select_pathwise_protected_output(
@@ -2618,6 +2930,10 @@ def run_cut_gen_portfolio_arm(
         learn_source=best_any_source,
         b0_sol=b0_res["b0_primal_solution"],
         b0_obj=b0_res["b0_primal_obj"],
+        learn_t_available_monotonic=best_any_t_avail,
+        b0_t_available_monotonic=b0_res["b0_t_available_monotonic"],
+        arm_deadline=arm_deadline,
+        b0_reservation_ok=b0_res["b0_reservation_ok"],
     )
 
     observed_wall_sec = time.perf_counter() - t_arm0
@@ -2642,15 +2958,34 @@ def run_cut_gen_portfolio_arm(
         "total_milp_nodes": int(total_nodes),
         "learning_wall_sec": float(learning_wall_sec),
         "observed_wall_sec": float(observed_wall_sec),
+        "total_horizon_sec": float(cfg.total_horizon_sec),
+        "learning_cap_sec": float(cfg.learning_cap_sec),
+        "learning_work_cutoff_rel_sec": float(learning_work_cutoff - t_arm0),
+        "b0_budget_sec": float(cfg.b0_budget_sec),
+        "b0_reservation_ok": bool(b0_res["b0_reservation_ok"]),
+        "b0_start_rel_sec": float(b0_res["b0_start_rel_sec"]),
+        "b0_deadline_rel_sec": float(b0_res["b0_deadline_rel_sec"]),
+        "budget_contract_failed": bool(b0_res["budget_contract_failed"]),
+        "budget_contract_failure_reason": b0_res["budget_contract_failure_reason"],
+        "valid_30s_service_result": bool(b0_res["valid_30s_service_result"]),
         "b0_audit": {k: v for k, v in b0_res.items() if k != "b0_primal_solution"},
         "bound_ledger_audit": bound_ledger.export_audit(),
         "bound_ledger": bound_ledger,
         "J_learn": pathwise["J_learn"],
         "J_b0_actual": pathwise["J_b0_actual"],
         "J_out": pathwise["J_out"],
+        "final_primal_value": pathwise["J_out"],
+        "final_primal_solution": pathwise["output_solution"],
         "output_solution": pathwise["output_solution"],
         "output_solution_hash": pathwise["output_solution_hash"],
         "output_source": pathwise["output_source"],
+        "output_t_available_monotonic": pathwise["output_t_available_monotonic"],
+        "output_t_available_rel_sec": _mono_to_arm_rel(
+            pathwise["output_t_available_monotonic"],
+            t_arm0,
+            arm_deadline,
+            cfg.total_horizon_sec,
+        ),
         "b0_pathwise_protected": pathwise["b0_pathwise_protected"],
         "T_stat_2pct": float(t_stat),
         "delivered_stat_2pct": bool(math.isfinite(t_stat)),
@@ -2718,22 +3053,29 @@ def run_nearest_context_lpcomp_arm(
 
     best_x: Optional[np.ndarray] = None
     best_obj = math.inf
+    best_t_avail: Optional[float] = None
     lp_done = 0
     for src_idx, _dist, y_cand in retrieved_candidates:
-        if time.perf_counter() >= arm_deadline - 0.02:
+        if time.perf_counter() >= arm_deadline - 0.01:
             break
         lp_res = solve_fixed_y_lp_completion(inst, y_cand, deadline_monotonic=arm_deadline)
         ledger.add(lp_res["cost_ledger"])
         lp_done += 1
-        if lp_res["status_ok"] and lp_res["solution"] is not None:
+        lp_t_avail = lp_res.get("t_available_monotonic")
+        if (
+            lp_res["status_ok"]
+            and lp_res["solution"] is not None
+            and _is_available_within_deadline(lp_t_avail, arm_deadline)
+        ):
             sol_x = np.asarray(lp_res["solution"], dtype=np.float64).ravel()
             val = float(lp_res["objective"])
-            rt = _censor_rel_time(time.perf_counter() - t_arm0, cfg.total_horizon_sec)
+            rt = _mono_to_arm_rel(lp_t_avail, t_arm0, arm_deadline, cfg.total_horizon_sec)
             if math.isfinite(rt):
                 all_incumbent_events.append((rt, val))
             if val < best_obj - 1e-9:
                 best_obj = val
                 best_x = sol_x.copy()
+                best_t_avail = float(lp_t_avail)  # type: ignore[arg-type]
 
     rem_milp = arm_deadline - time.perf_counter()
     milp_status = "deadline_exhausted_before_solve"
@@ -2764,14 +3106,18 @@ def run_nearest_context_lpcomp_arm(
             rt = _censor_rel_time(t_m0_rel + m_pre + float(ev_t), cfg.total_horizon_sec)
             if math.isfinite(rt) and math.isfinite(float(ev_u)):
                 all_incumbent_events.append((rt, float(ev_u)))
+        m_primal_t_avail = m_tel.get("primal_t_available_monotonic")
         if (
             m_rec.primal_solution is not None
             and math.isfinite(float(m_rec.primal_value))
             and m_tel.get("domain_subject_ok", False)
+            and m_tel.get("primal_within_deadline", False)
+            and _is_available_within_deadline(m_primal_t_avail, arm_deadline)
             and float(m_rec.primal_value) < best_obj - 1e-9
         ):
             best_obj = float(m_rec.primal_value)
             best_x = m_rec.primal_solution.copy()
+            best_t_avail = float(m_primal_t_avail)  # type: ignore[arg-type]
         t_g2 = _mono_to_arm_rel(
             m_tel.get("t_cert_global_2pct_monotonic"), t_arm0, arm_deadline, cfg.total_horizon_sec
         )
@@ -2794,8 +3140,14 @@ def run_nearest_context_lpcomp_arm(
         "total_milp_nodes": int(milp_nodes),
         "observed_wall_sec": float(observed_wall_sec),
         "J_out": best_obj,
+        "final_primal_value": best_obj,
+        "final_primal_solution": best_x,
         "output_solution": best_x,
         "output_solution_hash": exact_vector_hash(best_x),
+        "output_t_available_monotonic": best_t_avail,
+        "output_t_available_rel_sec": _mono_to_arm_rel(
+            best_t_avail, t_arm0, arm_deadline, cfg.total_horizon_sec
+        ),
         "T_stat_2pct": float(t_g2),
         "delivered_stat_2pct": delivered_g2,
         "T_global_2pct": float(t_g2),

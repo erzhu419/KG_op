@@ -233,10 +233,33 @@ def test_p1_3_combined_stat_quality_and_service_separated_breakeven() -> None:
     recs = [
         {
             "arms": {
-                "Target-Only": {"total_wall_sec": 20.0, "T_K_2pct": 8.0, "T_cert_2pct": 8.2},
+                "Target-Only": {
+                    "status": "optimal",
+                    "is_restricted_domain": False,
+                    "achieved_primal_U": 100.0,
+                    "achieved_dual_L": 100.0,
+                    "total_wall_sec": 20.0,
+                    "T_K_2pct": 8.0,
+                    "T_cert_2pct": 8.2,
+                },
                 "Gen-Only-LPComp-L2N": {"total_wall_sec": 2.0, "T_K_2pct": 0.4},
-                "Cut-Only-AdaptiveHybrid": {"total_wall_sec": 15.0, "T_K_2pct": 6.0},
-                "FullDom-WarmStart-L2N": {"total_wall_sec": 18.0, "T_K_2pct": 0.5, "T_cert_2pct": 5.0},
+                "Cut-Only-AdaptiveHybrid": {
+                    "status": "optimal",
+                    "is_restricted_domain": True,
+                    "achieved_primal_U": 100.0,
+                    "achieved_dual_L": 100.0,
+                    "total_wall_sec": 15.0,
+                    "T_K_2pct": 6.0,
+                },
+                "FullDom-WarmStart-L2N": {
+                    "status": "optimal",
+                    "is_restricted_domain": False,
+                    "achieved_primal_U": 100.0,
+                    "achieved_dual_L": 100.0,
+                    "total_wall_sec": 18.0,
+                    "T_K_2pct": 0.5,
+                    "T_cert_2pct": 5.0,
+                },
             }
         }
         for _ in range(4)
