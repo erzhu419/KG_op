@@ -206,11 +206,11 @@ def make_fig1() -> None:
         5.45,
         3.25,
         "4. Recovery & Realized Floor",
-        "Safeguards under prior or OOD shift:\n"
-        "- Expansion $R^{(k)} \\supseteq R^{(0)}$ preserves\n"
-        "   historical $L_{\\mathrm{stat}}(t)$ at zero extra risk.\n"
+        "Safeguards across expansion and shift:\n"
+        "- Expansion $R^{(k)} \\supseteq R^{(0)}$ keeps\n"
+        "   $L_{\\mathrm{stat}}(t)$ valid on $\\mathcal{E}_{\\mathrm{ret}}$ (zero extra risk).\n"
         "- Protected branch $B_0 = 6\\,$s (22 s cutoff\n"
-        "   + 2 s teardown buffer) guarantees\n"
+        "   + 2 s teardown) guarantees shift-free\n"
         "   pathwise $J_{\\mathrm{out}} \\leq J_{B_0,\\mathrm{actual}}$.",
         "#F5EEF8",
         C_PURPLE,

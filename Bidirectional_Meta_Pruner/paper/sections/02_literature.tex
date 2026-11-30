@@ -13,9 +13,9 @@ Our work sits at the intersection of four research streams: machine learning for
 \toprule
 \textbf{Work} & \textbf{Learning Object} & \textbf{Operational Mechanism} & \textbf{Formal Guarantee} & \textbf{Comparison / Scope} \\
 \midrule
-\citet{bertsimas2022} & Optimal active strategy on known MIO & Direct strategy prediction with MILP fallback & Exact recovery conditional on correct strategy class & Millisecond online prediction; no conformal set calibration \\
+\citet{bertsimas2022} & Optimal active strategy on known MIO & Top-$k$ strategy prediction with feasibility verification & Exact recovery conditional on correct strategy class & Millisecond online prediction; no conformal set calibration \\
 \citet{han2023}; \citet{huang2024conpas} & Marginal binary scores on known MILP & Coordinate trust neighborhood (\citeauthor{han2023}) or contrastive variable fixing (\citeauthor{huang2024conpas}) & Heuristic primal improvement (no coverage bound) & Compared against cold solvers; no conformal risk control \\
-\citet{maragno2025} & Unknown constraints \& objectives from data & Embed learned models with convex-hull trust regions & Out-of-sample fidelity \& ensemble robustness & Solves models with unknown structural relations \\
+\citet{maragno2025} & Unknown constraints \& objectives from data & Embed learned models with convex-hull trust regions & Convex-hull extrapolation restriction; ensemble-based robustness (no conformal coverage claim) & Solves models with unknown structural relations \\
 \citet{clarke2026} & Optimality gap along live solver trace & Conformal early stopping on full-domain B\&B & Finite-sample marginal gap guarantee at stop & Unmodified full domain; matched-risk vs.\ localization open \\
 \citet{cheng2026} & Worst-case B\&C sensitivity & Analytical lower bounds on tree size & Adversarial complexity separation & Shows local score / RHS / tie perturbations can blow up trees \\
 \textbf{This paper} & \textbf{Pre-search near-optimal set $R(C)$ \& proposal $Q(\cdot \mid C)$ on known MILP} & \textbf{Integer-closed aggregate cuts + retrieval / neural warm-start + $B_0$ floor} & \textbf{Anytime witness retention + scoped false-cert control + realized $B_0$ floor} & \textbf{10-arm preregistered factorial vs.\ retrieval, epoch control, full/incremental $N_{\mathrm{BE}}$} \\
