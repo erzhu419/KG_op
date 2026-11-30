@@ -1,0 +1,90 @@
+\pdfminorversion=7
+\documentclass[opre,dblanonrev]{informs4}
+
+\RequirePackage{newtxtext}
+\RequirePackage{newtxmath}
+\RequirePackage{bm}
+\RequirePackage{endnotes}
+
+\OneAndAHalfSpacedXI
+
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{natbib}
+\bibpunct[, ]{(}{)}{,}{a}{}{,}
+\def\bibfont{\small}
+\def\bibsep{1.8pt}
+\def\bibhang{24pt}
+\def\newblock{\ }
+\def\BIBand{and}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+\EquationsNumberedThrough
+\TheoremsNumberedThrough
+\ECRepeatTheorems
+
+\setlength{\emergencystretch}{2em}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\cX}{\mathcal{X}}
+\newcommand{\cF}{\mathcal{F}}
+\newcommand{\cH}{\mathcal{H}}
+\newcommand{\cC}{\mathcal{C}}
+\newcommand{\cI}{\mathcal{I}}
+\newcommand{\cP}{\mathcal{P}}
+\newcommand{\cR}{\mathcal{R}}
+
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{14pt}
+\makeatother
+
+\MANUSCRIPTNO{}
+\RUNAUTHOR{Authors' names blinded for peer review}
+\RUNTITLE{Set-Level Conformal Localization and Retrieval in Recurring MIO}
+\TITLE{Set-Level Conformal Localization, Conditional Generation, and Nonparametric Retrieval in Recurring Mixed-Integer Optimization}
+\ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
+
+\ABSTRACT{Recurring mixed-integer optimization problems are often costly to solve from scratch yet inexpensive to verify once a candidate integer decision is proposed. Recent learning-to-optimize methods either prune the search domain or generate warm-start candidates, yet frequently conflate domain retention, primal discovery, optimality certification, and shift recovery. We formulate cross-instance learning as a joint map $C \mapsto (R(C), Q(\cdot \mid C))$ pairing set-level conformal localization with conditional solution generation under four strictly separated guarantee accounts. Theoretically, we establish: (i)~upper-bound witness dominance, yielding finite-sample split-conformal and probably approximately correct retention of an $r$-near-optimal solution set under non-exchangeable offline witness solvers; (ii)~an exponential combinatorial separation under $m$ near-substitute binary pairs, where coordinate-wise boxes retain $4^m$ configurations while jointly calibrated pair-aggregate cuts retain $2^m$ configurations without sacrificing near-optimal retention; (iii)~the exact expected conditional-verification cost ratio and necessary-and-sufficient rejection-sampling thresholds; and (iv)~service-separated optimality certificates, zero-risk monotone expansion, and pathwise protection via an independent baseline budget. Across a preregistered 11,520-run factorial experiment on two-stage stochastic capacitated facility location (24 facilities, 48 customers, 32 scenarios, two economic regimes, four independent outer archives, in-distribution and active spatial out-of-distribution slices), none of the three preregistered superiority hypotheses for dynamic closed-loop coupling is confirmed (Holm-adjusted $p = 1.0$). Instead, three crisp mechanisms emerge: pair-aggregate localization reduces statistical 2\% certification time by 57.7\% over cold starts and 56.1\% over coordinate-wise localization (5.14\,s vs.\ 12.15\,s and 11.73\,s) while achieving $\le 1\%$ optimality gaps across all 1,152 runs; equivariant nearest-context retrieval dominates neural conditional flow matching (5.41\,s vs.\ 7.17\,s) and delivers deterministic global 2\% certificates at speed statistically indistinguishable from aggregate localization ($+0.27$\,s, two-sided $p = 0.442$) with $3.2\times$ faster discovery (0.71\,s vs.\ 2.29\,s); and an apparent 1.82\,s dynamic gain over monolithic warm-starting vanishes under epoch-matched scheduling (0.09\,s, $p = 0.179$). A 48-instance structural diagnostic across larger and higher-fixed-charge networks explains why retrieval certifies globally at the root: native continuous LP relaxation gaps remain below 1.30\% everywhere, confining branch-and-bound hardness to the sub-1\% tail. Cross-domain diagnostics on stochastic simulation and 56-dimensional black-box planning delineate further applicability boundaries.}
+
+\KEYWORDS{mixed-integer optimization; two-stage stochastic programming; conformal prediction; search-space localization; warm-starting; computational study}
+\SUBJECTCLASS{Programming: integer, algorithms; stochastic; Statistics: conformal inference.}
+\AREAOFREVIEW{Optimization}
+
+\begin{document}
+\maketitle
+
+\input{sections/01_introduction}
+\input{sections/02_literature}
+\input{sections/03_theory_and_contracts}
+\input{sections/04_methodology_cflp}
+\input{sections/05_experimental_design}
+\input{sections/06_results_and_mechanisms}
+\input{sections/07_structural_diagnosis_and_boundaries}
+\input{sections/08_conclusion}
+
+\paragraph{Acknowledgments.}
+Acknowledgments and funding details are omitted for double-anonymous peer review. Generative AI tools assisted with code verification, literature cross-checking, and manuscript editing; all theorems, proofs, experimental protocols, and quantitative claims were verified directly against the archived experimental ledgers.
+
+\paragraph{Data and code availability.}
+An anonymous replication archive containing the benchmark generators, solver wrappers, calibration routines, frozen experimental ledgers, and figure-generation scripts will accompany the final submission (see Electronic Companion Section~\ref{ec:provenance}).
+
+\FloatBarrier
+\clearpage
+\bibliographystyle{informs2014}
+\bibliography{references}
+
+\clearpage
+\input{sections/09_electronic_companion}
+
+\end{document}

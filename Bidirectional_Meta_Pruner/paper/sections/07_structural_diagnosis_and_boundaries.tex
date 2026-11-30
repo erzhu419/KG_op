@@ -1,0 +1,92 @@
+\section{Structural Root Cause and Cross-Domain Applicability Boundaries}\label{sec:diagnosis}
+
+Section~\ref{sec:results} established an instructive empirical contrast: on $(24, 48, 32)$ two-stage stochastic CFLP, pair-aggregate localization (\texttt{Agg-Loc (YA)}) delivers a $56\%$--$58\%$ certification speedup over coordinate localization and cold starts, yet equivariant retrieval (\texttt{Nearest-Context}) matches its certification speed while delivering stronger deterministic global 2\% certificates. A natural hypothesis is that this parity is an artifact of moderate problem size and would vanish on larger, more symmetric, or higher-fixed-charge networks where global dual proofs stall. We now test that structural hypothesis directly and then map out applicability boundaries beyond deterministic-recourse MILP.
+
+\subsection{Why Retrieval Certifies Globally at 2\%: A 48-Instance LP-Tightness Study}
+
+To diagnose primal--dual separation cleanly without selection bias toward any learned arm, we constructed four ex-ante native CFLP parameter grids using the exact generator of Section~\ref{sec:method} across $48$ fresh, mutually disjoint instances ($12$ per grid; all pairwise non-dominated; total compute $2.82$\,core-hours single-threaded HiGHS~1.16.0):
+\begin{itemize}
+\item \textbf{Grid G1:} $(I,J,S,G) = (36, 72, 32, 6)$, $\gamma = 1.35$, $\lambda_F = 2.5$, $\xi = 0.01$ (pure scale-up to $18$ pairs and $82{,}944$ columns with tighter within-pair perturbation);
+\item \textbf{Grid G2:} $(36, 72, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 2.5$, $\xi = 0.01$ (higher capacity slack moving most pairs into the one-open substitutable regime $y_{2k-1}+y_{2k}=1$ of Theorem~\ref{thm:substitutable});
+\item \textbf{Grid G3:} $(24, 48, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 5.0$, $\xi = 0.01$ (baseline LP size with doubled fixed-cost multiplier and high substitutability);
+\item \textbf{Grid G4:} $(36, 72, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 5.0$, $\xi = 0.01$ (joint scale, high substitutability, and high fixed-cost weight).
+\end{itemize}
+On every instance, we recorded (i)~the pure continuous LP relaxation ($y_i \in [0,1]$) yielding exact LP gap $(U_{\mathrm{ref}} - z_{\mathrm{LP}})/U_{\mathrm{ref}}$ and fractional binary count, (ii)~a $30$\,s full-domain solve warm-started by purely instance-native LP rounding and fixed-$y$ LP completion (zero archive, zero localization, zero retrieval), and (iii)~a $180$\,s full-domain cold reference solve tracking $T_{K,2\%}$, $T_{\mathrm{global},2\%}$, root-cut gap, offline 1\% witness attainment at $60$\,s and $180$\,s, and $180$\,s branch-and-bound node counts.
+
+\begin{table}[t]
+\centering
+\caption{48-Instance Structural Relaxation-Tightness Diagnosis Across Four Native Two-Stage CFLP Grids ($12$ Fresh Instances per Grid, $\xi = 0.01$, Single-Threaded HiGHS).}
+\label{tab:lp_tightness}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Grid} & $(I,J,S)$ & $(\gamma,\lambda_F)$ & Pure LP Gap & Root-Cut Gap & 1-Open & Cold $T_K$ & Cold $T_{\mathrm{glob}}$ & Glob.\ 2\% & 1\% Wit. & Nodes \\
+& & & Mean / Max & Mean / Max & Pairs & 2\% (s) & 2\% (s) & $\le 30$\,s (C/W) & $\le 60$/180\,s & 180\,s \\
+\midrule
+\textbf{G1} & (36,72,32) & (1.35, 2.5) & 0.21\% / 0.36\% & 0.17\% / 0.34\% & 5.8/18 & 20.50 & 22.18 & 12/12 \,/\, 7/12 & 12/12 \,/\, 12/12 & 503 \\
+\textbf{G2} & (36,72,32) & (2.20, 2.5) & 0.81\% / 1.30\% & 0.75\% / 1.18\% & 13.0/18 & 16.55 & 16.55 & 12/12 \,/\, 12/12 & 11/12 \,/\, 12/12 & 999 \\
+\textbf{G3} & (24,48,32) & (2.20, 5.0) & 0.96\% / 1.23\% & 0.92\% / 1.20\% & 7.9/12 & 4.96  & 4.96  & 12/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 2,942 \\
+\textbf{G4} & (36,72,32) & (2.20, 5.0) & 0.60\% / 0.87\% & 0.54\% / 0.81\% & 10.3/18 & 15.57 & 15.57 & 11/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 1,131 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\begin{minipage}{0.97\textwidth}
+\scriptsize \emph{Notes.} ``1-Open Pairs'' reports the mean number of near-substitute facility pairs with $y_{2k-1}+y_{2k}=1$ in the 180\,s reference solution. ``Glob.\ 2\% $\le 30$\,s (C/W)'' reports deterministic global 2\% certification counts within 30\,s under cold starts (C) and instance-native LP-rounded warm starts (W); on G1, warm-start counts dropped to $7/12$ solely because the 4\,s rounding budget subtracted from the 30\,s clock while root-cut gaps remained $0.17\%$. Mean residual gaps at 180\,s are $0.03\%$ (G1), $0.35\%$ (G2), $0.24\%$ (G3), and $0.19\%$ (G4).
+\end{minipage}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_structural_lp_tightness.pdf}
+\caption{Structural diagnosis across 48 higher-scale and high-fixed-charge CFLP instances (G1--G4). (a)~Pure continuous LP relaxation gaps and post-root-cut gaps remain strictly below $1.30\%$ on every single instance (well under the $2.0\%$ certification tolerance), even when $10.3$--$13.0$ of $18$ pairs operate in the one-open substitute regime. (b)~Cold discovery time $T_{K,2\%}$ and global 2\% proof time $T_{\mathrm{global},2\%}$ collapse onto the $45^\circ$ diagonal ($47/48$ prove global 2\% within 30\,s), while heavy branching ($503$--$2{,}942$ nodes at 180\,s) occurs strictly inside the sub-1\% tail.}
+\label{fig:fig4}
+\end{figure}
+
+Table~\ref{tab:lp_tightness} and Figure~\ref{fig:fig4} uncover a decisive structural mechanism:
+\begin{enumerate}
+\item \textbf{Uniformly Tight Native LP Relaxations ($< 1.30\%$ Everywhere).} Raising $\gamma$ from $1.35$ to $2.20$ successfully shifts the economy into the exact substitutable regime of Theorem~\ref{thm:substitutable} (opening $42.8\%$--$46.3\%$ of facilities with $13.0/18$ one-open pairs on G2 and $25.3$--$27.3$ fractional binary variables in the LP) and drives a fourfold rise in root gap relative to G1. Yet across all $48$ instances in G1--G4, the pure continuous LP relaxation gap \emph{never exceeds $1.30\%$}, and the post-root-cut gap never exceeds $1.20\%$.
+\item \textbf{Zero 2\% Primal--Dual Separation.} Because $z_{\mathrm{LP}}$ already lies within $1.3\%$ of $z^\star$, there is no dual-proof bottleneck at a $2\%$ optimality tolerance. On G2, G3, and G4, mean cold discovery time $T_{K,2\%}$ and mean global 2\% proof time $T_{\mathrm{global},2\%}$ coincide to four decimal places ($16.55$\,s, $4.96$\,s, and $15.57$\,s), and $47/48$ cold runs ($43/48$ warm runs) certify deterministic global 2\% optimality within $30$\,s.
+\item \textbf{Branching Hardness Collides with Offline Witness Calibration Inside the Sub-1\% Band.} Genuine combinatorial branching does explode on G2--G4: HiGHS explores $999$--$2{,}942$ branch-and-bound nodes over $180$\,s and still terminates with residual gaps of $0.19\%$--$0.35\%$. Crucially, however, this sub-1\% regime is the exact band where set-level localization must acquire verified $r_{\mathrm{cut}}$-level offline witnesses to prevent split-conformal degeneracy ($\hat{q}_{(58)} = +\infty$ under Theorem~\ref{thm:retention} whenever $\ge 3/60$ calibration tasks fail witness certification). Thus, for tight-LP facility location families, pushing to sub-1\% tolerances simultaneously raises offline witness cost and online dual cost, whereas at $2\%$ tolerance, fast equivariant retrieval closes deterministic global proofs directly at the root node.
+\end{enumerate}
+
+\subsection{Cross-Domain Applicability Boundaries}
+
+To establish whether the localization-and-generation map $C \mapsto (R(C), Q(\cdot \mid C))$ transfers beyond white-box MILP to noisy simulation optimization and high-dimensional constrained black-box search, we conducted two bounded pre-expansion diagnostic gates (stopping expansion immediately once pre-specified criteria were not met; full Student-$t_7$ tables appear in Electronic Companion Section~\ref{ec:boundaries}). Table~\ref{tab:boundaries} contrasts all three domains side by side.
+
+\begin{table}[t]
+\centering
+\caption{Cross-Domain Empirical Summary and Applicability Boundaries Across Three Optimization Regimes.}
+\label{tab:boundaries}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{2.05cm}p{2.75cm}p{3.45cm}p{3.15cm}p{3.35cm}@{}}
+\toprule
+\textbf{Domain} & \textbf{Structure \& Scale} & \textbf{Verified Outcome} & \textbf{Strongest Comparator} & \textbf{Structural Driver} \\
+\midrule
+Two-stage CFLP (Confirmation) & 24/48/32 MILP (11,520 runs) + 48-inst.\ LP study & \texttt{Agg-Loc (YA)} $-57.7\%$ vs.\ Cold, $-56.1\%$ vs.\ \texttt{Y}; $H_1$--$H_3$ not conf. & \texttt{Nearest-Context} (5.41\,s, 100\% global 2\%, $T_K=0.71$\,s) & Pair-agg cuts ($2^m$ vs.\ $4^m$); LP gap $\le 1.30\%$ closes root \\
+\addlinespace[3pt]
+Chance-const.\ sim.\ residual & Continuous inventory sim., 8 fresh tasks, $M=120$ & \textbf{Inconclusive} ($+0.031$, 95\% $t_7$ CI $[-0.089, +0.151]$; CPU $N_{\mathrm{BE}}$ Not dom.) & Warm single-slot KG / archive-TS prototype & Existing summary + adaptive release leaves little residual \\
+\addlinespace[3pt]
+Constrained black-box & 56D B-spline trajectories, 4 corridors, $M_{\mathrm{trn}}=20$, $n=8$ & \textbf{Micro-gate fail} (37.5\% feas., obj.\ 4.25 vs.\ 1.35; box width 0.971) & \texttt{SCBO} + uncond.\ $Q$ (100\% feas., 1.35); \texttt{NN-Repair} (87.5\%) & $M_{\mathrm{trn}}=20 < 57$D context; cross-mode box inflation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Residual Value in Chance-Constrained Simulation Optimization.}
+On the continuous chance-constrained inventory benchmark of \citet{companion2026}, we evaluated eight fresh tasks strictly disjoint from all prior training and evaluation streams ($M_{\mathrm{src}} = 120$), adding conformal discrete-cosine localization and conditional generation on top of a frozen warm single-slot gate-power knowledge-gradient backend with Gaussian-margin updates and exact binomial terminal verification. Across all slices, exact Student-$t_7$ 95\% confidence intervals ($t_{7,0.975} = 2.3646$) broadly straddled zero (e.g., $+0.0309$ mean objective saving, 95\% CI $[-0.0889, +0.1508]$ on in-distribution equal-budget comparisons) and CPU break-even remained undominated. Because this diagnostic evaluated the single-slot prototype rather than full multi-slot cascade lookahead or archive-free Thompson sampling, we report it strictly as an inconclusive pre-expansion boundary showing that adding cross-instance localization atop an already summary-aligned, adaptively releasing simulation backend yields no confirmed amortizable residual gain.
+
+\paragraph{56-Dimensional Constrained Black-Box Trajectory Planning.}
+On a 56-dimensional four-corridor constrained trajectory-planning benchmark ($57$-dimensional obstacle context, $M_{\mathrm{trn}} = 20$, $M_{\mathrm{cal}} = 20$, $200$-query budget, eight development targets), contextual static and dynamic $(R, Q)$ achieved only $37.5\%$ feasibility (mean capped objective $4.254$ static vs.\ $4.253$ dynamic; paired improvement $+0.0010$, 95\% $t_7$ CI $[-0.0087, +0.0106]$, $p = 0.818$), lagging far behind \texttt{SCBO} paired with an unconditional archive generator ($100\%$ feasibility, $1.351$) and simple nearest-context repair ($87.5\%$ feasibility). These outcomes are consistent with three compounding mechanisms---small-sample high-dimensional conditioning ($M_{\mathrm{trn}} = 20$ vs.\ $57$ context features), cross-mode mean-squared-error selection averaging across distinct obstacle corridors, and unimodal conformal box inflation (mean box width $0.971$ of the unit hypercube)---without claiming causal isolation among them.
+
+\subsection{Operational Guidance for Operations Research Practice}
+
+Synthesizing Sections~\ref{sec:theory}--\ref{sec:diagnosis} yields four concrete guidelines for deploying learning-augmented optimization in practice:
+\begin{enumerate}
+\item \textbf{Audit LP relaxation tightness before sacrificing deterministic certification.} Whenever the native continuous LP gap falls below the operational optimality tolerance $r_{\mathrm{target}}$, fast equivariant nearest-context retrieval with exact recourse LP completion certifies \emph{deterministically} at the root node without neural training, calibration splits, or exchangeability assumptions.
+\item \textbf{Match localization geometry to discrete substitution structure.} When discrete choices exhibit near-symmetric substitutes, coordinate-wise variable fixing collapses toward cold starts; jointly calibrated pair-aggregate and cardinality inequalities capture structural coupling and unlock $>55\%$ speedups at $100\%$ empirical $1\%$ quality.
+\item \textbf{Control for solver-scheduling confounds in adaptive pipelines.} Any multi-epoch or online-feedback MILP architecture must be benchmarked against an exact restart-matched static control; apparent gains over monolithic baselines can stem almost entirely from epoch timing, while repeated restarts fragment dual-bound tree progression.
+\item \textbf{Account for full offline witness costs and service tiers separately.} Conformal localization requires verified offline witnesses on calibration tasks (facing $\hat{q} = +\infty$ degeneracy if witness failures reach $5\%$ at $n_{\mathrm{cal}}=60$) and delivers statistical rather than deterministic guarantees; break-even calculations $N_{\mathrm{BE}}$ must keep deterministic and statistical services strictly separated.
+\end{enumerate}

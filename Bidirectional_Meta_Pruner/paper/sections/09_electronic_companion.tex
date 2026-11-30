@@ -1,0 +1,201 @@
+\ECSwitch
+\ECHead{Electronic Companion: Complete Proofs, Counterexamples, Calibration Diagnostics, and Extended Tables}
+
+\section{Complete Proofs of Theorems~\ref{thm:retention}--\ref{thm:service_recovery}}\label{ec:proofs}
+
+\subsection{Proof of Theorem~\ref{thm:retention} (Upper-Bound Witness Dominance)}
+
+\begin{proof}{Proof of Theorem~\ref{thm:retention}.}
+Condition throughout on the frozen training fold $\cH_{\mathrm{trn}}$ and write $n = n_{\mathrm{cal}}$. Because $S_i^\star = \min_{x \in X_{r_{\mathrm{cut}}}(C_i)} S(C_i, x)$ is attained on $X_{r_{\mathrm{cut}}}(C_i)$, the retention event for the unseen target $C_{n+1}$ at any threshold $\lambda \in [0, +\infty]$ satisfies the exact equivalence
+\begin{equation}\label{ec:eq_ret_equiv}
+X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_\lambda(C_{n+1}) \neq \varnothing
+\quad\Longleftrightarrow\quad
+S_{n+1}^\star \le \lambda.
+\end{equation}
+
+\emph{Part (a): Marginal split-conformal retention.}
+Let $k = \lceil (n+1)(1-\delta_{\mathrm{cut}}) \rceil$. If $k > n$, then $\hat{q} = +\infty$, so $S_{n+1}^\star \le \hat{q}$ holds with probability $1 \ge 1-\delta_{\mathrm{cut}}$. Suppose $k \le n$, and let $S_{(1)}^\star \le \dots \le S_{(n)}^\star$ denote the order statistics of the ideal scores $(S_1^\star, \dots, S_n^\star)$, with $q^\star \coloneqq S_{(k)}^\star$. By hypothesis, $\overline{S}_i \ge S_i^\star$ holds coordinate-wise for every $i = 1, \dots, n$. Because the $k$th order statistic is coordinate-wise nondecreasing on $[0,+\infty]^n$---namely, for any $a, b \in [0,+\infty]^n$ with $a_i \le b_i$ for all $i$, at least $n-k+1$ entries of $b$ are $\ge a_{(k)}$, so $b_{(k)} \ge a_{(k)}$---we obtain pathwise
+\[
+\hat{q} \;=\; \overline{S}_{(k)} \;\ge\; S_{(k)}^\star \;=\; q^\star.
+\]
+Crucially, this inequality holds deterministically on every realization regardless of whether $(\overline{S}_1, \dots, \overline{S}_n)$ are exchangeable or adaptively computed. By \eqref{ec:eq_ret_equiv} and threshold monotonicity,
+\[
+\Prob_{\cH_{\mathrm{cal}}, C_{n+1}}\!\bigl\{ X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_{\hat{q}}(C_{n+1}) \neq \varnothing \mid \cH_{\mathrm{trn}} \bigr\}
+\;=\; \Prob\!\bigl\{ S_{n+1}^\star \le \hat{q} \mid \cH_{\mathrm{trn}} \bigr\}
+\;\ge\; \Prob\!\bigl\{ S_{n+1}^\star \le S_{(k)}^\star \mid \cH_{\mathrm{trn}} \bigr\}.
+\]
+Since $(S_1^\star, \dots, S_n^\star, S_{n+1}^\star)$ are exchangeable given $\cH_{\mathrm{trn}}$, the standard split-conformal rank lemma \citep{vovk2005,lei2018} yields $\Prob\{S_{n+1}^\star \le S_{(k)}^\star \mid \cH_{\mathrm{trn}}\} \ge k / (n+1) \ge 1 - \delta_{\mathrm{cut}}$, proving \eqref{eq:marginal_retention}.
+
+\emph{Part (b): PAC archive-conditional retention.}
+Assume $(C_1, \dots, C_n, C_{n+1})$ are i.i.d.\ given $\cH_{\mathrm{trn}}$, so $(S_1^\star, \dots, S_n^\star, S_{n+1}^\star)$ are i.i.d.\ with common cumulative distribution function $F^\star(t) = \Prob\{S_{n+1}^\star \le t \mid \cH_{\mathrm{trn}}\}$. If no $k_{\mathrm{PAC}} \in \{1,\dots,n\}$ satisfies $\Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\} \le \beta_{\mathrm{cal}}$, then $\hat{q}_{\mathrm{PAC}} = +\infty$ and \eqref{eq:pac_retention} holds trivially. Otherwise, set $q_{\mathrm{PAC}}^\star \coloneqq S_{(k_{\mathrm{PAC}})}^\star$. Again by coordinate-wise order-statistic monotonicity, $\hat{q}_{\mathrm{PAC}} = \overline{S}_{(k_{\mathrm{PAC}})} \ge q_{\mathrm{PAC}}^\star$, whence
+\[
+F^\star(\hat{q}_{\mathrm{PAC}}) \;\ge\; F^\star(q_{\mathrm{PAC}}^\star)
+\]
+pathwise. Let $t_0 = \inf\{t \in \R : F^\star(t) \ge 1 - \delta_{\mathrm{cut}}\}$. By right-continuity of $F^\star$, $F^\star(t_0) \ge 1-\delta_{\mathrm{cut}}$, and $F^\star(q_{\mathrm{PAC}}^\star) < 1-\delta_{\mathrm{cut}}$ implies $q_{\mathrm{PAC}}^\star < t_0$, which holds only if at least $k_{\mathrm{PAC}}$ of the $n$ i.i.d.\ variables $S_1^\star, \dots, S_n^\star$ fall strictly below $t_0$. Because $\Prob\{S_i^\star < t_0 \mid \cH_{\mathrm{trn}}\} = F^\star(t_0^-) \le 1-\delta_{\mathrm{cut}}$, the count $N_{< t_0} = \sum_{i=1}^n \mathbb{I}[S_i^\star < t_0]$ is stochastically dominated by $\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}})$. Therefore,
+\[
+\Prob_{\cH_{\mathrm{cal}}}\!\bigl\{ F^\star(\hat{q}_{\mathrm{PAC}}) < 1-\delta_{\mathrm{cut}} \mid \cH_{\mathrm{trn}} \bigr\}
+\;\le\; \Prob_{\cH_{\mathrm{cal}}}\!\bigl\{ N_{< t_0} \ge k_{\mathrm{PAC}} \mid \cH_{\mathrm{trn}} \bigr\}
+\;\le\; \Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\}
+\;\le\; \beta_{\mathrm{cal}},
+\]
+which establishes \eqref{eq:pac_retention}. \Halmos
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:substitutable} (Substitutable-Pair Combinatorial Gap)}
+
+\begin{proof}{Proof of Theorem~\ref{thm:substitutable}.}
+\emph{Part (a): Exponential binary search-space gap.}
+For any $y^\star \in \mathrm{proj}_y(X_{r_{\mathrm{cut}}}(C))$ and any pair $k \in \{1,\dots,m\}$, hypothesis~(i) gives $\{y_{2k-1}^\star, y_{2k}^\star\} = \{0,1\}$. Since $\hat{p}_{2k-1}(C), \hat{p}_{2k}(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$, at least one coordinate $j \in \{2k-1, 2k\}$ has $|y_j^\star - \hat{p}_j(C)| \ge \tfrac{1}{2} - \epsilon$. Hence any coordinate-wise region $R_Y(C)$ containing $y^\star$ must satisfy $s_{\mathrm{ind}} \hat{q}_Y \ge \tfrac{1}{2} - \epsilon$. Moreover, whenever $s_{\mathrm{ind}}\hat{q}_Y \ge \tfrac{1}{2} + \epsilon$, every binary value $b \in \{0,1\}$ satisfies $|b - \hat{p}_j(C)| \le \tfrac{1}{2} + \epsilon \le s_{\mathrm{ind}}\hat{q}_Y$ for all $j = 1, \dots, 2m$, so no binary coordinate is fixed and $|R_Y(C)| = 2^{2m} = 4^m$.
+
+Now examine $R_{YA}(C)$ under hypothesis~(ii). Because $q_{\mathrm{pair}} = s_{\mathrm{pair}} \hat{q}_{YA} < 1 - \eta$ and $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$, any $y \in R_{YA}(C)$ satisfies
+\[
+\bigl| (y_{2k-1} + y_{2k}) - 1 \bigr|
+\;\le\; \bigl| (y_{2k-1} + y_{2k}) - \hat{\mu}_k^{\mathrm{pair}}(C) \bigr| + \bigl|\hat{\mu}_k^{\mathrm{pair}}(C) - 1\bigr|
+\;\le\; q_{\mathrm{pair}} + \eta \;<\; 1.
+\]
+Since $y_{2k-1} + y_{2k} \in \{0, 1, 2\}$ is integer-valued, the strict inequality $|(y_{2k-1} + y_{2k}) - 1| < 1$ forces $y_{2k-1} + y_{2k} = 1$ for every $k = 1, \dots, m$. Thus each pair admits at most $2$ binary states ($\{(1,0), (0,1)\}$), giving $|R_{YA}(C)| \le 2^m$ (and possibly fewer if the total-cardinality inequality also binds), a factor of at least $4^m / 2^m = 2^m$ smaller than $|R_Y(C)|$. Retention at level $1-\delta_{\mathrm{cut}}$ holds directly from Theorem~\ref{thm:retention} because \eqref{eq:ya_score} is a single frozen measurable nonconformity score calibrated jointly on $\cH_{\mathrm{cal}}$.
+
+\emph{Part (b): Polyhedral non-redundancy.}
+Let $x^{\mathrm{LP}} = (y^{\mathrm{LP}}, u^{\mathrm{LP}}, w^{\mathrm{LP}}, v^{\mathrm{LP}}) \in \cP_{\mathrm{LP}}(C)$ be an optimal solution of the continuous LP relaxation of \eqref{eq:cflp_obj}--\eqref{eq:cflp_dem}. The pair-aggregate constraint imposed by $R_{YA}(C)$ on pair $k$ is the equality hyperplane $\mathcal{H}_k = \{x : y_{2k-1} + y_{2k} = 1\}$. Whenever $y_{2k-1}^{\mathrm{LP}} + y_{2k}^{\mathrm{LP}} \neq 1$, we have $x^{\mathrm{LP}} \notin \mathcal{H}_k$; hence either $y_{2k-1} + y_{2k} \ge 1$ (if the sum is $<1$) or $y_{2k-1} + y_{2k} \le 1$ (if the sum is $>1$) strictly cuts off $x^{\mathrm{LP}}$ from $\cP_{\mathrm{LP}}(C)$. Consequently, $\mathcal{H}_k$ is not implied by the original LP constraints \eqref{eq:cflp_coup}--\eqref{eq:cflp_dem}. \Halmos
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:cost_ratio} (Conditional Verification Cost Ratio)}
+
+\begin{proof}{Proof of Theorem~\ref{thm:cost_ratio}.}
+\emph{Part (a).} Under independent draws from unconstrained $Q$, each candidate costs $c_G + \overline{c}_V$ in expectation and hits $A_\varepsilon$ with probability $p = Q(A_\varepsilon) > 0$. By Wald's identity for a geometric stopping time $N \sim \mathrm{Geom}(p)$ with $\E[N] = 1/p$, the expected total online time-to-hit is $\E[T_{\mathrm{gen}}] = (c_G + \overline{c}_V)/p$. Under exact conditional sampling $Q(\cdot \mid R)$, the per-draw hit probability is
+\[
+p_R \;=\; Q(A_\varepsilon \mid R) \;=\; \frac{Q(A_\varepsilon \cap R)}{Q(R)} \;=\; \frac{\kappa}{\rho}\, p \;>\; 0,
+\]
+so $\E[N_R] = \rho / (\kappa p)$ and $\E[T_{\mathrm{cond}}] = \frac{\rho}{\kappa p}(c_R + \overline{c}_{V\mid R})$. Taking the ratio cancels $p$ and gives \eqref{eq:cost_ratio}.
+
+\emph{Part (b).} Substituting ideal exact rejection sampling $c_R = c_G / \rho$ (expected $1/\rho$ base proposals per accepted sample inside $R$) and $\overline{c}_{V\mid R} = \overline{c}_V = c_V$ into \eqref{eq:cost_ratio} yields
+\[
+\frac{\E[T_{\mathrm{cond}}]}{\E[T_{\mathrm{gen}}]}
+\;=\; \frac{\rho\,(c_G/\rho + c_V)}{\kappa\,(c_G + c_V)}
+\;=\; \frac{c_G + \rho c_V}{\kappa c_G + \kappa c_V}.
+\]
+Because $\kappa(c_G + c_V) > 0$, this ratio is strictly less than $1$ if and only if $c_G + \rho c_V < \kappa c_G + \kappa c_V$, equivalently
+\[
+(\kappa - \rho)\, c_V \;>\; (1 - \kappa)\, c_G.
+\]
+Since $c_G, c_V > 0$ and $1 - \kappa \ge 0$, if $\kappa \le \rho$ the left-hand side is $\le 0$ while the right-hand side is $\ge 0$, so strict inequality can never hold (and $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = \frac{(1-\kappa)c_G + (\rho-\kappa)c_V}{\kappa p}$ grows linearly with $c_V$ whenever $\kappa < \rho$). Conversely, if $\kappa > \rho$, dividing by $(\kappa - \rho) c_G > 0$ yields the exact necessary and sufficient condition $c_V / c_G > (1-\kappa)/(\kappa-\rho)$. \Halmos
+\end{proof}
+
+\subsection{Proof of Theorem~\ref{thm:service_recovery} (Service Separation, Monotone Expansion, and \texorpdfstring{$B_0$}{B0} Floor)}
+
+\begin{proof}{Proof of Theorem~\ref{thm:service_recovery}.}
+\emph{Part (a).} On the retention event $\mathcal{E}_{\mathrm{ret}} = \{X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing\}$, there exists $\tilde{x} \in \cF(C) \cap R^{(0)}(C)$ with $J(\tilde{x}; C) \le (1 + r_{\mathrm{cut}}) z^\star(C)$. Because $L_R$ is a valid lower bound on $\min_{x \in \cF(C) \cap R^{(0)}(C)} J(x;C)$, we have $L_R \le J(\tilde{x}; C) \le (1 + r_{\mathrm{cut}}) z^\star(C)$. Therefore, any feasible incumbent $x \in \cF(C)$ with $U_R = J(x;C) \le \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} L_R$ satisfies
+\[
+J(x; C) \;\le\; \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} (1 + r_{\mathrm{cut}})\, z^\star(C) \;=\; (1 + r_{\mathrm{target}})\, z^\star(C).
+\]
+Equivalently, $(U_R - L_R) / U_R \le 1 - (1+r_{\mathrm{cut}})/(1+r_{\mathrm{target}}) = \tau_{\mathrm{stat}}$. Since $\Prob(\mathcal{E}_{\mathrm{ret}} \mid \cH_{\mathrm{trn}}) \ge 1 - \delta_{\mathrm{cut}}$ by Theorem~\ref{thm:retention}(a) for exchangeable in-distribution tasks, the restricted-domain certificate fails to guarantee $r_{\mathrm{target}}$-optimality only on $\mathcal{E}_{\mathrm{ret}}^c$, an event of probability at most $\delta_{\mathrm{cut}}$. On full-domain arms, $L_t \le z^\star(C)$ holds deterministically without invoking $\mathcal{E}_{\mathrm{ret}}$, so $U_t \le (1+r_{\mathrm{target}})L_t$ implies $J(x;C) \le (1+r_{\mathrm{target}}) z^\star(C)$ regardless of exchangeability.
+
+\emph{Part (b).} If $R^{(k)}(C) \supseteq R^{(0)}(C)$ for all $k \ge 0$, then on every realization,
+\[
+\bigl\{ X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing \bigr\}
+\;\subseteq\;
+\bigcap_{k \ge 0} \bigl\{ X_{r_{\mathrm{cut}}}(C) \cap R^{(k)}(C) \neq \varnothing \bigr\}.
+\]
+Taking probabilities yields simultaneous retention $\ge 1-\delta_{\mathrm{cut}}$ across all epochs without extra $\delta_{\mathrm{cut}}$. However, because $\min_{x \in \cF \cap R^{(k+1)}} J(x;C) \le \min_{x \in \cF \cap R^{(k)}} J(x;C)$ when $R^{(k+1)} \supseteq R^{(k)}$, a dual bound $L_R^{(k)}$ valid on $R^{(k)}$ is no longer guaranteed to lower-bound $R^{(k+1)}$ and must be invalidated upon expansion.
+
+\emph{Part (c).} Because the baseline branch runs independently on an uncontaminated full-domain window of length $B_0$ with identical deterministic objective evaluation and returns a feasible incumbent $x_{B_0} \in \cF(C)$ (or $+\infty$ if none is found), and the algorithm outputs $x_{\mathrm{out}}(\tau) \in \arg\min\{J(x_{\mathrm{learn}}), J(x_{B_0})\}$ among verified feasible candidates, $J(x_{\mathrm{out}}(\tau)) \le J(x_{B_0})$ holds pathwise on every realization. Under stochastic verification, the union bound over all tested hypotheses across both branches gives $\Prob(E_{\mathrm{FC}}) \le \sum_{b \in \{\mathrm{learn}, \mathrm{base}\}} \sum_j \delta_{b,j} \le \delta_{\mathrm{verify}}$. \Halmos
+\end{proof}
+
+\section{Six Minimal Contract-Necessity Counterexamples}\label{ec:counterexamples}
+
+Each technical safeguard in Section~\ref{sec:theory} was verified against an explicit minimal counterexample implemented in our automated verification test suite:
+\begin{enumerate}
+\item \textbf{Score-MIP dual lower bound breaks coverage (Theorem~\ref{thm:retention}):} On a two-point near-optimal set where the score-minimization sub-MIP terminates with dual bound $0.1 < S_i^\star = 0.8$, calibrating on dual lower bounds drops empirical coverage below $1-\delta_{\mathrm{cut}}$, whereas any feasible witness upper bound $\overline{S}_i \ge S_i^\star$ preserves validity.
+\item \textbf{Empty binary interval at $q_b < 1/2$ (Section~\ref{sec:theory}):} When $\hat{p}_j(C) = 0.5 + 4\times 10^{-13}$ or $(0.4, 0.6)$ and $q_b = 0.35$, raw interval $\{b \in \{0,1\} : |b-\hat{p}_j| \le q_b\}$ is empty; monotone union closure with the rounded nearest binary vector restores non-emptiness and exact monotonicity in $q_b$.
+\item \textbf{Over-pruning with $\kappa < \rho$ (Theorem~\ref{thm:cost_ratio}):} When $Q$ places mass $\rho = 0.50$ inside $R$ but only $\kappa = 0.25$ of good mass inside $R$, exact rejection sampling doubles verification attempts and strictly increases total online cost for every $c_V > 0$.
+\item \textbf{Hard certification tightening destroys boundary optimum:} For $J(x) = -x$ with chance constraint $p(x) = x \le \alpha$ ($x^\star = \alpha$), hard-cutting candidates whose finite-sample certification pass probability is low removes $x^\star$; using finite-sample margin strictly for soft acquisition ranking preserves original feasibility.
+\item \textbf{Hidden external valley without global exploration (Theorem~\ref{thm:service_recovery}):} When a deep optimum lies outside $R^{(0)}(C)$ with identical context $\phi(C)$, purely interior search plus boundary pressure never reaches it; reserving an independent full-domain branch $B_0$ guarantees pathwise recovery at least as strong as a $B_0$ cold start.
+\item \textbf{Zero-measure equality manifold:} On a thin feasible manifold $\cF = \{x : g(x)=0\}$ with ambient Lebesgue measure $\nu(\cF) = 0$, uniform ambient exploration has $\nu(A_\varepsilon) = 0$; feasibility-preserving repair or manifold-supported kernels are required for asymptotic consistency.
+\end{enumerate}
+
+\section{Eight-Archive Calibration Thresholds and Exact 1\% Optimality-Gap Audit}\label{ec:calibration}
+
+Table~\ref{ec:tab_cal} reports the exact frozen out-of-fold scales and split-conformal / PAC thresholds across all eight independent outer archives of the primary 11,520-run study. On every archive ($8/8$), pair-only threshold monotonicity $\hat{q}_{YP} \le \hat{q}_{YA}$ holds and the 120-task neural generator state is strictly isolated from the 60-task split bundle. Table~\ref{ec:tab_gaps} reports exact per-cell 1\% and 2\% gap counts and maxima relative to $L_{\mathrm{ref}}$ for the two frontier arms across all four cells, confirming that \texttt{Agg-Loc (YA)} achieved $(U - L_{\mathrm{ref}})/L_{\mathrm{ref}} \le 1\%$ on $1{,}152 / 1{,}152$ runs ($100\%$).
+
+\begin{table}[htbp]
+\centering
+\caption{Frozen Calibration Thresholds and Out-of-Fold Scales Across All Eight Outer Archives ($n_{\mathrm{trn}} = 60$, $n_{\mathrm{cal}} = 60$, $k = 58$ Marginal, $k_{\mathrm{PAC}} = 60$ PAC).}
+\label{ec:tab_cal}
+\footnotesize
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\textbf{Outer Archive} & $\hat{q}_Y$ & $\hat{q}_{YA}$ & $\hat{q}_{YA}^{\mathrm{PAC}}$ & $s_{\mathrm{ind}}$ & $s_{\mathrm{pair}}$ & $s_{\mathrm{tot}}$ & Fit+Cal (s) \\
+\midrule
+Primary Arch 0 & 0.9503 & 1.3447 & 1.3832 & 0.9241 & 1.1707 & 1.4873 & 45.0 \\
+Primary Arch 1 & 0.9359 & 1.4216 & 1.7273 & 0.9460 & 1.4368 & 1.3873 & 24.4 \\
+Primary Arch 2 & 0.9343 & 1.2386 & 1.3882 & 0.9410 & 1.3619 & 1.4647 & 11.9 \\
+Primary Arch 3 & 0.9337 & 1.1471 & 1.2523 & 0.9436 & 1.2756 & 1.5560 & 24.8 \\
+\addlinespace[2pt]
+Mixed Arch 0   & 0.9353 & 1.2613 & 1.4160 & 0.9135 & 1.1811 & 1.5295 & 12.5 \\
+Mixed Arch 1   & 0.9206 & 1.3983 & 1.4938 & 0.9280 & 1.1568 & 1.3781 & 24.4 \\
+Mixed Arch 2   & 0.9434 & 1.2682 & 1.5996 & 0.9244 & 1.3410 & 1.5850 & 12.1 \\
+Mixed Arch 3   & 0.9177 & 1.1691 & 1.2443 & 0.9031 & 1.4121 & 1.5060 & 24.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Exact Ex-Post Optimality Gaps $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ for \texttt{Agg-Loc (YA)} and \texttt{Nearest-Context} Across All Four Confirmatory Cells ($n = 288$ Runs per Cell).}
+\label{ec:tab_gaps}
+\footnotesize
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+\textbf{Cell} & \textbf{Arm} & $\le 1\%$ Count & $\le 2\%$ Count & Mean Gap & P95 Gap & Max Gap \\
+\midrule
+Primary ID   & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.031\% & 0.196\% & 0.575\% \\
+Primary ID   & \texttt{Nearest-Context} & 287 / 288 (99.7\%)  & 288 / 288 & 0.038\% & 0.214\% & 1.231\% \\
+Primary OOD  & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.041\% & 0.277\% & 0.896\% \\
+Primary OOD  & \texttt{Nearest-Context} & 284 / 288 (98.6\%)  & 288 / 288 & 0.069\% & 0.358\% & 1.603\% \\
+\addlinespace[2pt]
+Mixed ID     & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.028\% & 0.124\% & 0.367\% \\
+Mixed ID     & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.037\% & 0.124\% & 0.972\% \\
+Mixed OOD    & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.026\% & 0.149\% & 0.307\% \\
+Mixed OOD    & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.028\% & 0.111\% & 0.415\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Epoch-Scheduling Audit, Spatial OOD Breakdown, and Full Compute Ledger}\label{ec:epoch_and_cost}
+
+Table~\ref{ec:tab_epoch} summarizes the zero-recompute solver-epoch and node-progression audit on ID runs, showing why 3-epoch restarts ($3.0$ MILP restarts/run) alongside the 6\,s $B_0$ reservation reduced branch-and-bound node progression and statistical delivery relative to uninterrupted \texttt{Agg-Loc (YA)}. Full campaign compute reconciled cleanly within all caps: $111.3598 / 130.0$\,core-hours for the 11,520-run CFLP confirmation ($7.2953$\,h source archives, $2.7830$\,h target references, $0.0503$\,h fitting/calibration, $9.1010$\,h aborted preliminary run prior to symmetric 2.0\,s teardown buffer adjustment, and $92.1301$\,h final evaluation) plus $2.8157 / 6.0$\,core-hours for the 48-instance structural relaxation-tightness study.
+
+\begin{table}[htbp]
+\centering
+\caption{Epoch-Scheduling and MILP Node-Progression Audit on Primary and Mixed ID Slices ($n = 288$ Runs per Cell).}
+\label{ec:tab_epoch}
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+\textbf{Regime} & \textbf{Arm} & Undeliv. & Mean Nodes & Restarts & Ep.\ 0/1/2 Wall (s) & Cert $<4$\,s & Mon.\ Exp. \\
+\midrule
+Primary & \texttt{Agg-Loc (YA)}        & 0  & 29.43 & 0.0 & ---                 & ---    & 0.0\% \\
+Primary & \texttt{Monolithic-Static}   & 25 & 4.91  & 0.0 & ---                 & 91.3\% & 0.0\% \\
+Primary & \texttt{EpochMatched-Static} & 26 & 0.09  & 3.0 & 3.08 / 6.02 / 7.99  & 62.8\% & 0.0\% \\
+Primary & \texttt{Dynamic-Coupled}     & 25 & 0.14  & 3.0 & 3.09 / 6.00 / 8.01  & 64.2\% & 3.1\% \\
+\addlinespace[2pt]
+Mixed   & \texttt{Agg-Loc (YA)}        & 0  & 44.85 & 0.0 & ---                 & ---    & 0.0\% \\
+Mixed   & \texttt{Monolithic-Static}   & 3  & 11.28 & 0.0 & ---                 & 99.0\% & 0.0\% \\
+Mixed   & \texttt{EpochMatched-Static} & 15 & 0.95  & 3.0 & 3.30 / 6.37 / 8.53  & 67.7\% & 0.0\% \\
+Mixed   & \texttt{Dynamic-Coupled}     & 13 & 0.86  & 3.0 & 3.30 / 6.38 / 8.51  & 68.1\% & 4.9\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Cross-Domain Boundary Diagnostic Details}\label{ec:boundaries}
+
+\paragraph{Chance-Constrained Simulation Residual.}
+Eight fresh inventory tasks (strictly disjoint from all instances in \citealp{companion2026}) were evaluated at $M_{\mathrm{src}} = 120$ using a frozen warm single-slot gate-power knowledge-gradient backend with Gaussian-margin updates and exact binomial terminal verification. Using exact Student-$t_7$ critical value $t_{7,0.975} = 2.3646$, the equal-budget in-distribution paired objective saving of the best development generator over the warm single-slot backend was $+0.0309$ ($\mathrm{SE} = 0.0507$, 95\% CI $[-0.0889, +0.1508]$); out-of-distribution deltas similarly straddled zero and CPU break-even remained undominated everywhere. Expansion was stopped per pre-specified diagnostic criteria.
+
+\paragraph{56-Dimensional Constrained Trajectory Planning.}
+Eight fresh 56-dimensional four-corridor trajectory targets ($57$-dimensional context, $M_{\mathrm{trn}} = 20$, $M_{\mathrm{cal}} = 20$, $200$-query budget, infeasible capped penalty $6.0$) yielded the following 200-query feasibility rates and mean capped objectives: \texttt{SCBO + unconditional Q}: $100\%$ ($1.351$); \texttt{Nearest-Context-Repair}: $87.5\%$; \texttt{Contextual Static}: $37.5\%$ ($4.254$); \texttt{Contextual Dynamic}: $37.5\%$ ($4.253$, paired difference $+0.0010$, $\mathrm{SE} = 0.0041$, 95\% $t_7$ CI $[-0.0087, +0.0106]$, $p = 0.818$); \texttt{Sobol-Random}: $12.5\%$ ($5.477$). Mean calibrated unimodal box width was $0.971$. Expansion was stopped immediately per the pre-specified micro-gate.
+
+\section{Reproducibility and Artifact Provenance}\label{ec:provenance}
+
+All single-threaded MILP experiments executed on Linux CPU nodes with HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). An anonymous replication package accompanying submission contains the two-stage CFLP instance generator, conformal witness calibration and pair-aggregate cut builders, neural flow and equivariant retrieval modules, single-threaded execution drivers, all compact summary and addendum ledgers, and standalone scripts that regenerate Figures~\ref{fig:fig1}--\ref{fig:fig4} and Tables~\ref{tab:holm_and_contrasts}--\ref{ec:tab_epoch} directly from the sealed experimental records without re-invoking the cluster.

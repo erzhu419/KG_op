@@ -1,0 +1,128 @@
+\section{Problem Formulation, Service Contracts, and Theoretical Foundations}\label{sec:theory}
+
+We formalize recurring parameterized mixed-integer optimization with separated guarantee accounts and prove four foundational results governing set-level retention, combinatorial localization geometry, conditional verification cost ratios, and service-separated certification with shift recovery. Complete proofs appear in Electronic Companion Section~\ref{ec:proofs}, and six minimal counterexamples verifying the necessity of each technical assumption appear in Electronic Companion Section~\ref{ec:counterexamples}.
+
+\subsection{Recurring Parameterized Optimization and Four Guarantee Accounts}
+
+Let $C \sim P$ denote a random optimization instance drawn from an unknown task distribution $P$, observed prior to optimization through a measurable, permutation-equivariant context representation $\phi(C)$. Each instance $C$ specifies a mixed-integer decision space $\cX(C) \subseteq \{0,1\}^{d_b} \times \R^{d_c}$, a closed feasible set $\cF(C) \subseteq \cX(C)$, a measurable objective $J(\cdot; C) : \cX(C) \to \R$, and an optimal value $z^\star(C) = \inf_{x \in \cF(C)} J(x; C) > 0$. For a relative optimality tolerance $r \ge 0$, define the \emph{$r$-near-optimal solution set}
+\begin{equation}\label{eq:near_opt_set}
+X_r(C) \;\coloneqq\; \bigl\{ x \in \cF(C) : J(x; C) \le (1+r)\, z^\star(C) \bigr\}.
+\end{equation}
+(When objectives are not strictly positive, an additive tolerance $X_{\varepsilon_{\mathrm{opt}}}(C) = \{x \in \cF(C) : J(x;C) \le z^\star(C) + \varepsilon_{\mathrm{opt}}\}$ replaces $(1+r)z^\star(C)$ verbatim.) Before solving future target tasks, the decision maker possesses an offline archive of $M_{\mathrm{src}}$ historical instances drawn from $P$, partitioned strictly into a training fold $\cH_{\mathrm{trn}}$ of size $n_{\mathrm{trn}}$ and a disjoint calibration fold $\cH_{\mathrm{cal}} = \{C_1, \dots, C_{n_{\mathrm{cal}}}\}$ of size $n_{\mathrm{cal}}$.
+
+We represent cross-instance learning by a pair $(R, Q)$, where $R(C) \subseteq \cX(C)$ is a context-dependent localization region and $Q(\cdot \mid C)$ is a conditional proposal distribution (or nonparametric retrieval kernel). Crucially, we enforce strict separation across four guarantee accounts (Figure~\ref{fig:fig1}):
+\begin{enumerate}
+\item \textbf{Retention ($\delta_{\mathrm{cut}}$, $\beta_{\mathrm{cal}}$):} probability that $R(C)$ intersects the near-optimal set $X_{r_{\mathrm{cut}}}(C)$.
+\item \textbf{Discovery:} finite-budget primal hitting time $T_{K, r_{\mathrm{target}}} = \inf\{t \ge 0 : U_t \le (1+r_{\mathrm{target}}) L_{\mathrm{ref}}\}$, evaluated strictly ex post against an independent reference dual lower bound $L_{\mathrm{ref}} \le z^\star(C)$.
+\item \textbf{Certification ($\delta_{\mathrm{verify}}$ and service tier):} distinction between a \emph{deterministic global certificate} $U_t \le (1+r_{\mathrm{target}}) L_t$ valid on the full domain $\cX(C)$ without distributional assumptions, a \emph{statistical quality certificate} valid on $R(C)$ at risk $\delta_{\mathrm{cut}}$ contingent on task exchangeability, and (in noisy verification settings) a separate false-certification risk account $\Prob(E_{\mathrm{FC}}) \le \delta_{\mathrm{verify}}$.
+\item \textbf{Recovery ($\eta_B$):} monotone domain expansion $R^{(k)}(C) \supseteq R^{(0)}(C)$ coupled with global exploration and an independent protected baseline budget $B_0 = \lfloor \eta_B B \rfloor$ guaranteeing a deterministic performance floor under prior mismatch or distribution shift.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_geometry_and_contracts.pdf}
+\caption{Geometric separation and separated guarantee accounts. (a)~Under a near-substitute facility pair $(y_{2k-1}, y_{2k})$ with one-open near-optima $(1,0),(0,1)\in X_r$ and ambiguous marginal predictions near $(0.5,0.5)$, a coordinate-wise conformal box $R_Y$ must keep all four corners ($4^m$ binary states across $m$ pairs), whereas a pair-aggregate slab $R_{YA}$ retains only the $2^m$ near-optimal states. (b)~Strict separation among offline retention calibration, online primal discovery, service-separated certification, and recovery/budget protection.}
+\label{fig:fig1}
+\end{figure}
+
+\subsection{Set-Level Conformal Retention via Upper-Bound Witness Dominance}
+
+A central obstacle to conformal localization in discrete optimization is non-uniqueness: when two substitute configurations achieve nearly identical cost, an arbitrary solver tie-breaker $Y(C) \in \arg\min J(\cdot; C)$ can jump discontinuously across instances, inflating pointwise conformal radii. Evaluating a frozen measurable nonconformity score $S(C, x) \in [0, \infty]$ at the set level eliminates tie-breaking sensitivity:
+\begin{equation}\label{eq:ideal_set_score}
+S_i^\star \;\coloneqq\; \min_{x \in X_{r_{\mathrm{cut}}}(C_i)} S(C_i, x), \qquad R_\lambda(C) \;\coloneqq\; \{ x \in \cX(C) : S(C, x) \le \lambda \}.
+\end{equation}
+Computing $S_i^\star$ exactly requires minimizing $S(C_i, \cdot)$ over the entire unknown set $X_{r_{\mathrm{cut}}}(C_i)$, which is generally intractable. However, whenever an offline reference solve on calibration instance $C_i$ produces a valid full-domain dual lower bound $L_i \le z^\star(C_i)$ bound to the exact same instance and scenario realization, the verifiable inner subset
+\begin{equation}\label{eq:inner_subset}
+K_{r_{\mathrm{cut}}}(C_i) \;\coloneqq\; \bigl\{ x \in \cF(C_i) : J(x; C_i) \le (1 + r_{\mathrm{cut}})\, L_i \bigr\} \;\subseteq\; X_{r_{\mathrm{cut}}}(C_i)
+\end{equation}
+is rigorously contained in $X_{r_{\mathrm{cut}}}(C_i)$. Any verified feasible witness $x_i \in K_{r_{\mathrm{cut}}}(C_i)$---obtained from the reference solver's incumbent pool, a short score-minimization sub-MIP, or any adaptive combination thereof---produces a valid upper bound $\overline{S}_i = S(C_i, x_i) \ge S_i^\star$; if no verified witness is obtained, we conservatively set $\overline{S}_i = +\infty$ (and never drop the calibration task). Crucially, the dual lower bound of a score-minimization sub-MIP may \emph{never} be substituted for $\overline{S}_i$, as it can underestimate $S_i^\star$ and invalidate coverage (Electronic Companion Section~\ref{ec:counterexamples}).
+
+\begin{theorem}[Upper-Bound Witness Dominance for Set-Level Retention]\label{thm:retention}
+Condition on the training fold $\cH_{\mathrm{trn}}$ and fix a measurable nonconformity score $S(C, x)$ such that the ideal set minima $S_1^\star, \dots, S_{n_{\mathrm{cal}}}^\star, S_{n_{\mathrm{cal}}+1}^\star$ in \eqref{eq:ideal_set_score} are well-defined, finite-attained on $X_{r_{\mathrm{cut}}}(C_i)$, and exchangeable conditional on $\cH_{\mathrm{trn}}$. Let any deterministic or randomized offline witness procedure return conservative upper bounds $\overline{S}_i \in [S_i^\star, +\infty]$ for $i = 1, \dots, n_{\mathrm{cal}}$; the upper bounds $\overline{S}_1, \dots, \overline{S}_{n_{\mathrm{cal}}}$ need not be exchangeable with one another, may allocate uneven solver effort across calibration instances (including concentrating refinement on instances near the target quantile), and need not be executed at test time.
+\begin{enumerate}
+\item[(a)] \textbf{Marginal split-conformal retention.} For $\delta_{\mathrm{cut}} \in (0,1)$, set $k = \lceil (n_{\mathrm{cal}}+1)(1-\delta_{\mathrm{cut}}) \rceil$ and let $\hat{q} = \overline{S}_{(k)}$ if $k \le n_{\mathrm{cal}}$ and $\hat{q} = +\infty$ otherwise, where $\overline{S}_{(1)} \le \dots \le \overline{S}_{(n_{\mathrm{cal}})}$ are the order statistics. Then
+\begin{equation}\label{eq:marginal_retention}
+\Prob_{\cH_{\mathrm{cal}},\, C_{n_{\mathrm{cal}}+1}}\!\Bigl\{ X_{r_{\mathrm{cut}}}(C_{n_{\mathrm{cal}}+1}) \cap R_{\hat{q}}(C_{n_{\mathrm{cal}}+1}) \neq \varnothing \;\Big|\; \cH_{\mathrm{trn}} \Bigr\} \;\ge\; 1 - \delta_{\mathrm{cut}}.
+\end{equation}
+\item[(b)] \textbf{PAC archive-conditional retention.} If $(C_1, \dots, C_{n_{\mathrm{cal}}}, C_{n_{\mathrm{cal}}+1})$ are i.i.d.\ given $\cH_{\mathrm{trn}}$ and $\beta_{\mathrm{cal}} \in (0,1)$, let $k_{\mathrm{PAC}}$ be the smallest integer in $\{1, \dots, n_{\mathrm{cal}}\}$ satisfying $\Prob\{\mathrm{Bin}(n_{\mathrm{cal}}, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\} \le \beta_{\mathrm{cal}}$ (setting $\hat{q}_{\mathrm{PAC}} = +\infty$ if no such integer exists). Then with $\hat{q}_{\mathrm{PAC}} = \overline{S}_{(k_{\mathrm{PAC}})}$,
+\begin{equation}\label{eq:pac_retention}
+\Prob_{\cH_{\mathrm{cal}}}\!\Bigl[ \Prob_{C_{n_{\mathrm{cal}}+1}}\!\bigl\{ X_{r_{\mathrm{cut}}}(C_{n_{\mathrm{cal}}+1}) \cap R_{\hat{q}_{\mathrm{PAC}}}(C_{n_{\mathrm{cal}}+1}) \neq \varnothing \;\big|\; \cH_{\mathrm{trn}}, \cH_{\mathrm{cal}} \bigr\} \ge 1 - \delta_{\mathrm{cut}} \;\Big|\; \cH_{\mathrm{trn}} \Bigr] \;\ge\; 1 - \beta_{\mathrm{cal}}.
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:retention} has two immediate operational consequences. First, for $n_{\mathrm{cal}} = 60$ and $\delta_{\mathrm{cut}} = 0.05$, marginal calibration uses $k = 58$, whereas $\beta_{\mathrm{cal}} = 0.05$ PAC calibration requires $n_{\mathrm{cal}} \ge \lceil \log 0.05 / \log 0.95 \rceil = 59$ and selects $k_{\mathrm{PAC}} = 60$. Second, because $k = 58$ leaves only two infinite-score slots in a 60-task calibration fold, any instance regime where offline 1\% witness verification fails on $\ge 3/60$ ($5\%$) of calibration tasks forces $\hat{q} = +\infty$ and collapses $R_{\hat{q}}(C)$ back to the full domain---an essential offline feasibility bottleneck that we quantify explicitly in Section~\ref{sec:diagnosis}.
+
+When decisions combine binary variables $y \in \{0,1\}^{d_b}$ and continuous variables $u \in \R^{d_c}$, calibrating separate marginal thresholds at level $\delta_{\mathrm{cut}}$ inflates total mis-pruning risk up to $2\delta_{\mathrm{cut}}$. Instead, we freeze positive scaling constants $a_b, a_c > 0$ on $\cH_{\mathrm{trn}}$, calibrate a single joint max-score $S(C,x) = \max\{s_{\mathrm{bin}}(C,y)/a_b,\, s_{\mathrm{cont}}(C,u)/a_c\}$, and map the single quantile $\hat{q}$ to coupled thresholds $q_b = a_b \hat{q}$ and $q_c = a_c \hat{q}$. Moreover, for binary coordinates, the raw set $B_j^{\mathrm{raw}}(C; q) = \{b \in \{0,1\} : |b - \hat{p}_j(C)| \le q\}$ can become empty when $q < 1/2$ and $\hat{p}_j(C) \in (q, 1-q)$; taking the monotone union closure with the rounded nearest binary vector, $B_j(C; q) = B_j^{\mathrm{raw}}(C; q) \cup \{\mathbb{I}[\hat{p}_j(C) \ge 1/2]\}$, guarantees non-emptiness and exact nesting $q_1 \le q_2 \Rightarrow R_{q_1}(C) \subseteq R_{q_2}(C)$ (verified against boundary counterexamples in Electronic Companion Section~\ref{ec:counterexamples}).
+
+\subsection{Substitutable-Pair Combinatorial Localization Gap}
+
+Why can coordinate-wise localization fail dramatically in facility location and network design even when coverage holds? Consider a recurring MILP with $m$ disjoint pairs of near-substitute binary facilities $\mathcal{P} = \{(2k-1, 2k)\}_{k=1}^m$ ($d_b = 2m$) whose economic parameters within each pair differ by small symmetric perturbations of magnitude $\xi > 0$. Suppose an equivariant predictor trained on $\cH_{\mathrm{trn}}$ outputs marginal opening probabilities $\hat{p}_j(C) \in [0,1]$ and pair-sum predictions $\hat{\mu}_k^{\mathrm{pair}}(C) = \hat{p}_{2k-1}(C) + \hat{p}_{2k}(C)$ alongside total cardinality prediction $\hat{\mu}^{\mathrm{tot}}(C) = \sum_{j=1}^{2m} \hat{p}_j(C)$. Compare two jointly calibrated binary localization geometries:
+\begin{itemize}
+\item \textbf{Coordinate-wise localization $R_Y(C)$:} $S_Y(C,y) = \max_{j=1,\dots,2m} |y_j - \hat{p}_j(C)| / s_{\mathrm{ind}}$, yielding $R_Y(C) = \{y \in \{0,1\}^{2m} : |y_j - \hat{p}_j(C)| \le s_{\mathrm{ind}} \hat{q}_Y\;\forall j\}$.
+\item \textbf{Pair-aggregate localization $R_{YA}(C)$:} with frozen scales $(s_{\mathrm{ind}}, s_{\mathrm{pair}}, s_{\mathrm{tot}}) > 0$,
+\begin{equation}\label{eq:ya_score}
+S_{YA}(C, y) \;=\; \max\!\left\{
+\frac{\max_j |y_j - \hat{p}_j(C)|}{s_{\mathrm{ind}}},\;
+\frac{\max_{k=1,\dots,m} |y_{2k-1} + y_{2k} - \hat{\mu}_k^{\mathrm{pair}}(C)|}{s_{\mathrm{pair}}},\;
+\frac{|\sum_{j=1}^{2m} y_j - \hat{\mu}^{\mathrm{tot}}(C)|}{s_{\mathrm{tot}}}
+\right\},
+\end{equation}
+yielding explicit linear inequalities on individual coordinates, pair sums $y_{2k-1}+y_{2k}$, and total open cardinality $\sum_j y_j$ inside the restricted MILP.
+\end{itemize}
+
+\begin{theorem}[Substitutable-Pair Combinatorial Separation and Cut Non-Redundancy]\label{thm:substitutable}
+Consider an instance $C$ containing $m \ge 1$ disjoint near-substitute binary pairs $\{(2k-1, 2k)\}_{k=1}^m$ satisfying:
+\begin{enumerate}
+\item[(i)] Every $r_{\mathrm{cut}}$-near-optimal binary configuration $y \in \mathrm{proj}_y(X_{r_{\mathrm{cut}}}(C))$ opens exactly one facility per pair, $y_{2k-1} + y_{2k} = 1$ for all $k = 1, \dots, m$, and there exists at least one $y^\star \in \mathrm{proj}_y(X_{r_{\mathrm{cut}}}(C))$ such that both $(1,0)$ and $(0,1)$ appear with balanced marginal probability across the distribution so that the frozen equivariant predictor satisfies $\hat{p}_{2k-1}(C), \hat{p}_{2k}(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$ for some $\epsilon \in [0, 1/4)$ and $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ for all $k=1,\dots,m$.
+\item[(ii)] Coordinate-wise calibration preserves $X_{r_{\mathrm{cut}}}(C) \cap R_Y(C) \neq \varnothing$, while pair-aggregate calibration achieves pair-sum radius $q_{\mathrm{pair}} = s_{\mathrm{pair}} \hat{q}_{YA} < 1 - \eta$ and individual radius $q_{\mathrm{ind}} = s_{\mathrm{ind}} \hat{q}_{YA} \ge \tfrac{1}{2} + \epsilon$.
+\end{enumerate}
+Then:
+\begin{enumerate}
+\item[(a)] \textbf{Exponential binary search-space gap.} Every coordinate-wise region retaining $y^\star$ must satisfy $s_{\mathrm{ind}}\hat{q}_Y \ge \tfrac{1}{2} - \epsilon$, and whenever $s_{\mathrm{ind}}\hat{q}_Y \ge \tfrac{1}{2}+\epsilon$ it admits all $|R_Y(C)| = 4^m$ binary configurations. In contrast, $R_{YA}(C)$ enforces $y_{2k-1} + y_{2k} = 1$ for every $k = 1, \dots, m$, retaining $|R_{YA}(C)| \le 2^m$ binary configurations---an exponential reduction factor of at least $2^m$---while maintaining Theorem~\ref{thm:retention}'s distribution-free retention guarantee.
+\item[(b)] \textbf{Polyhedral non-redundancy.} Let $\cP_{\mathrm{LP}}(C)$ denote the continuous LP relaxation of the two-stage CFLP (Section~\ref{sec:method}) with positive unmet-demand penalty and finite capacities $K_j$. Whenever the LP relaxation opens a pair at fractional aggregate weight $y_{2k-1}^{\mathrm{LP}} + y_{2k}^{\mathrm{LP}} \neq 1$ (either $<1$ due to excess regional capacity or $>1$ due to peak-scenario splitting), the pair-aggregate cut $y_{2k-1} + y_{2k} = 1$ strictly separates the LP optimum from $\cP_{\mathrm{LP}}(C)$ and is therefore not implied by the original formulation.
+\end{enumerate}
+\end{theorem}
+
+We emphasize a critical theoretical boundary in line with \citet{cheng2026}: reducing the discrete binary state space from $4^m$ to $2^m$ does \emph{not} mathematically guarantee an exponential reduction in branch-and-bound wall-clock time, which depends jointly on LP relaxation strength, presolve, and cutting-plane tightness. Theorem~\ref{thm:substitutable} explains why $R_{YA}$ can dramatically outperform $R_Y$, while Sections~\ref{sec:results} and \ref{sec:diagnosis} quantify exactly how much wall-clock speedup materializes in practice and when tight LP relaxations render full-domain warm-starting equally fast.
+
+\subsection{Conditional Verification Cost Ratio and Rejection Thresholds}
+
+Turning to the interaction between localization $R(C)$ and a conditional solution generator $Q = Q(\cdot \mid C)$, fix a target instance $C$ with frozen $(R, Q)$ and let $A_\varepsilon \subseteq \cF(C)$ denote the target good-solution event (feasible and $\varepsilon$-near-optimal; under stochastic verification, the joint event of feasibility, near-optimality, and passing the verifier). Define the base hit probability $p \coloneqq Q(A_\varepsilon) > 0$, region mass $\rho \coloneqq Q(R) > 0$, and \emph{good-mass retention} $\kappa \coloneqq Q(A_\varepsilon \cap R) / Q(A_\varepsilon) \in [0,1]$. Let $c_G > 0$ be the per-sample base generation cost, $c_R > 0$ the per-sample conditional generation cost inside $R$, and $\overline{c}_V, \overline{c}_{V\mid R} > 0$ the expected per-candidate verification costs under $Q$ and $Q(\cdot \mid R)$ respectively.
+
+\begin{theorem}[Conditional Verification Cost Ratio and Rejection-Sampling Thresholds]\label{thm:cost_ratio}
+Suppose candidates are drawn independently until the first hit of $A_\varepsilon$, with $\kappa > 0$ and $p_R \coloneqq Q(A_\varepsilon \mid R) = (\kappa / \rho)\, p$.
+\begin{enumerate}
+\item[(a)] \textbf{Expected online cost ratio.} The ratio of expected online time-to-hit under exact conditional sampling $Q(\cdot \mid R)$ versus unconstrained sampling $Q$ is
+\begin{equation}\label{eq:cost_ratio}
+\frac{\E[T_{\mathrm{cond}}]}{\E[T_{\mathrm{gen}}]}
+\;=\; \frac{\rho\,(c_R + \overline{c}_{V\mid R})}{\kappa\,(c_G + \overline{c}_V)}.
+\end{equation}
+\item[(b)] \textbf{Necessary and sufficient rejection-sampling gain.} Under ideal exact rejection sampling ($c_R = c_G / \rho$) with equal expected verification cost ($\overline{c}_{V\mid R} = \overline{c}_V = c_V$), conditional filtering strictly reduces expected online time-to-hit ($\E[T_{\mathrm{cond}}] < \E[T_{\mathrm{gen}}]$) if and only if both
+\begin{equation}\label{eq:rejection_cond}
+\kappa \;>\; \rho \qquad \text{and} \qquad \frac{c_V}{c_G} \;>\; \frac{1 - \kappa}{\kappa - \rho}.
+\end{equation}
+Conversely, if $\kappa \le \rho$, rejection filtering strictly increases expected verification attempts and total cost for every $c_V > 0$, with absolute loss growing linearly in $c_V$.
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:cost_ratio} formalizes two frequent pitfalls in learned optimization. First, retaining a single measure-zero optimum does not imply $\kappa = 1$; over-pruning that clips high-density good regions can push $\kappa < \rho$ and hurt discovery. Second, projecting samples from $Q(\cdot \mid C)$ onto $R(C)$ alters the sampling distribution to the pushforward $(\Pi_R)_\# Q \neq Q(\cdot \mid R)$, so \eqref{eq:cost_ratio} applies strictly to true conditional rejection sampling and must not be invoked blindly for projected heuristics.
+
+\subsection{Service-Separated Certification, Monotone Expansion, and Protected Baseline \texorpdfstring{$B_0$}{B0}}
+
+A restricted-domain MILP solved over $R(C)$ returns an incumbent objective $U_R$ and a restricted dual lower bound $L_R \le \min_{x \in \cF(C) \cap R(C)} J(x;C)$, which is \emph{not} a valid global lower bound on $z^\star(C)$. Conflating $L_R$ with a global dual bound invalidates deterministic guarantees. Theorem~\ref{thm:service_recovery} formalizes the exact service contract connecting restricted-domain certificates, online monotone expansion, and budget-protected recovery.
+
+\begin{theorem}[Service-Separated Quality Certificate, Monotone Expansion, and Pathwise $B_0$ Floor]\label{thm:service_recovery}
+Fix retention tolerance $r_{\mathrm{cut}} \ge 0$, target tolerance $r_{\mathrm{target}} \ge r_{\mathrm{cut}}$, and calibrated initial region $R^{(0)}(C) = R_{\hat{q}}(C)$ satisfying Theorem~\ref{thm:retention}(a) at level $1-\delta_{\mathrm{cut}}$.
+\begin{enumerate}
+\item[(a)] \textbf{Statistical quality certification transfer.} Define the restricted-domain relative gap threshold $\tau_{\mathrm{stat}} \coloneqq 1 - (1+r_{\mathrm{cut}})/(1+r_{\mathrm{target}})$ (equivalently $U_R \le \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} L_R$). On the retention event $\mathcal{E}_{\mathrm{ret}} = \{X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing\}$, any feasible $x \in \cF(C)$ with $J(x;C) = U_R \le \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} L_R$ satisfies $J(x;C) \le (1+r_{\mathrm{target}}) z^\star(C)$. Consequently, unconditionally over $(\cH_{\mathrm{cal}}, C)$ for exchangeable in-distribution tasks, the restricted-domain stopping rule delivers a valid $r_{\mathrm{target}}$-near-optimal solution with probability at least $1 - \delta_{\mathrm{cut}}$. This statistical certificate does \emph{not} transfer automatically to non-exchangeable out-of-distribution tasks, whereas any full-domain crossing $U_t \le (1+r_{\mathrm{target}}) L_t$ certifies $r_{\mathrm{target}}$-optimality deterministically without exchangeability.
+\item[(b)] \textbf{Zero-risk monotone domain expansion.} For any data-dependent sequence of online regions satisfying $R^{(k)}(C) \supseteq R^{(0)}(C)$ for all epochs $k \ge 0$, the retention guarantee $\Prob\{X_{r_{\mathrm{cut}}}(C) \cap R^{(k)}(C) \neq \varnothing \mid \cH_{\mathrm{trn}}\} \ge 1 - \delta_{\mathrm{cut}}$ holds simultaneously for all $k$ without consuming additional $\delta_{\mathrm{cut}}$, provided dual lower bounds $L_R^{(k)}$ from narrower epochs are invalidated whenever the region expands.
+\item[(c)] \textbf{Deterministic pathwise baseline floor.} Under deterministic exact objective evaluation on a unified wall-clock horizon $\tau$, suppose a learning branch operates on $[0, \tau - B_0]$ and an independent full-domain baseline branch operates on an uncontaminated reserved window of length $B_0 = \eta_B \tau$ (retaining full domain access and zero warm-start contamination), and the algorithm outputs the lower-cost feasible incumbent from the two branches. Then on every sample path---including arbitrary out-of-distribution shifts and hidden optima outside $R^{(0)}(C)$---the output satisfies
+\begin{equation}\label{eq:b0_floor}
+J\bigl(x_{\mathrm{out}}(\tau)\bigr) \;\le\; J\bigl(x_{B_0}\bigr),
+\end{equation}
+where $x_{B_0}$ is the incumbent produced by an independent cold-start baseline running for duration $B_0$. In stochastic chance-constrained settings with false-certification budget $\delta_{\mathrm{verify}}$, learning and baseline branches must share the total budget $\sum_{b,j} \delta_{b,j} \le \delta_{\mathrm{verify}}$ so that $\Prob(E_{\mathrm{FC}}) \le \delta_{\mathrm{verify}}$.
+\end{enumerate}
+\end{theorem}
+
+For our primary specification $r_{\mathrm{cut}} = 0.01$ and $r_{\mathrm{target}} = 0.02$, Theorem~\ref{thm:service_recovery}(a) implies a tight restricted-domain certification threshold of $\tau_{\mathrm{stat}} = 1 - 1.01/1.02 \approx 0.009804$ (i.e., $U_R \le 1.009901 L_R$). Every empirical comparison in Sections~\ref{sec:design}--\ref{sec:results} enforces this exact contract and separates statistical from deterministic global delivery.
