@@ -113,8 +113,8 @@ def make_fig1() -> None:
     ax1.annotate(
         "Predicted center\n$(\\hat{p}_{2k-1},\\hat{p}_{2k})\\approx(0.5,0.5)$",
         xy=(0.50, 0.50),
-        xytext=(0.56, 0.78),
-        fontsize=6.9,
+        xytext=(0.71, 0.83),
+        fontsize=6.6,
         color=C_ORANGE,
         ha="center",
         arrowprops=dict(arrowstyle="->", color=C_ORANGE, lw=0.85),
@@ -122,10 +122,10 @@ def make_fig1() -> None:
     ax1.text(
         0.53,
         1.29,
-        "$R_Y$: $4^m$ states   |   $R_{YA}$: $2^m$ states",
+        "Idealized: $|R_{Y,\\mathrm{bin}}|=4^m$ vs. $|R_{YA,\\mathrm{bin}}|=2^m$",
         ha="center",
         va="center",
-        fontsize=7.4,
+        fontsize=7.0,
         color="#222222",
         bbox=dict(boxstyle="round,pad=0.22", fc="white", ec=C_LIGHT, lw=0.7),
     )
@@ -133,7 +133,7 @@ def make_fig1() -> None:
     ax1.set_yticks([0, 0.5, 1])
     ax1.set_xlabel("Facility $y_{2k-1}$")
     ax1.set_ylabel("Substitute $y_{2k}$")
-    ax1.set_title("(a) Pair-Aggregate vs. Coordinate Cut", pad=8)
+    ax1.set_title("(a) Idealized Pair-Aggregate Cut", pad=8)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
 
@@ -154,18 +154,18 @@ def make_fig1() -> None:
             linewidth=1.05,
         )
         ax2.add_patch(p)
-        ax2.text(x + 0.16, y + h - 0.20, title, fontsize=7.2, fontweight="bold", color=title_color, va="top")
-        ax2.text(x + 0.16, y + h - 0.56, body, fontsize=6.35, color="#222222", va="top", linespacing=1.28)
+        ax2.text(x + 0.16, y + h - 0.18, title, fontsize=7.4, fontweight="bold", color=title_color, va="top")
+        ax2.text(x + 0.16, y + h - 0.54, body, fontsize=6.3, color="#222222", va="top", linespacing=1.26)
 
     draw_box(
         0.10,
         4.10,
         5.45,
-        2.05,
+        2.08,
         "1. Retention (Offline Cal.)",
-        "Frozen scorer $S(C,x)$ trained on $\\mathcal{H}_{\\mathrm{trn}}$;\n"
-        "witness upper bound $\\overline{S}_i \\geq S_i^\\star$ on $\\mathcal{H}_{\\mathrm{cal}}$.\n"
-        "Split-conformal $\\delta_{\\mathrm{cut}}=0.05$ (PAC $\\beta_{\\mathrm{cal}}=0.05$).",
+        "Frozen scorer $S(C,x)$ on $\\mathcal{H}_{\\mathrm{trn}}$; anytime\n"
+        "witness bounds $\\overline{S}_i(t) \\geq S_i^\\star$ on $\\mathcal{H}_{\\mathrm{cal}}$.\n"
+        "Split-conformal $\\delta_{\\mathrm{cut}}=0.05$; PAC $\\beta_{\\mathrm{cal}}=0.05$.",
         "#EBF5FB",
         C_NAVY,
         C_NAVY,
@@ -174,7 +174,7 @@ def make_fig1() -> None:
         6.05,
         4.10,
         5.45,
-        2.05,
+        2.08,
         "2. Discovery (Online Search)",
         "Ex-post audit $T_{K,2\\%}=\\inf\\{t: U_t \\leq 1.02 L_{\\mathrm{ref}}\\}$.\n"
         "Proposals via retrieval or neural $Q(\\cdot|C)$\n"
@@ -185,33 +185,33 @@ def make_fig1() -> None:
     )
     draw_box(
         0.10,
-        0.25,
+        0.22,
         5.45,
-        3.20,
-        "3. Service Certification",
+        3.25,
+        "3. Scoped Certification",
         "Unified $\\tau=30\\,$s in-budget snapshot:\n"
         "- Global (Full Domain): deterministic\n"
-        "   $U_t \\leq 1.02 L_t$ (exchangeability-free).\n"
-        "- Statistical (Restricted $R_{YA}$):\n"
-        "   $U_R \\leq 1.0099 L_R \\Rightarrow 2\\%$ at risk $\\delta_{\\mathrm{cut}}$\n"
-        "   on ID only (NA on OOD).\n"
-        "- False-cert risk $\\Pr(E_{\\mathrm{FC}}) \\leq \\delta_{\\mathrm{verify}}$.",
+        "   $U_t \\leq 1.02 L_{\\mathrm{det}}(t)$ (exchangeability-free).\n"
+        "- Statistical (Restricted $R$):\n"
+        "   $U_t \\leq (1.02/1.01)L_R \\Rightarrow$ invalid-cert\n"
+        "   prob. $\\leq \\delta_{\\mathrm{cut}}$ on ID (NA on OOD).\n"
+        "- Sequential noisy verifier: $\\sum \\delta_j \\leq \\delta_{\\mathrm{verify}}$.",
         "#E9F7EF",
         C_GREEN,
         C_GREEN,
     )
     draw_box(
         6.05,
-        0.25,
+        0.22,
         5.45,
-        3.20,
-        "4. Recovery & Budget Floor",
+        3.25,
+        "4. Recovery & Realized Floor",
         "Safeguards under prior or OOD shift:\n"
-        "- Monotone expansion $R^{(k)} \\supseteq R^{(0)}$ keeps\n"
-        "   initial $\\delta_{\\mathrm{cut}}$ at zero extra risk.\n"
-        "- Protected baseline $B_0 = 6\\,$s (22 s cutoff\n"
+        "- Expansion $R^{(k)} \\supseteq R^{(0)}$ preserves\n"
+        "   historical $L_{\\mathrm{stat}}(t)$ at zero extra risk.\n"
+        "- Protected branch $B_0 = 6\\,$s (22 s cutoff\n"
         "   + 2 s teardown buffer) guarantees\n"
-        "   pathwise bound $J_{\\mathrm{out}} \\leq J_{B_0}$.",
+        "   pathwise $J_{\\mathrm{out}} \\leq J_{B_0,\\mathrm{actual}}$.",
         "#F5EEF8",
         C_PURPLE,
         C_PURPLE,
@@ -267,16 +267,19 @@ def make_fig2() -> None:
     ax1.barh(y_pos - h / 2, prim_Y, height=h, color=C_NAVY, alpha=0.92, label="Primary ID ($\\bar{e}=0.20K$)")
     ax1.barh(y_pos + h / 2, mix_Y, height=h, color=C_ORANGE, alpha=0.88, label="Mixed ID ($\\bar{e}=0.40K$)")
 
+    def fmt_pct(r: float) -> str:
+        return "100%" if r >= 0.9999 else f"{r*100:.1f}%"
+
     for i, (k, _, svc) in enumerate(arms_order):
         mx = max(prim_Y[i], mix_Y[i])
         if svc == "global":
-            tag = f"G:{deliv_g_pool[i]*100:.0f}%"
+            tag = f"G:{fmt_pct(deliv_g_pool[i])}"
             tcol = C_GREEN
         elif svc == "stat":
-            tag = f"S:{deliv_s_pool[i]*100:.0f}%"
+            tag = f"S:{fmt_pct(deliv_s_pool[i])}"
             tcol = C_NAVY
         else:
-            tag = f"S:{deliv_s_pool[i]*100:.0f}%"
+            tag = f"S:{fmt_pct(deliv_s_pool[i])}"
             tcol = C_SLATE
         ax1.text(mx + 0.28, y_pos[i], tag, va="center", ha="left", fontsize=7.1, color=tcol, fontweight="bold")
 
@@ -308,8 +311,8 @@ def make_fig2() -> None:
         )
 
     ax2.set_xlim(0, 16.5)
-    ax2.set_xlabel("Ex-Post 2% Discovery Time $T_{K,2\\%}$ (s)")
-    ax2.set_title("(b) Ex-Post Discovery Time (ID vs. OOD)", pad=8)
+    ax2.set_xlabel("Capped Ex-Post 2% Discovery Time $T_{K,2\\%}$ (s)")
+    ax2.set_title("(b) Capped Discovery Time (ID vs. OOD)", pad=8)
     ax2.grid(axis="x", linestyle="--", alpha=0.35)
     # Upper-right sits over 0.7-2.9s bars, completely open!
     ax2.legend(loc="upper right", frameon=True, framealpha=0.95, edgecolor=C_LIGHT)
@@ -340,7 +343,7 @@ def make_fig3() -> None:
         ("H3c: Dyn vs. Fixed-Portfolio", pw["CutGen-Portfolio"]["delta_hat"], pw["CutGen-Portfolio"]["se_welch_satterthwaite"], C_RED, "p=0.994"),
         ("Exp: Agg-Loc (YA) vs. Cold", extra["Rstar-Cut-Only__vs__Online-Cold"]["pooled_delta_b_minus_a"], extra["Rstar-Cut-Only__vs__Online-Cold"]["se"], C_GREEN, "p<1e-31"),
         ("Exp: Agg-Loc (YA) vs. Coord (Y)", extra["Rstar-Cut-Only__vs__Y-Cut-Only-Baseline"]["pooled_delta_b_minus_a"], extra["Rstar-Cut-Only__vs__Y-Cut-Only-Baseline"]["se"], C_GREEN, "p<1e-31"),
-        ("Exp: Nearest-Context vs. Cold", extra["NearestContext-LPComp__vs__Online-Cold"]["pooled_delta_b_minus_a"], extra["NearestContext-LPComp__vs__Online-Cold"]["se"], C_NAVY, "p<1e-36"),
+        ("Exp: Nearest-Context vs. Cold", extra["NearestContext-LPComp__vs__Online-Cold"]["pooled_delta_b_minus_a"], extra["NearestContext-LPComp__vs__Online-Cold"]["se"], C_NAVY, "p=1.2e-36"),
         ("Exp: Agg-Loc (YA) vs. Nearest", ya_nn["delta_hat"], ya_nn["se_welch_satterthwaite"], C_PURPLE, "p2=0.442"),
     ]
 
@@ -461,7 +464,7 @@ def make_fig4() -> None:
         ax1.text(
             gi,
             max(lp_gaps) + 0.11,
-            f"max {max(lp_gaps):.2f}%\n1-open: {p1_mean:.1f}/{tot_pairs}",
+            f"max {max(lp_gaps):.2f}%\n1-open: {p1_mean + 1e-9:.1f}/{tot_pairs}",
             ha="center",
             va="bottom",
             fontsize=6.7,
@@ -469,22 +472,22 @@ def make_fig4() -> None:
         )
 
     ax1.axhline(2.0, color=C_RED, linestyle="--", linewidth=1.3, label="2.0% Certification Tolerance")
-    ax1.scatter([], [], s=24, color=C_SLATE, label="Pure LP Gap (mean: black bar)")
-    ax1.scatter([], [], s=24, marker="^", color=C_SLATE, label="Root-Cut Gap (mean: red bar)")
+    ax1.scatter([], [], s=24, color=C_SLATE, label="Pure LP Gap to $U_{\\mathrm{ref}}$ (mean: black)")
+    ax1.scatter([], [], s=24, marker="^", color=C_SLATE, label="Root-Cut Gap to $U_{\\mathrm{ref}}$ (mean: red)")
     ax1.set_xticks(range(4))
     ax1.set_xticklabels(g_labels, fontsize=7.2)
     ax1.set_xlim(-0.52, 3.52)
     ax1.set_ylim(0.0, 2.48)
-    ax1.set_ylabel("Relative Integrality Gap (%)")
-    ax1.set_title("(a) Native LP Gaps Below 1.30%", pad=8)
+    ax1.set_ylabel("Reference-Relative LP Gap (%)")
+    ax1.set_title("(a) Reference-Relative LP Gaps $\\leq 1.30\\%$", pad=8)
     ax1.grid(axis="y", linestyle="--", alpha=0.35)
-    ax1.legend(loc="upper left", fontsize=6.9, frameon=True, framealpha=0.94, edgecolor=C_LIGHT)
+    ax1.legend(loc="upper left", fontsize=6.7, frameon=True, framealpha=0.94, edgecolor=C_LIGHT)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
 
     ax2.plot([0, 32], [0, 32], color=C_SLATE, linestyle="--", linewidth=1.0, label="$T_{\\mathrm{global},2\\%} = T_{K,2\\%}$")
     markers = ["o", "s", "^", "D"]
-    short_names = ["G1 (503 nodes)", "G2 (999 nodes)", "G3 (2,942 nodes)", "G4 (1,131 nodes)"]
+    short_names = ["G1 (mean 503 nodes)", "G2 (mean 999 nodes)", "G3 (mean 2,942 nodes)", "G4 (mean 1,131 nodes)"]
     for gi, gid in enumerate(g_ids):
         sub = [x for x in items if x["grid_id"] == gid]
         tk = [float(x["cold_ref_180s"]["T_K_2pct_cold"]) for x in sub]
@@ -502,16 +505,24 @@ def make_fig4() -> None:
             zorder=4,
         )
 
+    ax2.annotate(
+        "G1 outlier\n(1.93 s vs. 22.15 s)",
+        xy=(1.93, 22.15),
+        xytext=(6.2, 23.8),
+        fontsize=6.6,
+        color=C_NAVY,
+        arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=0.8),
+    )
     ax2.axvline(30.0, color=C_RED, linestyle=":", linewidth=0.95)
     ax2.axhline(30.0, color=C_RED, linestyle=":", linewidth=0.95)
-    ax2.text(1.8, 28.4, "47/48 cold runs prove\nglobal 2% within 30 s", fontsize=7.2, color=C_RED, va="top")
+    ax2.text(1.5, 29.0, "47/48 cold runs prove\nglobal 2% within 30 s", fontsize=7.0, color=C_RED, va="top")
     ax2.set_xlim(0, 32.5)
     ax2.set_ylim(0, 32.5)
     ax2.set_xlabel("Cold Ex-Post Discovery Time $T_{K,2\\%}$ (s)")
     ax2.set_ylabel("Cold Global 2% Proof Time $T_{\\mathrm{global},2\\%}$ (s)")
-    ax2.set_title("(b) Zero 2% Primal–Dual Separation", pad=8)
+    ax2.set_title("(b) Cold Discovery vs. 2% Global Proof", pad=8)
     ax2.grid(True, linestyle="--", alpha=0.3)
-    ax2.legend(loc="lower right", fontsize=6.9, frameon=True, framealpha=0.95, edgecolor=C_LIGHT)
+    ax2.legend(loc="lower right", fontsize=6.6, frameon=True, framealpha=0.95, edgecolor=C_LIGHT)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
