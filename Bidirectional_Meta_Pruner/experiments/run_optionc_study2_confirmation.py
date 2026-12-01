@@ -519,6 +519,7 @@ def _run_stage1_items(
                 "stage": stage_name,
                 "status": status,
                 "admission_id": admission_id,
+                "canonical_ids": [int(it["item_index"]) for it in items] if status == "ok" else [],
                 "family": family,
                 "shard_id": shard_id,
                 "node": socket.gethostname(),
@@ -535,11 +536,22 @@ def _run_stage1_items(
         )
 
 
-def run_stage1_sources(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, time_limit: float) -> None:
+def run_stage1_sources(
+    family: str,
+    work_dir: Path,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    shard_id: str,
+    time_limit: float,
+    admission_id: Optional[str] = None,
+) -> None:
     """Pre-gate Stage 1: solve ONLY canonical archive source items (0..359)."""
     mf = build_confirmation_manifest(family)
     items = mf["source_items"][start_idx:end_idx]
-    _run_stage1_items(family, work_dir, items, "archive", "stage1_sources", "s1s", workers, shard_id, time_limit)
+    _run_stage1_items(
+        family, work_dir, items, "archive", "stage1_sources", "s1s", workers, shard_id, time_limit, admission_id=admission_id
+    )
 
 
 def run_stage1_targets(
@@ -626,7 +638,7 @@ def _train_loc_archive(family: str, work_dir: Path, archive_id: int) -> Dict[str
     }
 
 
-def run_stage2a_train_loc(family: str, work_dir: Path, workers: int = 3) -> None:
+def run_stage2a_train_loc(family: str, work_dir: Path, workers: int = 3, admission_id: Optional[str] = None) -> None:
     t0 = time.monotonic()
     eff_w = min(N_ARCHIVES, int(workers))
     diags: List[Dict[str, Any]] = []
@@ -634,7 +646,7 @@ def run_stage2a_train_loc(family: str, work_dir: Path, workers: int = 3) -> None
     try:
         with ProcessPoolExecutor(max_workers=eff_w) as ex:
             diags = list(ex.map(_train_loc_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
-    except Exception:
+    except BaseException:
         status = "failed"
         raise
     finally:
@@ -645,6 +657,8 @@ def run_stage2a_train_loc(family: str, work_dir: Path, workers: int = 3) -> None
             {
                 "stage": "stage2a_train_loc",
                 "status": status,
+                "admission_id": admission_id,
+                "canonical_ids": [int(d["archive_id"]) for d in diags] if status == "ok" else [],
                 "family": family,
                 "shard_id": f"s2a_{family}",
                 "node": socket.gethostname(),
@@ -699,7 +713,16 @@ def _stage1b_one(family: str, work_dir: Path, item: Dict[str, Any], time_limit: 
     }
 
 
-def run_stage1b_trn_warm(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, time_limit: float) -> None:
+def run_stage1b_trn_warm(
+    family: str,
+    work_dir: Path,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    shard_id: str,
+    time_limit: float,
+    admission_id: Optional[str] = None,
+) -> None:
     mf = build_confirmation_manifest(family)
     items = mf["trn_items"][start_idx:end_idx]
     (work_dir / "stage1b").mkdir(parents=True, exist_ok=True)
@@ -718,7 +741,7 @@ def run_stage1b_trn_warm(family: str, work_dir: Path, start_idx: int, end_idx: i
                 n_done += 1
                 with (work_dir / "stage1b" / f"trn_{it['item_index']:04d}.pkl").open("wb") as f:
                     pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
-    except Exception:
+    except BaseException:
         status = "failed"
         raise
     finally:
@@ -729,6 +752,8 @@ def run_stage1b_trn_warm(family: str, work_dir: Path, start_idx: int, end_idx: i
             {
                 "stage": "stage1b_trn_warm",
                 "status": status,
+                "admission_id": admission_id,
+                "canonical_ids": [int(it["item_index"]) for it in items] if status == "ok" else [],
                 "family": family,
                 "shard_id": shard_id,
                 "node": socket.gethostname(),
@@ -780,7 +805,7 @@ def _fit_cs_lstm_archive(family: str, work_dir: Path, archive_id: int) -> Dict[s
     return {"archive_id": archive_id, "wall_sec": wall, "cold_loss": cs_cold_base.train_loss_final, "warm_loss": cs_warm_base.train_loss_final}
 
 
-def run_stage2b_fit_lstm(family: str, work_dir: Path, workers: int = 3) -> None:
+def run_stage2b_fit_lstm(family: str, work_dir: Path, workers: int = 3, admission_id: Optional[str] = None) -> None:
     t0 = time.monotonic()
     eff_w = min(N_ARCHIVES, int(workers))
     diags: List[Dict[str, Any]] = []
@@ -788,7 +813,7 @@ def run_stage2b_fit_lstm(family: str, work_dir: Path, workers: int = 3) -> None:
     try:
         with ProcessPoolExecutor(max_workers=eff_w) as ex:
             diags = list(ex.map(_fit_cs_lstm_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
-    except Exception:
+    except BaseException:
         status = "failed"
         raise
     finally:
@@ -799,6 +824,8 @@ def run_stage2b_fit_lstm(family: str, work_dir: Path, workers: int = 3) -> None:
             {
                 "stage": "stage2b_fit_lstm",
                 "status": status,
+                "admission_id": admission_id,
+                "canonical_ids": [int(d["archive_id"]) for d in diags] if status == "ok" else [],
                 "family": family,
                 "shard_id": f"s2b_{family}",
                 "node": socket.gethostname(),
@@ -936,7 +963,16 @@ def _summarize_optset_probe_diags(cal_recs: List[Dict[str, Any]], diag_key: str,
     }
 
 
-def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, cs_cal_cap: float = 120.0) -> None:
+def run_stage2c_cal_all(
+    family: str,
+    work_dir: Path,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    shard_id: str,
+    cs_cal_cap: float = 120.0,
+    admission_id: Optional[str] = None,
+) -> None:
     mf = build_confirmation_manifest(family)
     items = mf["cal_items"][start_idx:end_idx]
     (work_dir / "stage2c").mkdir(parents=True, exist_ok=True)
@@ -955,7 +991,7 @@ def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: in
                 n_done += 1
                 with (work_dir / "stage2c" / f"cal_{it['item_index']:04d}.pkl").open("wb") as f:
                     pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
-    except Exception:
+    except BaseException:
         status = "failed"
         raise
     finally:
@@ -966,6 +1002,8 @@ def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: in
             {
                 "stage": "stage2c_cal_all",
                 "status": status,
+                "admission_id": admission_id,
+                "canonical_ids": [int(it["item_index"]) for it in items] if status == "ok" else [],
                 "family": family,
                 "shard_id": shard_id,
                 "node": socket.gethostname(),
@@ -981,7 +1019,7 @@ def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: in
         )
 
 
-def run_stage2d_finalize(family: str, work_dir: Path) -> None:
+def run_stage2d_finalize(family: str, work_dir: Path, admission_id: Optional[str] = None) -> None:
     t0 = time.monotonic()
     mf = build_confirmation_manifest(family)
     diags: List[Dict[str, Any]] = []
@@ -1060,7 +1098,7 @@ def run_stage2d_finalize(family: str, work_dir: Path) -> None:
             }
             (work_dir / "stage2" / f"archive_{a}_diag.json").write_text(_dumps_strict_json(diag, indent=2), encoding="utf-8")
             diags.append(diag)
-    except Exception:
+    except BaseException:
         status = "failed"
         raise
     finally:
@@ -1071,6 +1109,8 @@ def run_stage2d_finalize(family: str, work_dir: Path) -> None:
             {
                 "stage": "stage2d_finalize",
                 "status": status,
+                "admission_id": admission_id,
+                "canonical_ids": [int(d["archive_id"]) for d in diags] if status == "ok" else [],
                 "family": family,
                 "shard_id": f"s2d_{family}",
                 "node": socket.gethostname(),
@@ -1099,6 +1139,305 @@ REQUIRED_PRE_GATE_STAGES: Tuple[str, ...] = (
     "stage2d_finalize",
 )
 
+# Minimum Tier-B confirmation reserve (6.50h stage1-targets + 25.40h stage3-eval at W=36) = 31.90h
+PRE_GATE_MIN_CONFIRMATION_RESERVE_H = 31.90
+PRE_GATE_BUDGET_CEILING_H = HARD_CAP_PAID_CORE_HOURS - PRE_GATE_MIN_CONFIRMATION_RESERVE_H  # 28.10 h
+
+
+def _expected_pre_gate_canonical_ids(family: str) -> Dict[str, set]:
+    """Exact required canonical item/archive IDs per pre-gate stage."""
+    mf = build_confirmation_manifest(family, n_archives=N_ARCHIVES)
+    return {
+        "stage1_sources": {int(it["item_index"]) for it in mf["source_items"]},
+        "stage2a_train_loc": set(range(N_ARCHIVES)),
+        "stage1b_trn_warm": {int(it["item_index"]) for it in mf["trn_items"]},
+        "stage2b_fit_lstm": set(range(N_ARCHIVES)),
+        "stage2c_cal_all": {int(it["item_index"]) for it in mf["cal_items"]},
+        "stage2d_finalize": set(range(N_ARCHIVES)),
+    }
+
+
+def _compute_pre_gate_reserve_h(stage: str, n_items: int, workers: int, time_limit: float = 0.0) -> float:
+    """Conservative shard-wave paid core-hour reservation for a pre-gate attempt."""
+    if n_items <= 0 or int(workers) <= 0:
+        raise ValueError(f"Invalid pre-gate shard parameters: n_items={n_items}, workers={workers}")
+    eff_w = max(1, min(int(workers), int(n_items)))
+    waves = int(math.ceil(int(n_items) / eff_w))
+    if stage == "stage1_sources":
+        return float(eff_w * waves * (float(time_limit) + 5.0) / 3600.0 + 0.15 * (n_items / float(N_SOURCES_PER_FAMILY)))
+    if stage == "stage1b_trn_warm":
+        return float(eff_w * waves * (float(time_limit) + 5.0) / 3600.0 + 0.10 * (n_items / float(N_ARCHIVES * N_TRN)))
+    if stage == "stage2c_cal_all":
+        # Conservative per-item cap: cs_cold (tl) + cs_warm (tl) + 3 OptSet binary searches (<= 110s) + 5s overhead
+        return float(eff_w * waves * (2.0 * float(time_limit) + 115.0) / 3600.0 + 0.15 * (n_items / float(N_ARCHIVES * N_CAL)))
+    if stage in ("stage2a_train_loc", "stage2b_fit_lstm"):
+        return 0.50
+    if stage == "stage2d_finalize":
+        return 0.10
+    raise ValueError(f"Unknown pre-gate stage={stage!r}")
+
+
+def _load_study_receipts(work_dir_mmcn: Path, work_dir_mcnf: Path) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, Dict[str, Any]], float]:
+    """Load all durable paid receipts across both study work directories."""
+    by_fam: Dict[str, List[Dict[str, Any]]] = {"mmcn_p1": [], "mcnf_b": []}
+    by_aid: Dict[str, Dict[str, Any]] = {}
+    total_paid = 0.0
+    for fam, wd in (("mmcn_p1", work_dir_mmcn), ("mcnf_b", work_dir_mcnf)):
+        rdir = wd / "receipts"
+        if rdir.exists():
+            for rp in sorted(rdir.glob("*.json")):
+                rec = json.loads(rp.read_text(encoding="utf-8"))
+                by_fam[fam].append(rec)
+                ch = float(rec.get("core_hours_eff_workers_wall", 0.0))
+                if (not math.isfinite(ch)) or ch < 0.0:
+                    raise RuntimeError(f"Invalid paid core-hours in receipt {rp}: {ch!r}")
+                total_paid += ch
+                aid = rec.get("admission_id")
+                if aid:
+                    by_aid[str(aid)] = rec
+    return by_fam, by_aid, float(total_paid)
+
+
+def _replay_study_ledger(ledger_path: Path) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Replay canonical study ledger -> (active_admissions, settled_ok_admissions, settled_failed_admissions)."""
+    active: Dict[str, Dict[str, Any]] = {}
+    ok_list: List[Dict[str, Any]] = []
+    fail_list: List[Dict[str, Any]] = []
+    if ledger_path.exists():
+        for line in ledger_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            ev = json.loads(line)
+            aid = str(ev["admission_id"])
+            if ev.get("event") == "admit":
+                active[aid] = ev
+            elif ev.get("event") == "settle":
+                prev = active.pop(aid, None)
+                if prev is not None:
+                    merged = {**prev, "settle_event": ev}
+                    if ev.get("outcome") == "ok":
+                        ok_list.append(merged)
+                    else:
+                        fail_list.append(merged)
+    return active, ok_list, fail_list
+
+
+def admit_pre_gate_attempt(
+    work_dir_mmcn: Path,
+    work_dir_mcnf: Path,
+    family: str,
+    stage: str,
+    canonical_ids: Sequence[int],
+    workers: int,
+    reserved_ch: float,
+    budget_ceiling_h: float = PRE_GATE_BUDGET_CEILING_H,
+) -> str:
+    """Durable pre-gate admission recorded BEFORE any source/training/calibration compute starts (V2-P1-1)."""
+    if family not in FAMILY_SPECS:
+        raise ValueError(f"Unknown family={family!r}")
+    if stage not in REQUIRED_PRE_GATE_STAGES:
+        raise ValueError(f"Unknown pre-gate stage={stage!r}")
+    cids = sorted({int(x) for x in canonical_ids})
+    if len(cids) == 0 or len(cids) != len(list(canonical_ids)):
+        raise ValueError(f"Pre-gate canonical_ids must be non-empty and unique for {stage}.")
+    allowed = _expected_pre_gate_canonical_ids(family)[stage]
+    if not set(cids).issubset(allowed):
+        raise ValueError(f"Non-canonical IDs requested for {family}/{stage}: {sorted(set(cids) - allowed)[:10]}")
+    if (not math.isfinite(float(reserved_ch))) or float(reserved_ch) < 0.0:
+        raise ValueError(f"Invalid pre-gate reservation: {reserved_ch!r}")
+
+    cur_commit = _get_git_commit()
+    cur_code_sha = _get_code_sha256()
+    work_dir_mmcn.mkdir(parents=True, exist_ok=True)
+    work_dir_mcnf.mkdir(parents=True, exist_ok=True)
+    ledger_path, lock_path = _canonical_study_ledger_paths(work_dir_mmcn, work_dir_mcnf)
+    admission_id = f"pre_{family}_{stage}_{uuid.uuid4().hex[:10]}"
+
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            _, receipts_by_aid, settled_paid_h = _load_study_receipts(work_dir_mmcn, work_dir_mcnf)
+            active, ok_list, fail_list = _replay_study_ledger(ledger_path)
+
+            # Fail closed if ANY settled ledger entry is missing its durable receipt on disk!
+            missing_rcpts = [str(ev["admission_id"]) for ev in (ok_list + fail_list) if str(ev["admission_id"]) not in receipts_by_aid]
+            if missing_rcpts:
+                raise RuntimeError(
+                    f"Pre-gate {family}/{stage} REFUSED: missing durable paid receipt(s) for settled admission(s): {missing_rcpts[:6]}."
+                )
+
+            # Reject pre-gate admissions if ANY post-gate confirmation attempt (active, ok, OR failed) has ever occurred!
+            for prev in list(active.values()) + ok_list + fail_list:
+                if prev.get("phase") == "post_gate":
+                    raise RuntimeError("Pre-gate admission REFUSED: post-gate confirmation execution has already begun.")
+            # Reject overlapping canonical_ids against active or already-succeeded attempts for same (family, stage)
+            req_set = set(cids)
+            for prev in list(active.values()) + ok_list:
+                if prev.get("phase") == "pre_gate" and prev.get("family") == family and prev.get("stage") == stage:
+                    prev_ids = set(int(x) for x in prev.get("canonical_ids", []))
+                    if req_set & prev_ids:
+                        raise RuntimeError(
+                            f"Pre-gate {family}/{stage} REFUSED: canonical IDs overlap existing active/completed "
+                            f"admission {prev['admission_id']} (overlap={sorted(req_set & prev_ids)[:8]})."
+                        )
+
+            active_reserved_h = float(sum(float(e["reserved_ch"]) for e in active.values()))
+            projected_h = settled_paid_h + active_reserved_h + float(reserved_ch)
+            eff_cap = min(float(budget_ceiling_h), HARD_CAP_PAID_CORE_HOURS)
+            if projected_h > eff_cap + 1e-9:
+                raise RuntimeError(
+                    f"Pre-gate {family}/{stage} REFUSED by pre-gate ceiling ({eff_cap:.2f}h): "
+                    f"settled={settled_paid_h:.3f}h + active_reserved={active_reserved_h:.3f}h "
+                    f"+ shard_reserve={reserved_ch:.3f}h = {projected_h:.3f}h."
+                )
+
+            admit_rec = {
+                "event": "admit",
+                "phase": "pre_gate",
+                "admission_id": admission_id,
+                "family": family,
+                "stage": stage,
+                "canonical_ids": cids,
+                "workers": int(workers),
+                "reserved_ch": float(reserved_ch),
+                "settled_paid_at_admit_h": float(settled_paid_h),
+                "git_commit": cur_commit,
+                "code_sha256": cur_code_sha,
+                "utc": datetime.now(timezone.utc).isoformat(),
+            }
+            with ledger_path.open("a", encoding="utf-8") as lf:
+                lf.write(_dumps_strict_json(admit_rec, indent=None) + "\n")
+                lf.flush()
+                os.fsync(lf.fileno())
+            _fsync_dir(ledger_path.parent)
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+    return admission_id
+
+
+def settle_pre_gate_attempt(
+    work_dir_mmcn: Path,
+    work_dir_mcnf: Path,
+    work_dir: Path,
+    admission_id: str,
+    outcome: str,
+) -> bool:
+    """Fail-closed pre-gate settlement: requires matching durable receipt with exact canonical_ids for 'ok'."""
+    ledger_path, lock_path = _canonical_study_ledger_paths(work_dir_mmcn, work_dir_mcnf)
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            active, _, _ = _replay_study_ledger(ledger_path)
+            admit_rec = active.get(str(admission_id))
+            if admit_rec is None:
+                return False
+
+            matched_receipt: Optional[Dict[str, Any]] = None
+            rdir = work_dir / "receipts"
+            if rdir.exists():
+                for rp in rdir.glob("*.json"):
+                    try:
+                        rec = json.loads(rp.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
+                    if rec.get("admission_id") == admission_id:
+                        ch = rec.get("core_hours_eff_workers_wall")
+                        if ch is not None and math.isfinite(float(ch)) and float(ch) >= 0.0:
+                            matched_receipt = rec
+                            break
+            if matched_receipt is None:
+                return False
+
+            expected_cids = set(int(x) for x in admit_rec.get("canonical_ids", []))
+            receipt_cids = set(int(x) for x in matched_receipt.get("canonical_ids", []))
+            full_coverage = bool(receipt_cids == expected_cids and len(expected_cids) > 0)
+            final_outcome = (
+                "ok"
+                if (str(outcome) == "ok" and matched_receipt.get("status") == "ok" and full_coverage)
+                else "failed"
+            )
+            rec = {
+                "event": "settle",
+                "phase": "pre_gate",
+                "admission_id": str(admission_id),
+                "outcome": final_outcome,
+                "paid_core_hours_receipt": float(matched_receipt["core_hours_eff_workers_wall"]),
+                "utc": datetime.now(timezone.utc).isoformat(),
+            }
+            with ledger_path.open("a", encoding="utf-8") as lf:
+                lf.write(_dumps_strict_json(rec, indent=None) + "\n")
+                lf.flush()
+                os.fsync(lf.fileno())
+            _fsync_dir(ledger_path.parent)
+            return True
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+
+
+def reconcile_admission(
+    work_dir_mmcn: Path,
+    work_dir_mcnf: Path,
+    family: str,
+    admission_id: str,
+    paid_core_hours: float,
+    note: str = "reconciled_interrupted",
+) -> Dict[str, Any]:
+    """Reconcile an interrupted/unresolved admission by recording its durable paid charge and settling as failed."""
+    if family not in FAMILY_SPECS:
+        raise ValueError(f"Unknown family={family!r}")
+    if (not math.isfinite(float(paid_core_hours))) or float(paid_core_hours) < 0.0:
+        raise ValueError(f"Invalid reconciled paid_core_hours={paid_core_hours!r}")
+    work_dir = work_dir_mmcn if family == "mmcn_p1" else work_dir_mcnf
+    ledger_path, lock_path = _canonical_study_ledger_paths(work_dir_mmcn, work_dir_mcnf)
+
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            active, _, _ = _replay_study_ledger(ledger_path)
+            admit_rec = active.get(str(admission_id))
+            if admit_rec is None:
+                raise RuntimeError(f"Cannot reconcile admission_id={admission_id!r}: not found in active unresolved admissions.")
+            if admit_rec.get("family") != family:
+                raise RuntimeError(
+                    f"Reconciliation family mismatch for {admission_id!r}: got {family!r}, ledger has {admit_rec.get('family')!r}."
+                )
+            rcpt = {
+                "stage": str(admit_rec["stage"]),
+                "status": "failed",
+                "reconciled": True,
+                "reconciliation_note": str(note),
+                "admission_id": str(admission_id),
+                "canonical_ids": [],
+                "family": family,
+                "shard_id": f"reconciled_{admission_id}",
+                "node": socket.gethostname(),
+                "n_items": 0,
+                "eff_workers": int(admit_rec.get("workers", 1)),
+                "wall_sec": float(paid_core_hours) * 3600.0 / max(1, int(admit_rec.get("workers", 1))),
+                "sum_item_wall_sec": 0.0,
+                "core_hours_eff_workers_wall": float(paid_core_hours),
+                "core_hours_item_wall_sum": 0.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            }
+            _write_receipt(work_dir, f"reconciled_{admission_id}", rcpt)
+            settle_rec = {
+                "event": "settle",
+                "phase": str(admit_rec.get("phase", "pre_gate")),
+                "admission_id": str(admission_id),
+                "outcome": "failed",
+                "reconciled": True,
+                "paid_core_hours_receipt": float(paid_core_hours),
+                "utc": datetime.now(timezone.utc).isoformat(),
+            }
+            with ledger_path.open("a", encoding="utf-8") as lf:
+                lf.write(_dumps_strict_json(settle_rec, indent=None) + "\n")
+                lf.flush()
+                os.fsync(lf.fileno())
+            _fsync_dir(ledger_path.parent)
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+    return settle_rec
+
 
 def check_budget_gate(
     work_dir_mmcn: Path,
@@ -1109,11 +1448,15 @@ def check_budget_gate(
     s1t_time_limit: float = 150.0,
     s3_time_limit: float = 30.0,
 ) -> Dict[str, Any]:
-    """Pre-target cohort lock: audit ALL paid pre-gate source/calibration hours BEFORE solving any targets.
+    """Pre-target cohort lock: audit ALL paid pre-gate hours, unresolved admissions & canonical receipt coverage.
 
-    Reserves exact worst-case shard-wave paid core-hours for BOTH Stage 1 Targets (72/fam) AND
-    Stage 3 Evaluation (3 or 2 archives/fam) using W * ceil(N / W) * T_max / 3600 + C_startup,
-    binding commit, manifest schema, arms, worker plans, and time limits into the gate JSON.
+    Refuses authorization unless:
+      1. Canonical study ledger exists with ZERO unresolved active admissions;
+      2. Every settled ledger admission has a durable receipt on disk (preserving all failure/retry charges);
+      3. Settled 'ok' admissions + matching 'ok' receipts cover 100% of canonical item/archive IDs for all
+         6 pre-gate stages across BOTH families (never trusting artifact counts or aggregate n_items alone);
+      4. ZERO confirmation targets (360..431) have been solved yet;
+      5. Remaining paid budget covers exact shard-wave worst-case reservation for BOTH Stage 1 Targets AND Stage 3.
     """
     if int(workers_s1t) <= 0 or int(workers_s3) <= 0:
         raise ValueError(f"Planned workers must be positive: s1t={workers_s1t}, s3={workers_s3}")
@@ -1129,155 +1472,232 @@ def check_budget_gate(
     code_sha256 = _get_code_sha256()
     ledger_path, lock_path = _canonical_study_ledger_paths(work_dir_mmcn, work_dir_mcnf)
 
-    receipts: List[Dict[str, Any]] = []
-    completeness: Dict[str, Any] = {}
-    all_complete = True
-    all_targets_untouched = True
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_ctx = lock_path.open("a+", encoding="utf-8")
+    fcntl.flock(lock_ctx.fileno(), fcntl.LOCK_EX)
+    try:
+        receipts_by_fam, receipts_by_aid, c_paid_pre = _load_study_receipts(work_dir_mmcn, work_dir_mcnf)
+        all_receipts = receipts_by_fam["mmcn_p1"] + receipts_by_fam["mcnf_b"]
+        c_item_pre = float(sum(r.get("core_hours_item_wall_sum", 0.0) for r in all_receipts))
 
-    for fam, wd in (("mmcn_p1", work_dir_mmcn), ("mcnf_b", work_dir_mcnf)):
-        s1_dir = wd / "stage1"
-        n_s1_src = sum(1 for i in range(N_SOURCES_PER_FAMILY) if (s1_dir / f"item_{i:04d}.pkl").exists()) if s1_dir.exists() else 0
-        n_s1_tgt = sum(
-            1 for i in range(N_SOURCES_PER_FAMILY, N_SOURCES_PER_FAMILY + N_TARGETS_PER_FAMILY)
-            if (s1_dir / f"item_{i:04d}.pkl").exists()
-        ) if s1_dir.exists() else 0
-        n_s1b = len(list((wd / "stage1b").glob("trn_*.pkl"))) if (wd / "stage1b").exists() else 0
-        n_s2c = len(list((wd / "stage2c").glob("cal_*.pkl"))) if (wd / "stage2c").exists() else 0
-        n_bun = len(list((wd / "stage2").glob("archive_*_bundle.pkl"))) if (wd / "stage2").exists() else 0
-        n_diag = len(list((wd / "stage2").glob("archive_*_diag.json"))) if (wd / "stage2").exists() else 0
+        ledger_exists = ledger_path.exists()
+        active_admissions, settled_ok, settled_fail = _replay_study_ledger(ledger_path) if ledger_exists else ({}, [], [])
+        unresolved_ids = sorted(active_admissions.keys())
 
-        fam_receipts: List[Dict[str, Any]] = []
-        if (wd / "receipts").exists():
-            for p in sorted((wd / "receipts").glob("*.json")):
-                fam_receipts.append(json.loads(p.read_text(encoding="utf-8")))
-        receipts.extend(fam_receipts)
+        # Verify every settled admission has its durable paid receipt still present on disk
+        missing_settled_receipts = [
+            str(ev["admission_id"])
+            for ev in (settled_ok + settled_fail)
+            if str(ev["admission_id"]) not in receipts_by_aid
+        ]
 
-        has_tgt_receipt = any(r.get("stage") in ("stage1_targets", "stage3_eval") for r in fam_receipts)
-        targets_untouched = bool(n_s1_tgt == 0 and (not has_tgt_receipt))
-        if not targets_untouched:
-            all_targets_untouched = False
+        completeness: Dict[str, Any] = {}
+        all_complete = True
+        all_coverage_ok = True
+        all_targets_untouched = True
 
-        ok_stages = {r.get("stage") for r in fam_receipts if r.get("status", "ok") == "ok"}
-        missing_stages = [st for st in REQUIRED_PRE_GATE_STAGES if st not in ok_stages]
-        ok_fam = bool(
-            n_s1_src == N_SOURCES_PER_FAMILY
-            and n_s1b == N_ARCHIVES * N_TRN
-            and n_s2c == N_ARCHIVES * N_CAL
-            and n_bun == N_ARCHIVES
-            and n_diag == N_ARCHIVES
-            and len(missing_stages) == 0
-        )
-        if not ok_fam:
-            all_complete = False
-        completeness[fam] = {
-            "stage1_sources": n_s1_src,
-            "stage1_targets_preexisting": n_s1_tgt,
-            "targets_untouched": targets_untouched,
-            "stage1b": n_s1b,
-            "stage2c": n_s2c,
-            "bundles": n_bun,
-            "archive_diags": n_diag,
-            "missing_ok_stage_receipts": missing_stages,
-            "n_receipts": len(fam_receipts),
-            "complete": ok_fam,
+        for fam, wd in (("mmcn_p1", work_dir_mmcn), ("mcnf_b", work_dir_mcnf)):
+            s1_dir = wd / "stage1"
+            n_s1_src = sum(1 for i in range(N_SOURCES_PER_FAMILY) if (s1_dir / f"item_{i:04d}.pkl").exists()) if s1_dir.exists() else 0
+            n_s1_tgt = sum(
+                1 for i in range(N_SOURCES_PER_FAMILY, N_SOURCES_PER_FAMILY + N_TARGETS_PER_FAMILY)
+                if (s1_dir / f"item_{i:04d}.pkl").exists()
+            ) if s1_dir.exists() else 0
+            n_s1b = len(list((wd / "stage1b").glob("trn_*.pkl"))) if (wd / "stage1b").exists() else 0
+            n_s2c = len(list((wd / "stage2c").glob("cal_*.pkl"))) if (wd / "stage2c").exists() else 0
+            n_bun = len(list((wd / "stage2").glob("archive_*_bundle.pkl"))) if (wd / "stage2").exists() else 0
+            n_diag = len(list((wd / "stage2").glob("archive_*_diag.json"))) if (wd / "stage2").exists() else 0
+
+            fam_receipts = receipts_by_fam[fam]
+            has_tgt_receipt = any(r.get("stage") in ("stage1_targets", "stage3_eval") for r in fam_receipts)
+            targets_untouched = bool(n_s1_tgt == 0 and (not has_tgt_receipt))
+            if not targets_untouched:
+                all_targets_untouched = False
+
+            # V2-P1-1: Canonical receipt coverage strictly via settled 'ok' ledger entries backed by matching 'ok' receipts!
+            expected_ids_map = _expected_pre_gate_canonical_ids(fam)
+            covered_ids_map: Dict[str, set] = {st: set() for st in REQUIRED_PRE_GATE_STAGES}
+            for ev in settled_ok:
+                if ev.get("phase") == "pre_gate" and ev.get("family") == fam:
+                    st = str(ev.get("stage"))
+                    aid = str(ev["admission_id"])
+                    rcpt = receipts_by_aid.get(aid)
+                    if st in covered_ids_map and rcpt is not None and rcpt.get("status") == "ok":
+                        ev_cids = set(int(x) for x in ev.get("canonical_ids", []))
+                        rc_cids = set(int(x) for x in rcpt.get("canonical_ids", []))
+                        if ev_cids == rc_cids:
+                            covered_ids_map[st].update(ev_cids)
+
+            stage_coverage: Dict[str, Any] = {}
+            missing_cov_stages: List[str] = []
+            for st in REQUIRED_PRE_GATE_STAGES:
+                exp_s = expected_ids_map[st]
+                cov_s = covered_ids_map[st]
+                missing_ids = sorted(exp_s - cov_s)
+                stage_coverage[st] = {
+                    "expected": len(exp_s),
+                    "covered_settled_ok": len(cov_s),
+                    "missing_count": len(missing_ids),
+                    "missing_sample": missing_ids[:8],
+                }
+                if len(missing_ids) > 0:
+                    missing_cov_stages.append(st)
+                    all_coverage_ok = False
+
+            ok_fam = bool(
+                n_s1_src == N_SOURCES_PER_FAMILY
+                and n_s1b == N_ARCHIVES * N_TRN
+                and n_s2c == N_ARCHIVES * N_CAL
+                and n_bun == N_ARCHIVES
+                and n_diag == N_ARCHIVES
+                and len(missing_cov_stages) == 0
+            )
+            if not ok_fam:
+                all_complete = False
+            completeness[fam] = {
+                "stage1_sources": n_s1_src,
+                "stage1_targets_preexisting": n_s1_tgt,
+                "targets_untouched": targets_untouched,
+                "stage1b": n_s1b,
+                "stage2c": n_s2c,
+                "bundles": n_bun,
+                "archive_diags": n_diag,
+                "stage_canonical_coverage": stage_coverage,
+                "missing_coverage_stages": missing_cov_stages,
+                "n_receipts": len(fam_receipts),
+                "complete": ok_fam,
+            }
+
+        rem = HARD_CAP_PAID_CORE_HOURS - c_paid_pre
+
+        # Exact shard-wave worst-case paid reservation formula: W * ceil(N / W) * T_max / 3600 + C_startup
+        w_s1t = int(workers_s1t)
+        w_s3 = int(workers_s3)
+        waves_s1t = int(math.ceil(N_TARGETS_PER_FAMILY / w_s1t))
+        t_s1t_max = float(s1t_time_limit) + 5.0
+        c_startup_s1t_fam = 0.15
+        res_s1t_combined = 2.0 * (w_s1t * waves_s1t * t_s1t_max / 3600.0 + c_startup_s1t_fam)
+
+        t_blk_max = float(len(ALL_ARMS)) * float(s3_time_limit) + 5.0
+        c_startup_s3_fam = 0.50
+        waves_s3_3arch = int(math.ceil((3 * N_TARGETS_PER_FAMILY) / w_s3))
+        waves_s3_2arch = int(math.ceil((2 * N_TARGETS_PER_FAMILY) / w_s3))
+        res_s3_3arch = 2.0 * (w_s3 * waves_s3_3arch * t_blk_max / 3600.0 + c_startup_s3_fam)
+        res_s3_2arch = 2.0 * (w_s3 * waves_s3_2arch * t_blk_max / 3600.0 + c_startup_s3_fam)
+
+        total_res_3arch = res_s1t_combined + res_s3_3arch
+        total_res_2arch = res_s1t_combined + res_s3_2arch
+
+        if len(unresolved_ids) > 0:
+            decision = "ABORT_UNRESOLVED_PRE_GATE_ADMISSIONS"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+        elif (not ledger_exists) or len(all_receipts) == 0 or len(missing_settled_receipts) > 0:
+            decision = "ABORT_MISSING_PRE_GATE_LEDGER_OR_RECEIPTS"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+        elif not all_coverage_ok:
+            decision = "ABORT_INCOMPLETE_PRE_GATE_COVERAGE"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+        elif not all_complete:
+            decision = "ABORT_INCOMPLETE_PRE_GATE_ARTIFACTS"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+        elif not all_targets_untouched:
+            decision = "ABORT_CONFIRMATION_TARGETS_ALREADY_TOUCHED"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+        elif rem >= total_res_3arch:
+            decision = "AUTHORIZED_FULL_3_ARCHIVES"
+            authorized_archives = 3
+            reserved_s3 = res_s3_3arch
+            reserved_total = total_res_3arch
+            max_waves_s3 = waves_s3_3arch
+        elif rem >= total_res_2arch:
+            decision = "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES"
+            authorized_archives = 2
+            reserved_s3 = res_s3_2arch
+            reserved_total = total_res_2arch
+            max_waves_s3 = waves_s3_2arch
+        else:
+            decision = "ABORT_INSUFFICIENT_BUDGET_FOR_BALANCED_COHORT"
+            authorized_archives = 0
+            reserved_s3 = 0.0
+            reserved_total = 0.0
+            max_waves_s3 = 0
+
+        report = {
+            "gate_schema": "optionc_study2_pretarget_gate_v2p1",
+            "gate_id": uuid.uuid4().hex,
+            "manifest_schema": MANIFEST_SCHEMA,
+            "git_commit": git_commit,
+            "code_sha256": code_sha256,
+            "generated_utc": datetime.now(timezone.utc).isoformat(),
+            "work_dir_mmcn": str(work_dir_mmcn.resolve()),
+            "work_dir_mcnf": str(work_dir_mcnf.resolve()),
+            "work_dir_by_family": {
+                "mmcn_p1": str(work_dir_mmcn.resolve()),
+                "mcnf_b": str(work_dir_mcnf.resolve()),
+            },
+            "budget_ledger_path": str(ledger_path),
+            "budget_lock_path": str(lock_path),
+            "arms": list(ALL_ARMS),
+            "hard_cap_paid_core_hours": HARD_CAP_PAID_CORE_HOURS,
+            "pre_gate_ledger_audit": {
+                "ledger_exists": ledger_exists,
+                "n_settled_ok": len(settled_ok),
+                "n_settled_failed": len(settled_fail),
+                "unresolved_admission_ids": unresolved_ids,
+                "missing_settled_receipts": missing_settled_receipts,
+            },
+            "pre_gate_completeness": completeness,
+            "targets_untouched_before_lock": all_targets_untouched,
+            "pre_gate_paid_allocated_core_hours": c_paid_pre,
+            "pre_gate_item_wall_core_hours": c_item_pre,
+            "remaining_paid_core_hours": rem,
+            "stage1_targets_authorized": bool(authorized_archives > 0),
+            "stage1_targets_time_limit": float(s1t_time_limit),
+            "stage1_targets_planned_workers_per_family": w_s1t,
+            "stage1_targets_max_waves_per_family": waves_s1t if authorized_archives > 0 else 0,
+            "reserved_stage1_targets_combined_h": res_s1t_combined,
+            "stage3_time_limit": float(s3_time_limit),
+            "stage3_planned_workers_per_family": w_s3,
+            "stage3_max_waves_per_family": max_waves_s3,
+            "reserved_stage3_3arch_combined_h": res_s3_3arch,
+            "reserved_stage3_2arch_combined_h": res_s3_2arch,
+            "reserved_total_post_gate_3arch_h": total_res_3arch,
+            "reserved_total_post_gate_2arch_h": total_res_2arch,
+            "decision": decision,
+            "authorized_archives_per_family": authorized_archives,
+            "reserved_stage3_authorized_h": reserved_s3,
+            "reserved_total_post_gate_authorized_h": reserved_total,
+            "n_pre_gate_receipts": len(all_receipts),
         }
-
-    c_paid_pre = float(sum(r.get("core_hours_eff_workers_wall", 0.0) for r in receipts))
-    c_item_pre = float(sum(r.get("core_hours_item_wall_sum", 0.0) for r in receipts))
-    rem = HARD_CAP_PAID_CORE_HOURS - c_paid_pre
-
-    # Exact shard-wave worst-case paid reservation formula: W * ceil(N / W) * T_max / 3600 + C_startup
-    w_s1t = int(workers_s1t)
-    w_s3 = int(workers_s3)
-    waves_s1t = int(math.ceil(N_TARGETS_PER_FAMILY / w_s1t))
-    t_s1t_max = float(s1t_time_limit) + 5.0  # includes pre-decision LP feature extraction + pickle flush
-    c_startup_s1t_fam = 0.15
-    res_s1t_combined = 2.0 * (w_s1t * waves_s1t * t_s1t_max / 3600.0 + c_startup_s1t_fam)
-
-    t_blk_max = float(len(ALL_ARMS)) * float(s3_time_limit) + 5.0  # 10 arms x 30s + 0.5s/arm overhead/teardown
-    c_startup_s3_fam = 0.50
-    waves_s3_3arch = int(math.ceil((3 * N_TARGETS_PER_FAMILY) / w_s3))
-    waves_s3_2arch = int(math.ceil((2 * N_TARGETS_PER_FAMILY) / w_s3))
-    res_s3_3arch = 2.0 * (w_s3 * waves_s3_3arch * t_blk_max / 3600.0 + c_startup_s3_fam)
-    res_s3_2arch = 2.0 * (w_s3 * waves_s3_2arch * t_blk_max / 3600.0 + c_startup_s3_fam)
-
-    total_res_3arch = res_s1t_combined + res_s3_3arch
-    total_res_2arch = res_s1t_combined + res_s3_2arch
-
-    if (not all_complete) or len(receipts) == 0:
-        decision = "ABORT_INCOMPLETE_PRE_GATE_ARTIFACTS"
-        authorized_archives = 0
-        reserved_s3 = 0.0
-        reserved_total = 0.0
-        max_waves_s3 = 0
-    elif not all_targets_untouched:
-        decision = "ABORT_CONFIRMATION_TARGETS_ALREADY_TOUCHED"
-        authorized_archives = 0
-        reserved_s3 = 0.0
-        reserved_total = 0.0
-        max_waves_s3 = 0
-    elif rem >= total_res_3arch:
-        decision = "AUTHORIZED_FULL_3_ARCHIVES"
-        authorized_archives = 3
-        reserved_s3 = res_s3_3arch
-        reserved_total = total_res_3arch
-        max_waves_s3 = waves_s3_3arch
-    elif rem >= total_res_2arch:
-        decision = "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES"
-        authorized_archives = 2
-        reserved_s3 = res_s3_2arch
-        reserved_total = total_res_2arch
-        max_waves_s3 = waves_s3_2arch
-    else:
-        decision = "ABORT_INSUFFICIENT_BUDGET_FOR_BALANCED_COHORT"
-        authorized_archives = 0
-        reserved_s3 = 0.0
-        reserved_total = 0.0
-        max_waves_s3 = 0
-
-    report = {
-        "gate_schema": "optionc_study2_pretarget_gate_v2p1",
-        "gate_id": uuid.uuid4().hex,
-        "manifest_schema": MANIFEST_SCHEMA,
-        "git_commit": git_commit,
-        "code_sha256": code_sha256,
-        "generated_utc": datetime.now(timezone.utc).isoformat(),
-        "work_dir_mmcn": str(work_dir_mmcn.resolve()),
-        "work_dir_mcnf": str(work_dir_mcnf.resolve()),
-        "work_dir_by_family": {
-            "mmcn_p1": str(work_dir_mmcn.resolve()),
-            "mcnf_b": str(work_dir_mcnf.resolve()),
-        },
-        "budget_ledger_path": str(ledger_path),
-        "budget_lock_path": str(lock_path),
-        "arms": list(ALL_ARMS),
-        "hard_cap_paid_core_hours": HARD_CAP_PAID_CORE_HOURS,
-        "pre_gate_completeness": completeness,
-        "targets_untouched_before_lock": all_targets_untouched,
-        "pre_gate_paid_allocated_core_hours": c_paid_pre,
-        "pre_gate_item_wall_core_hours": c_item_pre,
-        "remaining_paid_core_hours": rem,
-        "stage1_targets_authorized": bool(authorized_archives > 0),
-        "stage1_targets_time_limit": float(s1t_time_limit),
-        "stage1_targets_planned_workers_per_family": w_s1t,
-        "stage1_targets_max_waves_per_family": waves_s1t if authorized_archives > 0 else 0,
-        "reserved_stage1_targets_combined_h": res_s1t_combined,
-        "stage3_time_limit": float(s3_time_limit),
-        "stage3_planned_workers_per_family": w_s3,
-        "stage3_max_waves_per_family": max_waves_s3,
-        "reserved_stage3_3arch_combined_h": res_s3_3arch,
-        "reserved_stage3_2arch_combined_h": res_s3_2arch,
-        "reserved_total_post_gate_3arch_h": total_res_3arch,
-        "reserved_total_post_gate_2arch_h": total_res_2arch,
-        "decision": decision,
-        "authorized_archives_per_family": authorized_archives,
-        "reserved_stage3_authorized_h": reserved_s3,
-        "reserved_total_post_gate_authorized_h": reserved_total,
-        "n_pre_gate_receipts": len(receipts),
-    }
-    if out_json is not None:
-        out_json.parent.mkdir(parents=True, exist_ok=True)
-        out_json.write_text(_dumps_strict_json(report, indent=2), encoding="utf-8")
+        if out_json is not None:
+            out_json.parent.mkdir(parents=True, exist_ok=True)
+            tmp_out = out_json.parent / f".{out_json.name}.tmp"
+            with tmp_out.open("w", encoding="utf-8") as gf:
+                gf.write(_dumps_strict_json(report, indent=2))
+                gf.flush()
+                os.fsync(gf.fileno())
+            os.replace(tmp_out, out_json)
+            _fsync_dir(out_json.parent)
+    finally:
+        try:
+            fcntl.flock(lock_ctx.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_ctx.close()
     print(_dumps_strict_json(report, indent=2), flush=True)
     return report
 
@@ -2210,42 +2630,38 @@ def admit_shard_against_gate(
         fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
         try:
             # 1. Sum ALL settled paid receipts across BOTH bound work directories (including retries/failures!)
-            settled_paid_h = 0.0
-            for fam_key in ("work_dir_mmcn", "work_dir_mcnf"):
-                rdir = Path(gate[fam_key]) / "receipts"
-                if rdir.exists():
-                    for rp in rdir.glob("*.json"):
-                        rec = json.loads(rp.read_text(encoding="utf-8"))
-                        settled_paid_h += float(rec.get("core_hours_eff_workers_wall", 0.0))
+            _, receipts_by_aid, settled_paid_h = _load_study_receipts(Path(gate["work_dir_mmcn"]), Path(gate["work_dir_mcnf"]))
 
             # 2. Replay append-only admission ledger for active reservations, completed ranges & single-gate lock
             gate_id = str(gate.get("gate_id") or "")
             if not gate_id:
                 raise RuntimeError(f"{stage} REFUSED: gate receipt missing required gate_id.")
-            active_entries: Dict[str, Dict[str, Any]] = {}
-            completed_ok_entries: List[Dict[str, Any]] = []
-            if ledger_path.exists():
-                for line in ledger_path.read_text(encoding="utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    ev = json.loads(line)
-                    aid = str(ev["admission_id"])
-                    if ev.get("event") == "admit":
-                        prev_gid = ev.get("gate_id")
-                        if prev_gid and prev_gid != gate_id:
-                            raise RuntimeError(
-                                f"{stage} REFUSED: study ledger already bound to gate_id={prev_gid!r}, "
-                                f"rejecting foreign gate_id={gate_id!r}."
-                            )
-                        active_entries[aid] = ev
-                    elif ev.get("event") == "settle":
-                        prev = active_entries.pop(aid, None)
-                        if prev is not None and ev.get("outcome") == "ok":
-                            completed_ok_entries.append(prev)
+            active_entries, completed_ok_entries, completed_fail_entries = _replay_study_ledger(ledger_path)
+            for prev in list(active_entries.values()) + completed_ok_entries + completed_fail_entries:
+                prev_gid = prev.get("gate_id")
+                if prev_gid and prev_gid != gate_id:
+                    raise RuntimeError(
+                        f"{stage} REFUSED: study ledger already bound to gate_id={prev_gid!r}, "
+                        f"rejecting foreign gate_id={gate_id!r}."
+                    )
+            missing_rcpts = [
+                str(ev["admission_id"])
+                for ev in (completed_ok_entries + completed_fail_entries)
+                if str(ev["admission_id"]) not in receipts_by_aid
+            ]
+            if missing_rcpts:
+                raise RuntimeError(
+                    f"{stage} REFUSED: missing durable paid receipt(s) for settled admission(s): {missing_rcpts[:6]}."
+                )
 
-            # 3. Reject overlapping active or already-succeeded shard ranges (prevents duplicate reservation reuse!)
+            # 3. Refuse post-gate dispatch if ANY unresolved pre-gate admission exists, or if slice overlaps post-gate admission
+            for prev in active_entries.values():
+                if prev.get("phase") == "pre_gate":
+                    raise RuntimeError(
+                        f"{stage} REFUSED: unresolved pre-gate admission {prev['admission_id']} still active in ledger."
+                    )
             for prev in list(active_entries.values()) + completed_ok_entries:
-                if prev["family"] == family and prev["stage"] == stage:
+                if prev.get("phase", "post_gate") != "pre_gate" and prev["family"] == family and prev["stage"] == stage:
                     p_lo, p_hi = int(prev["start_idx"]), int(prev["end_idx"])
                     if max(p_lo, int(start_idx)) < min(p_hi, int(end_idx)):
                         raise RuntimeError(
@@ -2264,6 +2680,7 @@ def admit_shard_against_gate(
 
             admit_rec = {
                 "event": "admit",
+                "phase": "post_gate",
                 "gate_id": gate_id,
                 "admission_id": admission_id,
                 "family": family,
@@ -2350,6 +2767,8 @@ def main() -> None:
         p.add_argument("--workers", type=int, default=36 if name in ("stage1-targets", "stage3-eval") else 16)
         p.add_argument("--shard-id", type=str, required=True)
         p.add_argument("--time-limit", type=float, default=def_tl)
+        if name in ("stage1-sources", "stage1b-warm", "stage2c-cal"):
+            p.add_argument("--peer-work-dir", type=Path, required=True)
         if name in ("stage1-targets", "stage3-eval"):
             p.add_argument("--gate-json", type=Path, required=True)
         if name == "stage3-eval":
@@ -2358,10 +2777,19 @@ def main() -> None:
     for name in ("stage2a-train-loc", "stage2b-fit-lstm"):
         p = sub.add_parser(name)
         p.add_argument("--work-dir", type=Path, required=True)
+        p.add_argument("--peer-work-dir", type=Path, required=True)
         p.add_argument("--workers", type=int, default=3)
 
     p2d = sub.add_parser("stage2d-finalize")
     p2d.add_argument("--work-dir", type=Path, required=True)
+    p2d.add_argument("--peer-work-dir", type=Path, required=True)
+
+    pr = sub.add_parser("reconcile-admission")
+    pr.add_argument("--work-dir-mmcn", type=Path, required=True)
+    pr.add_argument("--work-dir-mcnf", type=Path, required=True)
+    pr.add_argument("--admission-id", type=str, required=True)
+    pr.add_argument("--paid-core-hours", type=float, required=True)
+    pr.add_argument("--note", type=str, default="reconciled_interrupted")
 
     pg = sub.add_parser("check-budget-gate")
     pg.add_argument("--work-dir-mmcn", type=Path, required=True)
@@ -2385,6 +2813,10 @@ def main() -> None:
     ph.add_argument("--gate-json", type=Path, required=True)
 
     args = ap.parse_args()
+
+    def _pair_dirs() -> Tuple[Path, Path]:
+        return (args.work_dir, args.peer_work_dir) if args.family == "mmcn_p1" else (args.peer_work_dir, args.work_dir)
+
     if args.cmd == "verify-manifest":
         mf = build_confirmation_manifest(args.family)
         compact = {
@@ -2398,8 +2830,28 @@ def main() -> None:
         if args.out_json:
             args.out_json.write_text(_dumps_strict_json(compact, indent=2), encoding="utf-8")
         print(_dumps_strict_json({k: v for k, v in compact.items() if k != "explicit_seeds"}, indent=2))
+    elif args.cmd == "reconcile-admission":
+        res = reconcile_admission(
+            args.work_dir_mmcn, args.work_dir_mcnf, args.family, args.admission_id, args.paid_core_hours, note=args.note
+        )
+        print(_dumps_strict_json(res, indent=2), flush=True)
     elif args.cmd == "stage1-sources":
-        run_stage1_sources(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, args.time_limit)
+        wd_mm, wd_mc = _pair_dirs()
+        mf = build_confirmation_manifest(args.family)
+        cids = [int(it["item_index"]) for it in mf["source_items"][args.start_idx:args.end_idx]]
+        res_h = _compute_pre_gate_reserve_h("stage1_sources", len(cids), args.workers, args.time_limit)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage1_sources", cids, args.workers, res_h)
+        outcome = "ok"
+        try:
+            run_stage1_sources(
+                args.family, args.work_dir, args.start_idx, args.end_idx,
+                args.workers, args.shard_id, args.time_limit, admission_id=aid,
+            )
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "stage1-targets":
         aid = admit_shard_against_gate(
             args.gate_json, args.family, args.work_dir, "stage1-targets",
@@ -2417,15 +2869,78 @@ def main() -> None:
         finally:
             settle_shard_admission(args.gate_json, args.work_dir, aid, outcome)
     elif args.cmd == "stage2a-train-loc":
-        run_stage2a_train_loc(args.family, args.work_dir, args.workers)
+        wd_mm, wd_mc = _pair_dirs()
+        cids = list(range(N_ARCHIVES))
+        res_h = _compute_pre_gate_reserve_h("stage2a_train_loc", len(cids), args.workers)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage2a_train_loc", cids, args.workers, res_h)
+        outcome = "ok"
+        try:
+            run_stage2a_train_loc(args.family, args.work_dir, args.workers, admission_id=aid)
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "stage1b-warm":
-        run_stage1b_trn_warm(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, args.time_limit)
+        wd_mm, wd_mc = _pair_dirs()
+        mf = build_confirmation_manifest(args.family)
+        cids = [int(it["item_index"]) for it in mf["trn_items"][args.start_idx:args.end_idx]]
+        res_h = _compute_pre_gate_reserve_h("stage1b_trn_warm", len(cids), args.workers, args.time_limit)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage1b_trn_warm", cids, args.workers, res_h)
+        outcome = "ok"
+        try:
+            run_stage1b_trn_warm(
+                args.family, args.work_dir, args.start_idx, args.end_idx,
+                args.workers, args.shard_id, args.time_limit, admission_id=aid,
+            )
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "stage2b-fit-lstm":
-        run_stage2b_fit_lstm(args.family, args.work_dir, args.workers)
+        wd_mm, wd_mc = _pair_dirs()
+        cids = list(range(N_ARCHIVES))
+        res_h = _compute_pre_gate_reserve_h("stage2b_fit_lstm", len(cids), args.workers)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage2b_fit_lstm", cids, args.workers, res_h)
+        outcome = "ok"
+        try:
+            run_stage2b_fit_lstm(args.family, args.work_dir, args.workers, admission_id=aid)
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "stage2c-cal":
-        run_stage2c_cal_all(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, cs_cal_cap=args.time_limit)
+        wd_mm, wd_mc = _pair_dirs()
+        mf = build_confirmation_manifest(args.family)
+        cids = [int(it["item_index"]) for it in mf["cal_items"][args.start_idx:args.end_idx]]
+        res_h = _compute_pre_gate_reserve_h("stage2c_cal_all", len(cids), args.workers, args.time_limit)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage2c_cal_all", cids, args.workers, res_h)
+        outcome = "ok"
+        try:
+            run_stage2c_cal_all(
+                args.family, args.work_dir, args.start_idx, args.end_idx,
+                args.workers, args.shard_id, cs_cal_cap=args.time_limit, admission_id=aid,
+            )
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "stage2d-finalize":
-        run_stage2d_finalize(args.family, args.work_dir)
+        wd_mm, wd_mc = _pair_dirs()
+        cids = list(range(N_ARCHIVES))
+        res_h = _compute_pre_gate_reserve_h("stage2d_finalize", len(cids), 1)
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, args.family, "stage2d_finalize", cids, 1, res_h)
+        outcome = "ok"
+        try:
+            run_stage2d_finalize(args.family, args.work_dir, admission_id=aid)
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_pre_gate_attempt(wd_mm, wd_mc, args.work_dir, aid, outcome)
     elif args.cmd == "check-budget-gate":
         check_budget_gate(
             args.work_dir_mmcn,

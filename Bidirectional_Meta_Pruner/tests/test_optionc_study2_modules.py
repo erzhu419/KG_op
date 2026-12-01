@@ -703,7 +703,7 @@ def test_v2_p0_2_identical_profile_counterexample_and_nan_rejection(tmp_path) ->
 
 
 def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> None:
-    """V2-P1-1 & V2-P1-3: Pre-target shard-wave cohort lock, dispatch enforcement, and complete grid validation."""
+    """V2-P1-1 & V2-P1-3: Pre-target shard-wave cohort lock, pre-gate & post-gate ledgers, and complete grid validation."""
     import json
     from experiments.run_optionc_study2_confirmation import (
         N_ARCHIVES,
@@ -711,8 +711,13 @@ def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> 
         N_SOURCES_PER_FAMILY,
         N_TRN,
         REQUIRED_PRE_GATE_STAGES,
+        _expected_pre_gate_canonical_ids,
+        admit_pre_gate_attempt,
+        admit_shard_against_gate,
         aggregate_family,
         check_budget_gate,
+        settle_pre_gate_attempt,
+        settle_shard_admission,
         validate_gate_for_dispatch,
     )
 
@@ -720,11 +725,11 @@ def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> 
     wd_mcnf = tmp_path / "mcnf"
     # 1. Empty dirs must ABORT
     g_empty = check_budget_gate(wd_mmcn, wd_mcnf)
-    assert g_empty["decision"] == "ABORT_INCOMPLETE_PRE_GATE_ARTIFACTS"
+    assert g_empty["decision"] == "ABORT_MISSING_PRE_GATE_LEDGER_OR_RECEIPTS"
     assert g_empty["authorized_archives_per_family"] == 0
 
-    # 2. Populate complete pre-gate artifacts (360 sources, ZERO targets) totaling 19.0 paid h -> Tier-B 2 archives!
-    for wd in (wd_mmcn, wd_mcnf):
+    # 2. Populate complete pre-gate artifacts AND durable admitted+settled canonical ledger totaling 19.0 paid h -> Tier-B!
+    for fam, wd in (("mmcn_p1", wd_mmcn), ("mcnf_b", wd_mcnf)):
         (wd / "stage1").mkdir(parents=True, exist_ok=True)
         (wd / "stage1b").mkdir(parents=True, exist_ok=True)
         (wd / "stage2").mkdir(parents=True, exist_ok=True)
@@ -739,12 +744,19 @@ def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> 
         for a in range(N_ARCHIVES):
             (wd / "stage2" / f"archive_{a}_bundle.pkl").write_bytes(b"x")
             (wd / "stage2" / f"archive_{a}_diag.json").write_text("{}", encoding="utf-8")
+        exp_map = _expected_pre_gate_canonical_ids(fam)
         for j, st in enumerate(REQUIRED_PRE_GATE_STAGES):
+            cids = sorted(exp_map[st])
+            aid = admit_pre_gate_attempt(wd_mmcn, wd_mcnf, fam, st, cids, workers=16, reserved_ch=0.5)
             ch = 9.5 if j == 0 else 0.0
-            (wd / "receipts" / f"r_{j}.json").write_text(
-                json.dumps({"stage": st, "status": "ok", "core_hours_eff_workers_wall": ch, "core_hours_item_wall_sum": ch}),
+            (wd / "receipts" / f"r_{st}_{j}.json").write_text(
+                json.dumps({
+                    "stage": st, "status": "ok", "admission_id": aid, "canonical_ids": cids,
+                    "core_hours_eff_workers_wall": ch, "core_hours_item_wall_sum": ch,
+                }),
                 encoding="utf-8",
             )
+            assert settle_pre_gate_attempt(wd_mmcn, wd_mcnf, wd, aid, "ok") is True
 
     gate_path = tmp_path / "gate.json"
     g_ok = check_budget_gate(wd_mmcn, wd_mcnf, out_json=gate_path, workers_s1t=36, workers_s3=36)
@@ -754,8 +766,6 @@ def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> 
     assert g_ok["pre_gate_paid_allocated_core_hours"] + g_ok["reserved_total_post_gate_authorized_h"] <= 60.0
 
     # 3. validate_gate_for_dispatch + global atomic admission ledger enforce EXACT tier, EXACT budget, non-overlap & 60h cap
-    from experiments.run_optionc_study2_confirmation import admit_shard_against_gate, settle_shard_admission
-
     validate_gate_for_dispatch(g_ok, "stage1-targets", 0, 72, workers=36, time_limit=150.0)
     validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 144, workers=36, time_limit=30.0, n_archives=2)
     validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 72, workers=36, time_limit=30.0, n_archives=2)
@@ -805,6 +815,131 @@ def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> 
     (wd_mmcn / "stage3").mkdir(parents=True, exist_ok=True)
     with pytest.raises(RuntimeError, match="Incomplete Stage-3"):
         aggregate_family("mmcn_p1", wd_mmcn, tmp_path / "agg.json", n_archives=2)
+
+
+def test_v2_p1_1_pregate_accounting_fault_injection_regressions(tmp_path) -> None:
+    """GPT-6 Pro §4 exact 3 pre-gate accounting regressions:
+      1. Surviving artifacts without settled paid receipt for canonical items -> gate DENIED.
+      2. Unresolved crash -> gate DENIED -> reconcile_admission retains paid charge -> retry settles -> BOTH charges retained.
+      3. Concurrent pre-gate admissions near the 28.10h pre-gate ceiling -> collective over-admission REJECTED.
+    """
+    import json
+    from experiments.run_optionc_study2_confirmation import (
+        N_ARCHIVES,
+        N_CAL,
+        N_SOURCES_PER_FAMILY,
+        N_TRN,
+        REQUIRED_PRE_GATE_STAGES,
+        _expected_pre_gate_canonical_ids,
+        admit_pre_gate_attempt,
+        check_budget_gate,
+        reconcile_admission,
+        settle_pre_gate_attempt,
+    )
+
+    wd_mm = tmp_path / "mmcn_fi"
+    wd_mc = tmp_path / "mcnf_fi"
+    for wd in (wd_mm, wd_mc):
+        for sub in ("stage1", "stage1b", "stage2", "stage2c", "receipts"):
+            (wd / sub).mkdir(parents=True, exist_ok=True)
+        for i in range(N_SOURCES_PER_FAMILY):
+            (wd / "stage1" / f"item_{i:04d}.pkl").write_bytes(b"x")
+        for i in range(N_ARCHIVES * N_TRN):
+            (wd / "stage1b" / f"trn_{i:04d}.pkl").write_bytes(b"x")
+        for i in range(N_ARCHIVES * N_CAL):
+            (wd / "stage2c" / f"cal_{i:04d}.pkl").write_bytes(b"x")
+        for a in range(N_ARCHIVES):
+            (wd / "stage2" / f"archive_{a}_bundle.pkl").write_bytes(b"x")
+            (wd / "stage2" / f"archive_{a}_diag.json").write_text("{}", encoding="utf-8")
+
+    # Populate all MCNF pre-gate stages cleanly (5.0 h paid)
+    for j, st in enumerate(REQUIRED_PRE_GATE_STAGES):
+        cids = sorted(_expected_pre_gate_canonical_ids("mcnf_b")[st])
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, "mcnf_b", st, cids, workers=16, reserved_ch=1.0)
+        ch = 5.0 if j == 0 else 0.0
+        (wd_mc / "receipts" / f"mc_{st}.json").write_text(
+            json.dumps({"stage": st, "status": "ok", "admission_id": aid, "canonical_ids": cids, "core_hours_eff_workers_wall": ch, "core_hours_item_wall_sum": ch}),
+            encoding="utf-8",
+        )
+        assert settle_pre_gate_attempt(wd_mm, wd_mc, wd_mc, aid, "ok") is True
+
+    # Populate MMCN stages 2a..2d cleanly, and stage1_sources ONLY for 0..179 (180..359 missing receipt despite 360 artifacts!)
+    for st in REQUIRED_PRE_GATE_STAGES[1:]:
+        cids = sorted(_expected_pre_gate_canonical_ids("mmcn_p1")[st])
+        aid = admit_pre_gate_attempt(wd_mm, wd_mc, "mmcn_p1", st, cids, workers=16, reserved_ch=0.5)
+        (wd_mm / "receipts" / f"mm_{st}.json").write_text(
+            json.dumps({"stage": st, "status": "ok", "admission_id": aid, "canonical_ids": cids, "core_hours_eff_workers_wall": 0.5, "core_hours_item_wall_sum": 0.5}),
+            encoding="utf-8",
+        )
+        assert settle_pre_gate_attempt(wd_mm, wd_mc, wd_mm, aid, "ok") is True
+
+    aid_half1 = admit_pre_gate_attempt(wd_mm, wd_mc, "mmcn_p1", "stage1_sources", list(range(0, 180)), workers=36, reserved_ch=7.5)
+    (wd_mm / "receipts" / "mm_s1_half1.json").write_text(
+        json.dumps({"stage": "stage1_sources", "status": "ok", "admission_id": aid_half1, "canonical_ids": list(range(0, 180)), "core_hours_eff_workers_wall": 5.0, "core_hours_item_wall_sum": 4.8}),
+        encoding="utf-8",
+    )
+    assert settle_pre_gate_attempt(wd_mm, wd_mc, wd_mm, aid_half1, "ok") is True
+
+    # Regression 1: 360 MMCN source artifacts exist on disk, but settled receipts cover only 180 -> GATE DENIED!
+    g_cov = check_budget_gate(wd_mm, wd_mc, workers_s1t=36, workers_s3=36)
+    assert g_cov["decision"] == "ABORT_INCOMPLETE_PRE_GATE_COVERAGE"
+    assert g_cov["authorized_archives_per_family"] == 0
+    assert g_cov["pre_gate_completeness"]["mmcn_p1"]["stage_canonical_coverage"]["stage1_sources"]["missing_count"] == 180
+
+    # Regression 2: Interrupted attempt for 180..359 leaves unresolved admission -> gate DENIED -> reconcile retains 4.0h -> retry succeeds!
+    aid_crash = admit_pre_gate_attempt(wd_mm, wd_mc, "mmcn_p1", "stage1_sources", list(range(180, 360)), workers=36, reserved_ch=7.5)
+    g_unres = check_budget_gate(wd_mm, wd_mc, workers_s1t=36, workers_s3=36)
+    assert g_unres["decision"] == "ABORT_UNRESOLVED_PRE_GATE_ADMISSIONS"
+    assert g_unres["authorized_archives_per_family"] == 0
+
+    # Regression 3: TRUE concurrent multi-process pre-gate admissions near 28.10h ceiling (two simultaneous 15.0h requests -> exactly 1 accepted, 1 rejected!)
+    import multiprocessing as mp
+
+    wd_mm2 = tmp_path / "mmcn_cap"
+    wd_mc2 = tmp_path / "mcnf_cap"
+    wd_mm2.mkdir(parents=True, exist_ok=True)
+    wd_mc2.mkdir(parents=True, exist_ok=True)
+    ctx = mp.get_context("fork")
+    barrier = ctx.Barrier(2)
+    q = ctx.Queue()
+
+    def _concurrent_admit(fam_name: str) -> None:
+        barrier.wait()
+        try:
+            aid_c = admit_pre_gate_attempt(wd_mm2, wd_mc2, fam_name, "stage1_sources", list(range(0, 180)), workers=36, reserved_ch=15.0)
+            q.put(("ok", aid_c))
+        except RuntimeError as exc:
+            q.put(("err", str(exc)))
+
+    p1 = ctx.Process(target=_concurrent_admit, args=("mmcn_p1",))
+    p2 = ctx.Process(target=_concurrent_admit, args=("mcnf_b",))
+    p1.start()
+    p2.start()
+    p1.join(timeout=15)
+    p2.join(timeout=15)
+    assert p1.exitcode == 0 and p2.exitcode == 0
+    outcomes = [q.get(timeout=5), q.get(timeout=5)]
+    oks = [o for o in outcomes if o[0] == "ok"]
+    errs = [o for o in outcomes if o[0] == "err"]
+    assert len(oks) == 1 and len(errs) == 1
+    assert "pre-gate ceiling" in errs[0][1]
+
+    # Reconcile crashed attempt with 4.0h paid charge -> clears latch while retaining 4.0h paid!
+    reconcile_admission(wd_mm, wd_mc, "mmcn_p1", aid_crash, paid_core_hours=4.0, note="node_preempted")
+    # Retry gets NEW admission_id and finishes 180..359 at 3.5h paid
+    aid_retry = admit_pre_gate_attempt(wd_mm, wd_mc, "mmcn_p1", "stage1_sources", list(range(180, 360)), workers=36, reserved_ch=7.5)
+    assert aid_retry != aid_crash
+    (wd_mm / "receipts" / "mm_s1_half2_retry.json").write_text(
+        json.dumps({"stage": "stage1_sources", "status": "ok", "admission_id": aid_retry, "canonical_ids": list(range(180, 360)), "core_hours_eff_workers_wall": 3.5, "core_hours_item_wall_sum": 3.4}),
+        encoding="utf-8",
+    )
+    assert settle_pre_gate_attempt(wd_mm, wd_mc, wd_mm, aid_retry, "ok") is True
+
+    # Now gate authorizes Tier-B AND retains BOTH crash charge (4.0h) AND retry charge (3.5h) -> total = 5.0 + 2.5 + 5.0 + 4.0 + 3.5 = 20.0h!
+    g_final = check_budget_gate(wd_mm, wd_mc, workers_s1t=36, workers_s3=36)
+    assert g_final["decision"] == "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES"
+    assert g_final["authorized_archives_per_family"] == 2
+    assert abs(g_final["pre_gate_paid_allocated_core_hours"] - 20.0) <= 1e-9
 
 
 def test_v2_p1_2_post_build_lp_deadline_and_highs_prefix_invariance() -> None:
