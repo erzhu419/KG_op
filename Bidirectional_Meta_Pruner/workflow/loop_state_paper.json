@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_11c7530e7a",
-  "state_version": 9,
+  "state_version": 11,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 3,
-  "rounds_since_human_ack": 0,
+  "current_round": 4,
+  "rounds_since_human_ack": 1,
   "open_issues": [],
   "rounds": [
     {
@@ -81,6 +81,75 @@
       ],
       "summary": "Round 2 complete: Round 1 P0-1 and P0-2 verified resolved; closed all 6 P1 groups + Codex micro-precision fixes; compiled main_round2.pdf (40p: 30p main + 2p refs + 8p EC, 0 errors/overfulls); paused per user request and GPT-6 Pro strategic_fork.",
       "recorded_at": "2026-11-30T15:17:13+0800"
+    },
+    {
+      "round": 3,
+      "batch": "04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade",
+      "verdict": "major_revision",
+      "p0_count": 0,
+      "p1_count": 10,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "f9d55213d5d317d4a7ac35425a0f01a0a112d3d7",
+      "tests_verified": true,
+      "tier1_verdict": "blocked",
+      "tier2_verdict": "needs_revision_10_p1s",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/paper/main_round3.pdf",
+          "name": "main_round3.pdf",
+          "size_bytes": 677120,
+          "sha256": "feb76b030a6903e330e00fce07535cf8f7623ba641b07f5c9d10d2a376393566",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade/02_codex_verify.md",
+          "name": "02_codex_verify.md",
+          "size_bytes": 9463,
+          "sha256": "7bf469c6f12ef142545e6dc4fe12d38882f3bd335222aeea96d38b6f1072a1d6",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade/03_gpt6pro_kill_argument.md",
+          "name": "03_gpt6pro_kill_argument.md",
+          "size_bytes": 25627,
+          "sha256": "e8a11fa5308fea21d06c98269598ace03f19ce1575107c743c60b982c07d9748",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade/04_revision_log.md",
+          "name": "04_revision_log.md",
+          "size_bytes": 7602,
+          "sha256": "83d1144736db8b68f8215691328530202b66b4857a08d2842f0e633ab9a7639c",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 3 audited by Codex read-only + GPT-6 Pro (0 P0 empirical, 10 P1 manuscript/proof/table/OR-format items); all 10/10 fixed in main_round4.pdf + double-anonymous replication_package.",
+      "recorded_at": "2026-12-01T21:02:40+0800",
+      "fixer": "neon",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "paper",
@@ -205,8 +274,8 @@
     "preserve_human_academic_tone": true,
     "note": "Prose vs. Truth division of labor: Antigravity Neon owns all prose edits, cross-section cohesion ('不拧巴/牵一发动全身'), and misjudgment triage; Gemini Web (Neon max) audits narrative, 3-referee panel, de-AI/code-agent scars, and rendered PDF page visuals; Codex (read-only ONLY, never prose edits) audits raw-ledger numbers, 3-layer DBLP citations, and reproducibility packages; ChatGPT Web 6 Pro Max runs optional Tier-S Kill-Argument stress-tests."
   },
-  "updated_at": "2026-12-01T19:52:15+0800",
-  "active_batch": "04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade",
+  "updated_at": "2026-12-01T21:04:02+0800",
+  "active_batch": "04_revise/batch_005_round4_tier_s_convergence_gate",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -295,9 +364,47 @@
     ],
     "resolved_at": "2026-11-30T14:45:03+0800"
   },
-  "last_stop_reasons": [
-    "strategic fork requires human decision"
-  ],
+  "last_stop_reasons": [],
   "last_human_ack_at": "2026-12-01T19:51:56+0800",
-  "last_human_note": "Code Hub complete (6ac44929); integrating Study 2 Confirmation + Corollary 1 (OptSet-Loc) + Theorem 4 (Discovery Floor & Tie-Safe CS) + GPT-6 Pro P1-1..P1-4 into <=30-page Operations Research manuscript"
+  "last_human_note": "Code Hub complete (6ac44929); integrating Study 2 Confirmation + Corollary 1 (OptSet-Loc) + Theorem 4 (Discovery Floor & Tie-Safe CS) + GPT-6 Pro P1-1..P1-4 into <=30-page Operations Research manuscript",
+  "p0_escalation": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "paper",
+    "max_carbon_p0_attempts": 2,
+    "max_astra_p0_attempts": 2,
+    "consecutive_p0_rounds": 0,
+    "failed_carbon_cycles": 0,
+    "astra_failed_cycles": 0,
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": null,
+    "recommended_model": null,
+    "recommended_effort": null,
+    "recommended_sandbox": null,
+    "harness_owner": "Neon",
+    "escalate_to_web_or_human": false,
+    "trigger_strategic_fork": false,
+    "command": null
+  },
+  "perf_detour": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "paper",
+    "threshold_seconds": 1200.0,
+    "warning_seconds": 600.0,
+    "bloat_ratio_threshold": 3.0,
+    "max_detour_attempts": 2,
+    "baseline_local_test_seconds": null,
+    "latest_local_test_seconds": null,
+    "latest_local_test_cmd": null,
+    "bloat_ratio": null,
+    "detour_attempts_used": 0,
+    "triggers": [],
+    "reasons": [],
+    "irreducible_waived": false,
+    "profile_command": null,
+    "resume_main_loop": true
+  }
 }

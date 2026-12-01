@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate publication-grade vector figures (Figures 1-3) for the unified Operations Research manuscript.
 
-100% grounded in sealed JSON ledgers in `experiments/` (zero hardcoded fabrications).
+Figure 1(a) presents illustrative schematic solver trajectories paired with Figure 1(b)'s guarantee-account diagram;
+Figures 2 and 3 are generated directly from sealed experimental JSON ledgers in `experiments/`.
 Outputs crisp vector PDF + 220-dpi PNG preview into `paper/figures/`.
 """
 
@@ -107,10 +108,10 @@ def make_fig1() -> None:
         arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=0.9),
     )
     ax1.annotate(
-        "Thm. 4 floor on\nfixed trajectory",
+        "First qualifying incumbent\non this trajectory",
         xy=(t_disc_full, 1.02),
-        xytext=(16.5, 1.095),
-        fontsize=6.6,
+        xytext=(16.8, 1.102),
+        fontsize=6.4,
         color=C_ORANGE,
         ha="center",
         arrowprops=dict(arrowstyle="->", color=C_ORANGE, lw=0.9),
@@ -141,7 +142,7 @@ def make_fig1() -> None:
     ax1.set_ylim(0.905, 1.165)
     ax1.set_xlabel("Online Wall-Clock Time $t$ (s)")
     ax1.set_ylabel("Objective / Bound Relative to $z^\\star$")
-    ax1.set_title("(a) Pre-Search Localization vs. Stopping", pad=8)
+    ax1.set_title("(a) Schematic: Pre-Search Localization vs. Stopping", pad=8)
     ax1.legend(loc="lower right", frameon=True, framealpha=0.95, edgecolor=C_LIGHT, fontsize=6.4)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
@@ -174,7 +175,8 @@ def make_fig1() -> None:
         "1. Set Retention (Thm. 1, Cor. 1-2)",
         "Frozen nested domains $\\{R_m(C)\\}$ on $\\mathcal{H}_{\\mathrm{trn}}$.\n"
         "Verified probe/witness min $\\bar{m}_i \\geq m_i^\\star$ on $\\mathcal{H}_{\\mathrm{cal}}$.\n"
-        "Split-conformal $\\delta_{\\mathrm{cut}}=0.05$ ($k=58/61$) & PAC.",
+        "Split-conformal $\\delta_{\\mathrm{cut}}=0.05$ ($k=58$, cov. $\\geq 58/61$)\n"
+        "and PAC archive-conditional retention.",
         "#EBF5FB",
         C_NAVY,
         C_NAVY,
@@ -318,7 +320,7 @@ def make_fig2() -> None:
         for k, _ in arms_order
     ]
     ax2.barh(y2 - h / 2, yp, height=h, color=bar_cols, alpha=0.90, label="$Y_{\\mathrm{primary}}$ (s)")
-    ax2.barh(y2 + h / 2, td, height=h, color="#BDC3C7", edgecolor="#555555", linewidth=0.5, label="$T_{\\mathrm{disc}}$ (s)")
+    ax2.barh(y2 + h / 2, td, height=h, color="#BDC3C7", edgecolor="#555555", linewidth=0.5, label="Optimistic $T_{\\mathrm{disc}}^{U_{\\mathrm{ref}}}$ (s)")
 
     for i, (k, _) in enumerate(arms_order):
         tag = f"{good[i]:.0f}%G" + (f", {bad[i]} BAD" if bad[i] > 0 else "")
@@ -416,6 +418,7 @@ def make_fig3() -> None:
         ("LP-Thresh-1e-4", "LP-Thresh (uncal.)"),
     ]
     mm_id_bad = [100.0 * mmcn["by_split"]["test_id"]["arms"][k]["B30"]["n_bad"] / 96.0 for k, _ in arms_s]
+    mc_id_bad = [100.0 * mcnf["by_split"]["test_id"]["arms"][k]["B30"]["n_bad"] / 96.0 for k, _ in arms_s]
     mm_ood_bad = [
         100.0 * max(
             mmcn["by_split"]["test_ood_corridor_surge"]["arms"][k]["B30"]["n_bad"],
@@ -441,11 +444,12 @@ def make_fig3() -> None:
     ax2.barh(y3 + bh, mc_ood_bad, height=bh, color=C_RED, alpha=0.85, label="MCNF worst OOD ($n=24$)")
 
     for i in range(len(arms_s)):
-        mx = max(mm_id_bad[i], mm_ood_bad[i], mc_ood_bad[i])
-        if mx == 0.0:
+        mx_plotted = max(mm_id_bad[i], mm_ood_bad[i], mc_ood_bad[i])
+        mx_all6 = max(mx_plotted, mc_id_bad[i])
+        if mx_all6 == 0.0:
             ax2.text(0.8, y3[i], "0.0% across all 6 slices", va="center", ha="left", fontsize=6.7, color=C_GREEN, fontweight="bold")
         else:
-            ax2.text(mx + 0.8, y3[i], f"max {mx:.1f}%", va="center", ha="left", fontsize=6.8, color="#222222", fontweight="bold" if mx >= 12 else "normal")
+            ax2.text(mx_plotted + 0.8, y3[i], f"max {mx_plotted:.1f}%", va="center", ha="left", fontsize=6.8, color="#222222", fontweight="bold" if mx_plotted >= 12 else "normal")
 
     ax2.set_yticks(y3)
     ax2.set_yticklabels([lbl for _, lbl in arms_s], fontsize=7.4)
