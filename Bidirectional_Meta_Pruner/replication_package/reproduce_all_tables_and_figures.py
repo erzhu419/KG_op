@@ -809,55 +809,78 @@ def verify_study1_copied_sealed_summaries(verify_only: bool) -> None:
     s1a = load_json("phase1b_tracka_v2_reporting_addendum.json")
     lp = load_json("path2a_dev_gate_summary.json")
 
-    # --- Table 1 Panel A: all 6 confirmatory paired contrasts + H1/H2/H3 Holm IUT ---
+    # --- Table 1 Panel A: all 6 confirmatory paired contrasts (incl. first-arm mean) + H1/H2/H3 Holm IUT ---
     hf = s1["primary_holm_tests"]["holm_family_results"]
     pw = s1["primary_holm_tests"]["pairwise_welch_satterthwaite"]
     t1_panel_a = [
-        ("FullDom-Q120-LPComp", 7.175, 0.566, 0.410, 1.38, 141.7, 0.0850),
-        ("NearestContext-LPComp", 5.414, -1.195, 0.439, -2.72, 142.0, 0.9963),
-        ("Rstar-Cut-Only", 5.144, -1.465, 0.319, -4.59, 141.4, 1.0000),
-        ("Monolithic-Static-RstarQ", 8.429, 1.820, 0.260, 6.99, 142.0, 0.0),
-        ("EpochMatched-Static-RstarQ", 6.701, 0.092, 0.100, 0.92, 133.2, 0.1795),
-        ("CutGen-Portfolio", 5.782, -0.827, 0.322, -2.57, 134.7, 0.9944),
+        ("FullDom-Q120-LPComp", 6.609, 7.175, 0.566, 0.410, 1.38, 141.7, 0.0850),
+        ("NearestContext-LPComp", 6.609, 5.414, -1.195, 0.439, -2.72, 142.0, 0.9963),
+        ("Rstar-Cut-Only", 6.609, 5.144, -1.465, 0.319, -4.59, 141.4, 1.0000),
+        ("Monolithic-Static-RstarQ", 6.609, 8.429, 1.820, 0.260, 6.99, 142.0, 0.0),
+        ("EpochMatched-Static-RstarQ", 6.609, 6.701, 0.092, 0.100, 0.92, 133.2, 0.1795),
+        ("CutGen-Portfolio", 6.609, 5.782, -0.827, 0.322, -2.57, 134.7, 0.9944),
     ]
-    for ck, yb, dlt, se, ts, nu, pv in t1_panel_a:
+    for ck, ya, yb, dlt, se, ts, nu, pv in t1_panel_a:
         r = pw[ck]
+        check_close(round(r["pooled_capped_mean_dynamic"], 3), ya, 1e-9, f"T1A {ck} mean_a")
         check_close(round(r["pooled_capped_mean_comparator"], 3), yb, 1e-9, f"T1A {ck} mean_b")
         check_close(round(r["delta_hat"], 3), dlt, 1e-9, f"T1A {ck} delta")
         check_close(round(r["se_welch_satterthwaite"], 3), se, 1e-9, f"T1A {ck} se")
         check_close(round(r["T_stat"], 2), ts, 1e-9, f"T1A {ck} T")
         check_close(round(r["df_nu"], 1), nu, 1e-9, f"T1A {ck} df")
+        p_calc = float(stats.t.sf(r["T_stat"], df=r["df_nu"]))
         if pv > 0.0:
             check_close(round(r["p_value_one_sided"], 4), pv, 1e-9, f"T1A {ck} p")
+            check_close(p_calc, r["p_value_one_sided"], 1e-6, f"T1A {ck} p_calc")
         else:
-            require(float(r["p_value_one_sided"]) < 1e-10, f"T1A {ck} p expected <1e-10")
+            require(float(r["p_value_one_sided"]) < 1e-10 and p_calc < 1e-10, f"T1A {ck} p expected <1e-10")
     check_close(hf["H1"]["iut_p_value"], 0.99633201, 1e-6, "S1 H1 p_IUT")
     check_close(hf["H2"]["iut_p_value"], 0.99999517, 1e-6, "S1 H2 p_IUT")
     check_close(hf["H3"]["iut_p_value"], 0.9944, 5e-4, "S1 H3 p_IUT")
     require(not hf["H1"]["confirmed_stat_and_practical"] and not hf["H2"]["confirmed_stat_and_practical"] and not hf["H3"]["confirmed_stat_and_practical"], "S1 H1-H3 expected unconfirmed")
 
-    # --- Table 1 Panel B: all 4 exploratory contrasts + direct 144-target recomputation of YA vs NN ---
+    # --- Table 1 Panel B: all 4 exploratory contrasts (means, delta, se, T, df, exact t.sf + stored p, % reductions) ---
     ex = s1a["R8_P1_2_direct_exploratory_paired_contrasts"]
-    for ck, ya, yb, dlt, se, ts, nu in [
-        ("ID_Y_stat_YA_vs_Cold", 5.144, 12.154, 7.010, 0.461, 15.19, 141.9),
-        ("ID_Y_stat_YA_vs_Y", 5.144, 11.727, 6.583, 0.431, 15.26, 138.2),
-        ("ID_Y_stat_YA_vs_NN", 5.144, 5.414, 0.270, 0.350, 0.77, 118.7),
+    extra_by_pair = {
+        (x["arm_a"], x["arm_b"]): x
+        for x in s1d["extra_welch_satterthwaite_contrasts"]["ID_Y_stat_2pct"]
+    }
+    for ck, pair_key, ya, yb, dlt, se, ts, nu, rel_pct, exp_p in [
+        ("ID_Y_stat_YA_vs_Cold", ("Rstar-Cut-Only", "Online-Cold"), 5.144, 12.154, 7.010, 0.461, 15.19, 141.9, 57.7, 7.525271247512815e-32),
+        ("ID_Y_stat_YA_vs_Y", ("Rstar-Cut-Only", "Y-Cut-Only-Baseline"), 5.144, 11.727, 6.583, 0.431, 15.26, 138.2, 56.1, 9.823908719257476e-32),
+        (None, ("NearestContext-LPComp", "Online-Cold"), 5.414, 12.154, 6.740, 0.393, 17.14, 141.6, 55.5, 1.1946457232415136e-36),
     ]:
-        r = ex[ck]
-        check_close(round(r["pooled_mean_arm_a"], 3), ya, 1e-9, f"T1B {ck} a")
-        check_close(round(r["pooled_mean_arm_b"], 3), yb, 1e-9, f"T1B {ck} b")
-        check_close(round(r["delta_hat"], 3), dlt, 1e-9, f"T1B {ck} d")
-        check_close(round(r["se_welch_satterthwaite"], 3), se, 1e-9, f"T1B {ck} se")
-        check_close(round(r["T_stat"], 2), ts, 1e-9, f"T1B {ck} T")
-        check_close(round(r["df_nu"], 1), nu, 1e-9, f"T1B {ck} df")
-    nn_cold = [x for x in s1d["extra_welch_satterthwaite_contrasts"]["ID_Y_stat_2pct"] if x["arm_a"] == "NearestContext-LPComp" and x["arm_b"] == "Online-Cold"]
-    require(len(nn_cold) == 1, "Missing NearestContext-LPComp vs Online-Cold extra contrast")
-    check_close(round(nn_cold[0]["pooled_delta_b_minus_a"], 3), 6.740, 1e-9, "T1B NN vs Cold delta")
-    check_close(round(nn_cold[0]["se"], 3), 0.393, 1e-9, "T1B NN vs Cold se")
-    check_close(round(nn_cold[0]["t_stat"], 2), 17.14, 1e-9, "T1B NN vs Cold T")
-    check_close(round(nn_cold[0]["df"], 1), 141.6, 1e-9, "T1B NN vs Cold df")
+        require(pair_key in extra_by_pair, f"Missing extra contrast {pair_key}")
+        ex_row = extra_by_pair[pair_key]
+        check_close(round(ex_row["pooled_mean_a"], 3), ya, 1e-9, f"T1B {pair_key} mean_a")
+        check_close(round(ex_row["pooled_mean_b"], 3), yb, 1e-9, f"T1B {pair_key} mean_b")
+        check_close(round(ex_row["pooled_delta_b_minus_a"], 3), dlt, 1e-9, f"T1B {pair_key} delta")
+        check_close(round(ex_row["se"], 3), se, 1e-9, f"T1B {pair_key} se")
+        check_close(round(ex_row["t_stat"], 2), ts, 1e-9, f"T1B {pair_key} T")
+        check_close(round(ex_row["df"], 1), nu, 1e-9, f"T1B {pair_key} df")
+        check_close(round(ex_row["pooled_rel_reduction_pct"], 1), rel_pct, 1e-9, f"T1B {pair_key} rel_pct")
+        check_close(round(100.0 * ex_row["pooled_delta_b_minus_a"] / ex_row["pooled_mean_b"], 1), rel_pct, 1e-9, f"T1B {pair_key} rel_pct_calc")
+        p_sf = float(stats.t.sf(ex_row["t_stat"], df=ex_row["df"]))
+        check_rel_close(ex_row["p_one_sided_a_faster"], exp_p, 1e-6, 1e-45, f"T1B {pair_key} stored_p")
+        check_rel_close(p_sf, ex_row["p_one_sided_a_faster"], 1e-3, 1e-45, f"T1B {pair_key} t_sf_vs_stored_p")
+        if ck is not None:
+            r = ex[ck]
+            check_close(round(r["pooled_mean_arm_a"], 3), ya, 1e-9, f"T1B {ck} a")
+            check_close(round(r["pooled_mean_arm_b"], 3), yb, 1e-9, f"T1B {ck} b")
+            check_close(round(r["delta_hat"], 3), dlt, 1e-9, f"T1B {ck} d")
+            check_close(round(r["se_welch_satterthwaite"], 3), se, 1e-9, f"T1B {ck} se")
+            check_close(round(r["T_stat"], 2), ts, 1e-9, f"T1B {ck} T")
+            check_close(round(r["df_nu"], 1), nu, 1e-9, f"T1B {ck} df")
+            check_rel_close(float(stats.t.sf(r["T_stat"], df=r["df_nu"])), exp_p, 1e-3, 1e-45, f"T1B {ck} t_sf_p")
 
     ya_nn = ex["ID_Y_stat_YA_vs_NN"]
+    check_close(round(ya_nn["pooled_mean_arm_a"], 3), 5.144, 1e-9, "T1B YA_vs_NN a")
+    check_close(round(ya_nn["pooled_mean_arm_b"], 3), 5.414, 1e-9, "T1B YA_vs_NN b")
+    check_close(round(ya_nn["delta_hat"], 3), 0.270, 1e-9, "T1B YA_vs_NN d")
+    check_close(round(ya_nn["se_welch_satterthwaite"], 3), 0.350, 1e-9, "T1B YA_vs_NN se")
+    check_close(round(ya_nn["T_stat"], 2), 0.77, 1e-9, "T1B YA_vs_NN T")
+    check_close(round(ya_nn["df_nu"], 1), 118.7, 1e-9, "T1B YA_vs_NN df")
+    check_close(round(ya_nn["p_two_sided"], 4), 0.4419, 1e-9, "T1B YA_vs_NN p2")
     diffs_dict = ya_nn["target_level_paired_diffs_144"]
     d_prim = np.asarray([v for k, v in diffs_dict.items() if k.startswith("F_primary|")], dtype=float)
     d_mix = np.asarray([v for k, v in diffs_dict.items() if k.startswith("F_mixed|")], dtype=float)
