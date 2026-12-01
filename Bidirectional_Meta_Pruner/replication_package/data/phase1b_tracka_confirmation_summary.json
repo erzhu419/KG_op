@@ -27,6 +27,7 @@
   },
   "compute_ledger": {
     "hard_cap_core_hours": 130.0,
+    "accounting_basis": "max(worker_busy_core_sec, allocated_workers_x_shard_wall_sec)",
     "stage1_archive_core_hours": 6.63064407,
     "stage1_target_ref_core_hours": 2.13428731,
     "stage2_fit_cal_core_hours": 0.0498398,

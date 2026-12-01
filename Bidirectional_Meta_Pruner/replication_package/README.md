@@ -1,32 +1,65 @@
 # Double-Anonymous Reviewer Replication Package
 
-**Manuscript**: *Set-Level Conformal Localization in Repeated Mixed-Integer Optimization: Guarantees, Mechanisms, and Limits*  
-**Package Version**: `1.0-or-submission` (strictly double-anonymous; zero author names, host paths, or account identifiers)
+Standalone, double-anonymous verification package accompanying the manuscript
+**"Set-Level Conformal Localization in Repeated Mixed-Integer Optimization: Guarantees, Mechanisms, and Limits"**.
+All host paths, account identifiers, source-repository commit hashes, and internal scheduler metadata have been stripped.
 
----
+## 1. Quickstart (Single Fail-Closed Command)
 
-## 1. Quick Verification (Zero Cluster Required, < 5 Seconds)
-
-From this `replication_package/` directory (Python >= 3.10 with `numpy`, `scipy`, `matplotlib`):
+Requirements: Python `>= 3.10`, `numpy`, `scipy`, `matplotlib`.
 
 ```bash
 python3 reproduce_all_tables_and_figures.py
 ```
 
-This single command:
-1. Recomputes **Table 2** (all four primary Holm hypotheses $H_{\mathrm{III},1}, H_{\mathrm{III},2}, H_{\mathrm{III},3}, H_{\mathrm{cross}}$ and all four prespecified secondary contrasts) directly from the 48-target ID vectors in `data/optionc_study2b_mmcn_confirmation_summary.json` and `data/optionc_study2a_mcnf_confirmation_summary.json`, verifying exact agreement against `data/optionc_study2_global_holm_summary.json`.
-2. Recomputes **Table 3** and **Tables EC.8–EC.10** (delivery, fixing intensity, archive-specific Clopper–Pearson 95% intervals for ID $n=48$ and OOD $n=12$, and all six pre-gate/deployed archive calibration diagnostics from `data/stage2_diag/`).
-3. Recomputes **Table EC.11** (full-precision comparator-specific projected service-score crossovers $N_{a:b} = (C_a - C_b)/(\bar{Y}_b - \bar{Y}_a)$ under both 50% and 100% training attribution scenarios for `OptSet-Coord-EB` and `CS-WarmLocPred`, plus probe payback over `Witness-Coord-EB`).
-4. Verifies **Table 1** and **Tables EC.3–EC.7** from Study 1 archived summaries (`data/phase1b_tracka_*.json`, `data/path2a_dev_gate_summary.json`).
-5. Verifies the 229-receipt compute ledger subtotals (`44.9260 h` paid allocated, `35.3248 h` item-wall) from `data/study2_receipt_summary.json`.
+Running this command from any clean copy of `replication_package/` executes strictly package-relative, fail-closed checks (exiting non-zero if any required input file is missing or any cross-check disagrees):
 
----
+1. Verifies all 19 required data files and all **2,131** SHA-256 lines in `data/study2_execution_SHA256SUMS.txt`.
+2. Recomputes **Table 2** directly from the 48-target Study 2 ID vectors (all 13 primary component tests, all 4 global Holm-adjusted $p$-values, 10,000-resample target-level bootstrap floor check `4/10,001 = 0.0004`, Welch interaction degrees of freedom and 95% CIs, and all 4 prespecified secondary contrasts).
+3. Recomputes **Table 3** and **Tables EC.9–EC.10** across all 288 Study 2 evaluation blocks (per-archive ID $n=48$ and OOD $n=12$ exact two-sided 95% Clopper–Pearson intervals, fixing intensity means, and `OptSet-Coord-EB+B0` total `191 GOOD, 0 BAD, 0 AMBIGUOUS, 97 uncertified`).
+4. Audits **Table EC.8** directly against all **6** offline calibration diagnostics (`data/stage2_diag/{mmcn_p1,mcnf_b}_archive_{0,1,2}_diag.json`), including offline Archive 2 (`MMCN_P1` Archive 2: `34/60` EB probe improvements).
+5. Recomputes **Table EC.11** (both 50% and 100% training attribution for `OptSet-Coord-EB` and `CS-WarmLocPred`, plus `OptSet-Coord-Equiv`, `Witness-Coord-EB`, and `OptSet-EB` probes vs. `Witness` `25.4 / 55.3` targets) from one unrounded per-archive saving per comparator (`data/study2_per_archive_id_means.json`).
+6. Independently sums all **229** sanitized individual compute receipts (`data/study2_receipts_229.json`), cross-checks them against both embedded family receipt arrays and `data/study2_receipt_summary.json` (`28.09552 h` pre-gate, `16.83051 h` post-gate, `44.92603 h` paid total, `35.32481 h` completed item-wall, and every stage subtotal).
+7. Audits **Study 1** (**Table 1** and **Tables EC.3–EC.7**), explicitly labeled `[COPIED SEALED SUMMARY CHECK]` for archived CFLP summary tables alongside direct recomputation of the 144-target Welch–Satterthwaite `Agg-Loc (YA)` vs. `Nearest-Context` contrast ($p = 0.4419$).
+8. Writes **8** reproduced CSV tables to `output_tables/` and invokes `generate_figures.py` to generate all **6** vector PDF and PNG figure files (`fig1_localization_vs_stopping`, `fig2_study2_contrasts_and_arms`, `fig3_three_regime_and_safety`) in `output_figures/`.
 
-## 2. Explicit Audit Scope & Four Verification Tiers
+## 2. Package Contents
 
-To distinguish computational sealing from manuscript-level checks transparently:
+```text
+replication_package/
+├── README.md
+├── reproduce_all_tables_and_figures.py      # Fail-closed verification, table emission & figure generation
+├── generate_figures.py                      # Package-relative vector PDF/PNG generator (Figures 1-3)
+└── data/
+    ├── optionc_study2_global_holm_summary.json
+    ├── optionc_study2b_mmcn_confirmation_summary.json
+    ├── optionc_study2a_mcnf_confirmation_summary.json
+    ├── optionc_study2_breakeven_audit.json
+    ├── optionc_study2_confirmation_gate.json
+    ├── study2_per_archive_id_means.json     # Unrounded IEEE-754 per-archive x split x 10-arm stats (288 blocks)
+    ├── study2_receipts_229.json             # All 229 sanitized individual Study 2 compute receipts
+    ├── study2_receipt_summary.json          # Reconciled stage & gate compute subtotals
+    ├── study2_execution_SHA256SUMS.txt      # Complete 2,131-file SHA-256 manifest of sealed Study 2 mirror
+    ├── stage2_diag/                         # All 6 offline calibration diagnostics (Archives 0, 1, 2 x 2 networks)
+    │   ├── mmcn_p1_archive_{0,1,2}_diag.json
+    │   └── mcnf_b_archive_{0,1,2}_diag.json
+    ├── phase1b_tracka_confirmation_summary.json
+    ├── phase1b_tracka_v2_diagnostics.json
+    ├── phase1b_tracka_v2_reporting_addendum.json
+    └── path2a_dev_gate_summary.json
+```
 
-1. **Directly Endpoint-Reproducible Statistics (Tables 1–3, EC.3–EC.10; Figures 2–3)**: Every reported mean, SE, $t$-statistic, Welch degrees of freedom, Holm-adjusted $p$-value, bootstrap floor, GOOD/BAD/AMBIGUOUS/uncertified count, Clopper–Pearson interval, fixing intensity, and calibration diagnostic is computed programmatically from the archived JSON files in `data/`.
-2. **Explicit Cost-Allocation Scenarios (Table EC.11)**: Reference-solve and calibration walls are exact archive-level measurements; neural arc-predictor training ($764.2 / 3 = 254.73$\,s/archive) and LSTM training ($372.0 / 3 = 123.99$\,s/archive) ran across all three archives in single jobs, so both 50% single-arm and 100% joint-training attributions are explicitly computed and reported.
-3. **Illustrative Schematic (Figure 1(a))**: Figure 1(a) plots synthetic conceptual trajectories illustrating pre-search domain restriction versus fixed-trajectory early stopping; it is not an empirical solver trace.
-4. **Retained Execution Flags Without Raw Callback Replay**: Compact per-block records preserve discovery endpoints, certificate timestamps and objectives, $B_0$ forward-only trigger flags, and compute receipts (accompanied by the byte-for-byte SHA-256 manifest covering all 2,131 Study 2 execution artifacts). Full intermediate MIP callback histories were not stored in the compact blocks and cannot be independently replayed from the summary JSONs alone.
+## 3. Transparent Four-Tier Audit Scope
+
+Consistent with the manuscript's Data and Code Availability statement and Electronic Companion Section EC.7:
+
+1. **Directly recomputed from archived vectors, per-archive block aggregates, diagnostics, and 229 receipts:** Table 2 (including 10,000-resample bootstrap), Table 3, Tables EC.8–EC.10, the 229-receipt compute ledger, and Figures 2–3.
+2. **Copied sealed Study 1 summaries:** Study 1 Table 1 and Tables EC.3–EC.7 are audited directly against packaged sealed CFLP summaries (clearly tagged `[COPIED SEALED SUMMARY CHECK]` in script output; the 144-target `Agg-Loc (YA)` vs. `Nearest-Context` contrast is recomputed from packaged per-target paired differences).
+3. **Explicit cost-allocation scenarios:** Table EC.11 uses unrounded per-archive ID savings, exact archive reference and calibration walls, and documented 3-archive-averaged neural/LSTM training times under both 50% and 100% joint-training attribution.
+4. **Illustrative schematic & non-replayed callback histories:** Figure 1(a) plots illustrative schematic curves rather than empirical solver traces. Compact Study 2 block records retain discovery endpoints, certificate timestamps/objectives, $B_0$ forward-only trigger flags, and receipts; full intermediate MIP callback traces were not archived and cannot be replayed from summary files alone.
+
+## 4. Negative-Control Verification
+
+To confirm fail-closed behavior in any temporary copy of this directory:
+- Removing any `data/stage2_diag/*.json` file or `data/study2_execution_SHA256SUMS.txt` causes `reproduce_all_tables_and_figures.py` to exit non-zero (`AssertionError`).
+- Perturbing `data/study2_receipt_summary.json` (e.g., setting `n_receipts` to `1` or `total_eff_h` to `999.0`) causes an immediate non-zero failure against the 229 individual receipts in `data/study2_receipts_229.json`.

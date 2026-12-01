@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_11c7530e7a",
-  "state_version": 11,
+  "state_version": 13,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 4,
-  "rounds_since_human_ack": 1,
+  "current_round": 5,
+  "rounds_since_human_ack": 2,
   "open_issues": [],
   "rounds": [
     {
@@ -150,6 +150,44 @@
       "fixer": "neon",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 4,
+      "batch": "04_revise/batch_005_round4_tier_s_convergence_gate",
+      "verdict": "minor_revision",
+      "p0_count": 0,
+      "p1_count": 6,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "bcca81be8b25eb5d1e97910bc845f5d84a45c076",
+      "tests_verified": true,
+      "tier1_verdict": null,
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/04_revise/batch_005_round4_tier_s_convergence_gate/04_revision_log.md",
+          "name": "04_revision_log.md",
+          "size_bytes": 5010,
+          "sha256": "58d0766caa63060e4dea4fd1ae04583e5df8a93b84a881e9c86dd96313cbd419",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-01T21:33:52+0800",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "paper",
@@ -274,8 +312,8 @@
     "preserve_human_academic_tone": true,
     "note": "Prose vs. Truth division of labor: Antigravity Neon owns all prose edits, cross-section cohesion ('不拧巴/牵一发动全身'), and misjudgment triage; Gemini Web (Neon max) audits narrative, 3-referee panel, de-AI/code-agent scars, and rendered PDF page visuals; Codex (read-only ONLY, never prose edits) audits raw-ledger numbers, 3-layer DBLP citations, and reproducibility packages; ChatGPT Web 6 Pro Max runs optional Tier-S Kill-Argument stress-tests."
   },
-  "updated_at": "2026-12-01T21:04:02+0800",
-  "active_batch": "04_revise/batch_005_round4_tier_s_convergence_gate",
+  "updated_at": "2026-12-01T21:33:52+0800",
+  "active_batch": "04_revise/batch_006_round5_final_submission_signoff",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
