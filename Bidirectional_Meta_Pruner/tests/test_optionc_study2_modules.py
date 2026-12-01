@@ -567,6 +567,360 @@ def test_optset_conformal_nesting_and_conservative_upper_bound() -> None:
     assert spec.threshold_value == OPTSET_GAMMA_GRID[8]
     assert spec.n_cal_full_domain_fallback == 1
 
+    # 6. Verify Codex v2 audit regressions: NaN rejection in holm_step_down & Tier-B target item_index invariance
+    from src.baselines.study2_audit import holm_step_down
+    from experiments.run_optionc_study2_confirmation import N_ARCHIVES, build_confirmation_manifest
+
+    try:
+        holm_step_down({"H1": float("nan"), "H2": 0.01}, alpha=0.05)
+        assert False, "Expected ValueError on NaN p-value!"
+    except ValueError:
+        pass
+    mf3 = build_confirmation_manifest("mmcn_p1", n_archives=N_ARCHIVES)
+    tier_b_blocks = [b for b in mf3["eval_blocks"] if int(b["archive_id"]) < 2]
+    assert len(tier_b_blocks) == 144
+    # Target item indices MUST remain 360..431 (never shifted to 240..311!)
+    tgt_indices = sorted(set(int(b["target_item"]["item_index"]) for b in tier_b_blocks))
+    assert tgt_indices[0] == 360 and tgt_indices[-1] == 431 and len(tgt_indices) == 72
+
+
+def test_v2_p0_1_foreign_reference_and_immutable_manifest(tmp_path) -> None:
+    """V2-P0-1: Canonical manifest forbids renumbering, and _eval_block rejects foreign references before any arm runs."""
+    import pickle
+    from experiments.run_optionc_study2_confirmation import (
+        MANIFEST_SCHEMA,
+        N_ARCHIVES,
+        _eval_block,
+        build_confirmation_manifest,
+    )
+
+    with pytest.raises(ValueError, match="immutable"):
+        build_confirmation_manifest("mmcn_p1", n_archives=2)
+
+    mf = build_confirmation_manifest("mmcn_p1", n_archives=N_ARCHIVES)
+    blk = mf["eval_blocks"][0]
+    t_item = blk["target_item"]
+    assert int(t_item["item_index"]) == 360
+    assert str(t_item["role"]) == "target"
+
+    # Deliberately plant Archive-2 training source pickle (item 240) at target's path item_0360.pkl
+    src_item = mf["ref_items"][240]
+    assert str(src_item["role"]) == "archive"
+    (tmp_path / "stage1").mkdir(parents=True, exist_ok=True)
+    foreign_ref = {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "family": "mmcn_p1",
+        "item": src_item,
+        "u_ref": 100.0,
+        "l_ref": 100.0,
+        "cold_trace": None,
+    }
+    with (tmp_path / "stage1" / f"item_{t_item['item_index']:04d}.pkl").open("wb") as f:
+        pickle.dump(foreign_ref, f)
+    with pytest.raises(AssertionError, match="Reference seed mismatch|Reference role mismatch"):
+        _eval_block("mmcn_p1", tmp_path, blk, bundles={0: {}}, budget_sec=30.0)
+
+    # Also test cross-family reference rejection even if item metadata matched
+    wrong_fam_ref = {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "family": "mcnf_b",
+        "item": t_item,
+        "u_ref": 100.0,
+        "l_ref": 100.0,
+        "cold_trace": None,
+    }
+    with (tmp_path / "stage1" / f"item_{t_item['item_index']:04d}.pkl").open("wb") as f:
+        pickle.dump(wrong_fam_ref, f)
+    with pytest.raises(AssertionError, match="Foreign family"):
+        _eval_block("mmcn_p1", tmp_path, blk, bundles={0: {}}, budget_sec=30.0)
+
+
+def test_v2_p0_2_identical_profile_counterexample_and_nan_rejection(tmp_path) -> None:
+    """V2-P0-2: GPT-6 Pro exact 48-target identical-profile counterexample must NEVER reject H_cross via NaN."""
+    import json
+    from src.baselines.study2_audit import iut_max_p, paired_target_margin_test
+    from experiments.run_optionc_study2_confirmation import (
+        ALL_ARMS,
+        MANIFEST_SCHEMA,
+        N_ID,
+        run_global_holm,
+        welch_interaction_test,
+    )
+
+    # Direct NaN rejections
+    with pytest.raises(ValueError, match="Invalid p-value"):
+        iut_max_p({"ok": 0.01, "bad": float("nan")}, "H_test")
+    with pytest.raises(ValueError, match="Non-finite"):
+        paired_target_margin_test([5.0] * 47 + [float("nan")], [20.0] * 48)
+    with pytest.raises(ValueError, match="Non-finite"):
+        welch_interaction_test([15.0] * 47 + [float("nan")], [15.0] * 48)
+
+    # Exact identical-profile counterexample (48 targets/profile, s_III == s_II == 15 -> interaction == 0)
+    from experiments.run_optionc_study2_confirmation import build_confirmation_manifest
+
+    def _synth_summary(family: str) -> dict:
+        mf_f = build_confirmation_manifest(family)
+        id_items = [t for t in mf_f["target_items"] if t["split"] == "test_id"]
+        vecs = {}
+        for arm in ALL_ARMS:
+            if arm in ("OptSet-Coord-EB", "OptSet-Coord-Equiv"):
+                yp, td_l, td_u = [5.0] * N_ID, [1.0] * N_ID, [1.0] * N_ID
+            else:
+                yp, td_l, td_u = [20.0] * N_ID, [10.0] * N_ID, [10.0] * N_ID
+            vecs[arm] = {"y_primary": yp, "y_opt": yp, "y_raw": yp, "t_disc_lref": td_l, "t_disc_uref": td_u}
+        return {
+            "schema_version": "optionc_study2_confirmation_v2p1",
+            "manifest_schema": MANIFEST_SCHEMA,
+            "family": family,
+            "n_archives_used": 2,
+            "total_core_hours_paid_allocated": 20.0,
+            "total_core_hours_item_wall_sum": 18.0,
+            "target_id_order": [int(t["item_index"]) for t in id_items],
+            "target_seed_order": [int(t["seed"]) for t in id_items],
+            "target_id_vectors": vecs,
+        }
+
+    p_mmcn = tmp_path / "mmcn.json"
+    p_mcnf = tmp_path / "mcnf.json"
+    p_out = tmp_path / "holm.json"
+    p_mmcn.write_text(json.dumps(_synth_summary("mmcn_p1")), encoding="utf-8")
+    p_mcnf.write_text(json.dumps(_synth_summary("mcnf_b")), encoding="utf-8")
+
+    out = run_global_holm(p_mmcn, p_mcnf, p_out)
+    # Strict RFC-8259 check (no NaN or Infinity tokens in file!)
+    raw_text = p_out.read_text(encoding="utf-8")
+    assert "NaN" not in raw_text and "Infinity" not in raw_text
+    ht = out["global_holm_fwer_0.05_t"]
+    assert ht["H_III_1"]["reject_at_alpha"] is True
+    assert ht["H_III_2"]["reject_at_alpha"] is True
+    assert ht["H_III_3"]["reject_at_alpha"] is True
+    # H_cross MUST NOT reject when interaction is identically zero!
+    assert out["components"]["H_cross"]["saving_vs_CS_Warm"]["interaction_diff_s"] == 0.0
+    assert out["components"]["H_cross"]["saving_vs_CS_Warm"]["p_one_sided_t"] == 1.0
+    assert ht["H_cross"]["raw_p"] == 1.0
+    assert ht["H_cross"]["holm_adj_p"] == 1.0
+    assert ht["H_cross"]["reject_at_alpha"] is False
+
+
+def test_v2_p1_1_and_3_pretarget_gate_and_complete_grid_validation(tmp_path) -> None:
+    """V2-P1-1 & V2-P1-3: Pre-target shard-wave cohort lock, dispatch enforcement, and complete grid validation."""
+    import json
+    from experiments.run_optionc_study2_confirmation import (
+        N_ARCHIVES,
+        N_CAL,
+        N_SOURCES_PER_FAMILY,
+        N_TRN,
+        REQUIRED_PRE_GATE_STAGES,
+        aggregate_family,
+        check_budget_gate,
+        validate_gate_for_dispatch,
+    )
+
+    wd_mmcn = tmp_path / "mmcn"
+    wd_mcnf = tmp_path / "mcnf"
+    # 1. Empty dirs must ABORT
+    g_empty = check_budget_gate(wd_mmcn, wd_mcnf)
+    assert g_empty["decision"] == "ABORT_INCOMPLETE_PRE_GATE_ARTIFACTS"
+    assert g_empty["authorized_archives_per_family"] == 0
+
+    # 2. Populate complete pre-gate artifacts (360 sources, ZERO targets) totaling 19.0 paid h -> Tier-B 2 archives!
+    for wd in (wd_mmcn, wd_mcnf):
+        (wd / "stage1").mkdir(parents=True, exist_ok=True)
+        (wd / "stage1b").mkdir(parents=True, exist_ok=True)
+        (wd / "stage2").mkdir(parents=True, exist_ok=True)
+        (wd / "stage2c").mkdir(parents=True, exist_ok=True)
+        (wd / "receipts").mkdir(parents=True, exist_ok=True)
+        for i in range(N_SOURCES_PER_FAMILY):
+            (wd / "stage1" / f"item_{i:04d}.pkl").write_bytes(b"x")
+        for i in range(N_ARCHIVES * N_TRN):
+            (wd / "stage1b" / f"trn_{i:04d}.pkl").write_bytes(b"x")
+        for i in range(N_ARCHIVES * N_CAL):
+            (wd / "stage2c" / f"cal_{i:04d}.pkl").write_bytes(b"x")
+        for a in range(N_ARCHIVES):
+            (wd / "stage2" / f"archive_{a}_bundle.pkl").write_bytes(b"x")
+            (wd / "stage2" / f"archive_{a}_diag.json").write_text("{}", encoding="utf-8")
+        for j, st in enumerate(REQUIRED_PRE_GATE_STAGES):
+            ch = 9.5 if j == 0 else 0.0
+            (wd / "receipts" / f"r_{j}.json").write_text(
+                json.dumps({"stage": st, "status": "ok", "core_hours_eff_workers_wall": ch, "core_hours_item_wall_sum": ch}),
+                encoding="utf-8",
+            )
+
+    gate_path = tmp_path / "gate.json"
+    g_ok = check_budget_gate(wd_mmcn, wd_mcnf, out_json=gate_path, workers_s1t=36, workers_s3=36)
+    assert g_ok["decision"] == "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES"
+    assert g_ok["authorized_archives_per_family"] == 2
+    assert g_ok["targets_untouched_before_lock"] is True
+    assert g_ok["pre_gate_paid_allocated_core_hours"] + g_ok["reserved_total_post_gate_authorized_h"] <= 60.0
+
+    # 3. validate_gate_for_dispatch + global atomic admission ledger enforce EXACT tier, EXACT budget, non-overlap & 60h cap
+    from experiments.run_optionc_study2_confirmation import admit_shard_against_gate, settle_shard_admission
+
+    validate_gate_for_dispatch(g_ok, "stage1-targets", 0, 72, workers=36, time_limit=150.0)
+    validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 144, workers=36, time_limit=30.0, n_archives=2)
+    validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 72, workers=36, time_limit=30.0, n_archives=2)
+    with pytest.raises(RuntimeError, match="EXACTLY match locked tier"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 216, workers=36, time_limit=30.0, n_archives=3)
+    with pytest.raises(RuntimeError, match="EXACTLY match locked tier"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 72, workers=36, time_limit=30.0, n_archives=1)
+    with pytest.raises(RuntimeError, match="EXACTLY match locked gate budget"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 144, workers=36, time_limit=35.0, n_archives=2)
+    with pytest.raises(RuntimeError, match="EXACTLY match locked gate budget"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 144, workers=36, time_limit=20.0, n_archives=2)
+    with pytest.raises(RuntimeError, match="workers"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 144, workers=48, time_limit=30.0, n_archives=2)
+    with pytest.raises(RuntimeError, match="not divisible"):
+        validate_gate_for_dispatch(g_ok, "stage3-eval", 0, 50, workers=36, time_limit=30.0, n_archives=2)
+
+    # Atomic ledger: foreign work_dir rejected; two separate gate copies share ONE canonical ledger;
+    # fail-closed settlement refuses release without a durable paid receipt!
+    gate_copy = tmp_path / "gate_copy.json"
+    gate_copy.write_text(gate_path.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ValueError, match="preregistered"):
+        check_budget_gate(wd_mmcn, wd_mcnf, workers_s1t=36, workers_s3=36, s3_time_limit=20.0)
+    with pytest.raises(RuntimeError, match="work_dir"):
+        admit_shard_against_gate(gate_path, "mmcn_p1", wd_mcnf, "stage1-targets", 0, 72, workers=36, time_limit=150.0)
+    aid1 = admit_shard_against_gate(gate_path, "mmcn_p1", wd_mmcn, "stage1-targets", 0, 72, workers=36, time_limit=150.0)
+    # Even via a second gate copy, overlapping shard is blocked by the single canonical study ledger!
+    with pytest.raises(RuntimeError, match="overlaps"):
+        admit_shard_against_gate(gate_copy, "mmcn_p1", wd_mmcn, "stage1-targets", 0, 36, workers=36, time_limit=150.0)
+    # Without a durable receipt for aid1, settlement fails closed (returns False, reservation stays active!)
+    assert settle_shard_admission(gate_path, wd_mmcn, aid1, "ok") is False
+    # Write durable receipt matching aid1 -> settlement succeeds and locks slice as completed!
+    (wd_mmcn / "receipts" / "s1t_test_receipt.json").write_text(
+        json.dumps({"stage": "stage1_targets", "status": "ok", "admission_id": aid1, "core_hours_eff_workers_wall": 2.5}),
+        encoding="utf-8",
+    )
+    assert settle_shard_admission(gate_path, wd_mmcn, aid1, "ok") is True
+    with pytest.raises(RuntimeError, match="overlaps"):
+        admit_shard_against_gate(gate_path, "mmcn_p1", wd_mmcn, "stage1-targets", 0, 72, workers=36, time_limit=150.0)
+
+    # 4. Pre-existing confirmation target pickle MUST abort pre-target gate!
+    (wd_mmcn / "stage1" / "item_0360.pkl").write_bytes(b"x")
+    g_touched = check_budget_gate(wd_mmcn, wd_mcnf, workers_s1t=36, workers_s3=36)
+    assert g_touched["decision"] == "ABORT_CONFIRMATION_TARGETS_ALREADY_TOUCHED"
+    assert g_touched["authorized_archives_per_family"] == 0
+
+    # 5. aggregate_family refuses incomplete Stage-3 directory
+    (wd_mmcn / "stage3").mkdir(parents=True, exist_ok=True)
+    with pytest.raises(RuntimeError, match="Incomplete Stage-3"):
+        aggregate_family("mmcn_p1", wd_mmcn, tmp_path / "agg.json", n_archives=2)
+
+
+def test_v2_p1_2_post_build_lp_deadline_and_highs_prefix_invariance() -> None:
+    """V2-P1-2: Stale pre-build LP deadline mock refuses solve_fn + finite HiGHS prefix-invariance receipt."""
+    import highspy
+    from src.baselines.study2_audit import compute_lp_threshold_bounds
+    from src.benchmarks.optionc_loose_lp_families import generate_mmcn_instance
+
+    inst = generate_mcnf_instance(seed=30700001, n_nodes=9, n_arcs=28, n_comm=11)
+
+    # 1. Fake-clock counterexample (GPT-6 Pro §4.3): entry=29.9, deadline=30.0, build takes 0.2s -> 30.1 -> MUST NOT SOLVE!
+    now = [29.9]
+    solve_called = [0]
+
+    def _slow_build(*args, **kwargs):
+        now[0] += 0.2
+        return object(), {}
+
+    def _forbidden_solve(*args, **kwargs):
+        solve_called[0] += 1
+        raise AssertionError("solve_fn must NOT be called once model construction crosses deadline!")
+
+    bnds, _, _ = compute_lp_threshold_bounds(
+        inst, theta=0.05, deadline_monotonic=30.0, clock_fn=lambda: now[0], build_fn=_slow_build, solve_fn=_forbidden_solve
+    )
+    assert bnds is None and solve_called[0] == 0
+
+    now[0] = 29.9
+    with pytest.raises(TimeoutError):
+        extract_mcnf_predecision_features(
+            inst, deadline_monotonic=30.0, clock_fn=lambda: now[0], build_fn=_slow_build, solve_fn=_forbidden_solve
+        )
+    assert solve_called[0] == 0
+
+    # 2. Finite-scope empirical prefix-invariance spot-check across 3 small dev seeds per family (30s vs 120s HiGHS time_limit)
+    dev_instances = [
+        generate_mmcn_instance(seed=sd, n_hubs=4, n_spokes=8, n_direct_express=16, n_comm=14)
+        for sd in (30900000, 30900001, 30900002)
+    ] + [
+        generate_mcnf_instance(seed=sd, n_nodes=10, n_arcs=36, n_comm=14)
+        for sd in (30700000, 30700001, 30700002)
+    ]
+    for ins_chk in dev_instances:
+        seqs = []
+        for tl in (30.0, 120.0):
+            h, _ = build_mcnf_highs(ins_chk)
+            h.setOptionValue("time_limit", tl)
+            ev = []
+
+            def _cb(cb_type, message, data_out, data_in, user_data):
+                ev.append((int(data_out.mip_node_count), round(float(data_out.mip_primal_bound), 4), round(float(data_out.mip_dual_bound), 4)))
+                if len(ev) >= 15:
+                    data_in.user_interrupt = 1
+
+            h.setCallback(_cb, None)
+            h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+            try:
+                h.run()
+            finally:
+                try:
+                    h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+                except Exception:
+                    pass
+            seqs.append(ev)
+        assert seqs[0] == seqs[1]
+
+
+def test_v2_p1_4_and_5_symmetric_lp_witness_and_exact_rcut_predicate() -> None:
+    """V2-P1-4 (symmetric LP verified-witness fallback) & V2-P1-5 (zero-slack exact 1% predicate)."""
+    from src.stalactite.mcnf_localization import (
+        OPTSET_LP_THETA_GRID,
+        check_restricted_feasible_rcut_detailed,
+        compute_optset_cal_detailed_for_lp_theta,
+    )
+
+    inst = generate_mcnf_instance(seed=30700005, n_nodes=9, n_arcs=28, n_comm=11)
+    feats = extract_mcnf_predecision_features(inst)
+    tr = record_mcnf_solver_trace(inst, time_limit=15.0, mip_rel_gap=1e-4, dt=0.25)
+    y_opt = np.round(tr.y_final)
+    assert y_opt is not None
+
+    # 1. Exact zero-slack acceptance predicate (V2-P1-5): fix y = y_opt (0 free binaries -> exact objective u_exact)
+    h_fix, _ = build_mcnf_highs(inst, lp_relaxation=True, fixed_y=y_opt)
+    u_exact, _ = solve_lp_value(h_fix)
+    assert math.isfinite(u_exact) and u_exact > 0.0
+    # Choose l_ref so (1 + 0.01) * l_ref = u_exact - 5e-7 (strictly < u_exact; old +1e-6 slack would wrongly accept!)
+    res_rej = check_restricted_feasible_rcut_detailed(
+        inst, y_opt, y_opt, l_ref=(u_exact - 5e-7) / 1.01, r_cut=0.01, cal_solve_cap=5.0
+    )
+    assert res_rej["feasible"] is False
+    # Choose l_ref so (1 + 0.01) * l_ref = u_exact + 5e-7 (strictly >= u_exact -> MUST accept!)
+    res_acc = check_restricted_feasible_rcut_detailed(
+        inst, y_opt, y_opt, l_ref=(u_exact + 5e-7) / 1.01, r_cut=0.01, cal_solve_cap=5.0
+    )
+    assert res_acc["feasible"] is True
+    assert res_acc["probe_status"] == "found"
+
+    # 2. Symmetric verified-witness fallback for LP-Thresh calibration (V2-P1-4)
+    # Construct y_lp that vanishes on all y_opt == 0 arcs and equals 0.5 on all y_opt == 1 arcs -> y_opt in R_{0.20}^{LP}!
+    y_lp_clean = np.where(y_opt > 0.5, 0.5, 0.0)
+    idx_lp, diag_lp = compute_optset_cal_detailed_for_lp_theta(
+        inst, y_lp_clean, l_ref=tr.l_final, y_ref=y_opt, verified_1pct=True, r_cut=0.01, cal_solve_cap=1.0
+    )
+    assert idx_lp == 0
+    assert diag_lp["idx_wit"] == 0
+    assert diag_lp["n_probes"] == 0  # Witness already certifies the tightest grid point (zero probe waste!)
+    # Also check non-trivial probe status recording when witness is absent
+    idx_lp_nowit, diag_lp_nowit = compute_optset_cal_detailed_for_lp_theta(
+        inst, feats.y_lp, l_ref=tr.l_final, y_ref=None, verified_1pct=False, r_cut=0.01, cal_solve_cap=5.0
+    )
+    assert 0 <= idx_lp_nowit < len(OPTSET_LP_THETA_GRID)
+    assert diag_lp_nowit["n_probes"] >= 1
+    assert all(p["probe_status"] in ("found", "proven_excluded", "unresolved", "invalid_lref") for p in diag_lp_nowit["probes"])
+
+
+
 
 
 

@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
-"""Option C Study 2 — Preregistered Confirmation Runner v2 (GPT-6 Pro & Codex Hardened).
+"""Option C Study 2 — Preregistered Confirmation Runner v2.1 (GPT-6 Pro & Codex Hardened).
 
-Closes EVERY pre-launch requirement (P0-1..P0-3, P1-1..P1-6):
-  - Explicit disjoint seed lists (3 independent outer archives x 120 sources + 72 targets = 432
-    unique seeds per family; zero overlap with dev band 30000000..39999999).
-  - Exact 10 controlled arms in randomized order under a single unified monotonic deadline
-    `arm_t0 + 30.0s` (single-threaded HiGHS 1.16.0, post-deadline teardown strictly quarantined).
-  - P0-1: Tie-safe strict CS threshold crossing (`kappa > 0 and g_hat < kappa`; `kappa=0` disables).
-  - P0-2: Unified monitored CS calibration (`run_clarke_stellato_online(..., enable_statistical_stop=False)`)
-    matching deployment clocks, preprocessing, causal prior-state replay, and live LSTM monitoring.
-  - P0-3: Immutable CertificateReceipt objects; zero backdating; zero `u_final` substitution;
-    permanent tracking of any earlier false certificate.
-  - P1-1: Shared residual deadline passed to all LP/MIP calls; exact HiGHS gap conversion `0.02/1.02 - 1e-6`.
-  - P1-2: Reference-uncertainty GOOD/BAD/AMBIGUOUS labels; unambiguous primary endpoint Y_primary
-    (= tau if tau <= 30 and GOOD else 30), alongside Y_opt and Y_raw, and [N_BAD, N_BAD + N_AMBIG].
-  - P1-3: Matched controls including OptSet-LPThresh (risk-calibrated zero-archive LP), LP-Thresh-1e-4
-    (uncalibrated), CS-WarmLocPred (same EB predictor warm start), Witness-Coord-EB (same EB ensemble,
-    single-witness), OptSet-Coord-Equiv (zero arc IDs), OptSet-Coord-EB, and OptSet-Coord-EB+B0.
-  - P1-4: Exact percentage-margin paired t-tests (df=47) + 10,000-resample target-level bootstrap,
-    ONE study-wide 4-hypothesis Holm family (H_III_1, H_III_2, H_III_3, H_cross, FWER = 0.05),
-    per-archive (n=48) & target-cluster Clopper-Pearson safety reporting, and Theorem 4 capped floor.
-  - P1-5: Worst-case nominal-cap balanced-cohort reservation gate bound strictly to 60.0 paid
-    allocated core-hours (3-archive full cohort if C_off <= 24.0h; 2-archive balanced Tier-B if
-    24.0 < C_off <= 36.0h; hard abort if C_off > 36.0h).
+Closes EVERY pre-launch requirement (P0-1..P0-3, P1-1..P1-6, V2-P0-1..2, V2-P1-1..5):
+  - Immutable canonical 3-archive manifest (3 x 120 sources = 0..359; 72 targets = 360..431;
+    432 unique seeds/family, zero overlap with dev band 30000000..39999999). Tier-B filters
+    archive IDs {0,1} without ever renumbering targets, and every reference load asserts exact
+    family, manifest_schema, seed, instance_id, role, and item_index identity (V2-P0-1).
+  - Degenerate zero-variance interaction handling + finite [0, 1] component p-value validation
+    before BOTH IUT aggregation and Holm step-down (V2-P0-2).
+  - Pre-target cohort lock (`stage1-sources` -> Stage 2A/1B/2B/2C/2D -> `check-budget-gate`
+    -> `stage1-targets` -> `stage3-eval`) using exact shard-wave paid-allocation reservation
+    <= 60.0 paid core-hours, bound gate JSON enforcement, and append-only nanosecond receipts
+    in `finally:` blocks (V2-P1-1, V2-P1-3).
+  - Symmetric verified-witness fallback (`min(probe, witness)`) for BOTH learned OptSet and
+    training-free calibrated `OptSet-LPThresh`, with isolated Stage-2C service-cost and probe-status
+    audit trails (V2-P1-4).
+  - Strict RFC-8259 JSON encoding (`allow_nan=False`), exact zero-slack 1% witness verification,
+    and complete balanced target/archive/arm grid validation before analysis (V2-P1-3, V2-P1-5).
 """
 
 from __future__ import annotations
@@ -39,14 +33,18 @@ os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
+import fcntl
+import hashlib
 import json
 import math
 from pathlib import Path
 import pickle
 import socket
+import subprocess
 import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import uuid
 
 import numpy as np
 from scipy import stats
@@ -69,8 +67,8 @@ from src.stalactite.mcnf_localization import (
     OPTSET_LP_THETA_GRID,
     calibrate_optset_from_indices,
     calibrate_witness_gamma_ensemble,
-    compute_optset_cal_index_for_gamma,
-    compute_optset_cal_index_for_lp_theta,
+    compute_optset_cal_detailed_for_gamma,
+    compute_optset_cal_detailed_for_lp_theta,
     export_optset_gamma_cuts,
     export_optset_lp_cuts,
     extract_mcnf_predecision_features,
@@ -89,24 +87,31 @@ from src.baselines.study2_audit import (
     compute_lp_threshold_bounds,
     evaluate_arm_trace_atomic,
     holm_step_down,
+    iut_max_p,
     paired_target_margin_test,
+    validate_p_value,
     warm_start_loc_pred,
     warm_start_nn3,
 )
 
+MANIFEST_SCHEMA = "optionc_study2_canonical_v2"
 R_CUT = 0.01
 R_TARGET = 0.02
 DELTA_CUT = 0.05
 EPS_R_TARGET = required_eps_r_for_stat_quality(R_TARGET, R_CUT)  # 1/102
 HIGHS_DET_2PCT_GAP = lb_rel_gap_to_highs_gap(R_TARGET, margin=1e-6)
 HARD_CAP_PAID_CORE_HOURS = 60.0
+PREREG_STAGE1_TARGETS_TIME_LIMIT = 150.0
+PREREG_STAGE3_TIME_LIMIT = 30.0
 
 N_ARCHIVES = 3
 N_TRN = 60
 N_CAL = 60
+N_SOURCES_PER_FAMILY = N_ARCHIVES * (N_TRN + N_CAL)  # 360
 N_ID = 48
 N_OOD_A = 12
 N_OOD_B = 12
+N_TARGETS_PER_FAMILY = N_ID + N_OOD_A + N_OOD_B  # 72
 
 FAMILY_SPECS: Dict[str, Dict[str, Any]] = {
     "mcnf_b": {
@@ -146,6 +151,11 @@ ALL_ARMS: Tuple[str, ...] = (
 def build_confirmation_manifest(family: str, n_archives: int = N_ARCHIVES) -> Dict[str, Any]:
     if family not in FAMILY_SPECS:
         raise ValueError(f"Unknown family={family!r}; expected {list(FAMILY_SPECS)}")
+    if int(n_archives) != N_ARCHIVES:
+        raise ValueError(
+            f"Canonical confirmation manifest is immutable at n_archives={N_ARCHIVES} (got {n_archives}). "
+            "Filter eval_blocks by archive_id < authorized_archives without renumbering targets."
+        )
     cfg = FAMILY_SPECS[family]
     src_base = int(cfg["src_seed_base"])
     tgt_base = int(cfg["tgt_seed_base"])
@@ -245,12 +255,14 @@ def build_confirmation_manifest(family: str, n_archives: int = N_ARCHIVES) -> Di
             b_idx += 1
 
     return {
+        "manifest_schema": MANIFEST_SCHEMA,
         "family": family,
         "spec": cfg,
-        "n_archives": int(n_archives),
+        "n_archives": int(N_ARCHIVES),
         "n_arms": len(ALL_ARMS),
         "arms": list(ALL_ARMS),
         "n_ref_items": len(ref_items),
+        "n_source_items": len(trn_items) + len(cal_items),
         "n_trn_items": len(trn_items),
         "n_cal_items": len(cal_items),
         "n_target_items": len(target_items),
@@ -258,6 +270,7 @@ def build_confirmation_manifest(family: str, n_archives: int = N_ARCHIVES) -> Di
         "n_unique_seeds": len(seen_seeds),
         "explicit_seeds": explicit_seeds,
         "ref_items": ref_items,
+        "source_items": ref_items[:N_SOURCES_PER_FAMILY],
         "trn_items": trn_items,
         "cal_items": cal_items,
         "target_items": target_items,
@@ -291,31 +304,166 @@ def make_inst(family: str, item: Dict[str, Any]) -> MCNFInstance:
     )
 
 
-def _write_receipt(work_dir: Path, fname: str, rec: Dict[str, Any]) -> None:
-    (work_dir / "receipts").mkdir(parents=True, exist_ok=True)
-    (work_dir / "receipts" / fname).write_text(json.dumps(rec, indent=2), encoding="utf-8")
+CANONICAL_CODE_FILES: Tuple[str, ...] = (
+    "src/core/interfaces.py",
+    "src/stalactite/calibration.py",
+    "src/stalactite/explicit_cuts.py",
+    "src/benchmarks/optionc_loose_lp_families.py",
+    "src/stalactite/mcnf_localization.py",
+    "src/baselines/conformal_early_stopping.py",
+    "src/baselines/study2_audit.py",
+    "experiments/run_optionc_study2_confirmation.py",
+)
+
+
+def _get_git_commit() -> str:
+    """Return known 40-hex git commit SHA from .git or cluster-synced .synced_git_commit (never fails open)."""
+    sha = ""
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            sha = res.stdout.strip()
+    except Exception:
+        sha = ""
+    if not sha:
+        sync_file = REPO_ROOT / ".synced_git_commit"
+        if sync_file.exists():
+            sha = sync_file.read_text(encoding="utf-8").strip()
+    if len(sha) != 40 or any(c not in "0123456789abcdefABCDEF" for c in sha):
+        raise RuntimeError(f"Unable to determine valid 40-hex git commit identity (got {sha!r}); failing closed.")
+    return sha.lower()
+
+
+def _get_code_sha256() -> str:
+    """Deterministic SHA-256 digest of the canonical confirmation code files."""
+    h = hashlib.sha256()
+    for rel in CANONICAL_CODE_FILES:
+        p = REPO_ROOT / rel
+        if not p.exists():
+            raise RuntimeError(f"Missing canonical code file for digest: {p}")
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _canonical_study_ledger_paths(work_dir_mmcn: Path, work_dir_mcnf: Path) -> Tuple[Path, Path]:
+    """Single canonical ledger + exclusive lock path for a bound (mmcn, mcnf) study pair, independent of gate filename."""
+    anchor = work_dir_mmcn.resolve()
+    pair_tag = hashlib.sha256(f"{work_dir_mmcn.resolve()}|{work_dir_mcnf.resolve()}".encode("utf-8")).hexdigest()[:12]
+    return (
+        anchor / f".study2_budget_ledger_{pair_tag}.jsonl",
+        anchor / f".study2_budget_ledger_{pair_tag}.lock",
+    )
+
+
+def _sanitize_diag_infs(obj: Any) -> Any:
+    """Convert diagnostic +/-inf to None for strict RFC-8259 JSON; strictly reject any NaN."""
+    if isinstance(obj, float):
+        if math.isnan(obj):
+            raise ValueError("Refusing to serialize NaN into strict confirmation JSON.")
+        if math.isinf(obj):
+            return None
+        return obj
+    if isinstance(obj, (np.floating,)):
+        fv = float(obj)
+        if math.isnan(fv):
+            raise ValueError("Refusing to serialize NaN into strict confirmation JSON.")
+        if math.isinf(fv):
+            return None
+        return fv
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_diag_infs(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_diag_infs(v) for v in obj]
+    return obj
+
+
+def _dumps_strict_json(obj: Any, indent: Optional[int] = 2) -> str:
+    """Serialize strictly RFC-8259 JSON (`allow_nan=False`), forbidding NaN/Infinity tokens."""
+    return json.dumps(obj, indent=indent, allow_nan=False)
+
+
+def _assert_reference_identity(ref: Dict[str, Any], expected_family: str, expected_item: Dict[str, Any]) -> None:
+    """V2-P0-1: Reject foreign, mis-indexed, cross-family, or wrong-role reference pickles before execution."""
+    if not isinstance(ref, dict) or "item" not in ref:
+        raise AssertionError("Malformed reference pickle missing 'item' metadata.")
+    ref_fam = ref.get("family")
+    if ref_fam != expected_family:
+        raise AssertionError(f"Foreign family in reference record: got {ref_fam!r}, expected {expected_family!r}")
+    ref_schema = ref.get("manifest_schema")
+    if ref_schema != MANIFEST_SCHEMA:
+        raise AssertionError(f"Manifest schema mismatch in reference record: got {ref_schema!r}, expected {MANIFEST_SCHEMA!r}")
+    r_it = ref["item"]
+    if int(r_it["seed"]) != int(expected_item["seed"]):
+        raise AssertionError(f"Reference seed mismatch: got {r_it['seed']}, expected {expected_item['seed']}")
+    if str(r_it["instance_id"]) != str(expected_item["instance_id"]):
+        raise AssertionError(f"Reference instance_id mismatch: got {r_it['instance_id']!r}, expected {expected_item['instance_id']!r}")
+    if str(r_it["role"]) != str(expected_item["role"]):
+        raise AssertionError(f"Reference role mismatch: got {r_it['role']!r}, expected {expected_item['role']!r}")
+    if int(r_it["item_index"]) != int(expected_item["item_index"]):
+        raise AssertionError(f"Reference item_index mismatch: got {r_it['item_index']}, expected {expected_item['item_index']}")
+
+
+def _fsync_dir(dir_path: Path) -> None:
+    """Fsync a directory descriptor after atomic rename or file creation for POSIX crash durability."""
+    fd = os.open(str(dir_path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_receipt(work_dir: Path, stem: str, rec: Dict[str, Any]) -> None:
+    """Append-only fsync-durable strict-JSON receipt writer using nanosecond timestamp."""
+    rdir = work_dir / "receipts"
+    rdir.mkdir(parents=True, exist_ok=True)
+    clean_stem = stem[:-5] if stem.endswith(".json") else stem
+    target = rdir / f"{clean_stem}_{time.time_ns()}.json"
+    tmp = rdir / f".{target.name}.tmp"
+    payload = _dumps_strict_json(rec, indent=2)
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, target)
+    _fsync_dir(rdir)
 
 
 # =============================================================================
-# Stage 1: Offline Cold Reference Solves & Predecision Features (432 / family)
+# Stage 1 (Pre-Target Sources: 0..359) & Stage 1 Targets (Post-Gate: 360..431)
 # =============================================================================
 
 def _stage1_one(family: str, item: Dict[str, Any], time_limit: float) -> Dict[str, Any]:
     t0 = time.monotonic()
+    deadline = t0 + float(time_limit)
     inst = make_inst(family, item)
-    feats = extract_mcnf_predecision_features(inst)
+    feats = extract_mcnf_predecision_features(inst, deadline_monotonic=deadline)
     ctx = mcnf_context_vector(inst)
-    tr = record_mcnf_solver_trace(inst, time_limit=time_limit, mip_rel_gap=1e-4, dt=0.25)
+    tr = record_mcnf_solver_trace(inst, time_limit=time_limit, mip_rel_gap=1e-4, dt=0.25, arm_start_monotonic=t0)
     u_ref = float(tr.u_final)
     l_ref = float(tr.l_final)
+    # Exact conservative witness verification (zero outward slack!)
     verified_1pct = bool(
         tr.y_final is not None
         and math.isfinite(u_ref)
         and math.isfinite(l_ref)
         and l_ref > 1e-9
-        and (u_ref - l_ref) / l_ref <= R_CUT + 1e-9
+        and u_ref <= (1.0 + R_CUT) * l_ref
     )
     return {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "family": family,
         "item": item,
         "feats": feats,
         "ctx_vec": ctx,
@@ -329,38 +477,86 @@ def _stage1_one(family: str, item: Dict[str, Any], time_limit: float) -> Dict[st
     }
 
 
-def run_stage1_ref(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, time_limit: float) -> None:
-    mf = build_confirmation_manifest(family)
-    items = mf["ref_items"][start_idx:end_idx]
+def _run_stage1_items(
+    family: str,
+    work_dir: Path,
+    items: List[Dict[str, Any]],
+    expected_role: str,
+    stage_name: str,
+    receipt_prefix: str,
+    workers: int,
+    shard_id: str,
+    time_limit: float,
+    admission_id: Optional[str] = None,
+) -> None:
+    for it in items:
+        assert str(it["role"]) == expected_role, f"{stage_name} received item with role={it['role']!r}, expected {expected_role!r}"
     (work_dir / "stage1").mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
     eff_w = max(1, min(int(workers), len(items)))
     sum_w = 0.0
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        futs = {ex.submit(_stage1_one, family, it, time_limit): it for it in items}
-        for fut in as_completed(futs):
-            it = futs[fut]
-            res = fut.result()
-            sum_w += res["item_wall_sec"]
-            with (work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("wb") as f:
-                pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s1_{shard_id}.json",
-        {
-            "stage": "stage1_ref",
-            "family": family,
-            "shard_id": shard_id,
-            "node": socket.gethostname(),
-            "n_items": len(items),
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum_w,
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum_w / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
+    n_done = 0
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            futs = {ex.submit(_stage1_one, family, it, time_limit): it for it in items}
+            for fut in as_completed(futs):
+                it = futs[fut]
+                res = fut.result()
+                sum_w += res["item_wall_sec"]
+                n_done += 1
+                with (work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("wb") as f:
+                    pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except BaseException:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"{receipt_prefix}_{shard_id}",
+            {
+                "stage": stage_name,
+                "status": status,
+                "admission_id": admission_id,
+                "family": family,
+                "shard_id": shard_id,
+                "node": socket.gethostname(),
+                "n_items_planned": len(items),
+                "n_items": n_done,
+                "eff_workers": eff_w,
+                "time_limit_sec": float(time_limit),
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum_w,
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum_w / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
+
+def run_stage1_sources(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, time_limit: float) -> None:
+    """Pre-gate Stage 1: solve ONLY canonical archive source items (0..359)."""
+    mf = build_confirmation_manifest(family)
+    items = mf["source_items"][start_idx:end_idx]
+    _run_stage1_items(family, work_dir, items, "archive", "stage1_sources", "s1s", workers, shard_id, time_limit)
+
+
+def run_stage1_targets(
+    family: str,
+    work_dir: Path,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    shard_id: str,
+    time_limit: float,
+    admission_id: Optional[str] = None,
+) -> None:
+    """Post-gate Stage 1: solve ONLY canonical confirmation target items (360..431) after cohort lock."""
+    mf = build_confirmation_manifest(family)
+    items = mf["target_items"][start_idx:end_idx]
+    _run_stage1_items(
+        family, work_dir, items, "target", "stage1_targets", "s1t", workers, shard_id, time_limit, admission_id=admission_id
     )
 
 
@@ -373,11 +569,23 @@ def _train_loc_archive(family: str, work_dir: Path, archive_id: int) -> Dict[str
     mf = build_confirmation_manifest(family)
     trn_items = [it for it in mf["trn_items"] if it["archive_id"] == archive_id]
     cal_items = [it for it in mf["cal_items"] if it["archive_id"] == archive_id]
-    trn_recs = [pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb")) for it in trn_items]
-    cal_recs = [pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb")) for it in cal_items]
+    trn_recs = []
+    for it in trn_items:
+        rec = pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb"))
+        _assert_reference_identity(rec, family, it)
+        trn_recs.append(rec)
+    cal_recs = []
+    for it in cal_items:
+        rec = pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb"))
+        _assert_reference_identity(rec, family, it)
+        cal_recs.append(rec)
 
-    trn_feats = [r["feats"] for r in trn_recs]
-    trn_ys = [r["cold_trace"].y_final for r in trn_recs]
+    # Guard against missing y_final on training fold (Codex wiring fix)
+    valid_trn = [r for r in trn_recs if r["cold_trace"].y_final is not None]
+    if len(valid_trn) < 5:
+        raise RuntimeError(f"Archive {archive_id} has only {len(valid_trn)} valid training witnesses (< 5).")
+    trn_feats = [r["feats"] for r in valid_trn]
+    trn_ys = [r["cold_trace"].y_final for r in valid_trn]
     cal_feats = [r["feats"] for r in cal_recs]
     cal_ys = [r["cold_trace"].y_final for r in cal_recs]
     cal_ver = [bool(r["verified_1pct"]) for r in cal_recs]
@@ -387,8 +595,8 @@ def _train_loc_archive(family: str, work_dir: Path, archive_id: int) -> Dict[str
     ens_eb = train_mcnf_ensemble(trn_feats, trn_ys, seeds=(seed_base + 11, seed_base + 48, seed_base + 85), include_backbone_prior=True)
     spec_witness_eb = calibrate_witness_gamma_ensemble(ens_eb, cal_feats, cal_ys, cal_ver, delta_cut=DELTA_CUT, r_cut=R_CUT)
 
-    # Strictly training-only 3-NN retrieval index
-    trn_ctx_raw = np.vstack([r["ctx_vec"] for r in trn_recs])
+    # Strictly training-only 3-NN retrieval index (aligned with valid_trn)
+    trn_ctx_raw = np.vstack([r["ctx_vec"] for r in valid_trn])
     trn_ctx_mu = np.mean(trn_ctx_raw, axis=0)
     trn_ctx_sd = np.maximum(np.std(trn_ctx_raw, axis=0), 1e-6)
     trn_ctx_z = (trn_ctx_raw - trn_ctx_mu) / trn_ctx_sd
@@ -421,27 +629,35 @@ def _train_loc_archive(family: str, work_dir: Path, archive_id: int) -> Dict[str
 def run_stage2a_train_loc(family: str, work_dir: Path, workers: int = 3) -> None:
     t0 = time.monotonic()
     eff_w = min(N_ARCHIVES, int(workers))
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        diags = list(ex.map(_train_loc_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s2a_{family}.json",
-        {
-            "stage": "stage2a_train_loc",
-            "family": family,
-            "shard_id": f"s2a_{family}",
-            "node": socket.gethostname(),
-            "n_items": N_ARCHIVES,
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum(d["wall_sec"] for d in diags),
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum(d["wall_sec"] for d in diags) / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
-    )
-    print(json.dumps(diags, indent=2), flush=True)
+    diags: List[Dict[str, Any]] = []
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            diags = list(ex.map(_train_loc_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s2a_{family}",
+            {
+                "stage": "stage2a_train_loc",
+                "status": status,
+                "family": family,
+                "shard_id": f"s2a_{family}",
+                "node": socket.gethostname(),
+                "n_items": len(diags),
+                "eff_workers": eff_w,
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum(d["wall_sec"] for d in diags),
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum(d["wall_sec"] for d in diags) / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    print(_dumps_strict_json(_sanitize_diag_infs(diags), indent=2), flush=True)
 
 
 # =============================================================================
@@ -455,20 +671,27 @@ def _stage1b_one(family: str, work_dir: Path, item: Dict[str, Any], time_limit: 
     inst = make_inst(family, item)
     arm_t0 = time.monotonic()
     deadline = arm_t0 + float(time_limit)
-    feats = extract_mcnf_predecision_features(inst, deadline_monotonic=deadline)
-    p_arc = pre_b["ens_eb"].predict_p_arc(feats)
-    ws_col, ws_u, ws_wall = warm_start_loc_pred(inst, p_arc, deadline_monotonic=deadline)
+    ws_col, ws_u, ws_wall = None, float("inf"), 0.0
+    try:
+        feats = extract_mcnf_predecision_features(inst, deadline_monotonic=deadline)
+        p_arc = pre_b["ens_eb"].predict_p_arc(feats)
+        ws_col, ws_u, ws_w = warm_start_loc_pred(inst, p_arc, deadline_monotonic=deadline)
+        ws_wall = feats.total_wall_sec + ws_w
+    except TimeoutError:
+        ws_wall = time.monotonic() - arm_t0
     tr = record_mcnf_solver_trace(
         inst,
         time_limit=time_limit,
         mip_rel_gap=1e-4,
         warm_start_col_value=ws_col,
-        warm_start_overhead_sec=feats.total_wall_sec + ws_wall,
+        warm_start_overhead_sec=ws_wall,
         dt=0.25,
         arm_start_monotonic=arm_t0,
-        initial_incumbent_u=ws_u,
+        initial_incumbent_u=ws_u if math.isfinite(ws_u) else None,
     )
     return {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "family": family,
         "item": item,
         "warm_trace": tr,
         "ws_u": ws_u,
@@ -483,32 +706,42 @@ def run_stage1b_trn_warm(family: str, work_dir: Path, start_idx: int, end_idx: i
     t0 = time.monotonic()
     eff_w = max(1, min(int(workers), len(items)))
     sum_w = 0.0
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        futs = {ex.submit(_stage1b_one, family, work_dir, it, time_limit): it for it in items}
-        for fut in as_completed(futs):
-            it = futs[fut]
-            res = fut.result()
-            sum_w += res["item_wall_sec"]
-            with (work_dir / "stage1b" / f"trn_{it['item_index']:04d}.pkl").open("wb") as f:
-                pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s1b_{shard_id}.json",
-        {
-            "stage": "stage1b_trn_warm",
-            "family": family,
-            "shard_id": shard_id,
-            "node": socket.gethostname(),
-            "n_items": len(items),
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum_w,
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum_w / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
-    )
+    n_done = 0
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            futs = {ex.submit(_stage1b_one, family, work_dir, it, time_limit): it for it in items}
+            for fut in as_completed(futs):
+                it = futs[fut]
+                res = fut.result()
+                sum_w += res["item_wall_sec"]
+                n_done += 1
+                with (work_dir / "stage1b" / f"trn_{it['item_index']:04d}.pkl").open("wb") as f:
+                    pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s1b_{shard_id}",
+            {
+                "stage": "stage1b_trn_warm",
+                "status": status,
+                "family": family,
+                "shard_id": shard_id,
+                "node": socket.gethostname(),
+                "n_items_planned": len(items),
+                "n_items": n_done,
+                "eff_workers": eff_w,
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum_w,
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum_w / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
 
 
 # =============================================================================
@@ -519,8 +752,16 @@ def _fit_cs_lstm_archive(family: str, work_dir: Path, archive_id: int) -> Dict[s
     t0 = time.monotonic()
     mf = build_confirmation_manifest(family)
     trn_items = [it for it in mf["trn_items"] if it["archive_id"] == archive_id]
-    trn_recs = [pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb")) for it in trn_items]
-    trn_warm_recs = [pickle.load((work_dir / "stage1b" / f"trn_{it['item_index']:04d}.pkl").open("rb")) for it in trn_items]
+    trn_recs = []
+    for it in trn_items:
+        rec = pickle.load((work_dir / "stage1" / f"item_{it['item_index']:04d}.pkl").open("rb"))
+        _assert_reference_identity(rec, family, it)
+        trn_recs.append(rec)
+    trn_warm_recs = []
+    for it in trn_items:
+        wrec = pickle.load((work_dir / "stage1b" / f"trn_{it['item_index']:04d}.pkl").open("rb"))
+        _assert_reference_identity(wrec, family, it)
+        trn_warm_recs.append(wrec)
 
     trn_z_lp = [float(r["feats"].z_lp) for r in trn_recs]
     trn_u_ref = [float(r["u_ref"]) for r in trn_recs]
@@ -542,27 +783,35 @@ def _fit_cs_lstm_archive(family: str, work_dir: Path, archive_id: int) -> Dict[s
 def run_stage2b_fit_lstm(family: str, work_dir: Path, workers: int = 3) -> None:
     t0 = time.monotonic()
     eff_w = min(N_ARCHIVES, int(workers))
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        diags = list(ex.map(_fit_cs_lstm_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s2b_{family}.json",
-        {
-            "stage": "stage2b_fit_lstm",
-            "family": family,
-            "shard_id": f"s2b_{family}",
-            "node": socket.gethostname(),
-            "n_items": N_ARCHIVES,
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum(d["wall_sec"] for d in diags),
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum(d["wall_sec"] for d in diags) / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
-    )
-    print(json.dumps(diags, indent=2), flush=True)
+    diags: List[Dict[str, Any]] = []
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            diags = list(ex.map(_fit_cs_lstm_archive, [family] * N_ARCHIVES, [work_dir] * N_ARCHIVES, list(range(N_ARCHIVES))))
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s2b_{family}",
+            {
+                "stage": "stage2b_fit_lstm",
+                "status": status,
+                "family": family,
+                "shard_id": f"s2b_{family}",
+                "node": socket.gethostname(),
+                "n_items": len(diags),
+                "eff_workers": eff_w,
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum(d["wall_sec"] for d in diags),
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum(d["wall_sec"] for d in diags) / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    print(_dumps_strict_json(_sanitize_diag_infs(diags), indent=2), flush=True)
 
 
 # =============================================================================
@@ -573,6 +822,7 @@ def _cal_one_item(family: str, work_dir: Path, item: Dict[str, Any], cs_cal_cap:
     t0 = time.monotonic()
     a_id = int(item["archive_id"])
     ref = pickle.load((work_dir / "stage1" / f"item_{item['item_index']:04d}.pkl").open("rb"))
+    _assert_reference_identity(ref, family, item)
     pre_b = pickle.load((work_dir / "stage2" / f"archive_{a_id}_loc.pkl").open("rb"))
     cs_b = pickle.load((work_dir / "stage2" / f"archive_{a_id}_cs_base.pkl").open("rb"))
     inst = make_inst(family, item)
@@ -580,198 +830,455 @@ def _cal_one_item(family: str, work_dir: Path, item: Dict[str, Any], cs_cal_cap:
     y_ref = ref["cold_trace"].y_final
     ver_1pct = bool(ref["verified_1pct"])
 
-    # 1. P0-2 Live Monitored CS-Cold Calibration (EXACT same clock & monitoring as deployment!)
+    # 1. P0-2 Live Monitored CS-Cold Calibration (shared StreamingCSController; common-prefix contract)
     arm_t0 = time.monotonic()
-    feats_c = extract_mcnf_predecision_features(inst, deadline_monotonic=arm_t0 + cs_cal_cap)
-    cs_cold_run = run_clarke_stellato_online(
-        inst,
-        cs_model=cs_b["cs_cold_base"],
-        z_lp=feats_c.z_lp,
-        context_summary=feats_c.global_features,
-        budget_sec=cs_cal_cap,
-        arm_start_monotonic=arm_t0,
-        enable_statistical_stop=False,
-        cal_stop_l_ref=l_ref,
-    )
+    try:
+        feats_c = extract_mcnf_predecision_features(inst, deadline_monotonic=arm_t0 + cs_cal_cap)
+        cs_cold_run = run_clarke_stellato_online(
+            inst,
+            cs_model=cs_b["cs_cold_base"],
+            z_lp=feats_c.z_lp,
+            context_summary=feats_c.global_features,
+            budget_sec=cs_cal_cap,
+            arm_start_monotonic=arm_t0,
+            enable_statistical_stop=False,
+            cal_stop_l_ref=l_ref,
+        )
+    except TimeoutError:
+        cs_cold_run = {"monitored_eval_trace": [], "total_wall_sec": float(time.monotonic() - arm_t0)}
 
-    # 2. P0-2 Live Monitored CS-WarmLocPred Calibration (EXACT same clock & predictor warm start!)
+    # 2. P0-2 Live Monitored CS-WarmLocPred Calibration (same frozen 3-seed EB predictor warm start)
     arm_t0_w = time.monotonic()
     dl_w = arm_t0_w + cs_cal_cap
-    feats_w = extract_mcnf_predecision_features(inst, deadline_monotonic=dl_w)
-    p_eb_w = pre_b["ens_eb"].predict_p_arc(feats_w)
-    ws_col, ws_u, ws_wall = warm_start_loc_pred(inst, p_eb_w, deadline_monotonic=dl_w)
-    cs_warm_run = run_clarke_stellato_online(
-        inst,
-        cs_model=cs_b["cs_warm_base"],
-        z_lp=feats_w.z_lp,
-        context_summary=feats_w.global_features,
-        budget_sec=cs_cal_cap,
-        warm_start_col_value=ws_col,
-        warm_start_overhead_sec=ws_wall,
-        arm_start_monotonic=arm_t0_w,
-        initial_incumbent_u=ws_u,
-        enable_statistical_stop=False,
-        cal_stop_l_ref=l_ref,
-    )
+    try:
+        feats_w = extract_mcnf_predecision_features(inst, deadline_monotonic=dl_w)
+        p_eb_w = pre_b["ens_eb"].predict_p_arc(feats_w)
+        ws_col, ws_u, ws_wall = warm_start_loc_pred(inst, p_eb_w, deadline_monotonic=dl_w)
+        cs_warm_run = run_clarke_stellato_online(
+            inst,
+            cs_model=cs_b["cs_warm_base"],
+            z_lp=feats_w.z_lp,
+            context_summary=feats_w.global_features,
+            budget_sec=cs_cal_cap,
+            warm_start_col_value=ws_col,
+            warm_start_overhead_sec=ws_wall,
+            arm_start_monotonic=arm_t0_w,
+            initial_incumbent_u=ws_u,
+            enable_statistical_stop=False,
+            cal_stop_l_ref=l_ref,
+        )
+    except TimeoutError:
+        cs_warm_run = {"monitored_eval_trace": [], "total_wall_sec": float(time.monotonic() - arm_t0_w)}
 
-    # 3. Theorem 2(b) OptSet-Loc Conservative Calibration (min(OptSet, Witness) for Equiv & EB; OptSet for LPThresh)
+    # 3. Theorem 2(b) OptSet-Loc Conservative Calibration with SYMMETRIC verified-witness fallback (V2-P1-4)
     p_eq = pre_b["ens_equiv"].predict_p_arc(ref["feats"])
     p_eb = pre_b["ens_eb"].predict_p_arc(ref["feats"])
-    idx_equiv = compute_optset_cal_index_for_gamma(
+    idx_equiv, diag_equiv = compute_optset_cal_detailed_for_gamma(
         inst, p_eq, l_ref=l_ref, y_ref=y_ref, verified_1pct=ver_1pct, r_cut=R_CUT, cal_solve_cap=optset_cap
     )
-    idx_eb = compute_optset_cal_index_for_gamma(
+    idx_eb, diag_eb = compute_optset_cal_detailed_for_gamma(
         inst, p_eb, l_ref=l_ref, y_ref=y_ref, verified_1pct=ver_1pct, r_cut=R_CUT, cal_solve_cap=optset_cap
     )
-    idx_lp = compute_optset_cal_index_for_lp_theta(
-        inst, ref["feats"].y_lp, l_ref=l_ref, r_cut=R_CUT, cal_solve_cap=optset_cap
+    idx_lp, diag_lp = compute_optset_cal_detailed_for_lp_theta(
+        inst, ref["feats"].y_lp, l_ref=l_ref, y_ref=y_ref, verified_1pct=ver_1pct, r_cut=R_CUT, cal_solve_cap=optset_cap
     )
 
     return {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "family": family,
         "item": item,
         "l_ref": l_ref,
         "cs_cold_trace": cs_cold_run["monitored_eval_trace"],
-        "cs_cold_wall": cs_cold_run["total_wall_sec"],
+        "cs_cold_wall": float(cs_cold_run["total_wall_sec"]),
         "cs_warm_trace": cs_warm_run["monitored_eval_trace"],
-        "cs_warm_wall": cs_warm_run["total_wall_sec"],
+        "cs_warm_wall": float(cs_warm_run["total_wall_sec"]),
         "idx_equiv": int(idx_equiv),
         "idx_eb": int(idx_eb),
         "idx_lp": int(idx_lp),
+        "optset_equiv_wall": float(diag_equiv["wall_sec"]),
+        "optset_eb_wall": float(diag_eb["wall_sec"]),
+        "optset_lp_wall": float(diag_lp["wall_sec"]),
+        "optset_equiv_diag": diag_equiv,
+        "optset_eb_diag": diag_eb,
+        "optset_lp_diag": diag_lp,
         "item_wall_sec": float(time.monotonic() - t0),
     }
 
 
-def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str) -> None:
+def _summarize_optset_probe_diags(cal_recs: List[Dict[str, Any]], diag_key: str, idx_key: str, n_grid: int) -> Dict[str, Any]:
+    counts = {"found": 0, "proven_excluded": 0, "unresolved": 0, "invalid_lref": 0}
+    n_probes_total = 0
+    n_witness_as_best = 0
+    n_probe_improved_over_wit = 0
+    n_full_fallback = 0
+    wall_sum = 0.0
+    for r in cal_recs:
+        d = r[diag_key]
+        wall_sum += float(d["wall_sec"])
+        n_probes_total += int(d["n_probes"])
+        if int(r[idx_key]) >= n_grid - 1:
+            n_full_fallback += 1
+        if int(d["best_idx"]) == int(d["idx_wit"]):
+            n_witness_as_best += 1
+        elif int(d["best_idx"]) < int(d["idx_wit"]):
+            n_probe_improved_over_wit += 1
+        for pr in d["probes"]:
+            st = str(pr.get("probe_status", "unresolved"))
+            counts[st] = counts.get(st, 0) + 1
+    return {
+        "n_cal": len(cal_recs),
+        "total_wall_sec": float(wall_sum),
+        "n_probes_total": int(n_probes_total),
+        "n_full_domain_fallback": int(n_full_fallback),
+        "n_witness_as_best": int(n_witness_as_best),
+        "n_probe_improved_over_witness": int(n_probe_improved_over_wit),
+        "probe_status_counts": counts,
+    }
+
+
+def run_stage2c_cal_all(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, cs_cal_cap: float = 120.0) -> None:
     mf = build_confirmation_manifest(family)
     items = mf["cal_items"][start_idx:end_idx]
     (work_dir / "stage2c").mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
     eff_w = max(1, min(int(workers), len(items)))
     sum_w = 0.0
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        futs = {ex.submit(_cal_one_item, family, work_dir, it): it for it in items}
-        for fut in as_completed(futs):
-            it = futs[fut]
-            res = fut.result()
-            sum_w += res["item_wall_sec"]
-            with (work_dir / "stage2c" / f"cal_{it['item_index']:04d}.pkl").open("wb") as f:
-                pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s2c_{shard_id}.json",
-        {
-            "stage": "stage2c_cal_all",
-            "family": family,
-            "shard_id": shard_id,
-            "node": socket.gethostname(),
-            "n_items": len(items),
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum_w,
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum_w / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
-    )
+    n_done = 0
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            futs = {ex.submit(_cal_one_item, family, work_dir, it, cs_cal_cap): it for it in items}
+            for fut in as_completed(futs):
+                it = futs[fut]
+                res = fut.result()
+                sum_w += res["item_wall_sec"]
+                n_done += 1
+                with (work_dir / "stage2c" / f"cal_{it['item_index']:04d}.pkl").open("wb") as f:
+                    pickle.dump(res, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s2c_{shard_id}",
+            {
+                "stage": "stage2c_cal_all",
+                "status": status,
+                "family": family,
+                "shard_id": shard_id,
+                "node": socket.gethostname(),
+                "n_items_planned": len(items),
+                "n_items": n_done,
+                "eff_workers": eff_w,
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum_w,
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum_w / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
 
 
 def run_stage2d_finalize(family: str, work_dir: Path) -> None:
+    t0 = time.monotonic()
     mf = build_confirmation_manifest(family)
-    diags = []
-    for a in range(N_ARCHIVES):
-        pre_b = pickle.load((work_dir / "stage2" / f"archive_{a}_loc.pkl").open("rb"))
-        cs_b = pickle.load((work_dir / "stage2" / f"archive_{a}_cs_base.pkl").open("rb"))
-        cal_items = [it for it in mf["cal_items"] if it["archive_id"] == a]
-        cal_recs = [pickle.load((work_dir / "stage2c" / f"cal_{it['item_index']:04d}.pkl").open("rb")) for it in cal_items]
-        cal_l_ref = [float(r["l_ref"]) for r in cal_recs]
+    diags: List[Dict[str, Any]] = []
+    status = "ok"
+    try:
+        for a in range(N_ARCHIVES):
+            pre_b = pickle.load((work_dir / "stage2" / f"archive_{a}_loc.pkl").open("rb"))
+            cs_b = pickle.load((work_dir / "stage2" / f"archive_{a}_cs_base.pkl").open("rb"))
+            cal_items = [it for it in mf["cal_items"] if it["archive_id"] == a]
+            cal_recs = []
+            for it in cal_items:
+                crec = pickle.load((work_dir / "stage2c" / f"cal_{it['item_index']:04d}.pkl").open("rb"))
+                _assert_reference_identity(crec, family, it)
+                cal_recs.append(crec)
+            cal_l_ref = [float(r["l_ref"]) for r in cal_recs]
 
-        cs_cold = calibrate_clarke_stellato_from_monitored_runs(
-            cs_b["cs_cold_base"], [{"monitored_eval_trace": r["cs_cold_trace"]} for r in cal_recs], cal_l_ref, alpha=DELTA_CUT
+            cs_cold = calibrate_clarke_stellato_from_monitored_runs(
+                cs_b["cs_cold_base"], [{"monitored_eval_trace": r["cs_cold_trace"]} for r in cal_recs], cal_l_ref, alpha=DELTA_CUT
+            )
+            cs_warm = calibrate_clarke_stellato_from_monitored_runs(
+                cs_b["cs_warm_base"], [{"monitored_eval_trace": r["cs_warm_trace"]} for r in cal_recs], cal_l_ref, alpha=DELTA_CUT
+            )
+            spec_optset_equiv = calibrate_optset_from_indices([r["idx_equiv"] for r in cal_recs], OPTSET_GAMMA_GRID, "optset_gamma", delta_cut=DELTA_CUT, r_cut=R_CUT)
+            spec_optset_eb = calibrate_optset_from_indices([r["idx_eb"] for r in cal_recs], OPTSET_GAMMA_GRID, "optset_gamma", delta_cut=DELTA_CUT, r_cut=R_CUT)
+            spec_optset_lp = calibrate_optset_from_indices([r["idx_lp"] for r in cal_recs], OPTSET_LP_THETA_GRID, "optset_lp_theta", delta_cut=DELTA_CUT, r_cut=R_CUT)
+
+            bundle = {
+                **pre_b,
+                "cs_cold": cs_cold,
+                "cs_warm": cs_warm,
+                "spec_optset_equiv": spec_optset_equiv,
+                "spec_optset_eb": spec_optset_eb,
+                "spec_optset_lp": spec_optset_lp,
+            }
+            with (work_dir / "stage2" / f"archive_{a}_bundle.pkl").open("wb") as f:
+                pickle.dump(bundle, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+            def _enc_thresh(val: float) -> Tuple[Optional[float], bool]:
+                fv = float(val)
+                return (fv, False) if math.isfinite(fv) else (None, True)
+
+            g_wit_val, g_wit_inf = _enc_thresh(pre_b["spec_witness_eb"].threshold_value)
+            g_eq_val, g_eq_inf = _enc_thresh(spec_optset_equiv.threshold_value)
+            g_eb_val, g_eb_inf = _enc_thresh(spec_optset_eb.threshold_value)
+            th_lp = float(spec_optset_lp.threshold_value)
+
+            diag = {
+                "archive_id": a,
+                "equiv_oof_acc": float(pre_b["ens_equiv"].oof_arc_accuracy_mean),
+                "eb_oof_acc": float(pre_b["ens_eb"].oof_arc_accuracy_mean),
+                "gamma_witness_eb": g_wit_val,
+                "gamma_witness_eb_is_full_domain": g_wit_inf,
+                "gamma_optset_equiv": g_eq_val,
+                "gamma_optset_equiv_is_full_domain": g_eq_inf,
+                "gamma_optset_eb": g_eb_val,
+                "gamma_optset_eb_is_full_domain": g_eb_inf,
+                "theta_optset_lp": th_lp,
+                "theta_optset_lp_is_full_domain": bool(th_lp < 0.0),
+                "n_cal_lp_full_fallback": int(spec_optset_lp.n_cal_full_domain_fallback),
+                "cs_cold_kappa": float(cs_cold.kappa),
+                "cs_cold_n_zero": int(sum(1 for z in cs_cold.cal_z_values if z <= 0.0)),
+                "cs_warm_kappa": float(cs_warm.kappa),
+                "cs_warm_n_zero": int(sum(1 for z in cs_warm.cal_z_values if z <= 0.0)),
+                "cal_service_wall_sec": {
+                    "cs_cold": float(sum(r["cs_cold_wall"] for r in cal_recs)),
+                    "cs_warm": float(sum(r["cs_warm_wall"] for r in cal_recs)),
+                    "optset_equiv": float(sum(r["optset_equiv_wall"] for r in cal_recs)),
+                    "optset_eb": float(sum(r["optset_eb_wall"] for r in cal_recs)),
+                    "optset_lp": float(sum(r["optset_lp_wall"] for r in cal_recs)),
+                },
+                "optset_probe_audit": {
+                    "equiv": _summarize_optset_probe_diags(cal_recs, "optset_equiv_diag", "idx_equiv", len(OPTSET_GAMMA_GRID)),
+                    "eb": _summarize_optset_probe_diags(cal_recs, "optset_eb_diag", "idx_eb", len(OPTSET_GAMMA_GRID)),
+                    "lp": _summarize_optset_probe_diags(cal_recs, "optset_lp_diag", "idx_lp", len(OPTSET_LP_THETA_GRID)),
+                },
+            }
+            (work_dir / "stage2" / f"archive_{a}_diag.json").write_text(_dumps_strict_json(diag, indent=2), encoding="utf-8")
+            diags.append(diag)
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s2d_{family}",
+            {
+                "stage": "stage2d_finalize",
+                "status": status,
+                "family": family,
+                "shard_id": f"s2d_{family}",
+                "node": socket.gethostname(),
+                "n_items": len(diags),
+                "eff_workers": 1,
+                "wall_sec": wall,
+                "sum_item_wall_sec": wall,
+                "core_hours_eff_workers_wall": wall / 3600.0,
+                "core_hours_item_wall_sum": wall / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
         )
-        cs_warm = calibrate_clarke_stellato_from_monitored_runs(
-            cs_b["cs_warm_base"], [{"monitored_eval_trace": r["cs_warm_trace"]} for r in cal_recs], cal_l_ref, alpha=DELTA_CUT
-        )
-        spec_optset_equiv = calibrate_optset_from_indices([r["idx_equiv"] for r in cal_recs], OPTSET_GAMMA_GRID, "optset_gamma", delta_cut=DELTA_CUT, r_cut=R_CUT)
-        spec_optset_eb = calibrate_optset_from_indices([r["idx_eb"] for r in cal_recs], OPTSET_GAMMA_GRID, "optset_gamma", delta_cut=DELTA_CUT, r_cut=R_CUT)
-        spec_optset_lp = calibrate_optset_from_indices([r["idx_lp"] for r in cal_recs], OPTSET_LP_THETA_GRID, "optset_lp_theta", delta_cut=DELTA_CUT, r_cut=R_CUT)
-
-        bundle = {
-            **pre_b,
-            "cs_cold": cs_cold,
-            "cs_warm": cs_warm,
-            "spec_optset_equiv": spec_optset_equiv,
-            "spec_optset_eb": spec_optset_eb,
-            "spec_optset_lp": spec_optset_lp,
-        }
-        with (work_dir / "stage2" / f"archive_{a}_bundle.pkl").open("wb") as f:
-            pickle.dump(bundle, f, protocol=pickle.HIGHEST_PROTOCOL)
-
-        diag = {
-            "archive_id": a,
-            "equiv_oof_acc": float(pre_b["ens_equiv"].oof_arc_accuracy_mean),
-            "eb_oof_acc": float(pre_b["ens_eb"].oof_arc_accuracy_mean),
-            "gamma_witness_eb": float(pre_b["spec_witness_eb"].threshold_value),
-            "gamma_optset_equiv": float(spec_optset_equiv.threshold_value),
-            "gamma_optset_eb": float(spec_optset_eb.threshold_value),
-            "theta_optset_lp": float(spec_optset_lp.threshold_value),
-            "n_cal_lp_full_fallback": int(spec_optset_lp.n_cal_full_domain_fallback),
-            "cs_cold_kappa": float(cs_cold.kappa),
-            "cs_cold_n_zero": int(sum(1 for z in cs_cold.cal_z_values if z <= 0.0)),
-            "cs_warm_kappa": float(cs_warm.kappa),
-            "cs_warm_n_zero": int(sum(1 for z in cs_warm.cal_z_values if z <= 0.0)),
-        }
-        (work_dir / "stage2" / f"archive_{a}_diag.json").write_text(json.dumps(diag, indent=2), encoding="utf-8")
-        diags.append(diag)
-    print(json.dumps(diags, indent=2), flush=True)
+    print(_dumps_strict_json(diags, indent=2), flush=True)
 
 
 # =============================================================================
-# P1-5 Paid Budget Reservation Gate (Worst-Case Nominal Cap <= 60.0 Core-Hours)
+# V2-P1-1 / V2-P1-3 Pre-Target Cohort Lock & Exact Shard-Wave Paid Reservation
 # =============================================================================
 
-def check_budget_gate(work_dir_mmcn: Path, work_dir_mcnf: Path, out_json: Optional[Path] = None) -> Dict[str, Any]:
-    """Audit paid offline core-hours across BOTH families and bind a balanced Stage-3 cohort."""
+REQUIRED_PRE_GATE_STAGES: Tuple[str, ...] = (
+    "stage1_sources",
+    "stage2a_train_loc",
+    "stage1b_trn_warm",
+    "stage2b_fit_lstm",
+    "stage2c_cal_all",
+    "stage2d_finalize",
+)
+
+
+def check_budget_gate(
+    work_dir_mmcn: Path,
+    work_dir_mcnf: Path,
+    out_json: Optional[Path] = None,
+    workers_s1t: int = 36,
+    workers_s3: int = 36,
+    s1t_time_limit: float = 150.0,
+    s3_time_limit: float = 30.0,
+) -> Dict[str, Any]:
+    """Pre-target cohort lock: audit ALL paid pre-gate source/calibration hours BEFORE solving any targets.
+
+    Reserves exact worst-case shard-wave paid core-hours for BOTH Stage 1 Targets (72/fam) AND
+    Stage 3 Evaluation (3 or 2 archives/fam) using W * ceil(N / W) * T_max / 3600 + C_startup,
+    binding commit, manifest schema, arms, worker plans, and time limits into the gate JSON.
+    """
+    if int(workers_s1t) <= 0 or int(workers_s3) <= 0:
+        raise ValueError(f"Planned workers must be positive: s1t={workers_s1t}, s3={workers_s3}")
+    if abs(float(s1t_time_limit) - PREREG_STAGE1_TARGETS_TIME_LIMIT) > 1e-6:
+        raise ValueError(
+            f"s1t_time_limit={s1t_time_limit} must match preregistered {PREREG_STAGE1_TARGETS_TIME_LIMIT}s."
+        )
+    if abs(float(s3_time_limit) - PREREG_STAGE3_TIME_LIMIT) > 1e-6:
+        raise ValueError(
+            f"s3_time_limit={s3_time_limit} must match preregistered {PREREG_STAGE3_TIME_LIMIT}s."
+        )
+    git_commit = _get_git_commit()
+    code_sha256 = _get_code_sha256()
+    ledger_path, lock_path = _canonical_study_ledger_paths(work_dir_mmcn, work_dir_mcnf)
+
     receipts: List[Dict[str, Any]] = []
-    for wd in (work_dir_mmcn, work_dir_mcnf):
+    completeness: Dict[str, Any] = {}
+    all_complete = True
+    all_targets_untouched = True
+
+    for fam, wd in (("mmcn_p1", work_dir_mmcn), ("mcnf_b", work_dir_mcnf)):
+        s1_dir = wd / "stage1"
+        n_s1_src = sum(1 for i in range(N_SOURCES_PER_FAMILY) if (s1_dir / f"item_{i:04d}.pkl").exists()) if s1_dir.exists() else 0
+        n_s1_tgt = sum(
+            1 for i in range(N_SOURCES_PER_FAMILY, N_SOURCES_PER_FAMILY + N_TARGETS_PER_FAMILY)
+            if (s1_dir / f"item_{i:04d}.pkl").exists()
+        ) if s1_dir.exists() else 0
+        n_s1b = len(list((wd / "stage1b").glob("trn_*.pkl"))) if (wd / "stage1b").exists() else 0
+        n_s2c = len(list((wd / "stage2c").glob("cal_*.pkl"))) if (wd / "stage2c").exists() else 0
+        n_bun = len(list((wd / "stage2").glob("archive_*_bundle.pkl"))) if (wd / "stage2").exists() else 0
+        n_diag = len(list((wd / "stage2").glob("archive_*_diag.json"))) if (wd / "stage2").exists() else 0
+
+        fam_receipts: List[Dict[str, Any]] = []
         if (wd / "receipts").exists():
             for p in sorted((wd / "receipts").glob("*.json")):
-                receipts.append(json.loads(p.read_text(encoding="utf-8")))
-    c_paid_off = float(sum(r.get("core_hours_eff_workers_wall", 0.0) for r in receipts))
-    c_item_off = float(sum(r.get("core_hours_item_wall_sum", 0.0) for r in receipts))
-    rem = HARD_CAP_PAID_CORE_HOURS - c_paid_off
+                fam_receipts.append(json.loads(p.read_text(encoding="utf-8")))
+        receipts.extend(fam_receipts)
 
-    # Worst-case nominal cap for 10 arms x 72 targets x 2 families = 12.0 h per archive
-    nom_3arch = 3 * 72 * len(ALL_ARMS) * 2 * 30.0 / 3600.0  # 36.0 h
-    nom_2arch = 2 * 72 * len(ALL_ARMS) * 2 * 30.0 / 3600.0  # 24.0 h
-    if rem >= nom_3arch:
+        has_tgt_receipt = any(r.get("stage") in ("stage1_targets", "stage3_eval") for r in fam_receipts)
+        targets_untouched = bool(n_s1_tgt == 0 and (not has_tgt_receipt))
+        if not targets_untouched:
+            all_targets_untouched = False
+
+        ok_stages = {r.get("stage") for r in fam_receipts if r.get("status", "ok") == "ok"}
+        missing_stages = [st for st in REQUIRED_PRE_GATE_STAGES if st not in ok_stages]
+        ok_fam = bool(
+            n_s1_src == N_SOURCES_PER_FAMILY
+            and n_s1b == N_ARCHIVES * N_TRN
+            and n_s2c == N_ARCHIVES * N_CAL
+            and n_bun == N_ARCHIVES
+            and n_diag == N_ARCHIVES
+            and len(missing_stages) == 0
+        )
+        if not ok_fam:
+            all_complete = False
+        completeness[fam] = {
+            "stage1_sources": n_s1_src,
+            "stage1_targets_preexisting": n_s1_tgt,
+            "targets_untouched": targets_untouched,
+            "stage1b": n_s1b,
+            "stage2c": n_s2c,
+            "bundles": n_bun,
+            "archive_diags": n_diag,
+            "missing_ok_stage_receipts": missing_stages,
+            "n_receipts": len(fam_receipts),
+            "complete": ok_fam,
+        }
+
+    c_paid_pre = float(sum(r.get("core_hours_eff_workers_wall", 0.0) for r in receipts))
+    c_item_pre = float(sum(r.get("core_hours_item_wall_sum", 0.0) for r in receipts))
+    rem = HARD_CAP_PAID_CORE_HOURS - c_paid_pre
+
+    # Exact shard-wave worst-case paid reservation formula: W * ceil(N / W) * T_max / 3600 + C_startup
+    w_s1t = int(workers_s1t)
+    w_s3 = int(workers_s3)
+    waves_s1t = int(math.ceil(N_TARGETS_PER_FAMILY / w_s1t))
+    t_s1t_max = float(s1t_time_limit) + 5.0  # includes pre-decision LP feature extraction + pickle flush
+    c_startup_s1t_fam = 0.15
+    res_s1t_combined = 2.0 * (w_s1t * waves_s1t * t_s1t_max / 3600.0 + c_startup_s1t_fam)
+
+    t_blk_max = float(len(ALL_ARMS)) * float(s3_time_limit) + 5.0  # 10 arms x 30s + 0.5s/arm overhead/teardown
+    c_startup_s3_fam = 0.50
+    waves_s3_3arch = int(math.ceil((3 * N_TARGETS_PER_FAMILY) / w_s3))
+    waves_s3_2arch = int(math.ceil((2 * N_TARGETS_PER_FAMILY) / w_s3))
+    res_s3_3arch = 2.0 * (w_s3 * waves_s3_3arch * t_blk_max / 3600.0 + c_startup_s3_fam)
+    res_s3_2arch = 2.0 * (w_s3 * waves_s3_2arch * t_blk_max / 3600.0 + c_startup_s3_fam)
+
+    total_res_3arch = res_s1t_combined + res_s3_3arch
+    total_res_2arch = res_s1t_combined + res_s3_2arch
+
+    if (not all_complete) or len(receipts) == 0:
+        decision = "ABORT_INCOMPLETE_PRE_GATE_ARTIFACTS"
+        authorized_archives = 0
+        reserved_s3 = 0.0
+        reserved_total = 0.0
+        max_waves_s3 = 0
+    elif not all_targets_untouched:
+        decision = "ABORT_CONFIRMATION_TARGETS_ALREADY_TOUCHED"
+        authorized_archives = 0
+        reserved_s3 = 0.0
+        reserved_total = 0.0
+        max_waves_s3 = 0
+    elif rem >= total_res_3arch:
         decision = "AUTHORIZED_FULL_3_ARCHIVES"
         authorized_archives = 3
-        reserved_nominal = nom_3arch
-    elif rem >= nom_2arch:
+        reserved_s3 = res_s3_3arch
+        reserved_total = total_res_3arch
+        max_waves_s3 = waves_s3_3arch
+    elif rem >= total_res_2arch:
         decision = "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES"
         authorized_archives = 2
-        reserved_nominal = nom_2arch
+        reserved_s3 = res_s3_2arch
+        reserved_total = total_res_2arch
+        max_waves_s3 = waves_s3_2arch
     else:
         decision = "ABORT_INSUFFICIENT_BUDGET_FOR_BALANCED_COHORT"
         authorized_archives = 0
-        reserved_nominal = 0.0
+        reserved_s3 = 0.0
+        reserved_total = 0.0
+        max_waves_s3 = 0
 
     report = {
+        "gate_schema": "optionc_study2_pretarget_gate_v2p1",
+        "gate_id": uuid.uuid4().hex,
+        "manifest_schema": MANIFEST_SCHEMA,
+        "git_commit": git_commit,
+        "code_sha256": code_sha256,
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "work_dir_mmcn": str(work_dir_mmcn.resolve()),
+        "work_dir_mcnf": str(work_dir_mcnf.resolve()),
+        "work_dir_by_family": {
+            "mmcn_p1": str(work_dir_mmcn.resolve()),
+            "mcnf_b": str(work_dir_mcnf.resolve()),
+        },
+        "budget_ledger_path": str(ledger_path),
+        "budget_lock_path": str(lock_path),
+        "arms": list(ALL_ARMS),
         "hard_cap_paid_core_hours": HARD_CAP_PAID_CORE_HOURS,
-        "offline_paid_allocated_core_hours": c_paid_off,
-        "offline_item_wall_core_hours": c_item_off,
+        "pre_gate_completeness": completeness,
+        "targets_untouched_before_lock": all_targets_untouched,
+        "pre_gate_paid_allocated_core_hours": c_paid_pre,
+        "pre_gate_item_wall_core_hours": c_item_pre,
         "remaining_paid_core_hours": rem,
-        "nominal_stage3_cap_3arch_h": nom_3arch,
-        "nominal_stage3_cap_2arch_h": nom_2arch,
+        "stage1_targets_authorized": bool(authorized_archives > 0),
+        "stage1_targets_time_limit": float(s1t_time_limit),
+        "stage1_targets_planned_workers_per_family": w_s1t,
+        "stage1_targets_max_waves_per_family": waves_s1t if authorized_archives > 0 else 0,
+        "reserved_stage1_targets_combined_h": res_s1t_combined,
+        "stage3_time_limit": float(s3_time_limit),
+        "stage3_planned_workers_per_family": w_s3,
+        "stage3_max_waves_per_family": max_waves_s3,
+        "reserved_stage3_3arch_combined_h": res_s3_3arch,
+        "reserved_stage3_2arch_combined_h": res_s3_2arch,
+        "reserved_total_post_gate_3arch_h": total_res_3arch,
+        "reserved_total_post_gate_2arch_h": total_res_2arch,
         "decision": decision,
         "authorized_archives_per_family": authorized_archives,
-        "reserved_nominal_stage3_h": reserved_nominal,
-        "n_offline_receipts": len(receipts),
+        "reserved_stage3_authorized_h": reserved_s3,
+        "reserved_total_post_gate_authorized_h": reserved_total,
+        "n_pre_gate_receipts": len(receipts),
     }
     if out_json is not None:
-        out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(json.dumps(report, indent=2), flush=True)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(_dumps_strict_json(report, indent=2), encoding="utf-8")
+    print(_dumps_strict_json(report, indent=2), flush=True)
     return report
 
 
@@ -779,12 +1286,22 @@ def check_budget_gate(work_dir_mmcn: Path, work_dir_mcnf: Path, out_json: Option
 # Stage 3: Strict R5-1 Atomic 10-Arm Evaluation Across Reserved Blocks
 # =============================================================================
 
-def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dict[int, Dict[str, Any]], budget_sec: float = 30.0) -> Dict[str, Any]:
+def _eval_block(
+    family: str,
+    work_dir: Path,
+    block: Dict[str, Any],
+    bundles: Dict[int, Dict[str, Any]],
+    budget_sec: float = 30.0,
+    gate_id: Optional[str] = None,
+) -> Dict[str, Any]:
     t_blk0 = time.monotonic()
     a_id = int(block["archive_id"])
     t_item = block["target_item"]
     bundle = bundles[a_id]
     ref = pickle.load((work_dir / "stage1" / f"item_{t_item['item_index']:04d}.pkl").open("rb"))
+    # V2-P0-1: Strict reference identity validation BEFORE executing ANY arm!
+    _assert_reference_identity(ref, family, t_item)
+    assert str(t_item["role"]) == "target", f"Expected target item in Stage 3, got role={t_item['role']!r}"
     inst = make_inst(family, t_item)
     u_ref, l_ref = float(ref["u_ref"]), float(ref["l_ref"])
     y_ref = ref["cold_trace"].y_final
@@ -932,7 +1449,6 @@ def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dic
                 m["wall_sec"] = tr.wall_sec
                 m["n_fixed_binaries"] = 0
                 m["witness_retained"] = True
-                m["lp_lift_pct_of_opt"] = 0.0
                 arm_results[arm] = m
                 continue
 
@@ -944,7 +1460,6 @@ def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dic
                 m["wall_sec"] = m["overhead_sec"]
                 m["n_fixed_binaries"] = 0
                 m["witness_retained"] = False
-                m["lp_lift_pct_of_opt"] = 0.0
                 arm_results[arm] = m
                 continue
 
@@ -971,11 +1486,7 @@ def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dic
             m["wall_sec"] = tr.wall_sec
             m["n_fixed_binaries"] = int(n_fix)
             m["witness_retained"] = bool(y_ref is not None and np.all(np.round(y_ref) >= lb - 1e-6) and np.all(np.round(y_ref) <= ub + 1e-6))
-
-            # Strictly post-arm offline LP diagnostic (outside arm timer)
-            h_lp_c, _ = build_mcnf_highs(inst, lp_relaxation=True, bin_lb_ub=(lb, ub))
-            z_lp_cut, _ = solve_lp_value(h_lp_c, time_limit=10.0)
-            m["lp_lift_pct_of_opt"] = 100.0 * (z_lp_cut - feats.z_lp) / u_ref if (math.isfinite(z_lp_cut) and u_ref > 0) else 0.0
+            # Zero unreserved post-arm LP solves in Stage 3 (Codex P1-1 closure)
             arm_results[arm] = m
 
         elif arm == "OptSet-Coord-EB+B0":
@@ -1032,6 +1543,9 @@ def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dic
             arm_results[arm] = m
 
     return {
+        "manifest_schema": MANIFEST_SCHEMA,
+        "gate_id": gate_id,
+        "family": family,
         "block_index": block["block_index"],
         "archive_id": a_id,
         "item": t_item,
@@ -1045,55 +1559,93 @@ def _eval_block(family: str, work_dir: Path, block: Dict[str, Any], bundles: Dic
     }
 
 
-def run_stage3_eval(family: str, work_dir: Path, start_idx: int, end_idx: int, workers: int, shard_id: str, budget_sec: float, n_archives: int = N_ARCHIVES) -> None:
-    mf = build_confirmation_manifest(family, n_archives=n_archives)
-    blocks = mf["eval_blocks"][start_idx:end_idx]
+def run_stage3_eval(
+    family: str,
+    work_dir: Path,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    shard_id: str,
+    budget_sec: float,
+    n_archives: int = N_ARCHIVES,
+    admission_id: Optional[str] = None,
+    gate_id: Optional[str] = None,
+) -> None:
+    # ALWAYS build canonical N_ARCHIVES=3 manifest so target item_index (360..431) never shifts under Tier-B! (V2-P0-1)
+    mf = build_confirmation_manifest(family, n_archives=N_ARCHIVES)
+    eligible_blocks = [b for b in mf["eval_blocks"] if int(b["archive_id"]) < int(n_archives)]
+    blocks = eligible_blocks[start_idx:end_idx]
     bundles = {a: pickle.load((work_dir / "stage2" / f"archive_{a}_bundle.pkl").open("rb")) for a in range(int(n_archives))}
     (work_dir / "stage3").mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
     eff_w = max(1, min(int(workers), len(blocks)))
     sum_w = 0.0
-    with ProcessPoolExecutor(max_workers=eff_w) as ex:
-        futs = {ex.submit(_eval_block, family, work_dir, blk, bundles, budget_sec): blk for blk in blocks}
-        for fut in as_completed(futs):
-            blk = futs[fut]
-            res = fut.result()
-            sum_w += res["block_wall_sec"]
-            (work_dir / "stage3" / f"block_{blk['block_index']:04d}.json").write_text(json.dumps(res), encoding="utf-8")
-    wall = time.monotonic() - t0
-    _write_receipt(
-        work_dir,
-        f"s3_{shard_id}.json",
-        {
-            "stage": "stage3_eval",
-            "family": family,
-            "shard_id": shard_id,
-            "node": socket.gethostname(),
-            "n_items": len(blocks),
-            "eff_workers": eff_w,
-            "wall_sec": wall,
-            "sum_item_wall_sec": sum_w,
-            "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
-            "core_hours_item_wall_sum": sum_w / 3600.0,
-            "completed_utc": datetime.now(timezone.utc).isoformat(),
-        },
-    )
+    n_done = 0
+    status = "ok"
+    try:
+        with ProcessPoolExecutor(max_workers=eff_w) as ex:
+            futs = {ex.submit(_eval_block, family, work_dir, blk, bundles, budget_sec, gate_id): blk for blk in blocks}
+            for fut in as_completed(futs):
+                blk = futs[fut]
+                res = fut.result()
+                sum_w += res["block_wall_sec"]
+                n_done += 1
+                (work_dir / "stage3" / f"block_{blk['block_index']:04d}.json").write_text(
+                    _dumps_strict_json(_sanitize_diag_infs(res), indent=None), encoding="utf-8"
+                )
+    except BaseException:
+        status = "failed"
+        raise
+    finally:
+        wall = time.monotonic() - t0
+        _write_receipt(
+            work_dir,
+            f"s3_{shard_id}",
+            {
+                "stage": "stage3_eval",
+                "status": status,
+                "admission_id": admission_id,
+                "family": family,
+                "shard_id": shard_id,
+                "node": socket.gethostname(),
+                "n_archives_authorized": int(n_archives),
+                "n_items_planned": len(blocks),
+                "n_items": n_done,
+                "eff_workers": eff_w,
+                "time_limit_sec": float(budget_sec),
+                "wall_sec": wall,
+                "sum_item_wall_sec": sum_w,
+                "core_hours_eff_workers_wall": eff_w * wall / 3600.0,
+                "core_hours_item_wall_sum": sum_w / 3600.0,
+                "completed_utc": datetime.now(timezone.utc).isoformat(),
+            },
+        )
 
 
 # =============================================================================
 # Stage 4: Zero-Recompute Aggregation + Global 4-Hypothesis Holm (FWER = 0.05)
 # =============================================================================
 
-def _target_averaged_vectors(evals_split: List[Dict[str, Any]], arm: str, metric: str) -> Tuple[List[int], np.ndarray]:
+def _target_averaged_vectors(evals_split: List[Dict[str, Any]], arm: str, metric: str, n_archives_expected: Optional[int] = None) -> Tuple[List[int], np.ndarray]:
     """Average metric per target over realized outer archives (returns sorted target IDs and vector)."""
     by_t: Dict[int, List[float]] = {}
     for e in evals_split:
         tid = int(e["item"]["item_index"])
-        v = float(e["arms"][arm][metric])
+        raw_v = e["arms"][arm][metric]
         if metric in ("t_disc_lref", "t_disc_uref"):
-            v = min(v, 30.0)
+            v = 30.0 if (raw_v is None) else min(float(raw_v), 30.0)
+        else:
+            if raw_v is None or (not math.isfinite(float(raw_v))):
+                raise ValueError(f"Non-finite primary metric {metric!r} for arm={arm!r}, target={tid}: {raw_v!r}")
+            v = float(raw_v)
         by_t.setdefault(tid, []).append(v)
     tids = sorted(by_t.keys())
+    if n_archives_expected is not None:
+        for t in tids:
+            if len(by_t[t]) != int(n_archives_expected):
+                raise RuntimeError(
+                    f"Unbalanced archive count for target={t}, arm={arm!r}: got {len(by_t[t])}, expected {n_archives_expected}."
+                )
     return tids, np.array([float(np.mean(by_t[t])) for t in tids], dtype=np.float64)
 
 
@@ -1106,19 +1658,101 @@ def _theorem4_capped_floor_integral(t_disc_vals: Sequence[float], alpha: float =
     return float(np.trapz(integrand, grid))
 
 
-def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: int = N_ARCHIVES) -> Dict[str, Any]:
+def aggregate_family(
+    family: str,
+    work_dir: Path,
+    out_json: Path,
+    n_archives: int = N_ARCHIVES,
+    gate_json: Optional[Path] = None,
+) -> Dict[str, Any]:
+    if int(n_archives) not in (2, 3):
+        raise ValueError(f"Invalid n_archives={n_archives}; preregistered balanced cohorts require 2 or 3 archives.")
+    cur_commit = _get_git_commit()
+    cur_code_sha = _get_code_sha256()
+    bound_gate_id: Optional[str] = None
+    if gate_json is not None:
+        gate = json.loads(gate_json.read_text(encoding="utf-8"))
+        if gate.get("manifest_schema") != MANIFEST_SCHEMA:
+            raise RuntimeError(f"Gate manifest_schema mismatch in aggregate: {gate.get('manifest_schema')!r}")
+        if int(gate.get("authorized_archives_per_family", 0)) != int(n_archives):
+            raise RuntimeError(
+                f"Aggregate n_archives={n_archives} does not match locked gate tier {gate.get('authorized_archives_per_family')}."
+            )
+        exp_wd = (gate.get("work_dir_by_family") or {}).get(family)
+        if not exp_wd or str(work_dir.resolve()) != str(exp_wd):
+            raise RuntimeError(f"Aggregate work_dir {work_dir.resolve()} does not match gate binding {exp_wd!r}.")
+        if gate.get("git_commit") != cur_commit or gate.get("code_sha256") != cur_code_sha:
+            raise RuntimeError("Aggregate code/commit identity does not match gate receipt.")
+        if not gate.get("gate_id"):
+            raise RuntimeError("Gate receipt missing required gate_id.")
+        bound_gate_id = str(gate["gate_id"])
+
+    mf = build_confirmation_manifest(family, n_archives=N_ARCHIVES)
+    expected_blocks = [b for b in mf["eval_blocks"] if int(b["archive_id"]) < int(n_archives)]
+    expected_by_bidx = {int(b["block_index"]): b for b in expected_blocks}
+    expected_seed_by_tid = {int(t["item_index"]): int(t["seed"]) for t in mf["target_items"]}
+
     s2_diags = [json.loads((work_dir / "stage2" / f"archive_{a}_diag.json").read_text(encoding="utf-8")) for a in range(int(n_archives))]
     evals = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((work_dir / "stage3").glob("block_*.json"))]
-    evals = [e for e in evals if int(e["archive_id"]) < int(n_archives)]
+
+    # V2-P1-3: Exact canonical block_index -> (archive_id, target_item, seed, instance_id, split) verification!
+    # Never silently filter out extraneous archive blocks or accept missing family/manifest_schema!
+    seen_bidx = set()
+    for e in evals:
+        if e.get("family") != family:
+            raise RuntimeError(f"Foreign or missing family in Stage-3 block: got {e.get('family')!r}, expected {family!r}")
+        if e.get("manifest_schema") != MANIFEST_SCHEMA:
+            raise RuntimeError(
+                f"Foreign or missing manifest_schema in Stage-3 block: got {e.get('manifest_schema')!r}, expected {MANIFEST_SCHEMA!r}"
+            )
+        if bound_gate_id is not None and e.get("gate_id") != bound_gate_id:
+            raise RuntimeError(
+                f"Stage-3 block gate_id mismatch: block={e.get('gate_id')!r}, expected bound gate_id={bound_gate_id!r}."
+            )
+        b_id = int(e["block_index"])
+        if b_id not in expected_by_bidx:
+            raise RuntimeError(
+                f"Unexpected or out-of-tier block_index={b_id} (archive_id={e.get('archive_id')}) for n_archives={n_archives}."
+            )
+        if b_id in seen_bidx:
+            raise RuntimeError(f"Duplicate block_index={b_id} detected in {work_dir / 'stage3'}.")
+        exp_b = expected_by_bidx[b_id]
+        exp_t = exp_b["target_item"]
+        if int(e["archive_id"]) != int(exp_b["archive_id"]):
+            raise RuntimeError(f"Swapped archive_id in block {b_id}: got {e['archive_id']}, expected {exp_b['archive_id']}")
+        it = e["item"]
+        if (
+            int(it["item_index"]) != int(exp_t["item_index"])
+            or int(it["seed"]) != int(exp_t["seed"])
+            or str(it["instance_id"]) != str(exp_t["instance_id"])
+            or str(it["role"]) != "target"
+            or str(it["split"]) != str(exp_t["split"])
+        ):
+            raise RuntimeError(f"Target identity mismatch in block {b_id}: got {it!r}, expected {exp_t!r}")
+        if set(e["arms"].keys()) != set(ALL_ARMS):
+            raise RuntimeError(f"Incomplete arm set in block {b_id}: got {sorted(e['arms'].keys())}, expected {list(ALL_ARMS)}")
+        seen_bidx.add(b_id)
+
+    if seen_bidx != set(expected_by_bidx.keys()) or len(evals) != len(expected_blocks):
+        missing = sorted(set(expected_by_bidx.keys()) - seen_bidx)[:10]
+        raise RuntimeError(
+            f"Incomplete Stage-3 block matrix for {family}: loaded {len(evals)}/{len(expected_blocks)}, "
+            f"missing block_index sample={missing}"
+        )
+
     receipts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((work_dir / "receipts").glob("*.json"))]
 
     cfg = FAMILY_SPECS[family]
-    splits = ("test_id", f"test_ood_{cfg['ood_a']}", f"test_ood_{cfg['ood_b']}")
+    splits = (
+        ("test_id", N_ID),
+        (f"test_ood_{cfg['ood_a']}", N_OOD_A),
+        (f"test_ood_{cfg['ood_b']}", N_OOD_B),
+    )
     by_split: Dict[str, Any] = {}
-    for sp in splits:
+    for sp, exp_n_t in splits:
         sub = [e for e in evals if e["item"]["split"] == sp]
-        if not sub:
-            continue
+        if len(sub) != exp_n_t * int(n_archives):
+            raise RuntimeError(f"Split {sp!r} unbalanced: got {len(sub)} blocks, expected {exp_n_t * int(n_archives)}")
         arm_table: Dict[str, Any] = {}
         for arm in ALL_ARMS:
             recs = [e["arms"][arm] for e in sub]
@@ -1127,6 +1761,8 @@ def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: in
             for a in range(int(n_archives)):
                 sub_a = [e["arms"][arm]["snapshots"]["B30"] for e in sub if int(e["archive_id"]) == a]
                 na = len(sub_a)
+                if na != exp_n_t:
+                    raise RuntimeError(f"Archive {a} split {sp} has {na} targets, expected {exp_n_t}")
                 nb = int(sum(1 for s in sub_a if s["false_cert_bad"]))
                 nam = int(sum(1 for s in sub_a if s["false_cert_ambig"]))
                 cp_b = clopper_pearson_ci(nb, na)
@@ -1153,12 +1789,13 @@ def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: in
             t_bad_means = np.array([float(np.mean(v)) for v in by_t_bad.values()], dtype=np.float64)
             t_ba_means = np.array([float(np.mean(v)) for v in by_t_ba.values()], dtype=np.float64)
 
-            _, td_u_vec = _target_averaged_vectors(sub, arm, "t_disc_uref")
-            _, td_l_vec = _target_averaged_vectors(sub, arm, "t_disc_lref")
-            _, yp_vec = _target_averaged_vectors(sub, arm, "y_primary")
-            _, yo_vec = _target_averaged_vectors(sub, arm, "y_opt")
-            _, yr_vec = _target_averaged_vectors(sub, arm, "y_raw")
+            _, td_u_vec = _target_averaged_vectors(sub, arm, "t_disc_uref", n_archives_expected=n_archives)
+            _, td_l_vec = _target_averaged_vectors(sub, arm, "t_disc_lref", n_archives_expected=n_archives)
+            _, yp_vec = _target_averaged_vectors(sub, arm, "y_primary", n_archives_expected=n_archives)
+            _, yo_vec = _target_averaged_vectors(sub, arm, "y_opt", n_archives_expected=n_archives)
+            _, yr_vec = _target_averaged_vectors(sub, arm, "y_raw", n_archives_expected=n_archives)
 
+            td_u_capped_all = [30.0 if r["t_disc_uref"] is None else min(float(r["t_disc_uref"]), 30.0) for r in recs]
             row: Dict[str, Any] = {
                 "n_blocks": len(recs),
                 "n_targets": int(yp_vec.size),
@@ -1168,7 +1805,7 @@ def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: in
                 "y_raw_mean_s": float(np.mean(yr_vec)),
                 "t_disc_lref_mean_s": float(np.mean(td_l_vec)),
                 "t_disc_uref_mean_s": float(np.mean(td_u_vec)),
-                "thm4_capped_floor_uref_s": _theorem4_capped_floor_integral([min(r["t_disc_uref"], 30.0) for r in recs], alpha=0.05, B=30.0),
+                "thm4_capped_floor_uref_s": _theorem4_capped_floor_integral(td_u_capped_all, alpha=0.05, B=30.0),
                 "overhead_mean_s": float(np.mean([r["overhead_sec"] for r in recs])),
                 "target_cluster_bad_rate": float(np.mean(t_bad_means)),
                 "target_cluster_bad_or_ambig_rate": float(np.mean(t_ba_means)),
@@ -1178,45 +1815,56 @@ def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: in
                 row["fixed_bin_mean"] = float(np.mean([r["n_fixed_binaries"] for r in recs]))
             if "witness_retained" in recs[0]:
                 row["witness_retained_rate"] = float(np.mean([1.0 if r["witness_retained"] else 0.0 for r in recs]))
-            if "lp_lift_pct_of_opt" in recs[0]:
-                row["lp_lift_pct_mean"] = float(np.mean([r["lp_lift_pct_of_opt"] for r in recs]))
             if "ood_triggered" in recs[0]:
                 row["ood_triggered_rate"] = float(np.mean([1.0 if r["ood_triggered"] else 0.0 for r in recs]))
             for b in BUDGET_GRID:
                 bk = f"B{int(b)}"
                 sn = [r["snapshots"][bk] for r in recs]
-                fin_gl = [s["gap_over_lref"] * 100.0 for s in sn if math.isfinite(s["gap_over_lref"])]
+                fin_gl = [float(s["gap_over_lref"]) * 100.0 for s in sn if s["gap_over_lref"] is not None and math.isfinite(float(s["gap_over_lref"]))]
                 row[bk] = {
                     "cert_rate": float(np.mean([1.0 if s["certified"] else 0.0 for s in sn])),
                     "delivered_good_rate": float(np.mean([1.0 if s["delivered_good"] else 0.0 for s in sn])),
                     "delivered_not_bad_rate": float(np.mean([1.0 if s["delivered_not_bad"] else 0.0 for s in sn])),
                     "n_bad": int(sum(1 for s in sn if s["false_cert_bad"])),
                     "n_ambig": int(sum(1 for s in sn if s["false_cert_ambig"])),
-                    "gap_over_lref_mean_pct": float(np.mean(fin_gl)) if fin_gl else float("inf"),
+                    "n_finite_gap_incumbents": len(fin_gl),
+                    "gap_over_lref_mean_pct": float(np.mean(fin_gl)) if fin_gl else None,
                 }
             arm_table[arm] = row
+        fin_lp_gaps = [float(e["pure_lp_gap_pct"]) for e in sub if e["pure_lp_gap_pct"] is not None and math.isfinite(float(e["pure_lp_gap_pct"]))]
+        fin_rc_gaps = [float(e["root_cut_gap_pct"]) for e in sub if e["root_cut_gap_pct"] is not None and math.isfinite(float(e["root_cut_gap_pct"]))]
         by_split[sp] = {
             "n_blocks": len(sub),
-            "pure_lp_gap_mean_pct": float(np.mean([e["pure_lp_gap_pct"] for e in sub])),
-            "root_cut_gap_mean_pct": float(np.mean([e["root_cut_gap_pct"] for e in sub])),
+            "pure_lp_gap_mean_pct": float(np.mean(fin_lp_gaps)) if fin_lp_gaps else None,
+            "root_cut_gap_mean_pct": float(np.mean(fin_rc_gaps)) if fin_rc_gaps else None,
             "arms": arm_table,
         }
 
-    # Save target-level ID vectors for exact global 4-hypothesis Holm synthesis
+    # Save target-level ID vectors + explicit target_id_order & target_seed_order for exact global 4-hypothesis Holm synthesis
     evals_id = [e for e in evals if e["item"]["split"] == "test_id"]
+    target_id_order, _ = _target_averaged_vectors(evals_id, ALL_ARMS[0], "y_primary", n_archives_expected=n_archives)
+    assert len(target_id_order) == N_ID, f"Expected {N_ID} ID targets, got {len(target_id_order)}"
+    target_seed_order = [expected_seed_by_tid[t] for t in target_id_order]
+
     target_id_vectors: Dict[str, Dict[str, List[float]]] = {}
-    if evals_id:
-        for arm in ALL_ARMS:
-            target_id_vectors[arm] = {
-                "y_primary": _target_averaged_vectors(evals_id, arm, "y_primary")[1].tolist(),
-                "y_opt": _target_averaged_vectors(evals_id, arm, "y_opt")[1].tolist(),
-                "y_raw": _target_averaged_vectors(evals_id, arm, "y_raw")[1].tolist(),
-                "t_disc_lref": _target_averaged_vectors(evals_id, arm, "t_disc_lref")[1].tolist(),
-                "t_disc_uref": _target_averaged_vectors(evals_id, arm, "t_disc_uref")[1].tolist(),
-            }
+    for arm in ALL_ARMS:
+        tids_chk, v_yp = _target_averaged_vectors(evals_id, arm, "y_primary", n_archives_expected=n_archives)
+        assert tids_chk == target_id_order
+        target_id_vectors[arm] = {
+            "y_primary": v_yp.tolist(),
+            "y_opt": _target_averaged_vectors(evals_id, arm, "y_opt", n_archives_expected=n_archives)[1].tolist(),
+            "y_raw": _target_averaged_vectors(evals_id, arm, "y_raw", n_archives_expected=n_archives)[1].tolist(),
+            "t_disc_lref": _target_averaged_vectors(evals_id, arm, "t_disc_lref", n_archives_expected=n_archives)[1].tolist(),
+            "t_disc_uref": _target_averaged_vectors(evals_id, arm, "t_disc_uref", n_archives_expected=n_archives)[1].tolist(),
+        }
 
     summary = {
-        "schema_version": "optionc_study2_confirmation_v2",
+        "schema_version": "optionc_study2_confirmation_v2p1",
+        "manifest_schema": MANIFEST_SCHEMA,
+        "git_commit": cur_commit,
+        "code_sha256": cur_code_sha,
+        "gate_id": bound_gate_id,
+        "work_dir_resolved": str(work_dir.resolve()),
         "generated_utc": datetime.now(timezone.utc).isoformat(),
         "family": family,
         "spec": cfg,
@@ -1226,71 +1874,172 @@ def aggregate_family(family: str, work_dir: Path, out_json: Path, n_archives: in
         "total_core_hours_item_wall_sum": float(sum(r["core_hours_item_wall_sum"] for r in receipts)),
         "stage2_archive_diagnostics": s2_diags,
         "by_split": by_split,
+        "target_id_order": target_id_order,
+        "target_seed_order": target_seed_order,
         "target_id_vectors": target_id_vectors,
         "receipts": receipts,
     }
     out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    out_json.write_text(_dumps_strict_json(summary, indent=2), encoding="utf-8")
     print(f"Wrote {out_json} (blocks={len(evals)}, paid_ch={summary['total_core_hours_paid_allocated']:.3f}h)", flush=True)
     return summary
 
 
-def run_global_holm(mmcn_json: Path, mcnf_json: Path, out_json: Path) -> Dict[str, Any]:
+def welch_interaction_test(s3: Sequence[float], s2: Sequence[float], seed: int = 2026, n_boot: int = 10000) -> Dict[str, Any]:
+    """V2-P0-2 hardened Welch two-sample one-sided profile-interaction test + bootstrap sensitivity."""
+    a3 = np.asarray(s3, dtype=np.float64)
+    a2 = np.asarray(s2, dtype=np.float64)
+    if not (np.all(np.isfinite(a3)) and np.all(np.isfinite(a2)) and a3.size >= 2 and a2.size >= 2):
+        raise ValueError("Non-finite or undersized input arrays passed to welch_interaction_test.")
+    diff_mean = float(np.mean(a3) - np.mean(a2))
+    v3_s = float(np.var(a3, ddof=1))
+    v2_s = float(np.var(a2, ddof=1))
+    if v3_s <= 1e-18 and v2_s <= 1e-18:
+        t_stat: Optional[float] = 0.0 if abs(diff_mean) <= 1e-15 else None
+        t_stat_status = "pos_inf" if diff_mean > 1e-15 else ("neg_inf" if diff_mean < -1e-15 else "zero")
+        df_val = float(a3.size + a2.size - 2)
+        p_one = 0.0 if diff_mean > 1e-15 else 1.0
+    else:
+        res = stats.ttest_ind(a3, a2, equal_var=False, alternative="greater")
+        t_stat = float(res.statistic)
+        t_stat_status = "finite"
+        df_val = float(res.df)
+        p_one = float(res.pvalue)
+        if not math.isfinite(t_stat):
+            raise ValueError(f"Welch t-test returned non-finite t_stat={t_stat!r}")
+    p_one = validate_p_value(p_one, "welch_interaction_test.p_one_sided_t")
+
+    rng = np.random.default_rng(int(seed))
+    b3 = np.mean(a3[rng.integers(0, a3.size, size=(int(n_boot), a3.size))], axis=1)
+    b2 = np.mean(a2[rng.integers(0, a2.size, size=(int(n_boot), a2.size))], axis=1)
+    diff_b = b3 - b2
+    p_boot = validate_p_value(
+        float((1 + np.sum(diff_b <= 0.0)) / (int(n_boot) + 1)),
+        "welch_interaction_test.p_one_sided_boot",
+    )
+    return {
+        "n_profile_III": int(a3.size),
+        "n_profile_II": int(a2.size),
+        "mean_saving_profile_III": float(np.mean(a3)),
+        "mean_saving_profile_II": float(np.mean(a2)),
+        "interaction_diff_s": diff_mean,
+        "t_stat": t_stat,
+        "t_stat_status": t_stat_status,
+        "df": df_val,
+        "p_one_sided_t": float(p_one),
+        "p_one_sided_boot": float(p_boot),
+    }
+
+
+def run_global_holm(
+    mmcn_json: Path,
+    mcnf_json: Path,
+    out_json: Path,
+    gate_json: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Compute ONE study-wide 4-hypothesis Holm adjustment (H_III_1, H_III_2, H_III_3, H_cross; FWER=0.05)."""
     d3 = json.loads(mmcn_json.read_text(encoding="utf-8"))
     d2 = json.loads(mcnf_json.read_text(encoding="utf-8"))
+
+    # V2-P1-3: Validate canonical family, manifest_schema, balanced tier (2 or 3), and exact target IDs & seeds!
+    if d3.get("family") != "mmcn_p1" or d2.get("family") != "mcnf_b":
+        raise RuntimeError(f"Wrong family inputs to global-holm: mmcn={d3.get('family')!r}, mcnf={d2.get('family')!r}")
+    if d3.get("manifest_schema") != MANIFEST_SCHEMA or d2.get("manifest_schema") != MANIFEST_SCHEMA:
+        raise RuntimeError(
+            f"Manifest schema mismatch in global-holm: mmcn={d3.get('manifest_schema')!r}, mcnf={d2.get('manifest_schema')!r}"
+        )
+    n_arch_3 = int(d3["n_archives_used"])
+    n_arch_2 = int(d2["n_archives_used"])
+    if n_arch_3 not in (2, 3) or n_arch_3 != n_arch_2:
+        raise RuntimeError(f"Mismatched or non-preregistered archive tiers across families: mmcn={n_arch_3}, mcnf={n_arch_2}")
+    if gate_json is not None:
+        gate = json.loads(gate_json.read_text(encoding="utf-8"))
+        cur_commit = _get_git_commit()
+        cur_code_sha = _get_code_sha256()
+        if int(gate.get("authorized_archives_per_family", 0)) != n_arch_3:
+            raise RuntimeError(
+                f"global-holm archive tier {n_arch_3} does not match locked gate tier {gate.get('authorized_archives_per_family')}."
+            )
+        g_id = gate.get("gate_id")
+        if not g_id or d3.get("gate_id") != g_id or d2.get("gate_id") != g_id:
+            raise RuntimeError(
+                f"global-holm gate_id mismatch: gate={g_id!r}, mmcn={d3.get('gate_id')!r}, mcnf={d2.get('gate_id')!r}"
+            )
+        wd_map = gate.get("work_dir_by_family") or {}
+        if d3.get("work_dir_resolved") != wd_map.get("mmcn_p1") or d2.get("work_dir_resolved") != wd_map.get("mcnf_b"):
+            raise RuntimeError("global-holm summary work_dir_resolved does not match gate work_dir_by_family.")
+        if (
+            gate.get("git_commit") != cur_commit
+            or d3.get("git_commit") != cur_commit
+            or d2.get("git_commit") != cur_commit
+            or gate.get("code_sha256") != cur_code_sha
+            or d3.get("code_sha256") != cur_code_sha
+            or d2.get("code_sha256") != cur_code_sha
+        ):
+            raise RuntimeError("global-holm summary commit/code digest does not match gate receipt.")
+
+    mf3 = build_confirmation_manifest("mmcn_p1", n_archives=N_ARCHIVES)
+    mf2 = build_confirmation_manifest("mcnf_b", n_archives=N_ARCHIVES)
+    exp_id_tids_3 = [int(t["item_index"]) for t in mf3["target_items"] if t["split"] == "test_id"]
+    exp_id_seeds_3 = [int(t["seed"]) for t in mf3["target_items"] if t["split"] == "test_id"]
+    exp_id_tids_2 = [int(t["item_index"]) for t in mf2["target_items"] if t["split"] == "test_id"]
+    exp_id_seeds_2 = [int(t["seed"]) for t in mf2["target_items"] if t["split"] == "test_id"]
+    if d3.get("target_id_order") != exp_id_tids_3 or d3.get("target_seed_order") != exp_id_seeds_3:
+        raise RuntimeError("MMCN target_id_order / target_seed_order does not match canonical ID manifest.")
+    if d2.get("target_id_order") != exp_id_tids_2 or d2.get("target_seed_order") != exp_id_seeds_2:
+        raise RuntimeError("MCNF target_id_order / target_seed_order does not match canonical ID manifest.")
+
     v3 = d3["target_id_vectors"]
     v2 = d2["target_id_vectors"]
+    for arm in ALL_ARMS:
+        if len(v3[arm]["y_primary"]) != N_ID or len(v2[arm]["y_primary"]) != N_ID:
+            raise RuntimeError(f"Vector length mismatch for arm={arm!r}: mmcn={len(v3[arm]['y_primary'])}, mcnf={len(v2[arm]['y_primary'])}")
 
     # H_III_1: OptSet-Coord-EB >= 25% reduction in Y_primary vs Cold-Start, Nearest-Context, OptSet-LPThresh
     h1_cold = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["Cold-Start"]["y_primary"], rel_margin=0.25)
     h1_nn = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["Nearest-Context"]["y_primary"], rel_margin=0.25)
     h1_lp = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["OptSet-LPThresh"]["y_primary"], rel_margin=0.25)
-    p_h1_t = max(h1_cold["p_one_sided_t"], h1_nn["p_one_sided_t"], h1_lp["p_one_sided_t"])
-    p_h1_b = max(h1_cold["p_one_sided_boot"], h1_nn["p_one_sided_boot"], h1_lp["p_one_sided_boot"])
+    p_h1_t = iut_max_p({"vs_Cold": h1_cold["p_one_sided_t"], "vs_NN": h1_nn["p_one_sided_t"], "vs_OptSetLP": h1_lp["p_one_sided_t"]}, "H_III_1_t")
+    p_h1_b = iut_max_p({"vs_Cold": h1_cold["p_one_sided_boot"], "vs_NN": h1_nn["p_one_sided_boot"], "vs_OptSetLP": h1_lp["p_one_sided_boot"]}, "H_III_1_boot")
 
     # H_III_2: OptSet-Coord-EB >= 25% reduction in Y_primary vs CS-Cold & CS-WarmLocPred
-    #          AND strict reference-robust discovery T_disc_loc^{L_ref} < T_disc_full^{U_ref} vs BOTH
+    #          AND strict capped discovery expectation E[min(T_disc_loc^{L_ref}, 30)] < E[min(T_disc_full^{U_ref}, 30)] vs BOTH
     h2_csc = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["CS-Cold"]["y_primary"], rel_margin=0.25)
     h2_csw = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["CS-WarmLocPred"]["y_primary"], rel_margin=0.25)
     h2_dc = paired_target_margin_test(v3["OptSet-Coord-EB"]["t_disc_lref"], v3["CS-Cold"]["t_disc_uref"], rel_margin=0.0)
     h2_dw = paired_target_margin_test(v3["OptSet-Coord-EB"]["t_disc_lref"], v3["CS-WarmLocPred"]["t_disc_uref"], rel_margin=0.0)
-    p_h2_t = max(h2_csc["p_one_sided_t"], h2_csw["p_one_sided_t"], h2_dc["p_one_sided_t"], h2_dw["p_one_sided_t"])
-    p_h2_b = max(h2_csc["p_one_sided_boot"], h2_csw["p_one_sided_boot"], h2_dc["p_one_sided_boot"], h2_dw["p_one_sided_boot"])
+    p_h2_t = iut_max_p(
+        {"vs_CS_Cold": h2_csc["p_one_sided_t"], "vs_CS_Warm": h2_csw["p_one_sided_t"], "disc_vs_CS_Cold": h2_dc["p_one_sided_t"], "disc_vs_CS_Warm": h2_dw["p_one_sided_t"]},
+        "H_III_2_t",
+    )
+    p_h2_b = iut_max_p(
+        {"vs_CS_Cold": h2_csc["p_one_sided_boot"], "vs_CS_Warm": h2_csw["p_one_sided_boot"], "disc_vs_CS_Cold": h2_dc["p_one_sided_boot"], "disc_vs_CS_Warm": h2_dw["p_one_sided_boot"]},
+        "H_III_2_boot",
+    )
 
     # H_III_3: OptSet-Coord-Equiv (zero arc IDs) >= 25% reduction in Y_primary vs Cold, NN, OptSet-LPThresh, CS-WarmLocPred
     h3_cold = paired_target_margin_test(v3["OptSet-Coord-Equiv"]["y_primary"], v3["Cold-Start"]["y_primary"], rel_margin=0.25)
     h3_nn = paired_target_margin_test(v3["OptSet-Coord-Equiv"]["y_primary"], v3["Nearest-Context"]["y_primary"], rel_margin=0.25)
     h3_lp = paired_target_margin_test(v3["OptSet-Coord-Equiv"]["y_primary"], v3["OptSet-LPThresh"]["y_primary"], rel_margin=0.25)
     h3_csw = paired_target_margin_test(v3["OptSet-Coord-Equiv"]["y_primary"], v3["CS-WarmLocPred"]["y_primary"], rel_margin=0.25)
-    p_h3_t = max(h3_cold["p_one_sided_t"], h3_nn["p_one_sided_t"], h3_lp["p_one_sided_t"], h3_csw["p_one_sided_t"])
-    p_h3_b = max(h3_cold["p_one_sided_boot"], h3_nn["p_one_sided_boot"], h3_lp["p_one_sided_boot"], h3_csw["p_one_sided_boot"])
+    p_h3_t = iut_max_p(
+        {"Equiv_vs_Cold": h3_cold["p_one_sided_t"], "Equiv_vs_NN": h3_nn["p_one_sided_t"], "Equiv_vs_OptSetLP": h3_lp["p_one_sided_t"], "Equiv_vs_CS_Warm": h3_csw["p_one_sided_t"]},
+        "H_III_3_t",
+    )
+    p_h3_b = iut_max_p(
+        {"Equiv_vs_Cold": h3_cold["p_one_sided_boot"], "Equiv_vs_NN": h3_nn["p_one_sided_boot"], "Equiv_vs_OptSetLP": h3_lp["p_one_sided_boot"], "Equiv_vs_CS_Warm": h3_csw["p_one_sided_boot"]},
+        "H_III_3_boot",
+    )
 
-    # H_cross: Profile III vs Profile II structural crossover (Welch two-sample one-sided t-test + bootstrap)
-    def _welch_interaction(s3: np.ndarray, s2: np.ndarray, seed: int = 2026) -> Dict[str, Any]:
-        res = stats.ttest_ind(s3, s2, equal_var=False, alternative="greater")
-        rng = np.random.default_rng(seed)
-        b3 = np.mean(s3[rng.integers(0, s3.size, size=(10000, s3.size))], axis=1)
-        b2 = np.mean(s2[rng.integers(0, s2.size, size=(10000, s2.size))], axis=1)
-        diff_b = b3 - b2
-        return {
-            "mean_saving_profile_III": float(np.mean(s3)),
-            "mean_saving_profile_II": float(np.mean(s2)),
-            "interaction_diff_s": float(np.mean(s3) - np.mean(s2)),
-            "t_stat": float(res.statistic),
-            "df": float(res.df),
-            "p_one_sided_t": float(res.pvalue),
-            "p_one_sided_boot": float((1 + np.sum(diff_b <= 0.0)) / 10001.0),
-        }
-
+    # H_cross: Profile III vs Profile II profile interaction (larger within-target saving on Profile III than Profile II)
     s3_csw = np.asarray(v3["CS-WarmLocPred"]["y_primary"]) - np.asarray(v3["OptSet-Coord-EB"]["y_primary"])
     s2_csw = np.asarray(v2["CS-WarmLocPred"]["y_primary"]) - np.asarray(v2["OptSet-Coord-EB"]["y_primary"])
     s3_nn = np.asarray(v3["Nearest-Context"]["y_primary"]) - np.asarray(v3["OptSet-Coord-EB"]["y_primary"])
     s2_nn = np.asarray(v2["Nearest-Context"]["y_primary"]) - np.asarray(v2["OptSet-Coord-EB"]["y_primary"])
-    hc_csw = _welch_interaction(s3_csw, s2_csw, seed=20261)
-    hc_nn = _welch_interaction(s3_nn, s2_nn, seed=20262)
-    p_hc_t = max(hc_csw["p_one_sided_t"], hc_nn["p_one_sided_t"])
-    p_hc_b = max(hc_csw["p_one_sided_boot"], hc_nn["p_one_sided_boot"])
+    hc_csw = welch_interaction_test(s3_csw, s2_csw, seed=20261)
+    hc_nn = welch_interaction_test(s3_nn, s2_nn, seed=20262)
+    p_hc_t = iut_max_p({"saving_vs_CS_Warm": hc_csw["p_one_sided_t"], "saving_vs_NN": hc_nn["p_one_sided_t"]}, "H_cross_t")
+    p_hc_b = iut_max_p({"saving_vs_CS_Warm": hc_csw["p_one_sided_boot"], "saving_vs_NN": hc_nn["p_one_sided_boot"]}, "H_cross_boot")
 
     # Prespecified key secondary contrasts (descriptive / mechanistic isolation)
     sec_optset_vs_wit = paired_target_margin_test(v3["OptSet-Coord-EB"]["y_primary"], v3["Witness-Coord-EB"]["y_primary"], rel_margin=0.0)
@@ -1299,8 +2048,10 @@ def run_global_holm(mmcn_json: Path, mcnf_json: Path, out_json: Path) -> Dict[st
     sec_mcnf_nn_vs_optset = paired_target_margin_test(v2["Nearest-Context"]["y_primary"], v2["OptSet-Coord-EB"]["y_primary"], rel_margin=0.0)
 
     out = {
-        "schema_version": "optionc_study2_global_holm_v2",
+        "schema_version": "optionc_study2_global_holm_v2p1",
+        "manifest_schema": MANIFEST_SCHEMA,
         "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "n_archives_used_per_family": n_arch_3,
         "total_paid_core_hours_combined": float(d3["total_core_hours_paid_allocated"] + d2["total_core_hours_paid_allocated"]),
         "total_item_wall_core_hours_combined": float(d3["total_core_hours_item_wall_sum"] + d2["total_core_hours_item_wall_sum"]),
         "hard_cap_satisfied": bool(d3["total_core_hours_paid_allocated"] + d2["total_core_hours_paid_allocated"] <= HARD_CAP_PAID_CORE_HOURS),
@@ -1323,9 +2074,258 @@ def run_global_holm(mmcn_json: Path, mcnf_json: Path, out_json: Path) -> Dict[st
             "MCNF_NN_vs_OptSetEB": sec_mcnf_nn_vs_optset,
         },
     }
-    out_json.write_text(json.dumps(out, indent=2), encoding="utf-8")
-    print(json.dumps(out["global_holm_fwer_0.05_t"], indent=2), flush=True)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(_dumps_strict_json(out, indent=2), encoding="utf-8")
+    print(_dumps_strict_json(out["global_holm_fwer_0.05_t"], indent=2), flush=True)
     return out
+
+
+def _compute_shard_reserve_h(
+    gate: Dict[str, Any],
+    stage: str,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    time_limit: float,
+    n_archives: Optional[int] = None,
+) -> float:
+    """Validate single-shard gate contract (exact locked tier, exact scientific budget, divisibility) and return shard reserve h."""
+    if gate.get("manifest_schema") != MANIFEST_SCHEMA:
+        raise RuntimeError(f"Gate manifest_schema mismatch: {gate.get('manifest_schema')!r} != {MANIFEST_SCHEMA!r}")
+    if gate.get("arms") != list(ALL_ARMS):
+        raise RuntimeError("Gate arm list mismatch against frozen ALL_ARMS.")
+    auth_a = int(gate.get("authorized_archives_per_family", 0))
+    if auth_a not in (2, 3):
+        raise RuntimeError(f"{stage} REFUSED by budget gate ({gate.get('decision')}): authorized_archives={auth_a}.")
+
+    n_shard = int(end_idx) - int(start_idx)
+    if int(start_idx) < 0 or n_shard <= 0:
+        raise RuntimeError(f"Invalid shard slice [{start_idx}:{end_idx}] for {stage}.")
+    eff_w = max(1, min(int(workers), n_shard))
+
+    if stage == "stage1-targets":
+        if not gate.get("stage1_targets_authorized", False):
+            raise RuntimeError(f"stage1-targets REFUSED by budget gate ({gate.get('decision')}).")
+        exp_tl = float(gate["stage1_targets_time_limit"])
+        if abs(exp_tl - PREREG_STAGE1_TARGETS_TIME_LIMIT) > 1e-6:
+            raise RuntimeError(f"Gate stage1_targets_time_limit={exp_tl} violates preregistered {PREREG_STAGE1_TARGETS_TIME_LIMIT}s.")
+        plan_w = int(gate["stage1_targets_planned_workers_per_family"])
+        max_waves = int(gate["stage1_targets_max_waves_per_family"])
+        total_eligible = N_TARGETS_PER_FAMILY
+        t_unit_max = exp_tl + 5.0
+        startup_share = 0.15 * (n_shard / float(total_eligible))
+    elif stage == "stage3-eval":
+        if n_archives is None or int(n_archives) != auth_a:
+            raise RuntimeError(
+                f"stage3-eval REFUSED by budget gate ({gate.get('decision')}): "
+                f"requested n_archives={n_archives} must EXACTLY match locked tier authorized={auth_a}."
+            )
+        exp_tl = float(gate["stage3_time_limit"])
+        if abs(exp_tl - PREREG_STAGE3_TIME_LIMIT) > 1e-6:
+            raise RuntimeError(f"Gate stage3_time_limit={exp_tl} violates preregistered {PREREG_STAGE3_TIME_LIMIT}s.")
+        plan_w = int(gate["stage3_planned_workers_per_family"])
+        max_waves = int(gate["stage3_max_waves_per_family"])
+        total_eligible = int(auth_a) * N_TARGETS_PER_FAMILY
+        t_unit_max = float(len(ALL_ARMS)) * exp_tl + 5.0
+        startup_share = 0.50 * (n_shard / float(total_eligible))
+    else:
+        raise ValueError(f"Unknown gated stage={stage!r}")
+
+    if int(end_idx) > total_eligible:
+        raise RuntimeError(f"{stage} REFUSED: end_idx={end_idx} exceeds total_eligible={total_eligible}.")
+    if abs(float(time_limit) - exp_tl) > 1e-6:
+        raise RuntimeError(
+            f"{stage} REFUSED: requested time_limit={time_limit}s must EXACTLY match locked gate budget {exp_tl}s."
+        )
+    if int(workers) <= 0 or int(workers) > plan_w:
+        raise RuntimeError(f"{stage} REFUSED: requested workers={workers} outside gate planned_workers=1..{plan_w}.")
+    if n_shard < total_eligible and (n_shard % eff_w != 0):
+        raise RuntimeError(
+            f"{stage} REFUSED: partial shard size {n_shard} is not divisible by eff_workers={eff_w}, "
+            "which would introduce unreserved partial-wave paid allocation."
+        )
+    waves_req = int(math.ceil(n_shard / eff_w))
+    if eff_w * waves_req > plan_w * max_waves:
+        raise RuntimeError(
+            f"{stage} REFUSED: shard wave demand {eff_w * waves_req} exceeds gate wave cap {plan_w * max_waves}."
+        )
+    return float(eff_w * waves_req * t_unit_max / 3600.0 + startup_share)
+
+
+def validate_gate_for_dispatch(
+    gate: Dict[str, Any],
+    stage: str,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    time_limit: float,
+    n_archives: Optional[int] = None,
+) -> float:
+    """Validate single-shard parameters against bound gate JSON (returns shard reservation in core-hours)."""
+    return _compute_shard_reserve_h(gate, stage, start_idx, end_idx, workers, time_limit, n_archives=n_archives)
+
+
+def admit_shard_against_gate(
+    gate_path: Path,
+    family: str,
+    work_dir: Path,
+    stage: str,
+    start_idx: int,
+    end_idx: int,
+    workers: int,
+    time_limit: float,
+    n_archives: Optional[int] = None,
+) -> str:
+    """Global atomic admission controller with exclusive file lock across retries, shards, and both families.
+
+    Enforces:
+      - Exact git_commit and work_dir binding to the gate receipt;
+      - Exact locked archive tier and exact scientific time_limit;
+      - Rejection of overlapping active or completed shard ranges;
+      - Cumulative settled receipts (both families) + active ledger reservations + this shard <= 60.0 paid core-hours.
+    """
+    gate = json.loads(gate_path.read_text(encoding="utf-8"))
+    shard_res_h = _compute_shard_reserve_h(gate, stage, start_idx, end_idx, workers, time_limit, n_archives=n_archives)
+
+    cur_commit = _get_git_commit()
+    cur_code_sha = _get_code_sha256()
+    gate_commit = gate.get("git_commit")
+    gate_code_sha = gate.get("code_sha256")
+    if (not gate_commit) or gate_commit != cur_commit:
+        raise RuntimeError(f"{stage} REFUSED: git_commit mismatch (gate={gate_commit!r}, current={cur_commit!r}).")
+    if (not gate_code_sha) or gate_code_sha != cur_code_sha:
+        raise RuntimeError(f"{stage} REFUSED: code_sha256 mismatch (gate={gate_code_sha!r}, current={cur_code_sha!r}).")
+    exp_wd = (gate.get("work_dir_by_family") or {}).get(family)
+    if (not exp_wd) or str(work_dir.resolve()) != str(exp_wd):
+        raise RuntimeError(f"{stage} REFUSED: work_dir {work_dir.resolve()} does not match gate binding {exp_wd!r}.")
+    if not gate.get("work_dir_mmcn") or not gate.get("work_dir_mcnf"):
+        raise RuntimeError(f"{stage} REFUSED: gate missing bound study work_dirs.")
+
+    # Single canonical study lock & ledger derived strictly from bound (work_dir_mmcn, work_dir_mcnf)
+    ledger_path, lock_path = _canonical_study_ledger_paths(Path(gate["work_dir_mmcn"]), Path(gate["work_dir_mcnf"]))
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    admission_id = f"{family}_{stage}_{start_idx}_{end_idx}_{uuid.uuid4().hex[:10]}"
+
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            # 1. Sum ALL settled paid receipts across BOTH bound work directories (including retries/failures!)
+            settled_paid_h = 0.0
+            for fam_key in ("work_dir_mmcn", "work_dir_mcnf"):
+                rdir = Path(gate[fam_key]) / "receipts"
+                if rdir.exists():
+                    for rp in rdir.glob("*.json"):
+                        rec = json.loads(rp.read_text(encoding="utf-8"))
+                        settled_paid_h += float(rec.get("core_hours_eff_workers_wall", 0.0))
+
+            # 2. Replay append-only admission ledger for active reservations, completed ranges & single-gate lock
+            gate_id = str(gate.get("gate_id") or "")
+            if not gate_id:
+                raise RuntimeError(f"{stage} REFUSED: gate receipt missing required gate_id.")
+            active_entries: Dict[str, Dict[str, Any]] = {}
+            completed_ok_entries: List[Dict[str, Any]] = []
+            if ledger_path.exists():
+                for line in ledger_path.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    ev = json.loads(line)
+                    aid = str(ev["admission_id"])
+                    if ev.get("event") == "admit":
+                        prev_gid = ev.get("gate_id")
+                        if prev_gid and prev_gid != gate_id:
+                            raise RuntimeError(
+                                f"{stage} REFUSED: study ledger already bound to gate_id={prev_gid!r}, "
+                                f"rejecting foreign gate_id={gate_id!r}."
+                            )
+                        active_entries[aid] = ev
+                    elif ev.get("event") == "settle":
+                        prev = active_entries.pop(aid, None)
+                        if prev is not None and ev.get("outcome") == "ok":
+                            completed_ok_entries.append(prev)
+
+            # 3. Reject overlapping active or already-succeeded shard ranges (prevents duplicate reservation reuse!)
+            for prev in list(active_entries.values()) + completed_ok_entries:
+                if prev["family"] == family and prev["stage"] == stage:
+                    p_lo, p_hi = int(prev["start_idx"]), int(prev["end_idx"])
+                    if max(p_lo, int(start_idx)) < min(p_hi, int(end_idx)):
+                        raise RuntimeError(
+                            f"{stage} REFUSED: requested slice [{start_idx}:{end_idx}] overlaps existing "
+                            f"active/completed admission {prev['admission_id']} ([{p_lo}:{p_hi}])."
+                        )
+
+            active_reserved_h = float(sum(float(e["reserved_ch"]) for e in active_entries.values()))
+            projected_h = settled_paid_h + active_reserved_h + shard_res_h
+            if projected_h > HARD_CAP_PAID_CORE_HOURS + 1e-9:
+                raise RuntimeError(
+                    f"{stage} REFUSED by global paid budget cap ({HARD_CAP_PAID_CORE_HOURS:.2f}h): "
+                    f"settled={settled_paid_h:.3f}h + active_reserved={active_reserved_h:.3f}h "
+                    f"+ shard_reserve={shard_res_h:.3f}h = {projected_h:.3f}h."
+                )
+
+            admit_rec = {
+                "event": "admit",
+                "gate_id": gate_id,
+                "admission_id": admission_id,
+                "family": family,
+                "stage": stage,
+                "start_idx": int(start_idx),
+                "end_idx": int(end_idx),
+                "workers": int(workers),
+                "time_limit": float(time_limit),
+                "reserved_ch": float(shard_res_h),
+                "settled_paid_at_admit_h": float(settled_paid_h),
+                "utc": datetime.now(timezone.utc).isoformat(),
+            }
+            with ledger_path.open("a", encoding="utf-8") as lf:
+                lf.write(_dumps_strict_json(admit_rec, indent=None) + "\n")
+                lf.flush()
+                os.fsync(lf.fileno())
+            _fsync_dir(ledger_path.parent)
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+    return admission_id
+
+
+def settle_shard_admission(gate_path: Path, work_dir: Path, admission_id: str, outcome: str) -> bool:
+    """Fail-closed settlement: ONLY release an active reservation if a durable paid receipt exists for admission_id."""
+    gate = json.loads(gate_path.read_text(encoding="utf-8"))
+    ledger_path, lock_path = _canonical_study_ledger_paths(Path(gate["work_dir_mmcn"]), Path(gate["work_dir_mcnf"]))
+    with lock_path.open("a+", encoding="utf-8") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+        try:
+            # Verify durable receipt with matching admission_id & finite paid core-hours exists before releasing!
+            matched_receipt: Optional[Dict[str, Any]] = None
+            rdir = work_dir / "receipts"
+            if rdir.exists():
+                for rp in rdir.glob("*.json"):
+                    try:
+                        rec = json.loads(rp.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
+                    if rec.get("admission_id") == admission_id:
+                        ch = rec.get("core_hours_eff_workers_wall")
+                        if ch is not None and math.isfinite(float(ch)) and float(ch) >= 0.0:
+                            matched_receipt = rec
+                            break
+            if matched_receipt is None:
+                # Fail closed: keep reservation active permanently so unreceipted spent time can never be overspent!
+                return False
+            final_outcome = "ok" if (str(outcome) == "ok" and matched_receipt.get("status") == "ok") else "failed"
+            rec = {
+                "event": "settle",
+                "admission_id": str(admission_id),
+                "outcome": final_outcome,
+                "paid_core_hours_receipt": float(matched_receipt["core_hours_eff_workers_wall"]),
+                "utc": datetime.now(timezone.utc).isoformat(),
+            }
+            with ledger_path.open("a", encoding="utf-8") as lf:
+                lf.write(_dumps_strict_json(rec, indent=None) + "\n")
+                lf.flush()
+                os.fsync(lf.fileno())
+            _fsync_dir(ledger_path.parent)
+            return True
+        finally:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
 
 
 def main() -> None:
@@ -1336,14 +2336,22 @@ def main() -> None:
     pm = sub.add_parser("verify-manifest")
     pm.add_argument("--out-json", type=Path, default=None)
 
-    for name, def_tl in (("stage1-ref", 150.0), ("stage1b-warm", 90.0), ("stage2c-cal", 120.0), ("stage3-eval", 30.0)):
+    for name, def_tl in (
+        ("stage1-sources", 150.0),
+        ("stage1-targets", 150.0),
+        ("stage1b-warm", 90.0),
+        ("stage2c-cal", 120.0),
+        ("stage3-eval", 30.0),
+    ):
         p = sub.add_parser(name)
         p.add_argument("--work-dir", type=Path, required=True)
         p.add_argument("--start-idx", type=int, required=True)
         p.add_argument("--end-idx", type=int, required=True)
-        p.add_argument("--workers", type=int, default=16)
+        p.add_argument("--workers", type=int, default=36 if name in ("stage1-targets", "stage3-eval") else 16)
         p.add_argument("--shard-id", type=str, required=True)
         p.add_argument("--time-limit", type=float, default=def_tl)
+        if name in ("stage1-targets", "stage3-eval"):
+            p.add_argument("--gate-json", type=Path, required=True)
         if name == "stage3-eval":
             p.add_argument("--n-archives", type=int, default=N_ARCHIVES)
 
@@ -1359,26 +2367,55 @@ def main() -> None:
     pg.add_argument("--work-dir-mmcn", type=Path, required=True)
     pg.add_argument("--work-dir-mcnf", type=Path, required=True)
     pg.add_argument("--out-json", type=Path, default=None)
+    pg.add_argument("--workers-s1t", type=int, default=36)
+    pg.add_argument("--workers-s3", type=int, default=36)
+    pg.add_argument("--s1t-time-limit", type=float, default=150.0)
+    pg.add_argument("--s3-time-limit", type=float, default=30.0)
 
     pa = sub.add_parser("aggregate")
     pa.add_argument("--work-dir", type=Path, required=True)
     pa.add_argument("--out-json", type=Path, required=True)
     pa.add_argument("--n-archives", type=int, default=N_ARCHIVES)
+    pa.add_argument("--gate-json", type=Path, required=True)
 
     ph = sub.add_parser("global-holm")
     ph.add_argument("--mmcn-json", type=Path, required=True)
     ph.add_argument("--mcnf-json", type=Path, required=True)
     ph.add_argument("--out-json", type=Path, required=True)
+    ph.add_argument("--gate-json", type=Path, required=True)
 
     args = ap.parse_args()
     if args.cmd == "verify-manifest":
         mf = build_confirmation_manifest(args.family)
-        compact = {k: mf[k] for k in ("family", "n_archives", "n_arms", "arms", "n_ref_items", "n_trn_items", "n_cal_items", "n_target_items", "n_eval_blocks", "n_unique_seeds", "explicit_seeds")}
+        compact = {
+            k: mf[k]
+            for k in (
+                "manifest_schema", "family", "n_archives", "n_arms", "arms", "n_ref_items",
+                "n_source_items", "n_trn_items", "n_cal_items", "n_target_items",
+                "n_eval_blocks", "n_unique_seeds", "explicit_seeds",
+            )
+        }
         if args.out_json:
-            args.out_json.write_text(json.dumps(compact, indent=2), encoding="utf-8")
-        print(json.dumps({k: v for k, v in compact.items() if k != "explicit_seeds"}, indent=2))
-    elif args.cmd == "stage1-ref":
-        run_stage1_ref(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, args.time_limit)
+            args.out_json.write_text(_dumps_strict_json(compact, indent=2), encoding="utf-8")
+        print(_dumps_strict_json({k: v for k, v in compact.items() if k != "explicit_seeds"}, indent=2))
+    elif args.cmd == "stage1-sources":
+        run_stage1_sources(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, args.time_limit)
+    elif args.cmd == "stage1-targets":
+        aid = admit_shard_against_gate(
+            args.gate_json, args.family, args.work_dir, "stage1-targets",
+            args.start_idx, args.end_idx, args.workers, args.time_limit,
+        )
+        outcome = "ok"
+        try:
+            run_stage1_targets(
+                args.family, args.work_dir, args.start_idx, args.end_idx,
+                args.workers, args.shard_id, args.time_limit, admission_id=aid,
+            )
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_shard_admission(args.gate_json, args.work_dir, aid, outcome)
     elif args.cmd == "stage2a-train-loc":
         run_stage2a_train_loc(args.family, args.work_dir, args.workers)
     elif args.cmd == "stage1b-warm":
@@ -1386,15 +2423,41 @@ def main() -> None:
     elif args.cmd == "stage2b-fit-lstm":
         run_stage2b_fit_lstm(args.family, args.work_dir, args.workers)
     elif args.cmd == "stage2c-cal":
-        run_stage2c_cal_all(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id)
+        run_stage2c_cal_all(args.family, args.work_dir, args.start_idx, args.end_idx, args.workers, args.shard_id, cs_cal_cap=args.time_limit)
     elif args.cmd == "stage2d-finalize":
         run_stage2d_finalize(args.family, args.work_dir)
     elif args.cmd == "check-budget-gate":
-        check_budget_gate(args.work_dir_mmcn, args.work_dir_mcnf, args.out_json)
+        check_budget_gate(
+            args.work_dir_mmcn,
+            args.work_dir_mcnf,
+            args.out_json,
+            workers_s1t=args.workers_s1t,
+            workers_s3=args.workers_s3,
+            s1t_time_limit=args.s1t_time_limit,
+            s3_time_limit=args.s3_time_limit,
+        )
+    elif args.cmd == "stage3-eval":
+        gate_doc = json.loads(args.gate_json.read_text(encoding="utf-8"))
+        aid = admit_shard_against_gate(
+            args.gate_json, args.family, args.work_dir, "stage3-eval",
+            args.start_idx, args.end_idx, args.workers, args.time_limit, n_archives=args.n_archives,
+        )
+        outcome = "ok"
+        try:
+            run_stage3_eval(
+                args.family, args.work_dir, args.start_idx, args.end_idx,
+                args.workers, args.shard_id, args.time_limit, n_archives=args.n_archives,
+                admission_id=aid, gate_id=str(gate_doc["gate_id"]),
+            )
+        except BaseException:
+            outcome = "failed"
+            raise
+        finally:
+            settle_shard_admission(args.gate_json, args.work_dir, aid, outcome)
     elif args.cmd == "aggregate":
-        aggregate_family(args.family, args.work_dir, args.out_json, n_archives=args.n_archives)
+        aggregate_family(args.family, args.work_dir, args.out_json, n_archives=args.n_archives, gate_json=args.gate_json)
     elif args.cmd == "global-holm":
-        run_global_holm(args.mmcn_json, args.mcnf_json, args.out_json)
+        run_global_holm(args.mmcn_json, args.mcnf_json, args.out_json, gate_json=args.gate_json)
 
 
 if __name__ == "__main__":

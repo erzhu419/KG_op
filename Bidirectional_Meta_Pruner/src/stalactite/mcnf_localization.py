@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.optimize import minimize, minimize_scalar
@@ -68,29 +68,37 @@ class MCNFPredecisionFeatures:
 def extract_mcnf_predecision_features(
     inst: MCNFInstance,
     deadline_monotonic: Optional[float] = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    build_fn: Callable[..., Any] = build_mcnf_highs,
+    solve_fn: Callable[..., Any] = solve_lp_value,
 ) -> MCNFPredecisionFeatures:
     """Solve continuous LP relaxation and build strictly pre-decision features.
 
     Note on equivariance: architecture uses zero arc IDs and shared arc/node MLP weights, so it is
     permutation-equivariant conditional on the supplied LP solution (under LP degeneracy, an
     arbitrary simplex optimum can depend on column/row ordering).
-    If `deadline_monotonic` is supplied, the LP solve receives strictly residual time and raises
-    TimeoutError if the online deadline is exhausted before the LP completes.
+    If `deadline_monotonic` is supplied, residual time is checked BOTH before AND immediately after
+    `build_mcnf_highs(...)` (V2-P1-2), and late outputs are rejected with TimeoutError.
     """
-    t0 = time.monotonic()
+    t0 = clock_fn()
     V, E, K = inst.n_nodes, inst.n_arcs, inst.n_comm
 
-    t_lp0 = time.monotonic()
+    t_lp0 = clock_fn()
+    if deadline_monotonic is not None and float(deadline_monotonic) - t_lp0 <= 1e-4:
+        raise TimeoutError("Online deadline exhausted before LP feature model construction.")
+    h_lp, _ = build_fn(inst, lp_relaxation=True)
     if deadline_monotonic is not None:
-        rem = float(deadline_monotonic) - t_lp0
+        rem = float(deadline_monotonic) - clock_fn()
         if rem <= 1e-4:
-            raise TimeoutError("Online deadline exhausted before LP feature extraction.")
+            raise TimeoutError("Online deadline exhausted during LP feature model construction.")
         lp_tl = rem
     else:
         lp_tl = 60.0
-    h_lp, _ = build_mcnf_highs(inst, lp_relaxation=True)
-    z_lp, x_lp = solve_lp_value(h_lp, time_limit=lp_tl)
-    lp_wall = time.monotonic() - t_lp0
+    z_lp, x_lp = solve_fn(h_lp, time_limit=lp_tl)
+    t_lp_done = clock_fn()
+    lp_wall = max(0.0, t_lp_done - t_lp0)
+    if deadline_monotonic is not None and t_lp_done > float(deadline_monotonic) + 1e-9:
+        raise TimeoutError("LP feature extraction completed after absolute online deadline.")
     if not math.isfinite(z_lp) or x_lp.size < E + E * K + K:
         raise TimeoutError("LP feature extraction did not reach optimality within residual deadline.")
 
@@ -1003,6 +1011,101 @@ def export_optset_lp_cuts(y_lp: np.ndarray, theta: float) -> Tuple[np.ndarray, n
     return lb, ub, int(np.sum(ub == 0.0))
 
 
+def check_restricted_feasible_rcut_detailed(
+    inst: MCNFInstance,
+    lb: np.ndarray,
+    ub: np.ndarray,
+    l_ref: float,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> Dict[str, Any]:
+    """Strictly conservative feasibility check returning exact probe status & bounds.
+
+    Returns dict with:
+      - feasible: True ONLY if a feasible integer solution y in [lb, ub] is explicitly found
+        satisfying the EXACT inequality f(y) <= (1 + r_cut) * L_ref (ZERO outward slack!).
+      - probe_status: 'found' | 'proven_excluded' | 'unresolved' | 'invalid_lref'
+      - u_best, l_best, wall_sec.
+    """
+    import highspy
+
+    t0 = time.monotonic()
+    deadline = t0 + float(cal_solve_cap)
+    if not (math.isfinite(float(l_ref)) and float(l_ref) > 1e-9):
+        return {"feasible": False, "probe_status": "invalid_lref", "u_best": None, "l_best": None, "wall_sec": 0.0}
+    if deadline - time.monotonic() <= 1e-4:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(time.monotonic() - t0)}
+    thresh = (1.0 + float(r_cut)) * float(l_ref)
+    h, _ = build_mcnf_highs(inst, lp_relaxation=False, bin_lb_ub=(lb, ub))
+    h.setOptionValue("mip_rel_gap", 1e-4)
+    hit = [False]
+    proven_excl = [False]
+    u_cb = [float("inf")]
+    l_cb = [float("-inf")]
+
+    def _cb(cb_type, message, data_out, data_in, user_data):
+        if time.monotonic() > deadline + 1e-12:
+            data_in.user_interrupt = 1
+            return
+        try:
+            u = float(data_out.mip_primal_bound)
+            l = float(data_out.mip_dual_bound)
+        except Exception:
+            return
+        if math.isfinite(u) and u < u_cb[0]:
+            u_cb[0] = u
+        if math.isfinite(l) and l > l_cb[0]:
+            l_cb[0] = l
+        if math.isfinite(u) and u <= thresh:
+            hit[0] = True
+            data_in.user_interrupt = 1
+        elif math.isfinite(l) and l > thresh + 1e-5:
+            proven_excl[0] = True
+            data_in.user_interrupt = 1
+
+    if deadline - time.monotonic() <= 1e-4:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(time.monotonic() - t0)}
+
+    h.setCallback(_cb, None)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    ran = False
+    try:
+        rem = deadline - time.monotonic()
+        if rem > 1e-4:
+            h.setOptionValue("time_limit", float(rem))
+            h.run()
+            ran = True
+    finally:
+        try:
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+        except Exception:
+            pass
+    wall = time.monotonic() - t0
+    if not ran:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(wall)}
+    info = h.getInfo()
+    u_fin = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
+    l_fin = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
+    u_best = min(u_cb[0], u_fin)
+    l_best = max(l_cb[0], l_fin)
+    feasible = bool(hit[0] or (math.isfinite(u_fin) and u_fin <= thresh))
+    if feasible:
+        pstat = "found"
+    elif proven_excl[0] or (math.isfinite(l_best) and l_best > thresh + 1e-5) or h.getModelStatus() == highspy.HighsModelStatus.kInfeasible:
+        pstat = "proven_excluded"
+    else:
+        pstat = "unresolved"
+    return {
+        "feasible": feasible,
+        "probe_status": pstat,
+        "u_best": float(u_best) if math.isfinite(u_best) else None,
+        "l_best": float(l_best) if math.isfinite(l_best) else None,
+        "wall_sec": float(wall),
+    }
+
+
 def check_restricted_feasible_rcut(
     inst: MCNFInstance,
     lb: np.ndarray,
@@ -1011,49 +1114,12 @@ def check_restricted_feasible_rcut(
     r_cut: float = 0.01,
     cal_solve_cap: float = 10.0,
 ) -> bool:
-    """Strictly conservative feasibility check: returns True ONLY if a feasible integer solution
-    y in [lb, ub] is explicitly found with objective U <= (1 + r_cut) * L_ref within `cal_solve_cap`.
-    Early-aborts safely whenever restricted dual bound L_R > (1 + r_cut) * L_ref.
-    """
-    import highspy
-
-    if not (math.isfinite(float(l_ref)) and float(l_ref) > 1e-9):
-        return False
-    thresh = (1.0 + float(r_cut)) * float(l_ref) + 1e-6
-    h, _ = build_mcnf_highs(inst, lp_relaxation=False, bin_lb_ub=(lb, ub))
-    h.setOptionValue("time_limit", float(cal_solve_cap))
-    h.setOptionValue("mip_rel_gap", 1e-4)
-    hit = [False]
-
-    def _cb(cb_type, message, data_out, data_in, user_data):
-        try:
-            u = float(data_out.mip_primal_bound)
-            l = float(data_out.mip_dual_bound)
-        except Exception:
-            return
-        if math.isfinite(u) and u <= thresh:
-            hit[0] = True
-            data_in.user_interrupt = 1
-        elif math.isfinite(l) and l > thresh + 1e-5:
-            data_in.user_interrupt = 1
-
-    h.setCallback(_cb, None)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-    h.run()
-    try:
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-    except Exception:
-        pass
-    if hit[0]:
-        return True
-    info = h.getInfo()
-    if getattr(info, "primal_solution_status", 0) == 2:
-        u_fin = float(info.objective_function_value)
-        if math.isfinite(u_fin) and u_fin <= thresh:
-            return True
-    return False
+    """Boolean wrapper around `check_restricted_feasible_rcut_detailed`."""
+    return bool(
+        check_restricted_feasible_rcut_detailed(
+            inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap
+        )["feasible"]
+    )
 
 
 def witness_min_valid_gamma(
@@ -1074,6 +1140,49 @@ def witness_min_valid_gamma(
     return float(np.max(wrong)) + 2.0 * EPS_FP
 
 
+def compute_optset_cal_detailed_for_gamma(
+    inst: MCNFInstance,
+    p_arc: np.ndarray,
+    l_ref: float,
+    y_ref: Optional[np.ndarray] = None,
+    verified_1pct: bool = False,
+    gamma_grid: Sequence[float] = OPTSET_GAMMA_GRID,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> Tuple[int, Dict[str, Any]]:
+    """Compute conservative upper bound index bar_m_i >= m*(C_i) via min(OptSet, Witness) + full audit trace."""
+    t0 = time.monotonic()
+    n_grid = len(gamma_grid)
+    w_gamma = witness_min_valid_gamma(p_arc, y_ref, verified_1pct)
+    idx_wit = n_grid - 1
+    if math.isfinite(w_gamma):
+        for m, g_val in enumerate(gamma_grid):
+            if (not math.isfinite(g_val)) or (g_val - EPS_FP > w_gamma):
+                idx_wit = m
+                break
+
+    lo, hi = 0, idx_wit - 1
+    best = idx_wit
+    probe_log: List[Dict[str, Any]] = []
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        lb, ub, n_fix = export_optset_gamma_cuts(p_arc, float(gamma_grid[mid]))
+        pres = check_restricted_feasible_rcut_detailed(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap)
+        probe_log.append({"grid_idx": int(mid), "n_fix": int(n_fix), **pres})
+        if pres["feasible"]:
+            best = mid
+            hi = mid - 1
+        else:
+            lo = mid + 1
+    return int(best), {
+        "best_idx": int(best),
+        "idx_wit": int(idx_wit),
+        "wall_sec": float(time.monotonic() - t0),
+        "n_probes": len(probe_log),
+        "probes": probe_log,
+    }
+
+
 def compute_optset_cal_index_for_gamma(
     inst: MCNFInstance,
     p_arc: np.ndarray,
@@ -1084,61 +1193,74 @@ def compute_optset_cal_index_for_gamma(
     r_cut: float = 0.01,
     cal_solve_cap: float = 10.0,
 ) -> int:
-    """Compute deterministic conservative upper bound index bar_m_i >= m*(C_i) via min(OptSet, Witness).
+    idx, _ = compute_optset_cal_detailed_for_gamma(
+        inst, p_arc, l_ref, y_ref=y_ref, verified_1pct=verified_1pct,
+        gamma_grid=gamma_grid, r_cut=r_cut, cal_solve_cap=cal_solve_cap,
+    )
+    return idx
 
-    Because:
-      1. Any grid index m returned by binary search explicitly exhibited a feasible y in R_{gamma_m}
-         with f(y) <= (1 + r_cut) * L_ref <= (1 + r_cut) * z*(C_i), AND
-      2. If y_ref is a verified 1% witness, the smallest grid index m_wit containing y_ref satisfies
-         y_ref in K_i(r_cut) cap R_{gamma_{m_wit}},
-    min(m_optset, m_wit) is a deterministic, exchangeable conservative upper bound on m*(C_i)
-    WITHOUT requiring finite-time solver monotonicity or unique optimal solutions!
-    """
-    n_grid = len(gamma_grid)
-    # 1. Witness upper bound index on the exact same frozen grid
-    w_gamma = witness_min_valid_gamma(p_arc, y_ref, verified_1pct)
+
+def compute_optset_cal_detailed_for_lp_theta(
+    inst: MCNFInstance,
+    y_lp: np.ndarray,
+    l_ref: float,
+    y_ref: Optional[np.ndarray] = None,
+    verified_1pct: bool = False,
+    theta_grid: Sequence[float] = OPTSET_LP_THETA_GRID,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> Tuple[int, Dict[str, Any]]:
+    """Compute conservative upper bound index for nested LP-Thresh with symmetric verified-witness fallback (V2-P1-4)."""
+    t0 = time.monotonic()
+    n_grid = len(theta_grid)
+    # 1. Symmetric verified-witness fallback: smallest grid index m where y_ref in R_m^{LP}
     idx_wit = n_grid - 1
-    if math.isfinite(w_gamma):
-        for m, g_val in enumerate(gamma_grid):
-            if (not math.isfinite(g_val)) or (g_val - EPS_FP > w_gamma):
+    if verified_1pct and y_ref is not None:
+        yb = np.round(np.asarray(y_ref, dtype=np.float64).ravel())
+        for m, th in enumerate(theta_grid):
+            lb, ub, _ = export_optset_lp_cuts(y_lp, float(th))
+            if np.all(yb >= lb - 1e-6) and np.all(yb <= ub + 1e-6):
                 idx_wit = m
                 break
 
-    # 2. Binary search strictly BELOW idx_wit (we already know idx_wit is valid!)
+    # 2. Binary search strictly below idx_wit (identical oracle symmetry as learned OptSet!)
     lo, hi = 0, idx_wit - 1
     best = idx_wit
+    probe_log: List[Dict[str, Any]] = []
     while lo <= hi:
         mid = (lo + hi) // 2
-        lb, ub, _ = export_optset_gamma_cuts(p_arc, float(gamma_grid[mid]))
-        if check_restricted_feasible_rcut(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap):
+        lb, ub, n_fix = export_optset_lp_cuts(y_lp, float(theta_grid[mid]))
+        pres = check_restricted_feasible_rcut_detailed(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap)
+        probe_log.append({"grid_idx": int(mid), "n_fix": int(n_fix), **pres})
+        if pres["feasible"]:
             best = mid
             hi = mid - 1
         else:
             lo = mid + 1
-    return int(best)
+    return int(best), {
+        "best_idx": int(best),
+        "idx_wit": int(idx_wit),
+        "wall_sec": float(time.monotonic() - t0),
+        "n_probes": len(probe_log),
+        "probes": probe_log,
+    }
 
 
 def compute_optset_cal_index_for_lp_theta(
     inst: MCNFInstance,
     y_lp: np.ndarray,
     l_ref: float,
+    y_ref: Optional[np.ndarray] = None,
+    verified_1pct: bool = False,
     theta_grid: Sequence[float] = OPTSET_LP_THETA_GRID,
     r_cut: float = 0.01,
     cal_solve_cap: float = 10.0,
 ) -> int:
-    """Compute deterministic conservative upper bound index bar_m_i for nested zero-archive LP-Thresh."""
-    n_grid = len(theta_grid)
-    lo, hi = 0, n_grid - 2  # last index (-1.0) is full domain (always valid!)
-    best = n_grid - 1
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        lb, ub, _ = export_optset_lp_cuts(y_lp, float(theta_grid[mid]))
-        if check_restricted_feasible_rcut(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap):
-            best = mid
-            hi = mid - 1
-        else:
-            lo = mid + 1
-    return int(best)
+    idx, _ = compute_optset_cal_detailed_for_lp_theta(
+        inst, y_lp, l_ref, y_ref=y_ref, verified_1pct=verified_1pct,
+        theta_grid=theta_grid, r_cut=r_cut, cal_solve_cap=cal_solve_cap,
+    )
+    return idx
 
 
 def calibrate_optset_from_indices(

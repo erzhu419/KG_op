@@ -157,6 +157,28 @@ def record_mcnf_solver_trace(
             best_u[0] = float(initial_incumbent_u)
             incumbent_events.append((max(0.0, t_avail), float(initial_incumbent_u)))
 
+    # V2-P1-2: Check expired deadline BEFORE building HiGHS model (zero wasted expired work!)
+    if arm_deadline - time.monotonic() <= 1e-4:
+        total_wall = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
+        times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, total_wall, dt=dt, max_horizon=float(time_limit))
+        return SolverTrace(
+            times=times,
+            u_series=u_s,
+            l_series=l_s,
+            nodes_series=n_s,
+            wall_sec=float(total_wall),
+            status="budget_exhausted_before_solve",
+            u_final=float(best_u[0]),
+            l_final=float(last_l[0]),
+            root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(last_l[0]),
+            nodes_final=max(0, int(last_n[0])),
+            y_final=np.round(np.asarray(warm_start_col_value[: inst.n_arcs], dtype=np.float64)) if (warm_start_col_value is not None and math.isfinite(best_u[0])) else None,
+            incumbent_events=incumbent_events,
+            bound_events=bound_events,
+            warm_start_overhead_sec=float(warm_start_overhead_sec),
+            dt=float(dt),
+        )
+
     h, meta = build_mcnf_highs(
         inst,
         lp_relaxation=False,
@@ -188,42 +210,49 @@ def record_mcnf_solver_trace(
             best_u[0] = u
             incumbent_events.append((now, u))
 
-    h.setCallback(_cb, None)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-    h.setOptionValue("mip_rel_gap", float(mip_rel_gap))
-
-    # Deduct ALL pre-solve & model-build overhead right before h.run()
-    rem_time = arm_deadline - time.monotonic()
-    if rem_time <= 1e-4:
-        total_wall = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
-        times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, total_wall, dt=dt, max_horizon=float(time_limit))
+    # Deduct ALL pre-solve & model-build overhead BEFORE registering callbacks,
+    # then re-check residual time AFTER callback/option setup right before h.run() (finally cleans up callbacks).
+    def _exhausted_trace() -> SolverTrace:
+        total_wall_ex = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
+        times_ex, u_ex, l_ex, n_ex = _resample_trace(incumbent_events, bound_events, total_wall_ex, dt=dt, max_horizon=float(time_limit))
         return SolverTrace(
-            times=times,
-            u_series=u_s,
-            l_series=l_s,
-            nodes_series=n_s,
-            wall_sec=float(total_wall),
+            times=times_ex,
+            u_series=u_ex,
+            l_series=l_ex,
+            nodes_series=n_ex,
+            wall_sec=float(total_wall_ex),
             status="budget_exhausted_before_solve",
             u_final=float(best_u[0]),
             l_final=float(last_l[0]),
             root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(last_l[0]),
             nodes_final=max(0, int(last_n[0])),
-            y_final=np.round(np.asarray(warm_start_col_value[: meta["n_bin"]], dtype=np.float64)) if warm_start_col_value is not None else None,
+            y_final=np.round(np.asarray(warm_start_col_value[: meta["n_bin"]], dtype=np.float64)) if (warm_start_col_value is not None and math.isfinite(best_u[0])) else None,
             incumbent_events=incumbent_events,
             bound_events=bound_events,
             warm_start_overhead_sec=float(warm_start_overhead_sec),
             dt=float(dt),
         )
 
-    h.setOptionValue("time_limit", float(rem_time))
-    h.run()
-    t_end = time.monotonic()
+    if arm_deadline - time.monotonic() <= 1e-4:
+        return _exhausted_trace()
+
+    h.setCallback(_cb, None)
+    h.setOptionValue("mip_rel_gap", float(mip_rel_gap))
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
     try:
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-    except Exception:
-        pass
+        rem_time = arm_deadline - time.monotonic()
+        if rem_time <= 1e-4:
+            return _exhausted_trace()
+        h.setOptionValue("time_limit", float(rem_time))
+        h.run()
+    finally:
+        try:
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+        except Exception:
+            pass
+    t_end = time.monotonic()
     total_wall = t_end - arm_t0
     terminated_in_budget = bool(t_end <= arm_deadline + 1e-9)
 
@@ -1055,19 +1084,14 @@ def run_clarke_stellato_online(
         if ctrl.on_solver_observation(u, l, nodes):
             data_in.user_interrupt = 1
 
-    h.setCallback(_cb, None)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-
-    rem_time = arm_deadline - time.monotonic()
-    if rem_time <= 1e-4:
-        total_wall = min(float(budget_sec), max(0.0, time.monotonic() - arm_t0))
+    def _exhausted_cs_result() -> Dict[str, Any]:
+        total_wall_ex = min(float(budget_sec), max(0.0, time.monotonic() - arm_t0))
         return {
             "status": "budget_exhausted_before_solve",
             "stop_reason": "time_limit",
             "certified_stopped": False,
-            "stop_time_sec": float(total_wall),
-            "total_wall_sec": float(total_wall),
+            "stop_time_sec": float(total_wall_ex),
+            "total_wall_sec": float(total_wall_ex),
             "warm_start_overhead_sec": float(warm_start_overhead_sec),
             "lstm_overhead_sec": float(ctrl.lstm_wall),
             "u_final": float(ctrl.best_u),
@@ -1087,14 +1111,25 @@ def run_clarke_stellato_online(
             "y_final": None,
         }
 
-    h.setOptionValue("time_limit", float(rem_time))
-    h.run()
-    t_end = time.monotonic()
+    if arm_deadline - time.monotonic() <= 1e-4:
+        return _exhausted_cs_result()
+
+    h.setCallback(_cb, None)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
     try:
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
-        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
-    except Exception:
-        pass
+        rem_time = arm_deadline - time.monotonic()
+        if rem_time <= 1e-4:
+            return _exhausted_cs_result()
+        h.setOptionValue("time_limit", float(rem_time))
+        h.run()
+    finally:
+        try:
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+        except Exception:
+            pass
+    t_end = time.monotonic()
     total_wall = t_end - arm_t0
     terminated_in_budget = bool(t_end <= arm_deadline + 1e-9)
 

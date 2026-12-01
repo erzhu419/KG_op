@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy import stats
@@ -244,13 +244,18 @@ def _complete_binary_lp(
     inst: MCNFInstance,
     y_bin: np.ndarray,
     deadline_monotonic: Optional[float] = None,
+    clock_fn: Callable[[], float] = time.monotonic,
 ) -> Tuple[Optional[np.ndarray], float]:
-    """Solve metered fixed-y continuous LP recourse completion within residual deadline."""
-    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - time.monotonic()
-    if rem <= 1e-4:
+    """Solve metered fixed-y continuous LP recourse completion within residual deadline (post-build checked)."""
+    if deadline_monotonic is not None and float(deadline_monotonic) - clock_fn() <= 1e-4:
         return None, float("inf")
     h, _ = build_mcnf_highs(inst, lp_relaxation=True, fixed_y=y_bin)
+    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - clock_fn()
+    if rem <= 1e-4:
+        return None, float("inf")
     obj, x_sol = solve_lp_value(h, time_limit=rem)
+    if deadline_monotonic is not None and clock_fn() > float(deadline_monotonic) + 1e-9:
+        return None, float("inf")
     if math.isfinite(obj) and x_sol.size == inst.n_arcs + inst.n_arcs * inst.n_comm + inst.n_comm:
         return x_sol, float(obj)
     return None, float("inf")
@@ -260,15 +265,23 @@ def compute_lp_threshold_bounds(
     inst: MCNFInstance,
     theta: float,
     deadline_monotonic: Optional[float] = None,
+    clock_fn: Callable[[], float] = time.monotonic,
+    build_fn: Callable[..., Any] = build_mcnf_highs,
+    solve_fn: Callable[..., Any] = solve_lp_value,
 ) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], float, int]:
-    """Zero-archive LP-threshold heuristic: fix y_e = 0 whenever y_e^{LP} <= theta."""
-    t0 = time.monotonic()
-    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - t0
-    if rem <= 1e-4:
+    """Zero-archive LP-threshold heuristic: fix y_e = 0 whenever y_e^{LP} <= theta (post-build deadline enforced)."""
+    t0 = clock_fn()
+    if deadline_monotonic is not None and float(deadline_monotonic) - t0 <= 1e-4:
         return None, 0.0, 0
-    h_lp, _ = build_mcnf_highs(inst, lp_relaxation=True)
-    z_lp, x_lp = solve_lp_value(h_lp, time_limit=rem)
-    wall = time.monotonic() - t0
+    h_lp, _ = build_fn(inst, lp_relaxation=True)
+    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - clock_fn()
+    if rem <= 1e-4:
+        return None, float(max(0.0, clock_fn() - t0)), 0
+    z_lp, x_lp = solve_fn(h_lp, time_limit=rem)
+    t_done = clock_fn()
+    wall = max(0.0, t_done - t0)
+    if deadline_monotonic is not None and t_done > float(deadline_monotonic) + 1e-9:
+        return None, wall, 0
     if not math.isfinite(z_lp) or x_lp.size < inst.n_arcs:
         return None, wall, 0
     y_lp = np.clip(x_lp[: inst.n_arcs], 0.0, 1.0)
@@ -281,33 +294,31 @@ def compute_lp_reduced_cost_bounds(
     inst: MCNFInstance,
     deadline_monotonic: Optional[float] = None,
     round_thresh: float = 0.25,
+    clock_fn: Callable[[], float] = time.monotonic,
 ) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Optional[np.ndarray], float, float, int]:
-    """Exact deterministic LP dual reduced-cost fixing using a metered LP-rounded incumbent.
-
-    Under optimal LP solution (z_LP, x_LP, col_dual) and valid feasible incumbent U_inc:
-      - If y_e^{LP} <= 1e-7 and bar_c_e > 0 and z_LP + bar_c_e > U_inc + tol -> y_e = 0.
-      - If y_e^{LP} >= 1 - 1e-7 and bar_c_e < 0 and z_LP - bar_c_e > U_inc + tol -> y_e = 1.
-    Returns ((lb, ub), best_ws_col, best_ws_u, wall_sec, n_fixed).
-    """
-    t0 = time.monotonic()
-    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - t0
-    if rem <= 1e-4:
+    """Exact deterministic LP dual reduced-cost fixing using a metered LP-rounded incumbent (post-build checked)."""
+    t0 = clock_fn()
+    if deadline_monotonic is not None and float(deadline_monotonic) - t0 <= 1e-4:
         return None, None, float("inf"), 0.0, 0
     h_lp, _ = build_mcnf_highs(inst, lp_relaxation=True)
+    rem = 60.0 if deadline_monotonic is None else float(deadline_monotonic) - clock_fn()
+    if rem <= 1e-4:
+        return None, None, float("inf"), float(max(0.0, clock_fn() - t0)), 0
     z_lp, x_lp, col_dual, is_opt = solve_lp_with_duals(h_lp, time_limit=rem)
+    if deadline_monotonic is not None and clock_fn() > float(deadline_monotonic) + 1e-9:
+        return None, None, float("inf"), float(max(0.0, clock_fn() - t0)), 0
     if (not is_opt) or (not math.isfinite(z_lp)) or x_lp.size < inst.n_arcs or col_dual.size < inst.n_arcs:
-        return None, None, float("inf"), time.monotonic() - t0, 0
+        return None, None, float("inf"), float(max(0.0, clock_fn() - t0)), 0
 
     y_lp = np.clip(x_lp[: inst.n_arcs], 0.0, 1.0)
     rc = col_dual[: inst.n_arcs]
-    # Metered LP-rounded incumbent(s) to tighten U_inc
     best_u = float("inf")
     best_col: Optional[np.ndarray] = None
     for thr in (float(round_thresh), 0.5, 0.05):
-        if deadline_monotonic is not None and time.monotonic() >= float(deadline_monotonic) - 1e-4:
+        if deadline_monotonic is not None and clock_fn() >= float(deadline_monotonic) - 1e-4:
             break
         y_cand = (y_lp >= thr).astype(np.float64)
-        col_c, u_c = _complete_binary_lp(inst, y_cand, deadline_monotonic=deadline_monotonic)
+        col_c, u_c = _complete_binary_lp(inst, y_cand, deadline_monotonic=deadline_monotonic, clock_fn=clock_fn)
         if col_c is not None and u_c < best_u:
             best_u = u_c
             best_col = col_c
@@ -324,7 +335,7 @@ def compute_lp_reduced_cost_bounds(
             elif y_lp[e] >= 1.0 - 1e-6 and rc[e] < 0.0 and z_lp - rc[e] > best_u + tol:
                 lb[e] = 1.0
                 n_fix += 1
-    return (lb, ub), best_col, float(best_u), float(time.monotonic() - t0), int(n_fix)
+    return (lb, ub), best_col, float(best_u), float(max(0.0, clock_fn() - t0)), int(n_fix)
 
 
 def warm_start_nn3(
@@ -438,6 +449,8 @@ def paired_target_margin_test(
     n = int(a.size)
     if n != int(b.size) or n < 2:
         raise ValueError(f"Invalid paired sample sizes: {a.size} vs {b.size}")
+    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+        raise ValueError("Non-finite observations passed to paired_target_margin_test.")
     d_raw = b - a
     d_margin = (1.0 - float(rel_margin)) * b - a
     mean_d = float(np.mean(d_margin))
@@ -445,17 +458,23 @@ def paired_target_margin_test(
     se_d = sd_d / math.sqrt(float(n))
     df = n - 1
     if se_d <= 1e-12:
-        t_stat = float("inf") if mean_d > 0.0 else (float("-inf") if mean_d < 0.0 else 0.0)
-        p_one = 0.0 if mean_d > 0.0 else 1.0
+        t_stat: Optional[float] = 0.0 if abs(mean_d) <= 1e-15 else None
+        t_stat_status = "pos_inf" if mean_d > 1e-15 else ("neg_inf" if mean_d < -1e-15 else "zero")
+        p_one = 0.0 if mean_d > 1e-15 else 1.0
     else:
-        t_stat = mean_d / se_d
+        t_stat = float(mean_d / se_d)
+        t_stat_status = "finite"
         p_one = float(stats.t.sf(t_stat, df=df))
+    p_one = validate_p_value(p_one, "paired_target_margin_test.p_one_sided_t")
 
     # Prespecified target-level percentile/pivotal bootstrap sensitivity (n_boot resamples)
     rng = np.random.default_rng(int(boot_seed))
     idx = rng.integers(0, n, size=(int(n_boot), n))
     boot_means = np.mean(d_margin[idx], axis=1)
-    boot_p_one = float((1 + np.sum(boot_means <= 0.0)) / (int(n_boot) + 1))
+    boot_p_one = validate_p_value(
+        float((1 + np.sum(boot_means <= 0.0)) / (int(n_boot) + 1)),
+        "paired_target_margin_test.p_one_sided_boot",
+    )
     boot_ci_95 = [float(np.percentile(boot_means, 2.5)), float(np.percentile(boot_means, 97.5))]
 
     mean_a = float(np.mean(a))
@@ -471,16 +490,35 @@ def paired_target_margin_test(
         "rel_reduction_pct": float(100.0 * rel_red),
         "margin_diff_mean": mean_d,
         "margin_diff_se": se_d,
-        "t_stat": float(t_stat),
+        "t_stat": t_stat,
+        "t_stat_status": t_stat_status,
         "p_one_sided_t": float(p_one),
         "p_one_sided_boot": float(boot_p_one),
         "boot_margin_diff_ci95": boot_ci_95,
     }
 
 
+def validate_p_value(val: float, label: str = "p") -> float:
+    """Validate that a component p-value is strictly finite and in [0, 1]."""
+    fv = float(val)
+    if (not math.isfinite(fv)) or fv < 0.0 or fv > 1.0:
+        raise ValueError(f"Invalid p-value for {label!r}: {val!r}; must be finite in [0, 1].")
+    return fv
+
+
+def iut_max_p(component_p_values: Dict[str, float], hyp_name: str = "IUT") -> float:
+    """Validated Intersection-Union Test p-value: checks every component finite in [0, 1] before max."""
+    if not component_p_values:
+        raise ValueError(f"Empty IUT component set for {hyp_name!r}.")
+    checked = [validate_p_value(v, f"{hyp_name}.{k}") for k, v in component_p_values.items()]
+    return float(max(checked))
+
+
 def holm_step_down(p_values: Dict[str, float], alpha: float = 0.05) -> Dict[str, Dict[str, Any]]:
     """Global Holm-Bonferroni step-down procedure across a named family of hypotheses."""
     names = list(p_values.keys())
+    for k, v in p_values.items():
+        validate_p_value(v, k)
     m = len(names)
     order = sorted(names, key=lambda k: float(p_values[k]))
     adj: Dict[str, float] = {}
