@@ -1,0 +1,326 @@
+{
+  "schema_version": "optionc_study2_breakeven_audit_v2p1",
+  "note": "Exact per-archive offline item-wall costs computed directly from sealed stage1/stage1b/stage2/stage2c artifacts for the two locked Tier-B archives (archive 0 and archive 1). C_full includes solving all 120 offline archive MILP references (60 trn + 60 cal); C_inc excludes pre-existing offline MILP references (amortizing only incremental ML training + calibration service). For stage2a_train_loc (which fits both Equiv and EB ensembles in one archive call), we report BOTH exact total (conservative, charging 100% of dual-ensemble training) and half-split (50% attribution) \u2014 note difference is <130s.",
+  "families": {
+    "mmcn_p1": {
+      "archives": [
+        {
+          "archive_id": 0,
+          "s1_120_refs_sec": 4487.06,
+          "s1_60_trn_refs_sec": 2310.47,
+          "s1b_60_trn_warm_sec": 1775.09,
+          "s2a_dual_loc_train_sec_avg": 254.73,
+          "s2b_dual_lstm_fit_sec_avg": 123.99,
+          "cal_service_wall_sec": {
+            "cs_cold": 569.14,
+            "cs_warm": 542.1,
+            "optset_equiv": 131.16,
+            "optset_eb": 157.22,
+            "optset_lp": 142.04
+          },
+          "optset_probe_payback_over_witness_targets": 25.4,
+          "arms": {
+            "OptSet-Coord-EB": {
+              "y_primary_id_s": 5.3042,
+              "saving_vs_cold_s": 15.6216,
+              "saving_vs_nn_s": 13.123,
+              "c_inc_sec": 284.59,
+              "c_full_sec": 4771.65,
+              "n_be_inc_vs_cold": 18.2,
+              "n_be_inc_vs_nn": 21.7,
+              "n_be_full_vs_cold": 305.5,
+              "n_be_full_vs_nn": 363.6
+            },
+            "OptSet-Coord-EB_conservative_full_s2a": {
+              "y_primary_id_s": 5.3042,
+              "saving_vs_cold_s": 15.6216,
+              "saving_vs_nn_s": 13.123,
+              "c_inc_sec": 411.96,
+              "c_full_sec": 4899.02,
+              "n_be_inc_vs_cold": 26.4,
+              "n_be_inc_vs_nn": 31.4,
+              "n_be_full_vs_cold": 313.6,
+              "n_be_full_vs_nn": 373.3
+            },
+            "OptSet-Coord-Equiv": {
+              "y_primary_id_s": 5.6234,
+              "saving_vs_cold_s": 15.3023,
+              "saving_vs_nn_s": 12.8037,
+              "c_inc_sec": 258.53,
+              "c_full_sec": 4745.59,
+              "n_be_inc_vs_cold": 16.9,
+              "n_be_inc_vs_nn": 20.2,
+              "n_be_full_vs_cold": 310.1,
+              "n_be_full_vs_nn": 370.6
+            },
+            "Witness-Coord-EB": {
+              "y_primary_id_s": 11.5012,
+              "saving_vs_cold_s": 9.4246,
+              "saving_vs_nn_s": 6.926,
+              "c_inc_sec": 127.37,
+              "c_full_sec": 4614.43,
+              "n_be_inc_vs_cold": 13.5,
+              "n_be_inc_vs_nn": 18.4,
+              "n_be_full_vs_cold": 489.6,
+              "n_be_full_vs_nn": 666.2
+            },
+            "CS-WarmLocPred": {
+              "y_primary_id_s": 19.6631,
+              "saving_vs_cold_s": 1.2626,
+              "saving_vs_nn_s": -1.236,
+              "c_inc_sec": 2506.55,
+              "c_full_sec": 6993.61,
+              "n_be_inc_vs_cold": 1985.2,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": 5538.9,
+              "n_be_full_vs_nn": null
+            },
+            "Nearest-Context_ref_cost": {
+              "s1_60_trn_sec": 2310.47,
+              "saving_vs_cold_s": 2.4986,
+              "n_be_full_vs_cold": 924.7
+            }
+          }
+        },
+        {
+          "archive_id": 1,
+          "s1_120_refs_sec": 4896.02,
+          "s1_60_trn_refs_sec": 2536.49,
+          "s1b_60_trn_warm_sec": 2053.57,
+          "s2a_dual_loc_train_sec_avg": 254.73,
+          "s2b_dual_lstm_fit_sec_avg": 123.99,
+          "cal_service_wall_sec": {
+            "cs_cold": 816.91,
+            "cs_warm": 811.38,
+            "optset_equiv": 225.72,
+            "optset_eb": 193.5,
+            "optset_lp": 235.0
+          },
+          "optset_probe_payback_over_witness_targets": 55.3,
+          "arms": {
+            "OptSet-Coord-EB": {
+              "y_primary_id_s": 10.1824,
+              "saving_vs_cold_s": 10.8098,
+              "saving_vs_nn_s": 9.6212,
+              "c_inc_sec": 320.87,
+              "c_full_sec": 5216.89,
+              "n_be_inc_vs_cold": 29.7,
+              "n_be_inc_vs_nn": 33.4,
+              "n_be_full_vs_cold": 482.6,
+              "n_be_full_vs_nn": 542.2
+            },
+            "OptSet-Coord-EB_conservative_full_s2a": {
+              "y_primary_id_s": 10.1824,
+              "saving_vs_cold_s": 10.8098,
+              "saving_vs_nn_s": 9.6212,
+              "c_inc_sec": 448.24,
+              "c_full_sec": 5344.25,
+              "n_be_inc_vs_cold": 41.5,
+              "n_be_inc_vs_nn": 46.6,
+              "n_be_full_vs_cold": 494.4,
+              "n_be_full_vs_nn": 555.5
+            },
+            "OptSet-Coord-Equiv": {
+              "y_primary_id_s": 8.1828,
+              "saving_vs_cold_s": 12.8094,
+              "saving_vs_nn_s": 11.6208,
+              "c_inc_sec": 353.09,
+              "c_full_sec": 5249.11,
+              "n_be_inc_vs_cold": 27.6,
+              "n_be_inc_vs_nn": 30.4,
+              "n_be_full_vs_cold": 409.8,
+              "n_be_full_vs_nn": 451.7
+            },
+            "Witness-Coord-EB": {
+              "y_primary_id_s": 13.6815,
+              "saving_vs_cold_s": 7.3108,
+              "saving_vs_nn_s": 6.1221,
+              "c_inc_sec": 127.37,
+              "c_full_sec": 5023.39,
+              "n_be_inc_vs_cold": 17.4,
+              "n_be_inc_vs_nn": 20.8,
+              "n_be_full_vs_cold": 687.1,
+              "n_be_full_vs_nn": 820.5
+            },
+            "CS-WarmLocPred": {
+              "y_primary_id_s": 18.3282,
+              "saving_vs_cold_s": 2.664,
+              "saving_vs_nn_s": 1.4754,
+              "c_inc_sec": 3054.32,
+              "c_full_sec": 7950.33,
+              "n_be_inc_vs_cold": 1146.5,
+              "n_be_inc_vs_nn": 2070.2,
+              "n_be_full_vs_cold": 2984.4,
+              "n_be_full_vs_nn": 5388.7
+            },
+            "Nearest-Context_ref_cost": {
+              "s1_60_trn_sec": 2536.49,
+              "saving_vs_cold_s": 1.1886,
+              "n_be_full_vs_cold": 2134.0
+            }
+          }
+        }
+      ]
+    },
+    "mcnf_b": {
+      "archives": [
+        {
+          "archive_id": 0,
+          "s1_120_refs_sec": 6947.89,
+          "s1_60_trn_refs_sec": 3526.33,
+          "s1b_60_trn_warm_sec": 3049.74,
+          "s2a_dual_loc_train_sec_avg": 132.14,
+          "s2b_dual_lstm_fit_sec_avg": 99.61,
+          "cal_service_wall_sec": {
+            "cs_cold": 940.32,
+            "cs_warm": 886.13,
+            "optset_equiv": 658.15,
+            "optset_eb": 620.19,
+            "optset_lp": 1059.3
+          },
+          "optset_probe_payback_over_witness_targets": null,
+          "arms": {
+            "OptSet-Coord-EB": {
+              "y_primary_id_s": 26.9723,
+              "saving_vs_cold_s": -3.6572,
+              "saving_vs_nn_s": -4.0691,
+              "c_inc_sec": 686.27,
+              "c_full_sec": 7634.16,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "OptSet-Coord-EB_conservative_full_s2a": {
+              "y_primary_id_s": 26.9723,
+              "saving_vs_cold_s": -3.6572,
+              "saving_vs_nn_s": -4.0691,
+              "c_inc_sec": 752.34,
+              "c_full_sec": 7700.23,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "OptSet-Coord-Equiv": {
+              "y_primary_id_s": 26.3804,
+              "saving_vs_cold_s": -3.0652,
+              "saving_vs_nn_s": -3.4771,
+              "c_inc_sec": 724.22,
+              "c_full_sec": 7672.11,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "Witness-Coord-EB": {
+              "y_primary_id_s": 26.9065,
+              "saving_vs_cold_s": -3.5913,
+              "saving_vs_nn_s": -4.0032,
+              "c_inc_sec": 66.07,
+              "c_full_sec": 7013.96,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "CS-WarmLocPred": {
+              "y_primary_id_s": 24.3178,
+              "saving_vs_cold_s": -1.0027,
+              "saving_vs_nn_s": -1.4146,
+              "c_inc_sec": 4051.75,
+              "c_full_sec": 10999.64,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "Nearest-Context_ref_cost": {
+              "s1_60_trn_sec": 3526.33,
+              "saving_vs_cold_s": 0.4119,
+              "n_be_full_vs_cold": 8560.8
+            }
+          }
+        },
+        {
+          "archive_id": 1,
+          "s1_120_refs_sec": 6731.94,
+          "s1_60_trn_refs_sec": 3290.88,
+          "s1b_60_trn_warm_sec": 2983.4,
+          "s2a_dual_loc_train_sec_avg": 132.14,
+          "s2b_dual_lstm_fit_sec_avg": 99.61,
+          "cal_service_wall_sec": {
+            "cs_cold": 885.78,
+            "cs_warm": 881.96,
+            "optset_equiv": 486.71,
+            "optset_eb": 544.54,
+            "optset_lp": 1072.41
+          },
+          "optset_probe_payback_over_witness_targets": 1025.2,
+          "arms": {
+            "OptSet-Coord-EB": {
+              "y_primary_id_s": 25.9815,
+              "saving_vs_cold_s": -2.6038,
+              "saving_vs_nn_s": -2.7243,
+              "c_inc_sec": 610.61,
+              "c_full_sec": 7342.55,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "OptSet-Coord-EB_conservative_full_s2a": {
+              "y_primary_id_s": 25.9815,
+              "saving_vs_cold_s": -2.6038,
+              "saving_vs_nn_s": -2.7243,
+              "c_inc_sec": 676.68,
+              "c_full_sec": 7408.62,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "OptSet-Coord-Equiv": {
+              "y_primary_id_s": 26.9071,
+              "saving_vs_cold_s": -3.5293,
+              "saving_vs_nn_s": -3.6498,
+              "c_inc_sec": 552.78,
+              "c_full_sec": 7284.72,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "Witness-Coord-EB": {
+              "y_primary_id_s": 26.5127,
+              "saving_vs_cold_s": -3.1349,
+              "saving_vs_nn_s": -3.2554,
+              "c_inc_sec": 66.07,
+              "c_full_sec": 6798.01,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "CS-WarmLocPred": {
+              "y_primary_id_s": 23.5062,
+              "saving_vs_cold_s": -0.1285,
+              "saving_vs_nn_s": -0.249,
+              "c_inc_sec": 3981.24,
+              "c_full_sec": 10713.18,
+              "n_be_inc_vs_cold": null,
+              "n_be_inc_vs_nn": null,
+              "n_be_full_vs_cold": null,
+              "n_be_full_vs_nn": null
+            },
+            "Nearest-Context_ref_cost": {
+              "s1_60_trn_sec": 3290.88,
+              "saving_vs_cold_s": 0.1205,
+              "n_be_full_vs_cold": 27308.8
+            }
+          }
+        }
+      ]
+    }
+  }
+}

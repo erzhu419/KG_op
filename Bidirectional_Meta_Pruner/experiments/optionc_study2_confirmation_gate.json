@@ -1,0 +1,160 @@
+{
+  "gate_schema": "optionc_study2_pretarget_gate_v2p1",
+  "protocol_addendum": "v2.1.1_operational_buffer_calibration",
+  "gate_id": "e90aff5dfe5545c38f2aa09713b711d0",
+  "manifest_schema": "optionc_study2_canonical_v2",
+  "git_commit": "3cd31bd80f07a1144f07a797428b16f0d4edc148",
+  "code_sha256": "01e525493fc3da53640341a31b215cd93076b7efcfd98c2281d8db116b13129b",
+  "generated_utc": "2026-12-01T08:38:05.392512+00:00",
+  "work_dir_mmcn": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mmcn_p1",
+  "work_dir_mcnf": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mcnf_b",
+  "work_dir_by_family": {
+    "mmcn_p1": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mmcn_p1",
+    "mcnf_b": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mcnf_b"
+  },
+  "budget_ledger_path": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mmcn_p1/.study2_budget_ledger_b53050f91627.jsonl",
+  "budget_lock_path": "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/study2_confirm_v2p1_mmcn_p1/.study2_budget_ledger_b53050f91627.lock",
+  "arms": [
+    "Cold-Start",
+    "Nearest-Context",
+    "LP-Thresh-1e-4",
+    "OptSet-LPThresh",
+    "CS-Cold",
+    "CS-WarmLocPred",
+    "Witness-Coord-EB",
+    "OptSet-Coord-Equiv",
+    "OptSet-Coord-EB",
+    "OptSet-Coord-EB+B0"
+  ],
+  "hard_cap_paid_core_hours": 60.0,
+  "pre_gate_ledger_audit": {
+    "ledger_exists": true,
+    "n_settled_ok": 168,
+    "n_settled_failed": 0,
+    "unresolved_admission_ids": [],
+    "missing_settled_receipts": []
+  },
+  "pre_gate_completeness": {
+    "mmcn_p1": {
+      "stage1_sources": 360,
+      "stage1_targets_preexisting": 0,
+      "targets_untouched": true,
+      "stage1b": 180,
+      "stage2c": 180,
+      "bundles": 3,
+      "archive_diags": 3,
+      "stage_canonical_coverage": {
+        "stage1_sources": {
+          "expected": 360,
+          "covered_settled_ok": 360,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2a_train_loc": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage1b_trn_warm": {
+          "expected": 180,
+          "covered_settled_ok": 180,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2b_fit_lstm": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2c_cal_all": {
+          "expected": 180,
+          "covered_settled_ok": 180,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2d_finalize": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        }
+      },
+      "missing_coverage_stages": [],
+      "n_receipts": 68,
+      "complete": true
+    },
+    "mcnf_b": {
+      "stage1_sources": 360,
+      "stage1_targets_preexisting": 0,
+      "targets_untouched": true,
+      "stage1b": 180,
+      "stage2c": 180,
+      "bundles": 3,
+      "archive_diags": 3,
+      "stage_canonical_coverage": {
+        "stage1_sources": {
+          "expected": 360,
+          "covered_settled_ok": 360,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2a_train_loc": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage1b_trn_warm": {
+          "expected": 180,
+          "covered_settled_ok": 180,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2b_fit_lstm": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2c_cal_all": {
+          "expected": 180,
+          "covered_settled_ok": 180,
+          "missing_count": 0,
+          "missing_sample": []
+        },
+        "stage2d_finalize": {
+          "expected": 3,
+          "covered_settled_ok": 3,
+          "missing_count": 0,
+          "missing_sample": []
+        }
+      },
+      "missing_coverage_stages": [],
+      "n_receipts": 100,
+      "complete": true
+    }
+  },
+  "targets_untouched_before_lock": true,
+  "pre_gate_paid_allocated_core_hours": 28.0955187496049,
+  "pre_gate_item_wall_core_hours": 19.235239688141732,
+  "remaining_paid_core_hours": 31.9044812503951,
+  "stage1_targets_authorized": true,
+  "stage1_targets_time_limit": 150.0,
+  "stage1_targets_planned_workers_per_family": 36,
+  "stage1_targets_max_waves_per_family": 2,
+  "reserved_stage1_targets_combined_h": 6.12,
+  "stage3_time_limit": 30.0,
+  "stage3_planned_workers_per_family": 36,
+  "stage3_max_waves_per_family": 4,
+  "reserved_stage3_3arch_combined_h": 36.34,
+  "reserved_stage3_2arch_combined_h": 24.26,
+  "reserved_total_post_gate_3arch_h": 42.46,
+  "reserved_total_post_gate_2arch_h": 30.380000000000003,
+  "decision": "AUTHORIZED_BALANCED_TIER_B_2_ARCHIVES",
+  "authorized_archives_per_family": 2,
+  "reserved_stage3_authorized_h": 24.26,
+  "reserved_total_post_gate_authorized_h": 30.380000000000003,
+  "n_pre_gate_receipts": 168
+}
