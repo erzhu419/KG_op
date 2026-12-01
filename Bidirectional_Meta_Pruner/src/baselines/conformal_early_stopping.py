@@ -1,33 +1,39 @@
-"""Faithful matched-risk implementation of Clarke & Stellato (ICML 2026, arXiv:2602.01476v2).
+"""Tie-safe, conservative-reference, relative-gap adaptation of Clarke & Stellato (ICML 2026, arXiv:2602.01476v2).
 
-Implements exact Section 4 & Section 6 components for relative suboptimality target epsilon:
-1. Dense single-threaded solver-state trajectory recording (U(t), L(t), nodes(t)) with optional
-   metered warm-start primal injection.
+Implements Section 4 & Section 6 components for relative suboptimality target epsilon with
+hardened finite-sample validity and strict R5-1 online execution semantics:
+1. Dense single-threaded solver-state trajectory recording (U(t), L(t), nodes(t)) under a single
+   unified monotonic deadline `arm_t0 + budget_sec` (zero post-deadline leakage).
 2. Exact Clarke-Stellato covariates at uniform discretization step dt (0.25s):
    normalized U(t) and L(t), their 1s, 3s, and 5s rolling averages, algorithmic relative gap
-   g_alg(t), elapsed solve time t, explored B&B nodes, incumbent indicator, plus optional
-   standardized pre-decision context features (giving the baseline full context visibility).
+   g_alg(t) = (U(t) - L(t)) / L(t), elapsed time t, explored B&B nodes, incumbent indicator,
+   plus optional standardized pre-decision context features.
 3. Squashed gap predictor (Eq. 3):
        g_hat_theta(t) = g_alg_theta(t) * sigmoid(h(X_theta(t))),
-   parametrized by a 2-layer LSTM + 2-layer ReLU MLP trained with inverse-gap weighted MSE
-   (Eqs. 4-5: w_theta(t) propto 1 / max(y_theta(t), floor), normalized per trajectory).
-4. Exact Theorem 4.1 conformal threshold calibration:
-       Z_i = g_bar_{theta_i}(t_i^{cons}(epsilon)),  kappa = Z_{[c + 1 - n]},
-   where n = ceil((c + 1) * (1 - alpha)) and conservative offline dual bound L_{ref,i} <= z*(theta_i)
-   preserves exact finite-sample validity even with inexact offline reference solves (setting
-   Z_i = 0.0 whenever offline discovery failed, never dropping hard calibration tasks).
-5. Online live-callback early stopping: evaluates streaming LSTM at each step dt and interrupts
-   HiGHS (data_in.user_interrupt = 1) at the first t <= B with a feasible incumbent where
-   g_hat(t) <= kappa or deterministic algorithmic gap g_alg(t) <= epsilon.
+   parametrized by a 2-layer LSTM + 2-layer ReLU MLP trained on the training fold only with
+   inverse-gap weighted MSE (Eqs. 4-5).
+4. Tie-safe, conservative-reference conformal calibration using ONE shared causal monitored
+   pipeline (`StreamingCSController` inside `run_clarke_stellato_online`):
+   - Calibration runs execute the EXACT same frozen monitored procedure as deployment
+     (`enable_statistical_stop=False`), matching preprocessing clocks, live LSTM monitoring,
+     and strictly causal prior-state grid replay.
+   - Conservative offline discovery uses L_{ref,i} <= z*(theta_i) (or deterministic global gap
+     g_alg <= eps), guaranteeing T_i^{cons} >= T_i* and Z_i^{cons} <= Z_i* (with Z_i^{cons} = 0
+     whenever discovery fails within horizon).
+   - Deployment uses STRICT crossing `kappa > 0 and g_hat < kappa` (zero tolerance padding,
+     preventing false certification on discrete score plateaus; kappa == 0 disables statistical
+     stopping while retaining deterministic global-gap stopping).
+5. Immutable CertificateReceipt recording exact post-inference decision timestamp, atomic
+   (U, L), bound scope, and certificate type (never backdated or overwritten by later u_final).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 import math
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import highspy
 import numpy as np
@@ -107,6 +113,12 @@ def _resample_trace(
     return times, u_s, l_s, n_s
 
 
+def lb_rel_gap_to_highs_gap(r_lb: float, margin: float = 1e-6) -> float:
+    """Convert lower-bound-denominator relative gap (U-L)/L <= r into HiGHS incumbent-denominator gap (U-L)/U."""
+    r = max(0.0, float(r_lb))
+    return max(0.0, r / (1.0 + r) - float(margin))
+
+
 def record_mcnf_solver_trace(
     inst: MCNFInstance,
     time_limit: float = 150.0,
@@ -118,9 +130,33 @@ def record_mcnf_solver_trace(
     extra_weighted_rows: Optional[List[Tuple[np.ndarray, np.ndarray, float, float]]] = None,
     dt: float = 0.25,
     extra_overhead_sec: float = 0.0,
+    arm_start_monotonic: Optional[float] = None,
+    initial_incumbent_u: Optional[float] = None,
 ) -> SolverTrace:
-    """Run single-threaded HiGHS and record full timestamped primal/dual/node trajectory."""
-    rem_time = max(0.01, float(time_limit) - float(warm_start_overhead_sec) - float(extra_overhead_sec))
+    """Run single-threaded HiGHS under a single strict absolute deadline with atomic R5-1 snapshots.
+
+    All model construction, warm-start setup, and callback registration happen inside the unified
+    deadline `arm_t0 + time_limit`. Any post-deadline HiGHS teardown progress is strictly censored.
+    """
+    t_now_entry = time.monotonic()
+    t_pre = float(warm_start_overhead_sec) + float(extra_overhead_sec)
+    arm_t0 = float(arm_start_monotonic) if arm_start_monotonic is not None else (t_now_entry - t_pre)
+    arm_deadline = arm_t0 + float(time_limit)
+
+    incumbent_events: List[Tuple[float, float]] = []
+    bound_events: List[Tuple[float, float, int]] = []
+    root_bound = [float("-inf")]
+    best_u = [float("inf")]
+    last_l = [float("-inf")]
+    last_n = [-1]
+
+    # Record verified warm-start incumbent at its exact in-budget availability time
+    if initial_incumbent_u is not None and math.isfinite(float(initial_incumbent_u)):
+        t_avail = min(t_now_entry - arm_t0, float(time_limit))
+        if t_now_entry <= arm_deadline + 1e-12:
+            best_u[0] = float(initial_incumbent_u)
+            incumbent_events.append((max(0.0, t_avail), float(initial_incumbent_u)))
+
     h, meta = build_mcnf_highs(
         inst,
         lp_relaxation=False,
@@ -129,20 +165,13 @@ def record_mcnf_solver_trace(
         extra_weighted_rows=extra_weighted_rows,
         warm_start_col_value=warm_start_col_value,
     )
-    h.setOptionValue("time_limit", float(rem_time))
-    h.setOptionValue("mip_rel_gap", float(mip_rel_gap))
-
-    incumbent_events: List[Tuple[float, float]] = []
-    bound_events: List[Tuple[float, float, int]] = []
-    root_bound = [float("-inf")]
-    best_u = [float("inf")]
-    last_l = [float("-inf")]
-    last_n = [-1]
-    t_offset = float(warm_start_overhead_sec) + float(extra_overhead_sec)
-    t0 = time.monotonic()
 
     def _cb(cb_type, message, data_out, data_in, user_data):
-        now = t_offset + (time.monotonic() - t0)
+        t_cb = time.monotonic()
+        now = t_cb - arm_t0
+        if t_cb > arm_deadline + 1e-12:
+            data_in.user_interrupt = 1
+            return
         try:
             u = float(data_out.mip_primal_bound)
             l = float(data_out.mip_dual_bound)
@@ -162,25 +191,70 @@ def record_mcnf_solver_trace(
     h.setCallback(_cb, None)
     h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
     h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    h.setOptionValue("mip_rel_gap", float(mip_rel_gap))
 
+    # Deduct ALL pre-solve & model-build overhead right before h.run()
+    rem_time = arm_deadline - time.monotonic()
+    if rem_time <= 1e-4:
+        total_wall = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
+        times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, total_wall, dt=dt, max_horizon=float(time_limit))
+        return SolverTrace(
+            times=times,
+            u_series=u_s,
+            l_series=l_s,
+            nodes_series=n_s,
+            wall_sec=float(total_wall),
+            status="budget_exhausted_before_solve",
+            u_final=float(best_u[0]),
+            l_final=float(last_l[0]),
+            root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(last_l[0]),
+            nodes_final=max(0, int(last_n[0])),
+            y_final=np.round(np.asarray(warm_start_col_value[: meta["n_bin"]], dtype=np.float64)) if warm_start_col_value is not None else None,
+            incumbent_events=incumbent_events,
+            bound_events=bound_events,
+            warm_start_overhead_sec=float(warm_start_overhead_sec),
+            dt=float(dt),
+        )
+
+    h.setOptionValue("time_limit", float(rem_time))
     h.run()
-    solve_wall = time.monotonic() - t0
-    total_wall = t_offset + solve_wall
+    t_end = time.monotonic()
+    try:
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    except Exception:
+        pass
+    total_wall = t_end - arm_t0
+    terminated_in_budget = bool(t_end <= arm_deadline + 1e-9)
 
     info = h.getInfo()
     sol = h.getSolution()
-    status = str(h.modelStatusToString(h.getModelStatus()))
-    u_final = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
-    l_final = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
-    nodes_final = int(getattr(info, "mip_node_count", 0))
-    y_final = np.round(np.asarray(sol.col_value[: meta["n_bin"]], dtype=np.float64)) if len(sol.col_value) >= meta["n_bin"] else None
+    raw_status = str(h.modelStatusToString(h.getModelStatus()))
+    raw_u = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
+    raw_l = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
+    raw_nodes = int(getattr(info, "mip_node_count", 0))
+    raw_y = np.round(np.asarray(sol.col_value[: meta["n_bin"]], dtype=np.float64)) if len(sol.col_value) >= meta["n_bin"] else None
 
-    if math.isfinite(u_final) and (not incumbent_events or u_final < incumbent_events[-1][1] - 1e-9):
-        incumbent_events.append((total_wall, u_final))
-    if math.isfinite(l_final) and (not bound_events or l_final > bound_events[-1][1] + 1e-9 or nodes_final > bound_events[-1][2]):
-        bound_events.append((total_wall, max(last_l[0], l_final), max(last_n[0], nodes_final)))
+    if terminated_in_budget:
+        status = raw_status
+        u_final = min(best_u[0], raw_u)
+        l_final = max(last_l[0], raw_l)
+        nodes_final = max(0, max(last_n[0], raw_nodes))
+        y_final = raw_y
+        if math.isfinite(u_final) and (not incumbent_events or u_final < incumbent_events[-1][1] - 1e-9):
+            incumbent_events.append((total_wall, u_final))
+        if math.isfinite(l_final) and (not bound_events or l_final > bound_events[-1][1] + 1e-9 or nodes_final > bound_events[-1][2]):
+            bound_events.append((total_wall, l_final, nodes_final))
+    else:
+        # Strict R5-1 post-deadline quarantine: unconditionally restore last in-budget callback state!
+        status = "Time limit reached (R5-1 restored)"
+        u_final = float(best_u[0])
+        l_final = float(last_l[0])
+        nodes_final = max(0, int(last_n[0]))
+        y_final = raw_y if (math.isfinite(raw_u) and math.isfinite(u_final) and abs(raw_u - u_final) <= 1e-6) else None
 
-    times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, total_wall, dt=dt)
+    horizon = min(float(total_wall), float(time_limit))
+    times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, horizon, dt=dt, max_horizon=float(time_limit))
     return SolverTrace(
         times=times,
         u_series=u_s,
@@ -347,6 +421,21 @@ class ClarkeStellatoModel:
         return out
 
 
+@dataclass(frozen=True)
+class CertificateReceipt:
+    """Immutable audit receipt frozen at the exact moment a certificate/claim is issued."""
+
+    decision_time_sec: float
+    incumbent_u: float
+    bound_l: float
+    bound_scope: str              # 'full_domain' or 'restricted_domain'
+    cert_type: str                # 'deterministic_global', 'conformal_early_stop', 'restricted_conformal', 'uncalibrated_lp_claim'
+    pred_gap: Optional[float] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
 def _exact_cs_rank(c: int, alpha: float) -> int:
     """Smallest n in {1..c} with n / (c + 1) >= 1 - alpha (exact Decimal)."""
     d_c = Decimal(c + 1)
@@ -355,18 +444,13 @@ def _exact_cs_rank(c: int, alpha: float) -> int:
     return max(1, n)
 
 
-def train_and_calibrate_clarke_stellato(
+def fit_clarke_stellato_predictor(
     trn_traces: Sequence[SolverTrace],
     trn_z_lp: Sequence[float],
     trn_u_ref: Sequence[float],
     trn_ctx: Optional[Sequence[np.ndarray]],
-    cal_traces: Sequence[SolverTrace],
-    cal_z_lp: Sequence[float],
-    cal_l_ref: Sequence[float],
-    cal_ctx: Optional[Sequence[np.ndarray]],
     epsilon: float = 0.02,
     alpha: float = 0.05,
-    beta_cal: float = 0.05,
     dt: float = 0.25,
     hidden_size: int = 128,
     epochs: int = 80,
@@ -375,13 +459,12 @@ def train_and_calibrate_clarke_stellato(
     max_train_horizon: float = 90.0,
     seed: int = 0,
 ) -> ClarkeStellatoModel:
-    """Train LSTM+MLP predictor on training fold and calibrate kappa via Theorem 4.1 on cal fold."""
+    """Fit frozen LSTM+MLP gap predictor strictly on the training fold (uncalibrated: kappa=0.0)."""
     t0 = time.monotonic()
     torch.set_num_threads(1)
     torch.manual_seed(int(seed))
     np.random.seed(int(seed) % (2 ** 31 - 1))
 
-    # Build training sequences (strictly on training fold)
     trn_X_list: List[np.ndarray] = []
     trn_galg_list: List[np.ndarray] = []
     trn_y_list: List[np.ndarray] = []
@@ -405,7 +488,6 @@ def train_and_calibrate_clarke_stellato(
         valid = np.isfinite(y_true) & np.isfinite(g_alg_i)
         if not np.any(valid):
             continue
-        # Eq. (5) inverse-gap weighting w_theta(t) propto 1 / max(y_theta(t), floor), sum(w) = 1
         w = np.zeros_like(y_true)
         w[valid] = 1.0 / np.maximum(y_true[valid], float(weight_floor))
         w_sum = float(np.sum(w))
@@ -427,7 +509,6 @@ def train_and_calibrate_clarke_stellato(
     net = ClarkeStellatoGapNet(d_in=d_in, hidden_size=hidden_size)
     opt = torch.optim.Adam(net.parameters(), lr=lr, weight_decay=1e-4)
 
-    # Pad into a single batched tensor for fast CPU training
     n_seq = len(trn_X_list)
     max_T = max(x.shape[0] for x in trn_X_list)
     X_pad = np.zeros((n_seq, max_T, d_in), dtype=np.float32)
@@ -458,7 +539,6 @@ def train_and_calibrate_clarke_stellato(
             opt.zero_grad()
             raw, _ = net(Xt[idx])
             g_hat = Gt[idx] * torch.sigmoid(raw)
-            # Exact Eq. (4) average over trajectories of sum_t w_i(t) * (g_hat - y)^2
             loss = torch.sum(Wt[idx] * (g_hat - Yt[idx]) ** 2) / float(len(idx))
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
@@ -467,47 +547,36 @@ def train_and_calibrate_clarke_stellato(
         final_loss = ep_loss / float(n_seq)
 
     net.eval()
+    return ClarkeStellatoModel(
+        net=net,
+        feat_mu=feat_mu,
+        feat_sd=feat_sd,
+        kappa=0.0,
+        kappa_pac=0.0,
+        alpha=float(alpha),
+        epsilon=float(epsilon),
+        dt=float(dt),
+        n_cal=0,
+        n_rank=0,
+        cal_z_values=[],
+        train_loss_final=float(final_loss),
+        train_wall_sec=float(time.monotonic() - t0),
+    )
 
-    # Exact Theorem 4.1 Conformal Calibration on Calibration Fold (zero leakage!)
-    c = len(cal_traces)
-    z_vals: List[float] = []
-    for i, tr in enumerate(cal_traces):
-        ctx_i = cal_ctx[i] if cal_ctx is not None else None
-        X_i, g_alg_i = build_clarke_stellato_covariates(
-            tr.times, tr.u_series, tr.l_series, tr.nodes_series, cal_z_lp[i], ctx_i, dt=dt
-        )
-        Z_i_in = ((X_i - feat_mu) / feat_sd).astype(np.float32)
-        with torch.no_grad():
-            raw_i, _ = net(torch.from_numpy(Z_i_in[None, :, :]))
-            sig_i = torch.sigmoid(raw_i[0]).numpy().astype(np.float64)
-        g_hat_i = np.where(np.isfinite(g_alg_i), g_alg_i * sig_i, float("inf"))
-        # Rolling minimum g_bar_i(t) = min_{0 <= s <= t} g_hat_i(s)
-        g_bar_i = np.minimum.accumulate(g_hat_i)
 
-        # Conservative offline discovery time t_i^{cons}(epsilon) using L_{ref,i} <= z*(theta_i)
-        l_ref_i = float(cal_l_ref[i])
-        if not (math.isfinite(l_ref_i) and l_ref_i > 1e-9):
-            z_vals.append(0.0)
-            continue
-        g_cons_i = np.where(np.isfinite(tr.u_series), (tr.u_series - l_ref_i) / l_ref_i, float("inf"))
-        hit_idx = np.where(g_cons_i <= float(epsilon) + 1e-12)[0]
-        if hit_idx.size == 0:
-            # Conservative fallback: discovery never occurred within horizon -> Z_i = 0.0
-            z_vals.append(0.0)
-        else:
-            first_hit = int(hit_idx[0])
-            val = float(g_bar_i[first_hit])
-            z_vals.append(val if math.isfinite(val) else 0.0)
-
+def _calibrate_kappa_from_scores(
+    z_vals: Sequence[float],
+    alpha: float = 0.05,
+    beta_cal: float = 0.05,
+) -> Tuple[float, float, int]:
+    """Compute exact tie-safe conformal threshold kappa = Z_{[c+1-n]} and PAC threshold."""
+    c = len(z_vals)
+    if c == 0:
+        return 0.0, 0.0, 0
     z_sorted = np.sort(np.asarray(z_vals, dtype=np.float64))
     n_rank = _exact_cs_rank(c, alpha)
-    if n_rank > c:
-        kappa = 0.0
-    else:
-        # Theorem 4.1 / Lemma 4.2: Z_{[c + 1 - n]} (1-indexed) -> index (c - n) (0-indexed)
-        kappa = float(z_sorted[c - n_rank])
+    kappa = 0.0 if n_rank > c else float(z_sorted[c - n_rank])
 
-    # Exact PAC threshold via binomial tail P(Bin(c, 1 - alpha) >= n_pac) <= beta_cal
     p_keep = float(Decimal("1") - Decimal(str(alpha)))
     n_pac: Optional[int] = None
     for cand in range(1, c + 1):
@@ -515,97 +584,224 @@ def train_and_calibrate_clarke_stellato(
             n_pac = cand
             break
     kappa_pac = float(z_sorted[c - n_pac]) if n_pac is not None else 0.0
+    return kappa, kappa_pac, n_rank
 
-    train_wall = time.monotonic() - t0
+
+def compute_conservative_score_from_monitored_trace(
+    monitored_eval_trace: Sequence[Tuple[float, float, float, float, float, float]],
+    l_ref: float,
+    epsilon: float = 0.02,
+) -> float:
+    """Compute conservative calibration score Z_i^{cons} = min_{s <= T_i^{cons}} g_hat_i(t_s).
+
+    Each entry in `monitored_eval_trace` is (decision_t, grid_t, u_val, l_val, g_alg, g_hat).
+    Discovery occurs at the earliest step where EITHER:
+      - (u_val - l_ref) / l_ref <= epsilon  (conservative offline bound l_ref <= z*), OR
+      - g_alg <= epsilon                    (deterministic full-domain proof l_val <= z*).
+    Both conditions deterministically imply t >= T_i*, hence Z_i^{cons} <= Z_i*.
+    Returns 0.0 if discovery never occurred within the calibration horizon (never drops tasks).
+    """
+    l_ref_f = float(l_ref)
+    has_lref = bool(math.isfinite(l_ref_f) and l_ref_f > 1e-9)
+    running_min = float("inf")
+    for _, _, u_val, l_val, g_alg, g_hat in monitored_eval_trace:
+        if math.isfinite(g_hat):
+            running_min = min(running_min, float(g_hat))
+        hit_lref = bool(has_lref and math.isfinite(u_val) and (u_val - l_ref_f) / l_ref_f <= float(epsilon) + 1e-12)
+        hit_det = bool(math.isfinite(g_alg) and g_alg <= float(epsilon) + 1e-12)
+        if hit_lref or hit_det:
+            return float(running_min) if math.isfinite(running_min) else 0.0
+    return 0.0
+
+
+def calibrate_clarke_stellato_from_monitored_runs(
+    base_model: ClarkeStellatoModel,
+    cal_monitored_runs: Sequence[Dict[str, Any]],
+    cal_l_ref: Sequence[float],
+    alpha: float = 0.05,
+    beta_cal: float = 0.05,
+) -> ClarkeStellatoModel:
+    """Calibrate kappa from live monitored calibration runs sharing the exact deployment pipeline (P0-2)."""
+    if len(cal_monitored_runs) != len(cal_l_ref):
+        raise ValueError("cal_monitored_runs and cal_l_ref must have identical length.")
+    z_vals = [
+        compute_conservative_score_from_monitored_trace(
+            run["monitored_eval_trace"], float(cal_l_ref[i]), epsilon=base_model.epsilon
+        )
+        for i, run in enumerate(cal_monitored_runs)
+    ]
+    kappa, kappa_pac, n_rank = _calibrate_kappa_from_scores(z_vals, alpha=alpha, beta_cal=beta_cal)
     return ClarkeStellatoModel(
-        net=net,
-        feat_mu=feat_mu,
-        feat_sd=feat_sd,
-        kappa=kappa,
-        kappa_pac=kappa_pac,
+        net=base_model.net,
+        feat_mu=base_model.feat_mu.copy(),
+        feat_sd=base_model.feat_sd.copy(),
+        kappa=float(kappa),
+        kappa_pac=float(kappa_pac),
+        alpha=float(alpha),
+        epsilon=float(base_model.epsilon),
+        dt=float(base_model.dt),
+        n_cal=len(z_vals),
+        n_rank=int(n_rank),
+        cal_z_values=[float(v) for v in z_vals],
+        train_loss_final=float(base_model.train_loss_final),
+        train_wall_sec=float(base_model.train_wall_sec),
+    )
+
+
+def train_and_calibrate_clarke_stellato(
+    trn_traces: Sequence[SolverTrace],
+    trn_z_lp: Sequence[float],
+    trn_u_ref: Sequence[float],
+    trn_ctx: Optional[Sequence[np.ndarray]],
+    cal_traces: Sequence[SolverTrace],
+    cal_z_lp: Sequence[float],
+    cal_l_ref: Sequence[float],
+    cal_ctx: Optional[Sequence[np.ndarray]],
+    epsilon: float = 0.02,
+    alpha: float = 0.05,
+    beta_cal: float = 0.05,
+    dt: float = 0.25,
+    hidden_size: int = 128,
+    epochs: int = 80,
+    lr: float = 1e-3,
+    weight_floor: float = 0.005,
+    max_train_horizon: float = 90.0,
+    seed: int = 0,
+) -> ClarkeStellatoModel:
+    """Offline-replay wrapper retained for fast unit tests; production uses monitored calibration (P0-2)."""
+    base = fit_clarke_stellato_predictor(
+        trn_traces=trn_traces,
+        trn_z_lp=trn_z_lp,
+        trn_u_ref=trn_u_ref,
+        trn_ctx=trn_ctx,
+        epsilon=epsilon,
+        alpha=alpha,
+        dt=dt,
+        hidden_size=hidden_size,
+        epochs=epochs,
+        lr=lr,
+        weight_floor=weight_floor,
+        max_train_horizon=max_train_horizon,
+        seed=seed,
+    )
+    z_vals: List[float] = []
+    for i, tr in enumerate(cal_traces):
+        ctx_i = cal_ctx[i] if cal_ctx is not None else None
+        X_i, g_alg_i = build_clarke_stellato_covariates(
+            tr.times, tr.u_series, tr.l_series, tr.nodes_series, cal_z_lp[i], ctx_i, dt=dt
+        )
+        g_hat_i = base.predict_sequence(X_i, g_alg_i)
+        trace_tuples = [
+            (float(tr.times[k]), float(tr.times[k]), float(tr.u_series[k]), float(tr.l_series[k]), float(g_alg_i[k]), float(g_hat_i[k]))
+            for k in range(tr.times.size)
+        ]
+        z_vals.append(compute_conservative_score_from_monitored_trace(trace_tuples, float(cal_l_ref[i]), epsilon=epsilon))
+    kappa, kappa_pac, n_rank = _calibrate_kappa_from_scores(z_vals, alpha=alpha, beta_cal=beta_cal)
+    return ClarkeStellatoModel(
+        net=base.net,
+        feat_mu=base.feat_mu,
+        feat_sd=base.feat_sd,
+        kappa=float(kappa),
+        kappa_pac=float(kappa_pac),
         alpha=float(alpha),
         epsilon=float(epsilon),
         dt=float(dt),
-        n_cal=c,
-        n_rank=n_rank,
+        n_cal=len(z_vals),
+        n_rank=int(n_rank),
         cal_z_values=z_vals,
-        train_loss_final=float(final_loss),
-        train_wall_sec=float(train_wall),
+        train_loss_final=float(base.train_loss_final),
+        train_wall_sec=float(base.train_wall_sec),
     )
 
 
 # =============================================================================
-# 3. Online Live-Callback Early Stopping Execution
+# 3. Unified Strictly Causal Streaming Controller & Live Callback Execution
 # =============================================================================
 
-def run_clarke_stellato_online(
-    inst: MCNFInstance,
-    cs_model: ClarkeStellatoModel,
-    z_lp: float,
-    context_summary: Optional[np.ndarray],
-    budget_sec: float = 30.0,
-    warm_start_col_value: Optional[np.ndarray] = None,
-    warm_start_overhead_sec: float = 0.0,
-    use_pac_kappa: bool = False,
-) -> Dict[str, Any]:
-    """Run live single-threaded HiGHS with Clarke-Stellato callback early stopping.
+class StreamingCSController:
+    """Shared strictly causal streaming monitor used by BOTH calibration and deployment.
 
-    All pre-solve overhead (LP feature extraction + optional NN warm-start) and live LSTM
-    inference overhead are strictly metered inside the total wall-clock budget.
+    Enforces:
+      - P0-1: Strict crossing `kappa > 0 and g_hat < kappa` (zero tolerance padding; kappa=0 disables).
+      - P0-2: Identical preprocessing clock, prior-state grid replay, and live predictor monitoring.
+      - P0-3: Actual post-inference decision timestamps and immutable `CertificateReceipt` objects;
+              zero backdating (including warm-start availability) and zero `u_final` substitution.
     """
-    torch.set_num_threads(1)
-    kappa = float(cs_model.kappa_pac if use_pac_kappa else cs_model.kappa)
-    eps = float(cs_model.epsilon)
-    dt = float(cs_model.dt)
-    scale = max(abs(float(z_lp)), 1.0)
-    w1 = max(1, int(round(1.0 / dt)))
-    w3 = max(1, int(round(3.0 / dt)))
-    w5 = max(1, int(round(5.0 / dt)))
-    ctx_vec = np.asarray(context_summary, dtype=np.float64).ravel() if context_summary is not None else np.zeros(0, dtype=np.float64)
 
-    rem_time = max(0.01, float(budget_sec) - float(warm_start_overhead_sec))
-    h, meta = build_mcnf_highs(
-        inst,
-        lp_relaxation=False,
-        warm_start_col_value=warm_start_col_value,
-    )
-    h.setOptionValue("time_limit", float(rem_time))
-    h.setOptionValue("mip_rel_gap", float(eps))
+    def __init__(
+        self,
+        cs_model: ClarkeStellatoModel,
+        z_lp: float,
+        context_summary: Optional[np.ndarray],
+        arm_t0: float,
+        budget_sec: float,
+        use_pac_kappa: bool = False,
+        enable_statistical_stop: bool = True,
+        cal_stop_l_ref: Optional[float] = None,
+        clock_fn: Callable[[], float] = time.monotonic,
+        predict_step_fn: Optional[Callable[[np.ndarray, float], float]] = None,
+    ) -> None:
+        self.cs_model = cs_model
+        self.kappa = float(cs_model.kappa_pac if use_pac_kappa else cs_model.kappa)
+        self.eps = float(cs_model.epsilon)
+        self.dt = float(cs_model.dt)
+        self.scale = max(abs(float(z_lp)), 1.0)
+        self.w1 = max(1, int(round(1.0 / self.dt)))
+        self.w3 = max(1, int(round(3.0 / self.dt)))
+        self.w5 = max(1, int(round(5.0 / self.dt)))
+        self.ctx_vec = (
+            np.asarray(context_summary, dtype=np.float64).ravel()
+            if context_summary is not None
+            else np.zeros(0, dtype=np.float64)
+        )
+        self.arm_t0 = float(arm_t0)
+        self.budget_sec = float(budget_sec)
+        self.arm_deadline = self.arm_t0 + self.budget_sec
+        self.enable_statistical_stop = bool(enable_statistical_stop)
+        self.cal_stop_l_ref = float(cal_stop_l_ref) if (cal_stop_l_ref is not None and math.isfinite(float(cal_stop_l_ref)) and float(cal_stop_l_ref) > 1e-9) else None
+        self.clock_fn = clock_fn
+        self.predict_step_fn = predict_step_fn
 
-    # Streaming state for causal rolling averages & LSTM hidden state
-    u_hist: List[float] = []
-    l_hist: List[float] = []
-    step_count = [0]
-    next_eval_t = [0.0]
-    hc_state: List[Optional[Tuple[torch.Tensor, torch.Tensor]]] = [None]
-    stop_reason = ["time_limit"]
-    stop_time = [float("nan")]
-    stop_pred_gap = [float("inf")]
-    lstm_wall = [0.0]
-    incumbent_events: List[Tuple[float, float]] = []
-    bound_events: List[Tuple[float, float, int]] = []
-    best_u = [float("inf")]
-    best_l = [float("-inf")]
-    best_nodes = [0]
+        self.u_hist: List[float] = []
+        self.l_hist: List[float] = []
+        self.step_count: int = 0
+        self.next_eval_t: float = 0.0
+        self.hc_state: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
 
-    t_offset = float(warm_start_overhead_sec)
-    t0 = time.monotonic()
+        self.best_u: float = float("inf")
+        self.best_l: float = float("-inf")
+        self.best_nodes: int = 0
+        self.incumbent_events: List[Tuple[float, float]] = []
+        self.bound_events: List[Tuple[float, float, int]] = []
+        self.monitored_eval_trace: List[Tuple[float, float, float, float, float, float]] = []
+        self.receipts: List[CertificateReceipt] = []
 
-    def _eval_streaming_step(now: float, u_val: float, l_val: float, nodes_val: int) -> bool:
-        t_inf0 = time.monotonic()
+        self.stop_reason: str = "time_limit"
+        self.stop_time: float = float("nan")
+        self.stop_u_atomic: float = float("inf")
+        self.stop_l_atomic: float = float("-inf")
+        self.stop_pred_gap: float = float("inf")
+        self.lstm_wall: float = 0.0
+        self.cal_discovery_reached: bool = False
+
+    def _eval_step(self, grid_t: float, u_val: float, l_val: float, nodes_val: int) -> bool:
+        t_inf0 = self.clock_fn()
+        if t_inf0 > self.arm_deadline + 1e-12:
+            return False
+
         has_u = 1.0 if math.isfinite(u_val) else 0.0
         has_l = 1.0 if (math.isfinite(l_val) and l_val > 0.0) else 0.0
-        u_c = float(np.clip(u_val / scale, 0.0, 5.0)) if has_u > 0.5 else 2.0
-        l_c = float(np.clip(l_val / scale, 0.0, 5.0)) if has_l > 0.5 else 1.0
-        u_hist.append(u_c)
-        l_hist.append(l_c)
+        u_c = float(np.clip(u_val / self.scale, 0.0, 5.0)) if has_u > 0.5 else 2.0
+        l_c = float(np.clip(l_val / self.scale, 0.0, 5.0)) if has_l > 0.5 else 1.0
+        self.u_hist.append(u_c)
+        self.l_hist.append(l_c)
 
-        u_r1 = float(np.mean(u_hist[-w1:]))
-        u_r3 = float(np.mean(u_hist[-w3:]))
-        u_r5 = float(np.mean(u_hist[-w5:]))
-        l_r1 = float(np.mean(l_hist[-w1:]))
-        l_r3 = float(np.mean(l_hist[-w3:]))
-        l_r5 = float(np.mean(l_hist[-w5:]))
+        u_r1 = float(np.mean(self.u_hist[-self.w1 :]))
+        u_r3 = float(np.mean(self.u_hist[-self.w3 :]))
+        u_r5 = float(np.mean(self.u_hist[-self.w5 :]))
+        l_r1 = float(np.mean(self.l_hist[-self.w1 :]))
+        l_r3 = float(np.mean(self.l_hist[-self.w3 :]))
+        l_r5 = float(np.mean(self.l_hist[-self.w5 :]))
 
         g_alg = max(0.0, (u_val - l_val) / l_val) if (has_u > 0.5 and has_l > 0.5) else float("inf")
         g_feat = min(g_alg, 2.0) if math.isfinite(g_alg) else 2.0
@@ -622,99 +818,375 @@ def run_clarke_stellato_online(
                 l_r5,
                 g_feat,
                 has_u,
-                now / 30.0,
-                math.log1p(max(now, 0.0)),
+                grid_t / 30.0,
+                math.log1p(max(grid_t, 0.0)),
                 math.log1p(max(float(nodes_val), 0.0)) / 10.0,
             ],
             dtype=np.float64,
         )
-        if ctx_vec.size > 0:
-            row = np.concatenate([row, ctx_vec])
-        z_row = ((row - cs_model.feat_mu) / cs_model.feat_sd).astype(np.float32)
+        if self.ctx_vec.size > 0:
+            row = np.concatenate([row, self.ctx_vec])
 
-        with torch.no_grad():
-            raw, hc_new = cs_model.net(torch.from_numpy(z_row[None, None, :]), hc_state[0])
-            hc_state[0] = hc_new
-            sig = float(torch.sigmoid(raw[0, 0]).item())
-        lstm_wall[0] += time.monotonic() - t_inf0
-        step_count[0] += 1
+        if self.predict_step_fn is not None:
+            g_hat = float(self.predict_step_fn(row, g_alg))
+        else:
+            z_row = ((row - self.cs_model.feat_mu) / self.cs_model.feat_sd).astype(np.float32)
+            with torch.no_grad():
+                raw, hc_new = self.cs_model.net(torch.from_numpy(z_row[None, None, :]), self.hc_state)
+                self.hc_state = hc_new
+                sig = float(torch.sigmoid(raw[0, 0]).item())
+            g_hat = g_alg * sig if math.isfinite(g_alg) else float("inf")
 
-        if math.isfinite(g_alg):
-            if g_alg <= eps + 1e-12:
-                stop_reason[0] = "deterministic_gap"
-                stop_time[0] = now
-                stop_pred_gap[0] = g_alg * sig
+        t_inf_done = self.clock_fn()
+        self.lstm_wall += max(0.0, t_inf_done - t_inf0)
+        self.step_count += 1
+
+        if t_inf_done > self.arm_deadline + 1e-12:
+            return False
+        # Strictly causal post-inference decision timestamp (never earlier than actual wall time!)
+        decision_t = max(grid_t, t_inf_done - self.arm_t0)
+        self.monitored_eval_trace.append((decision_t, grid_t, float(u_val), float(l_val), float(g_alg), float(g_hat)))
+
+        # Calibration mode: stop AFTER conservative discovery is logged (zero effect on prefix <= T_i^cons)
+        if not self.enable_statistical_stop:
+            hit_lref = bool(
+                self.cal_stop_l_ref is not None
+                and math.isfinite(u_val)
+                and (u_val - self.cal_stop_l_ref) / self.cal_stop_l_ref <= self.eps + 1e-12
+            )
+            hit_det = bool(math.isfinite(g_alg) and g_alg <= self.eps + 1e-12)
+            if hit_lref or hit_det:
+                self.cal_discovery_reached = True
+                if hit_det:
+                    self.stop_reason = "deterministic_gap"
+                    self.stop_time = decision_t
+                    self.stop_u_atomic = float(u_val)
+                    self.stop_l_atomic = float(l_val)
+                    self.stop_pred_gap = float(g_hat)
+                    self.receipts.append(
+                        CertificateReceipt(
+                            decision_time_sec=decision_t,
+                            incumbent_u=float(u_val),
+                            bound_l=float(l_val),
+                            bound_scope="full_domain",
+                            cert_type="deterministic_global",
+                            pred_gap=float(g_hat) if math.isfinite(g_hat) else None,
+                        )
+                    )
+                else:
+                    self.stop_reason = "cal_conservative_discovery"
+                    self.stop_time = decision_t
+                    self.stop_u_atomic = float(u_val)
+                    self.stop_l_atomic = float(l_val)
+                    self.stop_pred_gap = float(g_hat)
                 return True
-            g_hat = g_alg * sig
-            if g_hat <= kappa + 1e-12:
-                stop_reason[0] = "conformal_early_stop"
-                stop_time[0] = now
-                stop_pred_gap[0] = g_hat
+            return False
+
+        # Deployment mode: deterministic global certificate first, then tie-safe strict conformal stop
+        if math.isfinite(g_alg):
+            if g_alg <= self.eps + 1e-12:
+                self.stop_reason = "deterministic_gap"
+                self.stop_time = decision_t
+                self.stop_u_atomic = float(u_val)
+                self.stop_l_atomic = float(l_val)
+                self.stop_pred_gap = float(g_hat)
+                self.receipts.append(
+                    CertificateReceipt(
+                        decision_time_sec=decision_t,
+                        incumbent_u=float(u_val),
+                        bound_l=float(l_val),
+                        bound_scope="full_domain",
+                        cert_type="deterministic_global",
+                        pred_gap=float(g_hat) if math.isfinite(g_hat) else None,
+                    )
+                )
+                return True
+            # P0-1 TIE-SAFE STRICT CROSSING: kappa == 0 disables statistical stopping; zero +1e-12 tolerance!
+            if self.kappa > 0.0 and math.isfinite(g_hat) and g_hat < self.kappa:
+                self.stop_reason = "conformal_early_stop"
+                self.stop_time = decision_t
+                self.stop_u_atomic = float(u_val)
+                self.stop_l_atomic = float(l_val)
+                self.stop_pred_gap = float(g_hat)
+                self.receipts.append(
+                    CertificateReceipt(
+                        decision_time_sec=decision_t,
+                        incumbent_u=float(u_val),
+                        bound_l=float(l_val),
+                        bound_scope="full_domain",
+                        cert_type="conformal_early_stop",
+                        pred_gap=float(g_hat),
+                    )
+                )
                 return True
         return False
 
+    def register_warm_start(self, initial_incumbent_u: Optional[float]) -> bool:
+        """Advance empty pre-availability grid steps before exposing warm-start incumbent (no backdating)."""
+        t_avail_abs = self.clock_fn()
+        if t_avail_abs > self.arm_deadline + 1e-12:
+            return False
+        t_avail = max(0.0, t_avail_abs - self.arm_t0)
+        # Advance missed grid ticks strictly BEFORE warm-start existed with (inf, -inf, 0)
+        while self.next_eval_t < t_avail - 1e-9:
+            triggered = self._eval_step(self.next_eval_t, self.best_u, self.best_l, self.best_nodes)
+            self.next_eval_t += self.dt
+            if triggered:
+                return True
+        if initial_incumbent_u is not None and math.isfinite(float(initial_incumbent_u)):
+            self.best_u = float(initial_incumbent_u)
+            self.incumbent_events.append((t_avail, float(initial_incumbent_u)))
+        return False
+
+    def on_solver_observation(self, u: float, l: float, nodes: int) -> bool:
+        """Process a solver callback observation strictly causally. Returns True iff solver should interrupt."""
+        t_cb = self.clock_fn()
+        now = t_cb - self.arm_t0
+        if t_cb > self.arm_deadline + 1e-12:
+            return True
+        if self.stop_reason != "time_limit":
+            return True
+
+        # 1. STRICT CAUSAL REPLAY: Advance missed grid steps STRICTLY BEFORE `now` using PRIOR state!
+        prev_u, prev_l, prev_nodes = self.best_u, self.best_l, self.best_nodes
+        while self.next_eval_t < now - 1e-9:
+            triggered = self._eval_step(self.next_eval_t, prev_u, prev_l, prev_nodes)
+            self.next_eval_t += self.dt
+            if triggered:
+                return True
+
+        # 2. Incorporate newly arrived state at `now`
+        if math.isfinite(u) and u < self.best_u - 1e-9:
+            self.best_u = u
+            self.incumbent_events.append((now, u))
+        if math.isfinite(l) and (l > self.best_l + 1e-9 or nodes > self.best_nodes):
+            self.best_l = max(self.best_l, l)
+            self.best_nodes = max(self.best_nodes, nodes)
+            self.bound_events.append((now, self.best_l, self.best_nodes))
+
+        # 3. Evaluate grid step at `now` (if reached) with newly arrived state
+        while self.next_eval_t <= now + 1e-9:
+            triggered = self._eval_step(self.next_eval_t, self.best_u, self.best_l, self.best_nodes)
+            self.next_eval_t += self.dt
+            if triggered:
+                return True
+        return False
+
+
+def run_clarke_stellato_online(
+    inst: MCNFInstance,
+    cs_model: ClarkeStellatoModel,
+    z_lp: float,
+    context_summary: Optional[np.ndarray],
+    budget_sec: float = 30.0,
+    warm_start_col_value: Optional[np.ndarray] = None,
+    warm_start_overhead_sec: float = 0.0,
+    use_pac_kappa: bool = False,
+    arm_start_monotonic: Optional[float] = None,
+    initial_incumbent_u: Optional[float] = None,
+    enable_statistical_stop: bool = True,
+    cal_stop_l_ref: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Run live single-threaded HiGHS with unified strictly causal monitoring (calibration & deployment).
+
+    Enforces P0-1 (tie-safe strict crossing & kappa=0 disable), P0-2 (shared monitored pipeline),
+    P0-3 (immutable CertificateReceipt, zero backdating, zero u_final substitution), and P1-1
+    (single absolute deadline & HiGHS gap-denominator alignment).
+    """
+    torch.set_num_threads(1)
+    t_now_entry = time.monotonic()
+    arm_t0 = float(arm_start_monotonic) if arm_start_monotonic is not None else (t_now_entry - float(warm_start_overhead_sec))
+    arm_deadline = arm_t0 + float(budget_sec)
+
+    ctrl = StreamingCSController(
+        cs_model=cs_model,
+        z_lp=z_lp,
+        context_summary=context_summary,
+        arm_t0=arm_t0,
+        budget_sec=budget_sec,
+        use_pac_kappa=use_pac_kappa,
+        enable_statistical_stop=enable_statistical_stop,
+        cal_stop_l_ref=cal_stop_l_ref,
+    )
+    ctrl.register_warm_start(initial_incumbent_u)
+
+    # Check budget BEFORE constructing HiGHS model (never run extra work after deadline)
+    if time.monotonic() >= arm_deadline - 1e-4:
+        total_wall = min(float(budget_sec), max(0.0, time.monotonic() - arm_t0))
+        return {
+            "status": "budget_exhausted_before_solve",
+            "stop_reason": "time_limit",
+            "certified_stopped": False,
+            "stop_time_sec": float(total_wall),
+            "total_wall_sec": float(total_wall),
+            "warm_start_overhead_sec": float(warm_start_overhead_sec),
+            "lstm_overhead_sec": float(ctrl.lstm_wall),
+            "u_final": float(ctrl.best_u),
+            "l_final": float(ctrl.best_l),
+            "stop_u_atomic": float(ctrl.best_u),
+            "stop_l_atomic": float(ctrl.best_l),
+            "nodes_final": int(ctrl.best_nodes),
+            "kappa": float(ctrl.kappa),
+            "stop_pred_gap": float("inf"),
+            "n_eval_steps": int(ctrl.step_count),
+            "incumbent_events": ctrl.incumbent_events,
+            "bound_events": ctrl.bound_events,
+            "monitored_eval_trace": ctrl.monitored_eval_trace,
+            "receipts": [r.to_dict() for r in ctrl.receipts],
+            "primary_receipt": ctrl.receipts[0].to_dict() if ctrl.receipts else None,
+            "terminated_in_budget": True,
+            "y_final": None,
+        }
+
+    h, meta = build_mcnf_highs(
+        inst,
+        lp_relaxation=False,
+        warm_start_col_value=warm_start_col_value,
+    )
+    h.setOptionValue("mip_rel_gap", lb_rel_gap_to_highs_gap(ctrl.eps))
+
     def _cb(cb_type, message, data_out, data_in, user_data):
-        now = t_offset + (time.monotonic() - t0)
         try:
             u = float(data_out.mip_primal_bound)
             l = float(data_out.mip_dual_bound)
             nodes = int(data_out.mip_node_count)
         except Exception:
             return
-        if math.isfinite(u) and u < best_u[0] - 1e-9:
-            best_u[0] = u
-            incumbent_events.append((now, u))
-        if math.isfinite(l) and (l > best_l[0] + 1e-9 or nodes > best_nodes[0]):
-            best_l[0] = max(best_l[0], l)
-            best_nodes[0] = max(best_nodes[0], nodes)
-            bound_events.append((now, best_l[0], best_nodes[0]))
-
-        # Advance uniform dt grid steps up to `now`
-        while next_eval_t[0] <= now + 1e-9:
-            triggered = _eval_streaming_step(next_eval_t[0], best_u[0], best_l[0], best_nodes[0])
-            next_eval_t[0] += dt
-            if triggered:
-                data_in.user_interrupt = 1
-                return
+        if ctrl.on_solver_observation(u, l, nodes):
+            data_in.user_interrupt = 1
 
     h.setCallback(_cb, None)
     h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
     h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
 
+    rem_time = arm_deadline - time.monotonic()
+    if rem_time <= 1e-4:
+        total_wall = min(float(budget_sec), max(0.0, time.monotonic() - arm_t0))
+        return {
+            "status": "budget_exhausted_before_solve",
+            "stop_reason": "time_limit",
+            "certified_stopped": False,
+            "stop_time_sec": float(total_wall),
+            "total_wall_sec": float(total_wall),
+            "warm_start_overhead_sec": float(warm_start_overhead_sec),
+            "lstm_overhead_sec": float(ctrl.lstm_wall),
+            "u_final": float(ctrl.best_u),
+            "l_final": float(ctrl.best_l),
+            "stop_u_atomic": float(ctrl.best_u),
+            "stop_l_atomic": float(ctrl.best_l),
+            "nodes_final": int(ctrl.best_nodes),
+            "kappa": float(ctrl.kappa),
+            "stop_pred_gap": float("inf"),
+            "n_eval_steps": int(ctrl.step_count),
+            "incumbent_events": ctrl.incumbent_events,
+            "bound_events": ctrl.bound_events,
+            "monitored_eval_trace": ctrl.monitored_eval_trace,
+            "receipts": [r.to_dict() for r in ctrl.receipts],
+            "primary_receipt": ctrl.receipts[0].to_dict() if ctrl.receipts else None,
+            "terminated_in_budget": True,
+            "y_final": None,
+        }
+
+    h.setOptionValue("time_limit", float(rem_time))
     h.run()
-    total_wall = t_offset + (time.monotonic() - t0)
+    t_end = time.monotonic()
+    try:
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    except Exception:
+        pass
+    total_wall = t_end - arm_t0
+    terminated_in_budget = bool(t_end <= arm_deadline + 1e-9)
+
     info = h.getInfo()
     sol = h.getSolution()
-    status = str(h.modelStatusToString(h.getModelStatus()))
+    raw_status = str(h.modelStatusToString(h.getModelStatus()))
+    raw_u = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
+    raw_l = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
+    raw_nodes = int(getattr(info, "mip_node_count", 0))
 
-    u_final = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
-    l_final = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
-    nodes_final = int(getattr(info, "mip_node_count", 0))
-
-    if stop_reason[0] == "time_limit":
-        if math.isfinite(u_final) and math.isfinite(l_final) and l_final > 1e-9 and (u_final - l_final) / l_final <= eps + 1e-9:
-            stop_reason[0] = "deterministic_gap"
-            stop_time[0] = total_wall
+    if ctrl.stop_reason != "time_limit":
+        # Immutable atomic trigger state already frozen strictly in-budget! Never substitute later u_final!
+        u_out = float(ctrl.stop_u_atomic)
+        l_out = float(ctrl.stop_l_atomic)
+        nodes_out = int(ctrl.best_nodes)
+        status = raw_status
+    elif terminated_in_budget:
+        # Process terminal in-budget state (e.g., solved at root before callback tick)
+        u_out = min(ctrl.best_u, raw_u)
+        l_out = max(ctrl.best_l, raw_l)
+        nodes_out = max(ctrl.best_nodes, raw_nodes)
+        status = raw_status
+        if math.isfinite(u_out) and (not ctrl.incumbent_events or u_out < ctrl.incumbent_events[-1][1] - 1e-9):
+            ctrl.incumbent_events.append((total_wall, u_out))
+        if math.isfinite(l_out) and (not ctrl.bound_events or l_out > ctrl.bound_events[-1][1] + 1e-9):
+            ctrl.bound_events.append((total_wall, l_out, nodes_out))
+        # In calibration mode, ensure terminal state is evaluated on the monitored trace if gap closed
+        if not enable_statistical_stop and math.isfinite(u_out) and math.isfinite(l_out) and l_out > 1e-9:
+            g_alg_end = max(0.0, (u_out - l_out) / l_out)
+            if g_alg_end <= ctrl.eps + 1e-9 or (
+                ctrl.cal_stop_l_ref is not None and (u_out - ctrl.cal_stop_l_ref) / ctrl.cal_stop_l_ref <= ctrl.eps + 1e-9
+            ):
+                ctrl._eval_step(total_wall, u_out, l_out, nodes_out)
+        if math.isfinite(u_out) and math.isfinite(l_out) and l_out > 1e-9 and (u_out - l_out) / l_out <= ctrl.eps + 1e-9:
+            if ctrl.stop_reason == "time_limit":
+                ctrl.stop_reason = "deterministic_gap"
+                ctrl.stop_time = total_wall
+                ctrl.stop_u_atomic = u_out
+                ctrl.stop_l_atomic = l_out
+                ctrl.receipts.append(
+                    CertificateReceipt(
+                        decision_time_sec=total_wall,
+                        incumbent_u=u_out,
+                        bound_l=l_out,
+                        bound_scope="full_domain",
+                        cert_type="deterministic_global",
+                        pred_gap=None,
+                    )
+                )
         else:
-            stop_time[0] = total_wall
+            ctrl.stop_time = total_wall
+            ctrl.stop_u_atomic = u_out
+            ctrl.stop_l_atomic = l_out
+    else:
+        # Strict R5-1 quarantine of post-deadline terminal teardown
+        u_out = float(ctrl.best_u)
+        l_out = float(ctrl.best_l)
+        nodes_out = int(ctrl.best_nodes)
+        status = "Time limit reached (R5-1 restored)"
+        ctrl.stop_time = float(budget_sec)
+        ctrl.stop_u_atomic = u_out
+        ctrl.stop_l_atomic = l_out
 
+    primary_receipt = ctrl.receipts[0] if ctrl.receipts else None
+    certified = bool(
+        primary_receipt is not None
+        and primary_receipt.cert_type in ("conformal_early_stop", "deterministic_global")
+        and primary_receipt.decision_time_sec <= float(budget_sec) + 1e-9
+    )
     return {
         "status": status,
-        "stop_reason": stop_reason[0],
-        "certified_stopped": stop_reason[0] in ("conformal_early_stop", "deterministic_gap"),
-        "stop_time_sec": float(stop_time[0]),
+        "stop_reason": ctrl.stop_reason,
+        "certified_stopped": certified,
+        "stop_time_sec": float(primary_receipt.decision_time_sec) if primary_receipt is not None else float(ctrl.stop_time),
         "total_wall_sec": float(total_wall),
         "warm_start_overhead_sec": float(warm_start_overhead_sec),
-        "lstm_overhead_sec": float(lstm_wall[0]),
-        "u_final": float(u_final),
-        "l_final": float(l_final),
-        "nodes_final": int(nodes_final),
-        "kappa": float(kappa),
-        "stop_pred_gap": float(stop_pred_gap[0]),
-        "n_eval_steps": int(step_count[0]),
-        "incumbent_events": incumbent_events,
-        "bound_events": bound_events,
+        "lstm_overhead_sec": float(ctrl.lstm_wall),
+        "u_final": float(u_out),
+        "l_final": float(l_out),
+        "stop_u_atomic": float(primary_receipt.incumbent_u) if primary_receipt is not None else float(ctrl.stop_u_atomic),
+        "stop_l_atomic": float(primary_receipt.bound_l) if primary_receipt is not None else float(ctrl.stop_l_atomic),
+        "nodes_final": int(nodes_out),
+        "kappa": float(ctrl.kappa),
+        "stop_pred_gap": float(ctrl.stop_pred_gap),
+        "n_eval_steps": int(ctrl.step_count),
+        "incumbent_events": ctrl.incumbent_events,
+        "bound_events": ctrl.bound_events,
+        "monitored_eval_trace": ctrl.monitored_eval_trace,
+        "receipts": [r.to_dict() for r in ctrl.receipts],
+        "primary_receipt": primary_receipt.to_dict() if primary_receipt is not None else None,
+        "terminated_in_budget": terminated_in_budget,
         "y_final": np.round(np.asarray(sol.col_value[: meta["n_bin"]], dtype=np.float64)).tolist()
-        if len(sol.col_value) >= meta["n_bin"]
+        if (terminated_in_budget and len(sol.col_value) >= meta["n_bin"])
         else None,
     }

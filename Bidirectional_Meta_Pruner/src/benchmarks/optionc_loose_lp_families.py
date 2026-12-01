@@ -331,11 +331,13 @@ def generate_mcnf_instance(
 ) -> MCNFInstance:
     """Generate a recurring Strong-Forcing Capacitated FC-MCNF instance on a fixed spatial backbone.
 
-    ood_mode:
-      - None: in-distribution (ID) recurring operational draw.
-      - 'demand_shift': active corridor demand redistribution (first half of OD pairs surge +45%,
-        second half drop -25%, elevated volatility) while keeping exact network topology & complete recourse.
-      - 'cost_shift': active fixed-charge regime shift (alternating spatial arc-cost shock +45%/-25%).
+    ood_mode (exact executable compound shift definitions):
+      - None: in-distribution (ID) recurring operational draw (lognormal demand scale 0.28).
+      - 'demand_shift': spatial corridor reallocation (east-side origins x1.50, west-side origins
+        x0.65, lognormal scale 0.36; arc capacities anchored to ID baseline sum(base_dems) and
+        outsourcing penalty recomputed from realized fixed/variable costs and min demand).
+      - 'cost_shift': spatial fixed-charge regime shift (east-midpoint arcs x1.55, west-midpoint
+        arcs x0.65; outsourcing penalty recomputed from realized costs).
     """
     rng = np.random.default_rng(int(seed))
     # Fixed geometric topology backbone (recurrent physical network) with varying demands & costs
@@ -456,6 +458,14 @@ def generate_mmcn_instance(
              continuous LP sends fractional flow across many direct lanes (creating a natural
              loose LP gap), whereas full integer truck fixed charges consolidate low-volume OD
              pairs through hubs while dynamically opening/closing mid-volume tactical frontier lanes.
+
+    ood_mode (exact executable compound shift definitions):
+      - None: ID recurring daily draw (lognormal demand scale 0.22).
+      - 'corridor_surge': low-demand tier corridors x2.40, high-demand tier corridors x0.70,
+        mid-tier x1.00, lognormal scale 0.28; capacities anchored to sum(base_dems) and outsourcing
+        penalty recomputed from realized costs and min demand.
+      - 'cost_shift': direct spoke-to-spoke express lane fixed charges x0.60; outsourcing penalty
+        recomputed from realized costs.
     """
     rng = np.random.default_rng(int(seed))
     V = int(n_hubs) + int(n_spokes)
@@ -776,13 +786,37 @@ def build_mcnf_highs(
 # Unified Single-Threaded Solve & Trace Helpers
 # =============================================================================
 
-def solve_lp_value(h: highspy.Highs) -> Tuple[float, np.ndarray]:
-    """Solve continuous LP relaxation and return (obj_val, full_col_values)."""
-    h.setOptionValue("time_limit", 60.0)
+def solve_lp_value(h: highspy.Highs, time_limit: float = 60.0) -> Tuple[float, np.ndarray]:
+    """Solve continuous LP relaxation within `time_limit` and return (obj_val, full_col_values)."""
+    if float(time_limit) <= 1e-4:
+        return float("nan"), np.array([], dtype=np.float64)
+    h.setOptionValue("time_limit", float(time_limit))
     h.run()
     info = h.getInfo()
     sol = h.getSolution()
+    status = h.getModelStatus()
+    if status != highspy.HighsModelStatus.kOptimal:
+        return float("nan"), np.asarray(sol.col_value, dtype=np.float64)
     return float(info.objective_function_value), np.asarray(sol.col_value, dtype=np.float64)
+
+
+def solve_lp_with_duals(h: highspy.Highs, time_limit: float = 60.0) -> Tuple[float, np.ndarray, np.ndarray, bool]:
+    """Solve continuous LP relaxation and return (obj_val, col_value, col_dual, is_optimal)."""
+    if float(time_limit) <= 1e-4:
+        return float("nan"), np.array([], dtype=np.float64), np.array([], dtype=np.float64), False
+    h.setOptionValue("time_limit", float(time_limit))
+    h.run()
+    info = h.getInfo()
+    sol = h.getSolution()
+    is_opt = bool(h.getModelStatus() == highspy.HighsModelStatus.kOptimal)
+    if not is_opt:
+        return float("nan"), np.asarray(sol.col_value, dtype=np.float64), np.asarray(sol.col_dual, dtype=np.float64), False
+    return (
+        float(info.objective_function_value),
+        np.asarray(sol.col_value, dtype=np.float64),
+        np.asarray(sol.col_dual, dtype=np.float64),
+        True,
+    )
 
 
 def solve_milp_traced(

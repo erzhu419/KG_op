@@ -65,15 +65,34 @@ class MCNFPredecisionFeatures:
     in_arcs: List[np.ndarray]
 
 
-def extract_mcnf_predecision_features(inst: MCNFInstance) -> MCNFPredecisionFeatures:
-    """Solve continuous LP relaxation and build strictly pre-decision equivariant features."""
+def extract_mcnf_predecision_features(
+    inst: MCNFInstance,
+    deadline_monotonic: Optional[float] = None,
+) -> MCNFPredecisionFeatures:
+    """Solve continuous LP relaxation and build strictly pre-decision features.
+
+    Note on equivariance: architecture uses zero arc IDs and shared arc/node MLP weights, so it is
+    permutation-equivariant conditional on the supplied LP solution (under LP degeneracy, an
+    arbitrary simplex optimum can depend on column/row ordering).
+    If `deadline_monotonic` is supplied, the LP solve receives strictly residual time and raises
+    TimeoutError if the online deadline is exhausted before the LP completes.
+    """
     t0 = time.monotonic()
     V, E, K = inst.n_nodes, inst.n_arcs, inst.n_comm
 
     t_lp0 = time.monotonic()
+    if deadline_monotonic is not None:
+        rem = float(deadline_monotonic) - t_lp0
+        if rem <= 1e-4:
+            raise TimeoutError("Online deadline exhausted before LP feature extraction.")
+        lp_tl = rem
+    else:
+        lp_tl = 60.0
     h_lp, _ = build_mcnf_highs(inst, lp_relaxation=True)
-    z_lp, x_lp = solve_lp_value(h_lp)
+    z_lp, x_lp = solve_lp_value(h_lp, time_limit=lp_tl)
     lp_wall = time.monotonic() - t_lp0
+    if not math.isfinite(z_lp) or x_lp.size < E + E * K + K:
+        raise TimeoutError("LP feature extraction did not reach optimality within residual deadline.")
 
     y_lp = np.clip(np.asarray(x_lp[:E], dtype=np.float64), 0.0, 1.0)
     flow_mat = np.asarray(x_lp[E : E + E * K], dtype=np.float64).reshape(E, K)
@@ -677,11 +696,12 @@ def calibrate_mcnf_localization(
 
 
 def chernoff_lr_log2_cardinality_bound(p_arc: np.ndarray, tau: float) -> float:
-    """Exact Theorem 2(b) Chernoff saddlepoint upper bound on log2(|R_LR(C; tau)|).
+    """Conservative numerical Theorem 2(b) Chernoff upper bound on log2(|R_LR(C; tau)|).
 
     For any lambda >= 0:
       |R_LR(C; tau)| <= exp(lambda * tau) * prod_e (1 + exp(-lambda * w_e)),
-    where w_e = |log(p_e / (1 - p_e))|. Always <= E (full binary cube 2^E).
+    where w_e = |log(p_e / (1 - p_e))|. Handles exact tau=0 limit (ties w_e == 0)
+    and searches lambda in [0, 100] (always valid conservative upper bound <= E).
     """
     p = np.clip(np.asarray(p_arc, dtype=np.float64).ravel(), PROB_CLAMP, 1.0 - PROB_CLAMP)
     E = int(p.size)
@@ -689,15 +709,23 @@ def chernoff_lr_log2_cardinality_bound(p_arc: np.ndarray, tau: float) -> float:
         return float(E)
     tau_f = max(0.0, float(tau))
     w = np.abs(np.log(p / (1.0 - p)))
+    if tau_f <= 0.0:
+        # Exact limit as lambda -> +inf: only coordinates with w_e == 0 can take both values
+        return float(np.sum(w <= 1e-15))
 
     def _obj(lam: float) -> float:
         lw = lam * w
-        # Stable log(1 + exp(-lw))
         term = np.log1p(np.exp(-np.minimum(lw, 500.0)))
         return float(lam * tau_f + np.sum(term))
 
-    res = minimize_scalar(_obj, bounds=(0.0, 20.0), method="bounded")
-    best_nat = min(float(E) * math.log(2.0), float(res.fun), _obj(1.0), _obj(0.0))
+    # Coarse log-grid + bounded refinement to avoid missing steep saddlepoints
+    grid = np.concatenate(([0.0], np.geomspace(1e-3, 100.0, 25)))
+    vals = [_obj(float(g)) for g in grid]
+    best_idx = int(np.argmin(vals))
+    lo = float(grid[max(0, best_idx - 1)])
+    hi = float(grid[min(len(grid) - 1, best_idx + 1)])
+    res = minimize_scalar(_obj, bounds=(lo, hi), method="bounded")
+    best_nat = min(float(E) * math.log(2.0), float(res.fun), min(vals), _obj(1.0), _obj(0.0))
     return float(best_nat / math.log(2.0))
 
 
@@ -714,6 +742,7 @@ class MCNFExportedCuts:
     n_fixed_by_coord: int
     n_fixed_by_lr: int
     q_lr_eff: Optional[float]
+    q_lr_padded: Optional[float]
     chernoff_log2_card_bound: float
 
 
@@ -748,6 +777,7 @@ def export_mcnf_cuts(
             n_fixed_by_coord=0,
             n_fixed_by_lr=0,
             q_lr_eff=None,
+            q_lr_padded=None,
             chernoff_log2_card_bound=float(E),
         )
 
@@ -756,6 +786,7 @@ def export_mcnf_cuts(
     n_fix_coord = 0
     n_fix_lr = 0
     q_lr_eff: Optional[float] = None
+    q_lr_padded: Optional[float] = None
 
     # 1. Coordinate-wise binary fixing with monotone nearest-value closure B_e(C) U N_e(p_e)
     if var in ("coord_only", "coord_lr", "agg_only", "agg_lr"):
@@ -771,16 +802,19 @@ def export_mcnf_cuts(
                     n_fix_coord += 1
 
     # 2. Single-row Conformal Log-Odds Local-Branching Cut (Theorem 2(b))
+    # Uses one unified padded effective threshold tau_eff = q_lr + EPS_FP identically in:
+    #   (a) exported linear row, (b) implied coordinate fixing w_e > tau_eff, and (c) Chernoff upper bound.
     if var in ("lr_only", "coord_lr", "agg_lr", "lr_tot"):
         q_lr = q_val if var == "lr_only" else q_val * max(float(sc["s_lr"]), 1e-3)
         q_lr_eff = float(q_lr)
-        # Exact linear form: sum_e log((1 - p_e) / p_e) * y_e <= q_lr - sum_{e: y_hat_e=1} w_e + EPS_FP
+        q_lr_padded = float(q_lr + EPS_FP)
+        # Exact linear form: sum_e log((1 - p_e) / p_e) * y_e <= tau_eff - sum_{e: y_hat_e=1} w_e
         coeffs = np.log((1.0 - p) / p)
-        rhs = float(q_lr - float(np.sum(w_lr[y_hat >= 0.5])) + EPS_FP)
+        rhs = float(q_lr_padded - float(np.sum(w_lr[y_hat >= 0.5])))
         wt_rows.append((np.arange(E, dtype=np.int32), coeffs, float("-inf"), rhs))
-        # Also propagate exact implied coordinate fixings where w_e > q_lr + EPS_FP
+        # Propagate exact implied coordinate fixings where w_e > tau_eff
         for e in range(E):
-            if w_lr[e] > q_lr + EPS_FP:
+            if w_lr[e] > q_lr_padded:
                 v_fix = float(y_hat[e])
                 if bin_lb[e] == 0.0 and bin_ub[e] == 1.0:
                     n_fix_lr += 1
@@ -832,11 +866,11 @@ def export_mcnf_cuts(
 
     n_fixed_total = int(np.sum(bin_lb == bin_ub))
     card_bound = (
-        chernoff_lr_log2_cardinality_bound(p, q_lr_eff)
-        if q_lr_eff is not None
+        chernoff_lr_log2_cardinality_bound(p, q_lr_padded)
+        if q_lr_padded is not None
         else float(E - n_fixed_total)
     )
-    # Tight upper bound is min of coordinate-free bits and Chernoff LR bound
+    # Tight upper bound is min of coordinate-free bits and selected-lambda Chernoff bound on padded set
     card_bound = min(card_bound, float(E - n_fixed_total))
 
     return MCNFExportedCuts(
@@ -851,6 +885,7 @@ def export_mcnf_cuts(
         n_fixed_by_coord=n_fix_coord,
         n_fixed_by_lr=n_fix_lr,
         q_lr_eff=q_lr_eff,
+        q_lr_padded=q_lr_padded,
         chernoff_log2_card_bound=float(card_bound),
     )
 
@@ -869,3 +904,286 @@ def cuts_contain_binary(cuts: MCNFExportedCuts, y_bin: np.ndarray, tol: float = 
         if s < r_lo - tol or s > r_hi + tol:
             return False
     return True
+
+
+# =============================================================================
+# 4. Theorem 2(b) — Optimality-Set Conformal Localization (OptSet-Loc)
+# =============================================================================
+
+# Strictly nested thresholds ordered MOST aggressive -> LEAST aggressive (last = full domain)
+OPTSET_GAMMA_GRID: Tuple[float, ...] = (
+    0.4, 0.7, 1.0, 1.3, 1.6, 1.9, 2.2, 2.5, 2.9, 3.3, 3.8, 4.4, 5.0, 5.8, 6.8, float("inf")
+)
+OPTSET_LP_THETA_GRID: Tuple[float, ...] = (
+    0.20, 0.15, 0.10, 0.05, 0.02, 0.01, 1e-4, -1.0
+)
+
+
+@dataclass
+class MCNFEnsembleModel:
+    """Multi-seed pooled MCNF arc probability predictor (eliminates single-seed tail variance)."""
+
+    models: List[MCNFLocalizationModel]
+    include_backbone_prior: bool
+    oof_arc_accuracy_mean: float
+
+    def predict_p_arc(self, feats: MCNFPredecisionFeatures) -> np.ndarray:
+        ps = [np.clip(m.predict(feats).p_arc, PROB_CLAMP, 1.0 - PROB_CLAMP) for m in self.models]
+        logits = np.mean([np.log(p / (1.0 - p)) for p in ps], axis=0)
+        p = 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
+        return np.clip(p, PROB_CLAMP, 1.0 - PROB_CLAMP)
+
+
+def train_mcnf_ensemble(
+    trn_feats: Sequence[MCNFPredecisionFeatures],
+    trn_ys: Sequence[np.ndarray],
+    seeds: Sequence[int] = (101, 138, 175),
+    include_backbone_prior: bool = True,
+    hidden: int = 64,
+    epochs: int = 160,
+) -> MCNFEnsembleModel:
+    """Train a frozen multi-seed ensemble strictly on the training fold."""
+    models = [
+        train_mcnf_localization_model(
+            trn_feats,
+            trn_ys,
+            seed=int(sd),
+            hidden=hidden,
+            epochs=epochs,
+            include_backbone_prior=include_backbone_prior,
+        )
+        for sd in seeds
+    ]
+    mean_acc = float(np.mean([m.oof_diagnostics["oof_arc_accuracy"] for m in models]))
+    return MCNFEnsembleModel(
+        models=models,
+        include_backbone_prior=bool(include_backbone_prior),
+        oof_arc_accuracy_mean=mean_acc,
+    )
+
+
+@dataclass(frozen=True)
+class OptSetCalibrationSpec:
+    """Calibrated threshold for a nested Optimality-Set Conformal Localization family."""
+
+    family_kind: str            # 'optset_gamma', 'witness_gamma', or 'optset_lp_theta'
+    threshold_value: float      # gamma_hat (inf = full domain) or theta_hat (-1.0 = full domain)
+    grid_index: Optional[int]
+    calibration_result: CalibrationResult
+    delta_cut: float
+    r_cut: float
+    n_cal_full_domain_fallback: int
+
+
+def export_optset_gamma_cuts(p_arc: np.ndarray, gamma: float) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Export nested log-odds confidence fixing R_gamma(C) = {y : y_e = y_hat_e whenever w_e >= gamma - EPS_FP}.
+
+    Strictly nested: gamma_1 <= gamma_2 => R_{gamma_1}(C) subseteq R_{gamma_2}(C); R_inf(C) = {0,1}^E.
+    """
+    p = np.clip(np.asarray(p_arc, dtype=np.float64).ravel(), PROB_CLAMP, 1.0 - PROB_CLAMP)
+    E = int(p.size)
+    if not math.isfinite(float(gamma)):
+        return np.zeros(E, dtype=np.float64), np.ones(E, dtype=np.float64), 0
+    w = np.abs(np.log(p / (1.0 - p)))
+    y_hat = (p >= 0.5).astype(np.float64)
+    fix_mask = w >= float(gamma) - EPS_FP
+    lb = np.where(fix_mask, y_hat, 0.0)
+    ub = np.where(fix_mask, y_hat, 1.0)
+    return lb, ub, int(np.sum(fix_mask))
+
+
+def export_optset_lp_cuts(y_lp: np.ndarray, theta: float) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Export nested zero-archive LP-threshold fixing R_theta^{LP}(C) = {y : y_e = 0 whenever y_e^{LP} <= theta}."""
+    yl = np.clip(np.asarray(y_lp, dtype=np.float64).ravel(), 0.0, 1.0)
+    E = int(yl.size)
+    lb = np.zeros(E, dtype=np.float64)
+    if float(theta) < 0.0:
+        return lb, np.ones(E, dtype=np.float64), 0
+    ub = np.where(yl <= float(theta), 0.0, 1.0)
+    return lb, ub, int(np.sum(ub == 0.0))
+
+
+def check_restricted_feasible_rcut(
+    inst: MCNFInstance,
+    lb: np.ndarray,
+    ub: np.ndarray,
+    l_ref: float,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> bool:
+    """Strictly conservative feasibility check: returns True ONLY if a feasible integer solution
+    y in [lb, ub] is explicitly found with objective U <= (1 + r_cut) * L_ref within `cal_solve_cap`.
+    Early-aborts safely whenever restricted dual bound L_R > (1 + r_cut) * L_ref.
+    """
+    import highspy
+
+    if not (math.isfinite(float(l_ref)) and float(l_ref) > 1e-9):
+        return False
+    thresh = (1.0 + float(r_cut)) * float(l_ref) + 1e-6
+    h, _ = build_mcnf_highs(inst, lp_relaxation=False, bin_lb_ub=(lb, ub))
+    h.setOptionValue("time_limit", float(cal_solve_cap))
+    h.setOptionValue("mip_rel_gap", 1e-4)
+    hit = [False]
+
+    def _cb(cb_type, message, data_out, data_in, user_data):
+        try:
+            u = float(data_out.mip_primal_bound)
+            l = float(data_out.mip_dual_bound)
+        except Exception:
+            return
+        if math.isfinite(u) and u <= thresh:
+            hit[0] = True
+            data_in.user_interrupt = 1
+        elif math.isfinite(l) and l > thresh + 1e-5:
+            data_in.user_interrupt = 1
+
+    h.setCallback(_cb, None)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    h.run()
+    try:
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+        h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    except Exception:
+        pass
+    if hit[0]:
+        return True
+    info = h.getInfo()
+    if getattr(info, "primal_solution_status", 0) == 2:
+        u_fin = float(info.objective_function_value)
+        if math.isfinite(u_fin) and u_fin <= thresh:
+            return True
+    return False
+
+
+def witness_min_valid_gamma(
+    p_arc: np.ndarray,
+    y_ref: Optional[np.ndarray],
+    verified_1pct: bool,
+) -> float:
+    """Exact single-witness nonconformity threshold: smallest gamma > max_{y_e != y_hat_e} w_e (+inf if unverified)."""
+    if (not verified_1pct) or (y_ref is None):
+        return float("inf")
+    p = np.clip(np.asarray(p_arc, dtype=np.float64).ravel(), PROB_CLAMP, 1.0 - PROB_CLAMP)
+    y = np.round(np.asarray(y_ref, dtype=np.float64).ravel())
+    y_hat = (p >= 0.5).astype(np.float64)
+    w = np.abs(np.log(p / (1.0 - p)))
+    wrong = w[y != y_hat]
+    if wrong.size == 0:
+        return 0.0
+    return float(np.max(wrong)) + 2.0 * EPS_FP
+
+
+def compute_optset_cal_index_for_gamma(
+    inst: MCNFInstance,
+    p_arc: np.ndarray,
+    l_ref: float,
+    y_ref: Optional[np.ndarray] = None,
+    verified_1pct: bool = False,
+    gamma_grid: Sequence[float] = OPTSET_GAMMA_GRID,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> int:
+    """Compute deterministic conservative upper bound index bar_m_i >= m*(C_i) via min(OptSet, Witness).
+
+    Because:
+      1. Any grid index m returned by binary search explicitly exhibited a feasible y in R_{gamma_m}
+         with f(y) <= (1 + r_cut) * L_ref <= (1 + r_cut) * z*(C_i), AND
+      2. If y_ref is a verified 1% witness, the smallest grid index m_wit containing y_ref satisfies
+         y_ref in K_i(r_cut) cap R_{gamma_{m_wit}},
+    min(m_optset, m_wit) is a deterministic, exchangeable conservative upper bound on m*(C_i)
+    WITHOUT requiring finite-time solver monotonicity or unique optimal solutions!
+    """
+    n_grid = len(gamma_grid)
+    # 1. Witness upper bound index on the exact same frozen grid
+    w_gamma = witness_min_valid_gamma(p_arc, y_ref, verified_1pct)
+    idx_wit = n_grid - 1
+    if math.isfinite(w_gamma):
+        for m, g_val in enumerate(gamma_grid):
+            if (not math.isfinite(g_val)) or (g_val - EPS_FP > w_gamma):
+                idx_wit = m
+                break
+
+    # 2. Binary search strictly BELOW idx_wit (we already know idx_wit is valid!)
+    lo, hi = 0, idx_wit - 1
+    best = idx_wit
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        lb, ub, _ = export_optset_gamma_cuts(p_arc, float(gamma_grid[mid]))
+        if check_restricted_feasible_rcut(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap):
+            best = mid
+            hi = mid - 1
+        else:
+            lo = mid + 1
+    return int(best)
+
+
+def compute_optset_cal_index_for_lp_theta(
+    inst: MCNFInstance,
+    y_lp: np.ndarray,
+    l_ref: float,
+    theta_grid: Sequence[float] = OPTSET_LP_THETA_GRID,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> int:
+    """Compute deterministic conservative upper bound index bar_m_i for nested zero-archive LP-Thresh."""
+    n_grid = len(theta_grid)
+    lo, hi = 0, n_grid - 2  # last index (-1.0) is full domain (always valid!)
+    best = n_grid - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        lb, ub, _ = export_optset_lp_cuts(y_lp, float(theta_grid[mid]))
+        if check_restricted_feasible_rcut(inst, lb, ub, l_ref, r_cut=r_cut, cal_solve_cap=cal_solve_cap):
+            best = mid
+            hi = mid - 1
+        else:
+            lo = mid + 1
+    return int(best)
+
+
+def calibrate_optset_from_indices(
+    cal_indices: Sequence[int],
+    grid: Sequence[float],
+    family_kind: str,
+    delta_cut: float = 0.05,
+    r_cut: float = 0.01,
+) -> OptSetCalibrationSpec:
+    """Split-conformal quantile over conservative nested-grid indices (exact rank k = ceil((n+1)(1-delta)))."""
+    n_grid = len(grid)
+    cal_res = calibrate_split_conformal([float(i) for i in cal_indices], delta_cut=delta_cut)
+    idx_hat = n_grid - 1 if (not math.isfinite(cal_res.q_hat)) else min(n_grid - 1, max(0, int(round(cal_res.q_hat))))
+    return OptSetCalibrationSpec(
+        family_kind=str(family_kind),
+        threshold_value=float(grid[idx_hat]),
+        grid_index=int(idx_hat),
+        calibration_result=cal_res,
+        delta_cut=float(delta_cut),
+        r_cut=float(r_cut),
+        n_cal_full_domain_fallback=int(sum(1 for i in cal_indices if int(i) >= n_grid - 1)),
+    )
+
+
+def calibrate_witness_gamma_ensemble(
+    model: MCNFEnsembleModel,
+    cal_feats: Sequence[MCNFPredecisionFeatures],
+    cal_ys: Sequence[Optional[np.ndarray]],
+    cal_verified: Sequence[bool],
+    delta_cut: float = 0.05,
+    r_cut: float = 0.01,
+) -> OptSetCalibrationSpec:
+    """Exact matched single-witness split-conformal calibration for MCNFEnsembleModel (Score-A control)."""
+    scores = [
+        witness_min_valid_gamma(model.predict_p_arc(f), y, ok)
+        for f, y, ok in zip(cal_feats, cal_ys, cal_verified)
+    ]
+    cal_res = calibrate_split_conformal(scores, delta_cut=delta_cut)
+    return OptSetCalibrationSpec(
+        family_kind="witness_gamma",
+        threshold_value=float(cal_res.q_hat),
+        grid_index=None,
+        calibration_result=cal_res,
+        delta_cut=float(delta_cut),
+        r_cut=float(r_cut),
+        n_cal_full_domain_fallback=int(sum(1 for s in scores if not math.isfinite(s))),
+    )
+
