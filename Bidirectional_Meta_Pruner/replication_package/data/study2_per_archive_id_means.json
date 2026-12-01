@@ -1392,5 +1392,21 @@
         }
       }
     }
+  },
+  "exact_cost_scalars_mmcn_p1": {
+    "s2a_dual_loc_train_sec_avg_exact": 254.7349194853256,
+    "s2b_dual_lstm_fit_sec_avg_exact": 123.99478256360938,
+    "archives": {
+      "archive_0": {
+        "s1_120_refs_sec_exact": 4487.059711306356,
+        "s1_60_trn_refs_sec_exact": 2310.4709429573268,
+        "s1b_60_trn_warm_sec_exact": 1775.0931240357459
+      },
+      "archive_1": {
+        "s1_120_refs_sec_exact": 4896.018235738389,
+        "s1_60_trn_refs_sec_exact": 2536.4948185393587,
+        "s1b_60_trn_warm_sec_exact": 2053.5723334308714
+      }
+    }
   }
 }
