@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_cd71085cd7",
-  "state_version": 22,
+  "state_version": 35,
   "project_name": "Bidirectional_Meta_Pruner",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
-  "status": "paused",
-  "current_round": 8,
-  "rounds_since_human_ack": 4,
+  "status": "stopped_by_user",
+  "current_round": 11,
+  "rounds_since_human_ack": 2,
   "open_issues": [],
   "rounds": [
     {
@@ -639,6 +639,234 @@
       ],
       "summary": "Phase 1B Track A verified (11,520/11,520, 0 failures, 111.3598/130.0h, Round-7 P2 closed); H1/H2/H3 not rejected; 4 zero-recompute reporting fixes closed; paused on strategic fork (Path 2A vs Path 2B vs Path 1) awaiting user decision.",
       "recorded_at": "2026-11-29T16:14:07+0800"
+    },
+    {
+      "round": 9,
+      "batch": "03_diagnosis/batch_010_round9_path2a_dev_gate",
+      "verdict": "path2a_dev_gate_hard_stop_pivot_path2b",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": true,
+      "commit_sha": "40535d3a96e952f0d4a20ed9cfd534698136edf3",
+      "tests_verified": true,
+      "tier1_verdict": null,
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/path2a_dev_gate_summary.json",
+          "name": "path2a_dev_gate_summary.json",
+          "size_bytes": 121018,
+          "sha256": "2106fff0ce34e5473ddbfefd940caf78e66b86db2b18e11b5162a6dda8f5b3c8",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/path2a_dev_gate_manifest.json",
+          "name": "path2a_dev_gate_manifest.json",
+          "size_bytes": 29235,
+          "sha256": "3628ad7599a87e024d2a920632c6fb61ce95e3c5e20bea51d79d79a70575bf83",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Path 2A Step 2A-0 dev gate (48/48 complete, 2.8157/6.0h, 0/4 grids passed): pure continuous LP relaxation gap <= 1.30% across all 48 instances even at gamma=2.20, lambda_F=5.0, xi=0.01, (36,72,32), so 47/48 cold prove deterministic global 2% within 30s. Hard stop honored -> clean pivot to Path 2B; paused for user confirmation on Path 2B target venue and paper-writing-relay handoff.",
+      "recorded_at": "2026-11-29T18:52:08+0800"
+    },
+    {
+      "round": 10,
+      "batch": "03_diagnosis/batch_011_optionc_study2_v2p1_prelaunch_audit",
+      "verdict": "prelaunch_go_confirmation_running",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "381544115d9f5644e35401149b1c7ee9f8a9edfd",
+      "tests_verified": true,
+      "tier1_verdict": "go",
+      "tier2_verdict": "v2p1_scientific_and_postgate_signed_off_pregate_closed_codex_go",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/reviews/20261201_optionc_prereg_v2p1_gpt6pro_signoff.md",
+          "name": "20261201_optionc_prereg_v2p1_gpt6pro_signoff.md",
+          "size_bytes": 16402,
+          "sha256": "56c9f6a3585c6f8d4c591ec6d284ee6f2d63fd6399658cc1dee51afdce5294d5",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/optionc_study2_preregistration.md",
+          "name": "optionc_study2_preregistration.md",
+          "size_bytes": 28238,
+          "sha256": "08a1c0b2e5f14795302097c65510f0322f03fab7054e9233b8aa49980a106cb1",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/probe_optset_mmcn_summary.json",
+          "name": "probe_optset_mmcn_summary.json",
+          "size_bytes": 8240,
+          "sha256": "29a56b67e8447f44242c0f64eb16cc88a40bea436a2b6b884cfebeb5e636079e",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/probe_optset_mcnf_summary.json",
+          "name": "probe_optset_mcnf_summary.json",
+          "size_bytes": 8158,
+          "sha256": "1d99f0d703dd53d40e7e50917a2658d37123bc3ce83a12cbbf373f2cd66019b7",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Option C Study 2 Confirmation v2.1 pre-launch dual audit complete at 38154411 (15/15 pytest pass incl. fork concurrency and fault-injection regressions; GPT-6 Pro signed off V2-P0-1/2 and V2-P1-2..5 + post-gate ledger; Codex read-only signed off final V2-P1-1 pre-gate durable ledger with verdict=go, p0=0, p1=0). Confirmation execution active on node001-node006.",
+      "recorded_at": "2026-12-01T14:26:54+0800"
+    },
+    {
+      "round": 11,
+      "batch": "03_diagnosis/batch_012_optionc_study2_confirmation_complete",
+      "verdict": "code_stage_complete",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": true,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "6ac44929e932fe7e6bdae8f414937c0a148fb464",
+      "tests_verified": true,
+      "tier1_verdict": "ZERO_DEFECTS_NUMERIC_VERIFIED",
+      "tier2_verdict": "CODE_STAGE_COMPLETE_PAPER_RELAY_GO",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/optionc_study2_confirmation_gate.json",
+          "name": "optionc_study2_confirmation_gate.json",
+          "size_bytes": 5249,
+          "sha256": "cbd19d3c8245c28734c9dc1cfe91f0b5e0f0549d4e377ccc94d670c04d009cb9",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/optionc_study2_global_holm_summary.json",
+          "name": "optionc_study2_global_holm_summary.json",
+          "size_bytes": 12061,
+          "sha256": "38be177ef3db47016119c429e45562bf4bbe1da868338e5a2d8bc99e6d32ab6b",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/optionc_study2b_mmcn_confirmation_summary.json",
+          "name": "optionc_study2b_mmcn_confirmation_summary.json",
+          "size_bytes": 240019,
+          "sha256": "b5fe31c4e980c66282626f7a8b5427f3ed6d8d0b5883dea5419341b0e6470d7f",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/optionc_study2a_mcnf_confirmation_summary.json",
+          "name": "optionc_study2a_mcnf_confirmation_summary.json",
+          "size_bytes": 253298,
+          "sha256": "3510e525124780afd981e36ca093b3c2d0d82d9ca901f1fb443e19b2aa29267f",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/optionc_study2_breakeven_audit.json",
+          "name": "optionc_study2_breakeven_audit.json",
+          "size_bytes": 13656,
+          "sha256": "0dfee7cf441ac67bfff61ef585f47a8db3aaa998b34260b3be8aa59577a999b3",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/experiments/study2_confirmation_v2p1_SHA256SUMS.txt",
+          "name": "study2_confirmation_v2p1_SHA256SUMS.txt",
+          "size_bytes": 252587,
+          "sha256": "089fdfd675217f1a7109d6ff363179aa24c923bdc0bc978b1c768bbd6e5759b6",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/03_diagnosis/batch_012_optionc_study2_confirmation_complete/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 6607,
+          "sha256": "80bfc4d0c6e2f5a87b7d82ecc9c7c1f32fd316fd57b8686ca4acac6ce8e2e972",
+          "sha256_asserted": true,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/03_diagnosis/batch_012_optionc_study2_confirmation_complete/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 22896,
+          "sha256": "94ca9a476d5f378e53c0df8a12af141fa531d02959d3efbc6a861463613b81b3",
+          "sha256_asserted": true,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/03_diagnosis/batch_012_optionc_study2_confirmation_complete/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 3889,
+          "sha256": "9bc67e2a3480d24ece15ad781cdcf97549f395991a9f00adc511f05dd8615e96",
+          "sha256_asserted": true,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Study 2 Confirmation v2.1.1 complete & sealed (44.926h <= 60h, 2131 files SHA256 verified, 4/4 Holm rejections, -38.5% OptSet vs matched Witness, true cross-profile sign reversal p=2.67e-20). Codex read-only p0=0/p1=0 & GPT-6 Pro code_stage_complete=true, paper_writing_relay=go.",
+      "recorded_at": "2026-12-01T19:51:37+0800"
     }
   ],
   "loop_type": "code",
@@ -689,7 +917,7 @@
       "channel": "web_relay",
       "relay_mode": "auto_relay",
       "provider": "chatgpt_web",
-      "alias": "KG_op-bmp-review-gpt",
+      "alias": "Bidirectional_Meta_Pruner-code-gpt",
       "expected_model": "6 Pro",
       "expected_effort": "max",
       "download_attachments": true,
@@ -698,7 +926,7 @@
     }
   },
   "termination": {
-    "max_rounds": 8,
+    "max_rounds": 14,
     "min_rounds_for_completion": 1,
     "remind_after_rounds": 4,
     "require_zero_p0_and_prev_resolved": true,
@@ -724,70 +952,70 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-11-29T16:14:07+0800",
-  "active_batch": "03_diagnosis/batch_009_round8_phase1b_tracka_confirmation",
+  "updated_at": "2026-12-01T19:51:56+0800",
+  "active_batch": "03_diagnosis/batch_012_optionc_study2_confirmation_complete",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
       "email": "erzhu419@gmail.com",
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
-      "tier_label": "VOUCHER_TAIL_FINISH",
-      "used_pct": 92.0,
-      "reserved_pct": 0.0,
-      "remaining_pct": 8.0,
+      "tier_label": "OPTIMAL_FREE",
+      "used_pct": 6.0,
+      "reserved_pct": 30.0,
+      "remaining_pct": 64.0,
       "is_cold": false,
       "bucket_type": "VOUCHER_UNLOCK",
-      "effective_deadline": 1796068242.0,
-      "effective_deadline_str": "12-01 03:50",
-      "resets_at": 1796398048,
-      "resets_at_str": "12-04 23:27",
+      "effective_deadline": 1796163932.0,
+      "effective_deadline_str": "12-02 06:25",
+      "resets_at": 1796682995,
+      "resets_at_str": "12-08 06:36",
       "wave_index": 0,
-      "rho_natural_per_day": 0.015,
-      "rho_voucher_chain_per_day": 0.4139,
-      "score": 109.8209,
-      "available_vouchers": 4,
+      "rho_natural_per_day": 0.0992,
+      "rho_voucher_chain_per_day": 1.4481,
+      "score": 105.7722,
+      "available_vouchers": 3,
       "credits_balance": 36083.636399,
       "alerts": [
-        "DRAIN_URGENT_VOUCHER: 2 voucher(s) expiring within 4d (earliest 12-01 03:50)"
+        "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:25)"
       ],
-      "reason": "wave 0 VOUCHER_UNLOCK (12-01 03:50), sunk=92% (rem 8% to unlock 100% reset), chain=41.4%/d, reset=12-04 23:27 [single-flight tail-finish]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 0 VOUCHER_UNLOCK (12-02 06:25), sunk=6% (rem 64% to unlock 100% reset), chain=144.8%/d, reset=12-08 06:36 [reserved=30%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 92.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 8.0,
-        "tier_label": "VOUCHER_TAIL_FINISH",
-        "bucket_type": "VOUCHER_UNLOCK",
-        "effective_deadline_str": "12-01 03:50"
-      },
-      {
-        "alias": "zl701465",
-        "email": "zl701465@gmail.com",
-        "used_pct": 17.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 83.0,
+        "used_pct": 6.0,
+        "reserved_pct": 30.0,
+        "remaining_pct": 64.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "VOUCHER_UNLOCK",
-        "effective_deadline_str": "12-02 06:22"
+        "effective_deadline_str": "12-02 06:25"
       },
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 96.0,
-        "reserved_pct": 0.5,
-        "remaining_pct": 3.5,
-        "tier_label": "TIGHT_FREE_FINISH",
+        "used_pct": 65.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 35.0,
+        "tier_label": "OPTIMAL_FREE",
         "bucket_type": "VOUCHER_UNLOCK",
-        "effective_deadline_str": "12-01 04:17"
+        "effective_deadline_str": "12-02 06:47"
+      },
+      {
+        "alias": "zl701465",
+        "email": "zl701465@gmail.com",
+        "used_pct": 34.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 66.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "VOUCHER_UNLOCK",
+        "effective_deadline_str": "12-02 06:22"
       }
     ],
-    "expected_demand_windows": 0.225,
-    "auth_epoch": 54,
+    "expected_demand_windows": 0.9,
+    "auth_epoch": 110,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -801,21 +1029,40 @@
     "advisory_alerts": [
       {
         "alias": "erzhu419-gmail",
-        "alert": "DRAIN_URGENT_VOUCHER: 2 voucher(s) expiring within 4d (earliest 12-01 03:50)"
+        "alert": "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:25)"
+      },
+      {
+        "alias": "erzhu419-me",
+        "alert": "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:47)"
       },
       {
         "alias": "zl701465",
         "alert": "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:22)"
-      },
-      {
-        "alias": "erzhu419-me",
-        "alert": "REDEEM_NOW_FULL: 96% used, voucher expires 12-01 04:17 (1d12h)"
       }
     ],
-    "resolved_at": "2026-11-29T15:48:09+0800"
+    "resolved_at": "2026-12-01T19:49:07+0800"
   },
   "last_stop_reasons": [
-    "strategic fork requires human decision"
+    "stopped_by_user: code_stage_complete: Option C Study 2 Confirmation v2.1.1 sealed (44.926h, 2131 files SHA256), dual-audited by Codex read-only + ChatGPT 6 Pro; handing off to paper-writing-relay"
   ],
-  "last_human_ack_at": "2026-11-29T09:21:36+0800"
+  "last_human_ack_at": "2026-12-01T14:26:54+0800",
+  "last_human_note": "User approved Option C Study 2 Confirmation (MMCN_P1 Profile III and MCNF_B Profile II, <=60h paid cap, preserve sealed Study 1 CFLP and Round 9 untouched)",
+  "p0_escalation": {
+    "triggered": false,
+    "loop_type": "code",
+    "max_carbon_p0_attempts": 2,
+    "consecutive_p0_rounds": 0,
+    "failed_carbon_cycles": 0,
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": null,
+    "recommended_model": null,
+    "recommended_effort": null,
+    "recommended_sandbox": null,
+    "harness_owner": "Neon",
+    "command": null
+  },
+  "stop_reason": "code_stage_complete: Option C Study 2 Confirmation v2.1.1 sealed (44.926h, 2131 files SHA256), dual-audited by Codex read-only + ChatGPT 6 Pro; handing off to paper-writing-relay",
+  "stopped_at": "2026-12-01T19:51:56+0800"
 }

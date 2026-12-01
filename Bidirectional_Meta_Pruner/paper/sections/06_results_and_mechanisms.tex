@@ -1,28 +1,22 @@
 \section{Computational Results and Mechanism Attribution}\label{sec:results}
 
-We first present the preregistered confirmatory Holm verdict for \texttt{Dynamic-Coupled}, then report the complete 10-arm in-distribution and out-of-distribution performance table, and finally analyze the three empirical mechanisms exposed by exploratory paired diagnostics: joint aggregate localization, equivariant retrieval competitiveness, and the epoch-scheduling confound.
+We present Study~1 (tight-LP CFLP) and Study~2 (loose-LP multicommodity network design) in turn, keeping preregistered confirmatory Holm tests strictly separated from secondary and exploratory contrasts.
 
-\subsection{Confirmatory Verdict: Preregistered Dynamic Superiority Hypotheses Are Not Confirmed}
+\subsection{Study~1 (Tight-LP CFLP): Dynamic Hypotheses Unconfirmed and Retrieval Competitiveness}
 
-Table~\ref{tab:holm_and_contrasts} reports the complete preregistered confirmatory family ($H_1, H_2, H_3$) alongside principal exploratory paired contrasts (Figure~\ref{fig:fig3}(a)). \emph{None of the three preregistered superiority hypotheses for \texttt{Dynamic-Coupled} is confirmed}:
-\begin{itemize}
-\item \textbf{$H_1$ ($p_{\mathrm{IUT}} = 0.9963$, Holm-adjusted $p = 1.0$):} \texttt{Dynamic-Coupled} ($6.609$\,s) shows a non-significant $+7.88\%$ point edge over \texttt{Neural-120} ($7.175$\,s, one-sided $p = 0.085$), but is slower than \texttt{Nearest-Context} ($5.414$\,s, $\widehat{\Delta} = -1.195$\,s, $-22.07\%$, $T = -2.72$).
-\item \textbf{$H_2$ ($p_{\mathrm{IUT}} = 1.0000$, Holm-adjusted $p = 1.0$):} \texttt{Dynamic-Coupled} ($6.609$\,s) is slower than standalone frozen \texttt{Agg-Loc (YA)} ($5.144$\,s, $\widehat{\Delta} = -1.465$\,s, $-28.48\%$, $T = -4.59$).
-\item \textbf{$H_3$ ($p_{\mathrm{IUT}} = 0.9944$, Holm-adjusted $p = 1.0$):} Although \texttt{Dynamic-Coupled} beats \texttt{Monolithic-Static} ($8.429$\,s, $\widehat{\Delta} = +1.820$\,s, $+21.59\%$, $T = 6.99$, one-sided $p = 4.95 \times 10^{-11}$), it shows no statistically significant or practical advantage over \texttt{EpochMatched-Static} ($6.701$\,s, $\widehat{\Delta} = +0.092$\,s, $+1.37\%$, one-sided $p = 0.1795$) and trails \texttt{Fixed-Portfolio} ($5.782$\,s, $\widehat{\Delta} = -0.827$\,s, $-14.31\%$, $T = -2.57$).
-\end{itemize}
-Under our preregistered inference rule (conditional on the eight realized outer archives), superiority of dynamic closed-loop coupling on 2\% certification time is \emph{not confirmed} under this problem family and 30\,s budget.
+Table~\ref{tab:study1_summary} summarizes the preregistered confirmatory family ($H_1$--$H_3$) and principal exploratory mechanisms from the $11{,}520$-run CFLP study (complete 10-arm ID/OOD tables, eight-archive calibration radii, gap audits, and epoch logs appear in Electronic Companion Section~\ref{ec:study1}). None of the three preregistered superiority hypotheses for \texttt{Dynamic-Coupled} is confirmed under archive-conditional Holm testing ($p_{\mathrm{IUT}} = 0.9963$, $1.0000$, and $0.9944$; all Holm-adjusted $p = 1.0$).
 
 \begin{table}[t]
 \centering
-\caption{Preregistered Confirmatory Holm Family ($H_1$--$H_3$) and Exploratory Welch--Satterthwaite Contrasts on ID Capped 2\% Certification Time $Y$ ($n_P = 72$, $n_M = 72$ Targets; Positive $\widehat{\Delta}$ Favors First Arm).}
-\label{tab:holm_and_contrasts}
+\caption{Study~1 Summary (Tight-LP Two-Stage Stochastic CFLP, $11{,}520$ Runs; $n_P = 72$, $n_M = 72$ Targets Averaged Over Four Archives per Regime; Positive $\widehat{\Delta}$ Favors First Arm).}
+\label{tab:study1_summary}
 \scriptsize
-\setlength{\tabcolsep}{3.4pt}
+\setlength{\tabcolsep}{3.3pt}
 \begin{tabular}{@{}llrrrrrrl@{}}
 \toprule
-\textbf{Family} & \textbf{Paired Contrast ($a$ vs.\ $b$)} & $\bar{Y}_a$ (s) & $\bar{Y}_b$ (s) & $\widehat{\Delta}$ (s) & SE & $T$ ($\nu$) & $p$-value & \textbf{Verdict} \\
+\textbf{Tier} & \textbf{Paired Contrast ($a$ vs.\ $b$)} & $\bar{Y}_a$ (s) & $\bar{Y}_b$ (s) & $\widehat{\Delta}$ (s) & SE & $T$ ($\nu$) & $p$-value & \textbf{Finding} \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Panel A: Preregistered Confirmatory Hypotheses (One-Sided $p$, IUT + Holm FWER $\alpha=0.05$, $\ge 10\%$ Practicality Gate)}} \\
+\multicolumn{9}{@{}l}{\emph{Panel A: Preregistered Confirmatory Family ($H_1$--$H_3$, One-Sided $p$, Holm FWER $\alpha = 0.05$, $\ge 10\%$ Gate)}} \\
 $H_1$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Neural-120} & 6.609 & 7.175 & $+0.566$ & 0.410 & $+1.38$ (141.7) & 0.0850 & Not conf. \\
 $H_1$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Nearest-Context} & 6.609 & 5.414 & $-1.195$ & 0.439 & $-2.72$ (142.0) & 0.9963 & ($p_{\mathrm{IUT}}=0.996$) \\
 $H_2$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Agg-Loc (YA)} & 6.609 & 5.144 & $-1.465$ & 0.319 & $-4.59$ (141.4) & 1.0000 & Not conf. \\
@@ -30,10 +24,9 @@ $H_3$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Monolithic-Static} & 6.609 & 8.429
 $H_3$ & \texttt{Dynamic-Coupled} vs.\ \texttt{EpochMatched-Static} & 6.609 & 6.701 & $+0.092$ & 0.100 & $+0.92$ (133.2) & 0.1795 & artifact \\
 $H_3$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Fixed-Portfolio} & 6.609 & 5.782 & $-0.827$ & 0.322 & $-2.57$ (134.7) & 0.9944 & ($p_{\mathrm{IUT}}=0.994$) \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Panel B: Exploratory Mechanism Contrasts (One-Sided $p$ Except $^\dagger$Two-Sided; Separate from Holm Family)}} \\
+\multicolumn{9}{@{}l}{\emph{Panel B: Exploratory Mechanism Contrasts (One-Sided Except $^\dagger$Two-Sided; Separate from Holm Family)}} \\
 Exp. & \texttt{Agg-Loc (YA)} vs.\ \texttt{Cold-Start} & 5.144 & 12.154 & $+7.010$ & 0.461 & $+15.19$ (141.9) & $7.5\times 10^{-32}$ & $-57.7\%$ \\
 Exp. & \texttt{Agg-Loc (YA)} vs.\ \texttt{Coord-Loc (Y)} & 5.144 & 11.727 & $+6.583$ & 0.431 & $+15.26$ (138.2) & $9.8\times 10^{-32}$ & $-56.1\%$ \\
-Exp. & \texttt{Coord-Loc (Y)} vs.\ \texttt{Cold-Start} & 11.727 & 12.154 & $+0.427$ & 0.287 & $+1.49$ (141.9) & 0.0692 & $-3.5\%$ \\
 Exp. & \texttt{Nearest-Context} vs.\ \texttt{Cold-Start} & 5.414 & 12.154 & $+6.740$ & 0.393 & $+17.14$ (141.6) & $1.2\times 10^{-36}$ & $-55.5\%$ \\
 Exp. & \texttt{Agg-Loc (YA)} vs.\ \texttt{Nearest-Context} & 5.144 & 5.414 & $+0.270$ & 0.350 & $+0.77$ (118.7) & $0.4419^\dagger$ & No det.\ diff. \\
 \bottomrule
@@ -41,76 +34,78 @@ Exp. & \texttt{Agg-Loc (YA)} vs.\ \texttt{Nearest-Context} & 5.144 & 5.414 & $+0
 
 \smallskip
 \begin{minipage}{0.97\textwidth}
-\scriptsize \emph{Notes.} Equal-weighted across Primary ($n_P=72$) and Mixed ($n_M=72$) regimes after averaging the four realized outer archives per target; inference is conditional on the eight realized archives. Panel~B reports one-sided $p$-values for the first four contrasts and a $^\dagger$two-sided $p$-value ($p_{\mathrm{one\text{-}sided}} = 0.2210$; 95\% CI $[-0.423, +0.964]$\,s) for \texttt{Agg-Loc (YA)} vs.\ \texttt{Nearest-Context}, where regime means have opposite signs ($-0.289$\,s Primary, $+0.830$\,s Mixed). Non-rejection ($p=0.4419$) does not establish equivalence.
+\scriptsize \emph{Notes.} Equal-weighted across Primary ($n_P=72$) and Mixed ($n_M=72$) regimes conditional on the eight realized archives. \texttt{Agg-Loc (YA)} delivers statistical certificates ($100\%$ ID; reference-relative gaps $\le 1\%$ on $1{,}152/1{,}152$ runs) with $0/8$ archives satisfying the idealized exact-one pair threshold ($q_{\mathrm{pair}} \in [1.463, 2.043]$). \texttt{Nearest-Context} delivers deterministic global 2\% certificates ($576/576$ ID, $575/576$ OOD; 95\% CI vs.\ \texttt{Agg-Loc (YA)} $[-0.423, +0.964]$\,s; opposite regime signs $-0.289$\,s Primary, $+0.830$\,s Mixed).
 \end{minipage}
 \end{table}
 
-\subsection{Full Ten-Arm Performance Across Regimes and Spatial Out-of-Distribution Shift}
+Exploratory diagnostics expose three structural lessons on this tight-LP family. First, calibrated joint aggregate localization (\texttt{Agg-Loc (YA)}, $5.144$\,s pooled) cuts ID certification time by $57.7\%$ over \texttt{Cold-Start} ($12.154$\,s) and $56.1\%$ over coordinate localization (\texttt{Coord-Loc (Y)}, $11.727$\,s) across all eight archives while maintaining ex-post reference-relative gaps $\le 1\%$ on all $1{,}152/1{,}152$ runs. Yet all eight archives exhibit calibrated pair radii $q_{\mathrm{pair}} \in [1.463, 2.043] > 1$, so $0/8$ enter the idealized exact-one regime of Theorem~\ref{thm:substitutable}(b); the speedup is consistent with total-cardinality-assisted primal discovery under the joint \texttt{YA} package without isolating that single constraint from joint recalibration. Second, zero-training equivariant \texttt{Nearest-Context} ($5.414$\,s) outperforms frozen neural flow matching (\texttt{Neural-120}, $7.175$\,s), delivers deterministic global 2\% certificates on $576/576$ ID runs ($575/576$ OOD), discovers 2\%-optimal incumbents $3.2\times$ faster in-distribution ($0.713$\,s vs.\ $2.287$\,s), and shows no detected pooled speed difference relative to \texttt{Agg-Loc (YA)} ($+0.270$\,s, two-sided $p = 0.442$). Third, an apparent $+1.820$\,s dynamic advantage over \texttt{Monolithic-Static} ($p = 4.95 \times 10^{-11}$) collapses to $+0.092$\,s ($p = 0.1795$) under exact 3-epoch restart matching (\texttt{EpochMatched-Static}), while $64.2\%$--$68.1\%$ of dynamic runs already certify before the first online update at $t = 4$\,s. Finally, our 48-instance diagnostic across four larger, higher-fixed-charge native CFLP grids confirms pure continuous LP gaps at most $1.30\%$ (grid means $0.21\%$--$0.96\%$) and $47/48$ cold global 2\% proofs within $30$\,s (Electronic Companion Table~\ref{ec:tab_lp_tightness}), explaining why full-domain retrieval remains competitive when LP relaxations are inherently tight.
 
-Table~\ref{tab:ten_arm_full} and Figure~\ref{fig:fig2} present service-separated performance across all 10 arms, both regimes, and both ID and Spatial OOD slices ($288$ runs per arm-cell; $11{,}520$ runs total). Two strategies stand at the empirical frontier while providing distinct certification services: \texttt{Agg-Loc (YA)} (statistical restricted-domain certificates) and \texttt{Nearest-Context} (deterministic global certificates).
+\subsection{Study~2 (Loose-LP Network Design): All Four Holm Hypotheses Reject with Opposite Regime Signs}
+
+Table~\ref{tab:study2_holm} and Figure~\ref{fig:fig2} present the complete Study~2 confirmatory family ($2{,}880$ controlled runs across $n = 48$ independent ID targets per network averaged over two archives) alongside the prespecified secondary mechanistic contrasts. \emph{All four preregistered hypotheses in the global Holm family ($\alpha = 0.05$) reject} under both primary approximate $t$-tests and the 10,000-resample target-level bootstrap sensitivity analysis (all four bootstrap Holm-adjusted $p = 4/10{,}001 = 0.0004$):
 
 \begin{table}[t]
 \centering
-\caption{Full Ten-Arm Performance Across Primary and Mixed Regimes on In-Distribution ($5{,}760$ Runs) and Active Spatial OOD ($5{,}760$ Runs) Targets.}
-\label{tab:ten_arm_full}
+\caption{Study~2 Confirmatory Global Four-Hypothesis Holm Family (FWER $\alpha = 0.05$) and Prespecified Secondary Contrasts ($n = 48$ Independent ID Targets per Network Averaged Over Two Realized Archives).}
+\label{tab:study2_holm}
 \scriptsize
-\setlength{\tabcolsep}{3.0pt}
-\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{@{}lllrrrrrr@{}}
 \toprule
-& \multicolumn{5}{c}{\textbf{Primary Regime ($\bar{e}=0.20 K$, $\lambda_E=1.0$)}} & \multicolumn{5}{c}{\textbf{Mixed Regime ($\bar{e}=0.40 K$, $\lambda_E=2.5$)}} \\
-\cmidrule(lr){2-6}\cmidrule(lr){7-11}
-\textbf{Arm} & ID $Y$ & Stat/Glob & ID $T_K$ & OOD $T_K$ & $N_{\mathrm{BE}}^{\mathrm{full}}$ & ID $Y$ & Stat/Glob & ID $T_K$ & OOD $T_K$ & $N_{\mathrm{BE}}^{\mathrm{full}}$ \\
-& (s) & Deliv.\ (\%) & (s) & (s) & vs.\ Cold & (s) & Deliv.\ (\%) & (s) & (s) & vs.\ Cold \\
+\textbf{Hyp.} & \textbf{Network} & \textbf{Contrast ($a$ vs.\ $b$, Margin $m$)} & $\bar{Y}_a$ (s) & $\bar{Y}_b$ (s) & Saving (s) & $t$-stat & One-Sided $p$ & \textbf{Holm $p$ / Boot} \\
 \midrule
-\texttt{Cold-Start}          & 14.55 & 100 / 100 & 14.54 & 14.62 & ---     & 9.76 & 100 / 100 & 8.46 & 9.42 & --- \\
-\texttt{Coord-Loc (Y)}       & 13.79 & 100 / 19.8 & 13.46 & 13.48 & 3,758  & 9.66 & 100 / 22.2 & 8.03 & 8.26 & 31,622 \\
-\texttt{Agg-Loc (YA)}        & \textbf{6.34} & 100 / 0   & 2.65  & 2.40  & 346     & \textbf{3.95} & 100 / 0   & 1.92 & 1.91 & 548 \\
-\texttt{Neural-60}           & 7.78  & 99.7 / 99.7 & 2.21  & 3.39  & Not dom.& 6.25 & 99.7 / 99.7 & 1.34 & 2.37 & Not dom. \\
-\texttt{Neural-120}          & 8.40  & 99.3 / 99.3 & 2.54  & 3.92  & Not dom.& 5.95 & 99.3 / 99.3 & 1.37 & 1.95 & Not dom. \\
-\texttt{Nearest-Context}     & \textbf{6.05} & 100 / \textbf{100} & \textbf{0.76} & \textbf{1.30} & \textbf{334} & \textbf{4.78} & 100 / \textbf{100} & \textbf{0.67} & \textbf{0.77} & 639 \\
-\texttt{Monolithic-Static}   & 9.84  & 91.3 / 5.6  & 1.30  & 1.65  & Not dom.& 7.02 & 99.0 / 27.8 & 0.94 & 1.25 & Not dom. \\
-\texttt{EpochMatched-Static} & 7.25  & 91.0 / 5.2  & 1.20  & 1.51  & Not dom.& 6.16 & 94.8 / 27.4 & 0.92 & 1.13 & Not dom. \\
-\texttt{Dynamic-Coupled}     & 7.15  & 91.3 / 8.3  & 1.17  & 1.53  & Not dom.& 6.07 & 95.5 / 30.2 & 0.84 & 1.12 & Not dom. \\
-\texttt{Fixed-Portfolio}     & 7.23  & 94.4 / 87.2 & 2.36  & 2.47  & Not dom.& 4.33 & 98.3 / 89.6 & 1.87 & 1.88 & Not dom. \\
+\multicolumn{9}{@{}l}{\emph{Panel A: Preregistered Global Four-Hypothesis Holm Family (Primary Confirmation)}} \\
+$H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{Cold-Start} ($25\%$) & 7.74 & 20.96 & $+13.22$ & 10.67 & $1.9\times 10^{-14}$ & \\
+$H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{Nearest-Ctx} ($25\%$) & 7.74 & 19.12 & $+11.37$ & 8.95 & $5.6\times 10^{-12}$ & $\mathbf{1.12\times 10^{-11}}$ \\
+$H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{OptSet-LP} ($25\%$) & 7.74 & 20.97 & $+13.22$ & 10.68 & $1.9\times 10^{-14}$ & (Boot: $0.0004$) \\
+\addlinespace[2pt]
+$H_{\mathrm{III},2}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{CS-Cold} ($25\%$) & 7.74 & 21.23 & $+13.48$ & 11.12 & $4.5\times 10^{-15}$ & \\
+$H_{\mathrm{III},2}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{CS-Warm} ($25\%$) & 7.74 & 19.00 & $+11.25$ & 9.92 & $2.1\times 10^{-13}$ & $\mathbf{1.39\times 10^{-7}}$ \\
+$H_{\mathrm{III},2}$ & \texttt{MMCN\_P1} & Capped $T_{\mathrm{disc}}^L$ vs.\ \texttt{CS-Cold} $T_{\mathrm{disc}}^U$ & 2.71 & 8.91 & $+6.20$ & 5.99 & $1.4\times 10^{-7}$ & (Boot: $0.0004$) \\
+$H_{\mathrm{III},2}$ & \texttt{MMCN\_P1} & Capped $T_{\mathrm{disc}}^L$ vs.\ \texttt{CS-Warm} $T_{\mathrm{disc}}^U$ & 2.71 & 8.30 & $+5.59$ & 7.58 & $5.4\times 10^{-10}$ & \\
+\addlinespace[2pt]
+$H_{\mathrm{III},3}$ & \texttt{MMCN\_P1} & \texttt{OptSet-Equiv} vs.\ \texttt{Cold-Start} ($25\%$) & 6.90 & 20.96 & $+14.06$ & 10.22 & $7.9\times 10^{-14}$ & \\
+$H_{\mathrm{III},3}$ & \texttt{MMCN\_P1} & \texttt{OptSet-Equiv} vs.\ \texttt{Nearest-Ctx} ($25\%$) & 6.90 & 19.12 & $+12.21$ & 9.29 & $1.6\times 10^{-12}$ & $\mathbf{4.95\times 10^{-12}}$ \\
+$H_{\mathrm{III},3}$ & \texttt{MMCN\_P1} & \texttt{OptSet-Equiv} vs.\ \texttt{OptSet-LP} ($25\%$) & 6.90 & 20.97 & $+14.06$ & 10.22 & $7.8\times 10^{-14}$ & (Boot: $0.0004$) \\
+$H_{\mathrm{III},3}$ & \texttt{MMCN\_P1} & \texttt{OptSet-Equiv} vs.\ \texttt{CS-Warm} ($25\%$) & 6.90 & 19.00 & $+12.09$ & 10.26 & $7.0\times 10^{-14}$ & \\
+\addlinespace[2pt]
+$H_{\mathrm{cross}}$ & III vs.\ II & Interaction: EB saving vs.\ \texttt{CS-Warm} & $+11.25$ & $-2.56$ & $+13.82$ & 12.95 & $5.5\times 10^{-22}$ & $\mathbf{2.67\times 10^{-20}}$ \\
+$H_{\mathrm{cross}}$ & III vs.\ II & Interaction: EB saving vs.\ \texttt{Nearest-Ctx} & $+11.37$ & $-3.40$ & $+14.77$ & 12.73 & $6.7\times 10^{-21}$ & (Boot: $0.0004$) \\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Panel B: Prespecified Secondary Mechanistic Contrasts (Descriptive, Outside Holm Family; $m = 0\%$)}} \\
+Sec.~1 & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ matched \texttt{Witness-EB} & 7.74 & 12.59 & $+4.85$ & 7.92 & $1.65\times 10^{-10}$ & $-38.5\%$ (CI $[3.71,6.06]$) \\
+Sec.~2 & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{LP-Thresh-1e-4} & 7.74 & 8.27 & $+0.53$ & 0.40 & 0.3461 & No speed sep.\ ($12$ BAD LP) \\
+Sec.~3 & \texttt{MCNF\_B} & \texttt{CS-Warm} vs.\ \texttt{OptSet-EB} & 23.91 & 26.48 & $+2.56$ & 4.22 & $5.57\times 10^{-5}$ & Warm CS faster \\
+Sec.~4 & \texttt{MCNF\_B} & \texttt{Nearest-Ctx} vs.\ \texttt{OptSet-EB} & 23.08 & 26.48 & $+3.40$ & 5.72 & $3.56\times 10^{-7}$ & Retrieval faster \\
 \bottomrule
 \end{tabular}
 
 \smallskip
 \begin{minipage}{0.97\textwidth}
-\scriptsize \emph{Notes.} $n = 288$ runs per arm per cell ($72$ targets $\times$ $4$ archives). ``ID $T_K$'' and ``OOD $T_K$'' are 30\,s-capped ex-post 2\% discovery means. ``Stat/Glob Deliv.'' shows exact 100\% or 1-decimal ID statistical and deterministic global 2\% delivery rates (\texttt{Neural-60} delivered $287/288 = 99.65\%$ on both regimes, hence ``Not dom.'' relative to 100\% \texttt{Cold-Start}). On Spatial OOD, ID statistical certificates are \texttt{N/A}; \texttt{Nearest-Context} achieved deterministic global 2\% delivery on $287/288$ (Primary OOD, mean $6.76$\,s) and $288/288$ (Mixed OOD, mean $4.88$\,s). $N_{\mathrm{BE}}^{\mathrm{full}}$ charges shared 120-task archive acquisition plus Stage~2 fitting/calibration ($2{,}831.6$\,s Primary, $3{,}180.9$\,s Mixed) on the pooled ID $Y$ endpoint; for restricted arms this compares statistical against deterministic delivery.
+\scriptsize \emph{Notes.} Paired tests use $\mathrm{df}=47$ on exact margin differences $(1-m)\bar{Y}_{t,b}-\bar{Y}_{t,a}$; Welch interaction tests use $\mathrm{df}=83.7$ (95\% CI $[11.69, 15.94]$\,s vs.\ \texttt{CS-Warm}) and $\mathrm{df}=76.6$ (95\% CI $[12.46, 17.08]$\,s vs.\ \texttt{Nearest-Context}). In $H_{\mathrm{cross}}$ columns $\bar{Y}_a, \bar{Y}_b$ list signed within-family savings on \texttt{MMCN\_P1} and \texttt{MCNF\_B}. Bootstrap column gives 10,000-resample target-level Holm-adjusted $p$ (attainable floor $4/10{,}001 = 0.0004$).
 \end{minipage}
 \end{table}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{figures/fig2_10arm_certification_and_discovery.pdf}
-\caption{Ten-arm performance across $11{,}520$ confirmatory runs. (a)~Capped ID 2\% certification time $Y$ by regime, annotated with pooled deterministic global (\texttt{G}) versus statistical (\texttt{S}) delivery rates. (b)~Capped ex-post 2\% discovery time $T_{K,2\%}$ pooled across regimes for ID and active Spatial OOD slices.}
+\includegraphics[width=\textwidth]{figures/fig2_study2_contrasts_and_arms.pdf}
+\caption{Study~2 confirmatory contrasts and ten-arm performance ($n = 48$ independent ID targets per network averaged across two archives). (a)~Signed within-target savings in $Y_{\mathrm{primary}}$ with nominal 95\% $t_{47}$ confidence intervals across \texttt{MMCN\_P1} and \texttt{MCNF\_B}, exhibiting opposite estimated signs on both comparators alongside the secondary $+4.85$\,s set-oracle gain over matched single-witness calibration. (b)~All ten arms on \texttt{MMCN\_P1} ID, contrasting $Y_{\mathrm{primary}}$ and capped discovery $T_{\mathrm{disc}}$ with GOOD delivery and observed BAD counts.}
 \label{fig:fig2}
 \end{figure}
 
-\subsection{Three Empirical Mechanisms Exposed by the Data}
-
-\paragraph{Mechanism 1: Joint Aggregate Localization Accelerates Primal Discovery Without Entering the Idealized Exact-One Pair Regime.}
-Coordinate-wise localization (\texttt{Coord-Loc (Y)}) improves only marginally over \texttt{Cold-Start} ($11.73$\,s vs.\ $12.15$\,s, $-3.5\%$, one-sided $p = 0.069$) and requires $N_{\mathrm{BE}}^{\mathrm{full}} = 3{,}758$ (Primary) to $31{,}622$ (Mixed) targets to break even. By contrast, joint aggregate localization (\texttt{Agg-Loc (YA)}) cuts pooled ID certification time to $5.144$\,s ($6.339$\,s Primary, $3.949$\,s Mixed)---a $57.7\%$ reduction over \texttt{Cold-Start} ($p = 7.5 \times 10^{-32}$) and a $56.1\%$ reduction over \texttt{Coord-Loc (Y)} ($p = 9.8 \times 10^{-32}$), outperforming both baselines on all eight outer archives (Figure~\ref{fig:fig3}(b)).
-
-However, checking the frozen calibration radii in Electronic Companion Table~\ref{ec:tab_cal} reveals an essential caveat: across \emph{all eight} confirmation archives, the calibrated pair-sum radius is $q_{\mathrm{pair}} = s_{\mathrm{pair}} \hat{q}_{YA} \in [1.463, 2.043] > 1$, so \emph{zero of eight} confirmation archives satisfy the idealized exact-one condition $q_{\mathrm{pair}} < 1 - \eta$ of Theorem~\ref{thm:substitutable}(b). The observed speedup therefore does \emph{not} validate an empirical $4^m$-to-$2^m$ exact-one reduction. Instead, the Section~\ref{sec:method} geometry screen (\texttt{Y}: $6.36$\,s; \texttt{YP} pair-only: $6.55$\,s with $0$ exact-one rows; \texttt{YA} pair-plus-cardinality: $3.08$\,s despite \emph{less} Mixed binary pruning than \texttt{YP}, $67.5\%$ vs.\ $84.4\%$) together with the confirmation discovery gap (capped ID $T_{K,2\%}$ falls from $13.46$\,s to $2.65$\,s on Primary and from $8.03$\,s to $1.92$\,s on Mixed, while 0.01\% branch-and-bound node counts shift modestly, $36.4 \to 29.4$ Primary and $47.0 \to 44.9$ Mixed) is consistent with total-cardinality-assisted primal discovery under the calibrated \texttt{YA} package, without isolating the total-cardinality row from joint recalibration (since \texttt{YP} and \texttt{YA} also differ in calibrated radii and active pair rows, confirmation did not include a standalone \texttt{YP} arm, and internal HiGHS primal-heuristic pathways were not traced). We report the three solution-quality metrics separately: (i)~ex-post reference-relative gap upper bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ remained $\le 1\%$ on all $1{,}152/1{,}152$ \texttt{Agg-Loc (YA)} runs (maxima $0.575\%$ Primary ID, $0.896\%$ Primary OOD, $0.367\%$ Mixed ID, $0.307\%$ Mixed OOD; Electronic Companion Table~\ref{ec:tab_gaps}); (ii)~ID statistical certification operates at nominal invalid-certificate risk $\delta_{\mathrm{cut}} = 0.05$; and (iii)~OOD empirical quality does not restore ID conformal validity.
-
-\paragraph{Mechanism 2: Zero-Training Equivariant Retrieval Outperforms Our Frozen Neural Generator and Rivals \texttt{Agg-Loc (YA)} with Stronger Global Certificates.}
-Against \texttt{Agg-Loc (YA)}, the decisive competitor is not cold-start MILP or neural flow matching, but \texttt{Nearest-Context}. Under our frozen 60/120 archive sizes, equivariant feature representation, and single-threaded CPU budget, \texttt{Nearest-Context} outperforms both \texttt{Neural-60} and \texttt{Neural-120} on pooled certification time ($5.414$\,s vs.\ $7.017$\,s and $7.175$\,s), ID discovery ($0.713$\,s vs.\ $1.776$\,s and $1.955$\,s), and Spatial OOD discovery ($1.036$\,s vs.\ $2.876$\,s and $2.939$\,s); on Primary OOD alone, \texttt{Neural-60} slightly edges retrieval on deterministic global delivery ($288/288$ vs.\ $287/288$) and mean reference-relative gap ($0.065\%$ vs.\ $0.069\%$). Comparing \texttt{Agg-Loc (YA)} ($5.144$\,s) directly against \texttt{Nearest-Context} ($5.414$\,s) across the 144 paired targets detects no pooled certification-time difference ($\widehat{\Delta} = +0.270$\,s, $\mathrm{SE} = 0.350$, $T = 0.772$, $\nu = 118.7$, 95\% CI $[-0.423, +0.964]$\,s, two-sided $p = 0.442$), with opposite regime signs ($-0.289$\,s Primary favoring retrieval; $+0.830$\,s Mixed favoring \texttt{Agg-Loc (YA)}). Non-rejection does not prove equivalence, yet \texttt{Nearest-Context} delivers \emph{deterministic global} 2\% certificates on $576/576$ ID runs and $575/576$ OOD runs without exchangeability assumptions, while discovering 2\%-optimal incumbents $3.2\times$ faster in-distribution ($0.713$\,s vs.\ $2.287$\,s) and $2.08\times$ faster out-of-distribution ($1.036$\,s vs.\ $2.158$\,s).
-
-From an offline-cost standpoint, two distinctions matter. First, \emph{certification validity} for \texttt{Nearest-Context} requires only feasible historical solutions (whereas \texttt{Agg-Loc (YA)} requires verified 1\% offline witnesses on calibration tasks), though retrieval \emph{speed} still depends on historical archive solution quality and cannot be assumed unchanged under low-quality archives. Second, under full shared-archive accounting \eqref{eq:nbe_defs}, $N_{\mathrm{BE}}^{\mathrm{full}}$ is $334$ (Primary) and $639$ (Mixed) for \texttt{Nearest-Context} versus $346$ and $548$ for \texttt{Agg-Loc (YA)}; under sunk-archive deployment, even charging \texttt{Agg-Loc (YA)} conservatively with the entire recorded Stage~2 setup time ($11.9$--$45.0$\,s per archive, which includes both generator fits and upper-bounds the separately itemized $7.09$\,s Primary / $7.31$\,s Mixed scorer-plus-calibration averages) gives single-digit incremental break-even counts $N_{\mathrm{BE}}^{\mathrm{inc}}$. Thus, on this 24/48/32 benchmark, aggregate localization does not establish a clear operational advantage over equivariant retrieval.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/fig3_confirmatory_contrasts_and_archives.pdf}
-\caption{Mechanism attribution and outer-archive stability. (a)~Paired target-level Welch--Satterthwaite contrasts ($\widehat{\Delta} \pm 1.96\,\mathrm{SE}$, $n=144$ targets) separating preregistered confirmatory tests ($H_1$--$H_3$) from exploratory contrasts and exposing the \texttt{Monolithic} $\to$ \texttt{EpochMatched} scheduling confound. (b)~Mean ID certification time $Y$ across all eight independent outer archives.}
-\label{fig:fig3}
-\end{figure}
-
-\paragraph{Mechanism 3: Epoch Scheduling and Budget Fragmentation Account Largely for Dynamic Coupling's Deficit.}
-Without \texttt{EpochMatched-Static}, comparing \texttt{Dynamic-Coupled} ($6.609$\,s) against \texttt{Monolithic-Static} ($8.429$\,s) would have shown an apparent $+1.820$\,s gain ($+21.6\%$, $p = 4.95 \times 10^{-11}$) easily misattributed to online model adaptation. Matching the 3-epoch restart schedule without updating $R$ or $Q$ reduces that difference to $+0.092$\,s ($+1.37\%$, $p = 0.1795$), so the apparent dynamic gain over monolithic warm-starts is largely accounted for by the restart-matched static comparison within this protocol, while the remaining dynamic--static difference is not statistically confirmed. Three descriptive audit indicators accompany this comparison (Electronic Companion Table~\ref{ec:tab_epoch}):
 \begin{enumerate}
-\item $64.2\%$ (Primary ID) and $68.1\%$ (Mixed ID) of \texttt{Dynamic-Coupled} runs already certified in Epoch~0 before the first online update at $t = 4$\,s;
-\item monotone cross-boundary expansion triggered on only $3.1\%$--$4.9\%$ of ID runs; and
-\item although pairing \texttt{Neural-60} with $R_{YA}$ shortened capped ID discovery ($1.003$\,s vs.\ $2.287$\,s for \texttt{Agg-Loc (YA)} and $1.776$\,s for \texttt{Neural-60}), the multi-epoch dynamic pipeline (combining $3.0$ MILP restarts/run over $3.1 / 6.0 / 8.0$\,s Primary ID epochs, neural proposals, and the 6\,s $B_0$ reservation) explored far fewer branch-and-bound nodes ($0.14$ Primary / $0.86$ Mixed mean nodes vs.\ $29.43$ / $44.85$ for uninterrupted \texttt{Agg-Loc (YA)}) and achieved lower statistical delivery rates ($91.3\%$ / $95.5\%$ vs.\ $100\%$).
+\item \textbf{Large Certified Speedup on the Consolidation Network ($H_{\mathrm{III},1}$, Holm $p = 1.12 \times 10^{-11}$).}
+On \texttt{MMCN\_P1} (pure LP gap $8.42\%$, root-cut gap $3.37\%$), \texttt{OptSet-Coord-EB} achieves mean $Y_{\mathrm{primary}} = 7.74$\,s ($\mathrm{SE} = 0.55$\,s; $99.0\%$ GOOD delivery, $0/48$ BAD per archive), reducing capped certification latency by $63.1\%$ against \texttt{Cold-Start} ($20.96$\,s, $66.7\%$ GOOD), $59.5\%$ against \texttt{Nearest-Context} ($19.12$\,s, $71.9\%$ GOOD), and $63.1\%$ against calibrated \texttt{OptSet-LPThresh} ($20.97$\,s, $66.7\%$ GOOD). Crucially, even with symmetric verified-witness fallback, calibrated \texttt{OptSet-LPThresh} fell back to the full domain ($\theta = -1$) on both archives ($43$ found / $56$ excluded / $0$ unresolved calibration probes on Archive~0; $32$ / $72$ / $0$ on Archive~1 at the conservative $1.01 L_{\mathrm{ref}}$ cutoff), confirming that raw LP zero-thresholding cannot be safely localized at $\delta_{\mathrm{cut}} = 0.05$ on this network.
+
+\item \textbf{Earlier Discovery and Faster Delivery Than Implemented Conformal Early Stopping ($H_{\mathrm{III},2}$, Holm $p = 1.39 \times 10^{-7}$).}
+On \texttt{MMCN\_P1}, \texttt{OptSet-Coord-EB} beats \texttt{CS-Cold} ($21.23$\,s, $-63.5\%$) and \texttt{CS-WarmLocPred} ($19.00$\,s, $-59.2\%$) by well over the $25\%$ margin while cutting capped primal-discovery expectation from $8.91$\,s (\texttt{CS-Cold}) and $8.30$\,s (\texttt{CS-WarmLocPred}, using the identical 3-seed EB warm start) down to $2.71$\,s ($-69.6\%$ and $-67.4\%$). Two scope details are essential here. First, \texttt{OptSet-Coord-EB}'s $7.74$\,s mean $Y_{\mathrm{primary}}$ sits above the two empirical plug-in Theorem~\ref{thm:discovery_floor}(a) floors ($7.44$\,s for \texttt{CS-Cold} and $6.80$\,s for \texttt{CS-WarmLocPred}), so the data establish earlier discovery under the conservative bracket comparison and faster delivery than the two implemented HiGHS stopping policies rather than a universal speed bound over every admissible stopping rule. Second, tie-safe calibration of \texttt{CS-WarmLocPred} yielded $\kappa_{\mathrm{cons}} = 0$ on Archive~0 ($10$ zero pre-discovery scores, safely disabling statistical stopping and retaining deterministic global stopping) and $\kappa_{\mathrm{cons}} = 0.00340$ on Archive~1; the common monitored-prefix premise of Theorem~\ref{thm:discovery_floor}(b) was empirically spot-checked on three development seeds per network across the initial $15$ callbacks comparing $30$\,s and $120$\,s horizons.
+
+\item \textbf{Explicit Arc Identifiers Are Unnecessary on the Recurring Topology ($H_{\mathrm{III},3}$, Holm $p = 4.95 \times 10^{-12}$).}
+Zero-arc-ID \texttt{OptSet-Coord-Equiv} attains the fastest mean $Y_{\mathrm{primary}}$ on \texttt{MMCN\_P1} ($6.90$\,s, $97.9\%$ GOOD, fixing $73.8/99$ arcs; $2/48$ BAD on Archive~0 and $0/48$ on Archive~1), clearing the $25\%$ margin against all four comparators ($-63.7\%$ to $-67.1\%$). Explicit arc-ID memorization is therefore unnecessary on this recurring network, while noting that equivariance is conditional on the supplied LP solution, structural features can still identify persistent network roles on the same topology, and unseen-topology transfer was not tested.
+
+\item \textbf{Cross-Regime Profile Interaction with Opposite Estimated Signs ($H_{\mathrm{cross}}$, Holm $p = 2.67 \times 10^{-20}$).}
+The prespecified interaction rejected for both comparators, and the estimated savings had opposite signs: \texttt{OptSet-Coord-EB} saved $+11.25$\,s over \texttt{CS-WarmLocPred} and $+11.37$\,s over \texttt{Nearest-Context} on \texttt{MMCN\_P1}, whereas it lost $-2.56$\,s and $-3.40$\,s to those same comparators on \texttt{MCNF\_B} (interaction differences $+13.82$\,s, 95\% Welch CI $[11.69, 15.94]$\,s; and $+14.77$\,s, 95\% Welch CI $[12.46, 17.08]$\,s). Within \texttt{MCNF\_B}, the prespecified secondary directional tests favor \texttt{CS-WarmLocPred} ($23.91$\,s vs.\ $26.48$\,s, nominal $p = 5.57 \times 10^{-5}$) and \texttt{Nearest-Context} ($23.08$\,s vs.\ $26.48$\,s, nominal $p = 3.56 \times 10^{-7}$). (If a formal post-hoc test of qualitative sign reversal requiring all four within-family signs is desired, its intersection-union $p$-value from the sealed vectors is $5.57 \times 10^{-5}$, kept strictly outside the preregistered Holm family.)
 \end{enumerate}
+
+\paragraph{Prespecified Secondary Result: Set-Level Calibration Beats Matched Single-Witness Calibration by $38.5\%$.}
+Directly testing the operational value of Corollary~\ref{cor:optset_loc} on \texttt{MMCN\_P1}, \texttt{OptSet-Coord-EB} ($7.74$\,s, $99.0\%$ GOOD, $0/48$ BAD per archive) and \texttt{Witness-Coord-EB} ($12.59$\,s, $92.7\%$ GOOD, $0/48$ BAD per archive) share the \emph{exact same} frozen 3-seed empirical-Bayes predictor. By discovering alternative verified $1\%$-optimal solutions during offline probing (strictly improving over the archived reference witness on $33/60$ calibration tasks in Archive~0 and $30/60$ in Archive~1), \texttt{OptSet-Loc} tightened the calibrated log-odds cutoff from $\hat{\gamma}_{\mathrm{wit}} = 5.32$ and $6.20$ down to $\hat{\gamma}_{\mathrm{opt}} = 3.30$ and $5.80$, increasing mean fixed arcs from $46.8$ to $68.9$ (out of $99$) and cutting mean $Y_{\mathrm{primary}}$ by $4.85$\,s ($-38.5\%$, $t = 7.92$, nominal $p = 1.65 \times 10^{-10}$, target-bootstrap 95\% CI $[3.71, 6.06]$\,s). This controlled contrast retains the distinction between continuous $\hat{\gamma}_{\mathrm{wit}}$ and discrete grid $\hat{\gamma}_{\mathrm{opt}}$; while Corollary~\ref{cor:optset_loc} guarantees finite-sample retention, the runtime improvement is an empirical consequence of eliminating single-witness tie-breaking inflation.

@@ -1,0 +1,303 @@
+{
+  "schema_version": 4,
+  "loop_id": "loop_11c7530e7a",
+  "state_version": 9,
+  "project_name": "Bidirectional_Meta_Pruner",
+  "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner",
+  "roadmap_md": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/workflow/ROADMAP.md",
+  "status": "running",
+  "current_round": 3,
+  "rounds_since_human_ack": 0,
+  "open_issues": [],
+  "rounds": [
+    {
+      "round": 1,
+      "batch": "04_revise/batch_001_round1_initial_full_draft_tier_s_audit",
+      "verdict": "major_revision",
+      "p0_count": 2,
+      "p1_count": 8,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "b7afe3fc9552eb5e35bbec955557b98717b7b8f4",
+      "tests_verified": true,
+      "tier1_verdict": "FAIL",
+      "tier2_verdict": "needs_major_theoretical_and_claim_revision",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/paper/main_round1.pdf",
+          "name": "main_round1.pdf",
+          "size_bytes": 699041,
+          "sha256": "49468e9540c93c22612004e3661da7ff5d640270727e2a126aecfd99a627642d",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 1 complete: fixed all 2 P0 and 8 P1 theory, mechanism, ledger, citation and figure issues; upgraded Theorem 1+Cor1, Theorem 2+Cor2, Theorem 3+hist envelope, Prop 1; compiled cleanly (39p: 32p main + 7p EC, 0 errors/overfulls).",
+      "recorded_at": "2026-11-30T14:43:40+0800"
+    },
+    {
+      "round": 2,
+      "batch": "04_revise/batch_002_round2_post_fix_tier_s_verification",
+      "verdict": "strategic_fork",
+      "p0_count": 0,
+      "p1_count": 6,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": true,
+      "commit_sha": "64e17c7b786b383f1e2c09d6eca9230ef1ceef2f",
+      "tests_verified": true,
+      "tier1_verdict": "FAIL",
+      "tier2_verdict": "strategic_fork",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Bidirectional_Meta_Pruner/paper/main_round2.pdf",
+          "name": "main_round2.pdf",
+          "size_bytes": 706177,
+          "sha256": "d25aff14e5f21cad7d2f59a29443d2243eb2cf85c53bf74fe90bfada63e3829d",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 2 complete: Round 1 P0-1 and P0-2 verified resolved; closed all 6 P1 groups + Codex micro-precision fixes; compiled main_round2.pdf (40p: 30p main + 2p refs + 8p EC, 0 errors/overfulls); paused per user request and GPT-6 Pro strategic_fork.",
+      "recorded_at": "2026-11-30T15:17:13+0800"
+    }
+  ],
+  "loop_type": "paper",
+  "venue_tier": "tier_s",
+  "manuscript_format": "latex",
+  "steps": {
+    "draft_and_revise": {
+      "channel": "antigravity",
+      "model": "Neon",
+      "effort": "xhigh",
+      "enabled": true
+    },
+    "codex_audit": {
+      "channel": "codex",
+      "model": null,
+      "effort": null,
+      "sandbox": "read-only",
+      "enabled": false,
+      "note": "Prose and manuscript style review by Codex is strictly DISABLED."
+    },
+    "truth_audit": {
+      "channel": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "xhigh",
+      "sandbox": "read-only",
+      "scope": "zero_context_numeric_citation_repro_only",
+      "forbid_prose_edits": true,
+      "enabled": true,
+      "account_routing": {
+        "enabled": true,
+        "mode": "auto",
+        "pinned_alias": null,
+        "voucher_mode": "manual_with_backup_auto_redeem",
+        "backup_auto_redeem": {
+          "enabled": true,
+          "min_all_natural_reset_hours": 24.0,
+          "min_candidate_natural_reset_hours": 36.0,
+          "min_expected_demand_windows": 0.25,
+          "min_used_pct_for_redeem": 100.0,
+          "rescue_imminent_voucher_hours": 120.0,
+          "cooldown_hours": 6.0
+        }
+      }
+    },
+    "web_review": {
+      "channel": "web_relay",
+      "relay_mode": "auto_relay",
+      "provider": "gemini_web",
+      "alias": "Bidirectional_Meta_Pruner-paper-gemini",
+      "expected_model": "Neon",
+      "expected_effort": "max",
+      "download_attachments": true,
+      "auto_rollover": true,
+      "enabled": true
+    },
+    "kill_argument_web": {
+      "channel": "web_relay",
+      "relay_mode": "auto_relay",
+      "provider": "chatgpt_web",
+      "alias": "Bidirectional_Meta_Pruner-code-gpt",
+      "expected_model": "6 Pro",
+      "expected_effort": "max",
+      "download_attachments": true,
+      "auto_rollover": true,
+      "enabled": true
+    },
+    "self_polish": {
+      "channel": "antigravity",
+      "model": "Neon",
+      "effort": "xhigh",
+      "check_ai_tone": true,
+      "check_symbols_and_terms": true,
+      "check_references": true,
+      "check_rendered_pdf_visuals": true,
+      "enabled": true
+    }
+  },
+  "termination": {
+    "max_rounds": 16,
+    "min_rounds_for_completion": 1,
+    "remind_after_rounds": 4,
+    "require_zero_p0_and_prev_resolved": true,
+    "require_zero_p1": false,
+    "require_no_new_direction": true,
+    "require_zero_disagreement": true,
+    "require_goal_achieved": true,
+    "require_evidence_for_completion": false,
+    "require_dual_verdicts_for_completion": false,
+    "stop_on_verdicts": [
+      "accept",
+      "minor_revision",
+      "ready_to_submit",
+      "paper_stage_complete"
+    ],
+    "pause_on_ping_pong": true,
+    "pause_on_strategic_fork": true,
+    "pause_each_round": false
+  },
+  "expert_anchors": [
+    "Maragno et al. (Operations Research 2025): Mixed-Integer Optimization with Constraint Learning",
+    "Bertsimas & Stellato (IJOC 2022 / ML 2021): Online Mixed-Integer Optimization in Milliseconds"
+  ],
+  "offline_anchors": [
+    "Clarke & Stellato (ICML 2026): Conformal Prediction for Early Stopping in Mixed Integer Optimization",
+    "Clarke & Stellato (arXiv 2025): Hierarchical Mixed-Integer Optimization with Conformal Performance Guarantees",
+    "Cheng et al. (ICML 2026): Theoretical Challenges in Learning for Branch-and-Cut",
+    "Huang et al. (ICML 2024): Contrastive Predict-and-Search (ConPaS) & Han et al. (ICLR 2023)",
+    "Gao et al. (ICML 2025): Volume Optimality in Conformal Prediction with Structured Prediction Sets",
+    "Bates et al. (JACM 2021, RCPS) & Angelopoulos et al. (ICLR 2024, CRC)",
+    "Patel et al. (NeurIPS 2022, Neur2SP) & Scavuzzo et al. (2024)"
+  ],
+  "reference_anchors": [
+    "House-Style: INFORMS informs4.cls (opre, double-anonymous, <=32p main + EC)"
+  ],
+  "target_venue": "Operations Research",
+  "principles": {
+    "no_codex_review": true,
+    "codex_read_only_truth_audit": true,
+    "anti_ningba_cohesion": true,
+    "rendered_pdf_visual_scan": true,
+    "roadmap_anchor": "workflow/ROADMAP.md",
+    "preserve_human_academic_tone": true,
+    "note": "Prose vs. Truth division of labor: Antigravity Neon owns all prose edits, cross-section cohesion ('不拧巴/牵一发动全身'), and misjudgment triage; Gemini Web (Neon max) audits narrative, 3-referee panel, de-AI/code-agent scars, and rendered PDF page visuals; Codex (read-only ONLY, never prose edits) audits raw-ledger numbers, 3-layer DBLP citations, and reproducibility packages; ChatGPT Web 6 Pro Max runs optional Tier-S Kill-Argument stress-tests."
+  },
+  "updated_at": "2026-12-01T19:52:15+0800",
+  "active_batch": "04_revise/batch_003_round3_study2_integration_and_tier_s_upgrade",
+  "codex_routing_last": {
+    "selected": {
+      "alias": "erzhu419-gmail",
+      "email": "erzhu419@gmail.com",
+      "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
+      "tier": 1,
+      "tier_label": "VOUCHER_TAIL_FINISH",
+      "used_pct": 97.0,
+      "reserved_pct": 0.0,
+      "remaining_pct": 3.0,
+      "is_cold": false,
+      "bucket_type": "VOUCHER_UNLOCK",
+      "effective_deadline": 1796068242.0,
+      "effective_deadline_str": "12-01 03:50",
+      "resets_at": 1796398048,
+      "resets_at_str": "12-04 23:27",
+      "wave_index": 0,
+      "rho_natural_per_day": 0.0069,
+      "rho_voucher_chain_per_day": 0.6231,
+      "score": 110.6346,
+      "available_vouchers": 4,
+      "credits_balance": 36083.636399,
+      "alerts": [
+        "REDEEM_NOW_FULL: 97% used, voucher expires 12-01 03:50 (13h05m)"
+      ],
+      "reason": "wave 0 VOUCHER_UNLOCK (12-01 03:50), sunk=97% (rem 3% to unlock 100% reset), chain=62.3%/d, reset=12-04 23:27 [single-flight tail-finish]",
+      "error": null
+    },
+    "ranked_summary": [
+      {
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 97.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 3.0,
+        "tier_label": "VOUCHER_TAIL_FINISH",
+        "bucket_type": "VOUCHER_UNLOCK",
+        "effective_deadline_str": "12-01 03:50"
+      },
+      {
+        "alias": "zl701465",
+        "email": "zl701465@gmail.com",
+        "used_pct": 18.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 82.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "VOUCHER_UNLOCK",
+        "effective_deadline_str": "12-02 06:22"
+      },
+      {
+        "alias": "erzhu419-me",
+        "email": "erzhu419@me.com",
+        "used_pct": 5.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 95.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "VOUCHER_UNLOCK",
+        "effective_deadline_str": "12-02 06:47"
+      }
+    ],
+    "expected_demand_windows": 3.375,
+    "auth_epoch": 87,
+    "backup_auto_redeem_policy": {
+      "enabled": true,
+      "min_all_natural_reset_hours": 24.0,
+      "min_candidate_natural_reset_hours": 36.0,
+      "min_expected_demand_windows": 0.25,
+      "min_used_pct_for_redeem": 100.0,
+      "rescue_imminent_voucher_hours": 120.0,
+      "cooldown_hours": 6.0
+    },
+    "backup_auto_redeem_event": null,
+    "advisory_alerts": [
+      {
+        "alias": "erzhu419-gmail",
+        "alert": "REDEEM_NOW_FULL: 97% used, voucher expires 12-01 03:50 (13h05m)"
+      },
+      {
+        "alias": "zl701465",
+        "alert": "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:22)"
+      },
+      {
+        "alias": "erzhu419-me",
+        "alert": "DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:47)"
+      }
+    ],
+    "resolved_at": "2026-11-30T14:45:03+0800"
+  },
+  "last_stop_reasons": [
+    "strategic fork requires human decision"
+  ],
+  "last_human_ack_at": "2026-12-01T19:51:56+0800",
+  "last_human_note": "Code Hub complete (6ac44929); integrating Study 2 Confirmation + Corollary 1 (OptSet-Loc) + Theorem 4 (Discovery Floor & Tie-Safe CS) + GPT-6 Pro P1-1..P1-4 into <=30-page Operations Research manuscript"
+}

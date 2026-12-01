@@ -1,96 +1,75 @@
-\section{Structural Hard-Stop Diagnosis and Cross-Domain Boundaries}\label{sec:diagnosis}
+\section{Safety, Structural Diagnosis, and Operational Boundaries}\label{sec:diagnosis}
 
-Section~\ref{sec:results} showed that on $(24, 48, 32)$ two-stage stochastic CFLP, equivariant retrieval (\texttt{Nearest-Context}) remains competitive with \texttt{Agg-Loc (YA)} (with no detected pooled mean-time difference in this cohort) while delivering stronger deterministic global 2\% certificates. A natural hypothesis is that larger, more symmetric, or higher-fixed-charge native CFLP instances would widen the continuous LP relaxation gap and stall global dual proofs well above 2\%, creating a dual-bound bottleneck where restricted-domain localization could separate decisively from full-domain retrieval. We tested that hypothesis through a preregistered, bounded 48-instance development diagnostic (zero archive, zero localization, and zero retrieval peeking) and then map out cross-domain boundaries beyond white-box MILP.
+To establish when pre-search localization is safe and economically worthwhile, we examine Study~2's delivery, invalid-certificate, and nonissuance counts jointly across in-distribution and out-of-distribution slices, evaluate comparator-specific projected service-score crossovers, and synthesize all three investigated MILP regimes.
 
-\subsection{A 48-Instance Relaxation-Tightness Hard-Stop Diagnostic}
+\subsection{Delivery, Safety, Nonissuance, and Out-of-Distribution Tradeoffs}
 
-Using the exact CFLP generator of Section~\ref{sec:method}, we specified four ex-ante parameter grids across $48$ fresh, mutually disjoint instances ($12$ per grid; all pairwise non-dominated; total compute $2.82$\,core-hours single-threaded HiGHS~1.16.0):
-\begin{itemize}
-\item \textbf{Grid G1:} $(I,J,S,G) = (36, 72, 32, 6)$, $\gamma = 1.35$, $\lambda_F = 2.5$, $\xi = 0.01$ ($18$ pairs, $85{,}320$ columns, $3{,}492$ rows, tighter within-pair perturbation);
-\item \textbf{Grid G2:} $(36, 72, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 2.5$, $\xi = 0.01$ (higher capacity slack increasing the share of one-open pairs in the 180\,s reference incumbent);
-\item \textbf{Grid G3:} $(24, 48, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 5.0$, $\xi = 0.01$ (baseline dimensions with doubled fixed-cost multiplier and higher capacity slack);
-\item \textbf{Grid G4:} $(36, 72, 32, 6)$, $\gamma = 2.20$, $\lambda_F = 5.0$, $\xi = 0.01$ (joint scale, capacity slack, and fixed-cost weight).
-\end{itemize}
-On each instance, we recorded (i)~the pure continuous LP relaxation ($y_i \in [0,1]$), giving the reference-relative LP gap upper bound $(U_{\mathrm{ref}} - z_{\mathrm{LP}})/U_{\mathrm{ref}}$ and fractional binary count, (ii)~a $30$\,s full-domain solve warm-started by instance-native LP rounding plus fixed-$y$ LP completion (no archive or retrieval), and (iii)~a $180$\,s full-domain cold reference solve recording $T_{K,2\%}$, $T_{\mathrm{global},2\%}$, post-root-cut gap to $U_{\mathrm{ref}}$, offline 1\% witness attainment at $60$\,s and $180$\,s, and $180$\,s branch-and-bound node counts.
+Table~\ref{tab:study2_safety} reports fixing intensity, GOOD delivery, BAD/AMBIGUOUS issuances, and uncertified counts jointly across all ten Study~2 arms on both networks (complete per-archive Clopper--Pearson intervals and full 10-arm OOD latency breakdowns appear in Electronic Companion Section~\ref{ec:study2}). Figure~\ref{fig:fig3}(b) contrasts observed invalid-certificate rates across ID and worst-shift OOD slices. Four concrete findings govern operational risk:
 
 \begin{table}[t]
 \centering
-\caption{48-Instance Structural Relaxation-Tightness Diagnosis Across Four Native Two-Stage CFLP Grids ($12$ Fresh Instances per Grid, $\xi = 0.01$, Single-Threaded HiGHS).}
-\label{tab:lp_tightness}
+\caption{Study~2 Delivery, Fixing Intensity, Safety (BAD / AMBIGUOUS), and Uncertified Outcomes Across Both Networks (ID: $n = 96$ Blocks $= 48$ Targets $\times 2$ Archives; Each OOD Slice: $n = 24$ Blocks $= 12$ Targets $\times 2$ Archives).}
+\label{tab:study2_safety}
 \scriptsize
-\setlength{\tabcolsep}{2.5pt}
+\setlength{\tabcolsep}{2.7pt}
 \begin{tabular}{@{}lrrrrrrrrrr@{}}
 \toprule
-\textbf{Grid} & $(I,J,S)$ & $(\gamma,\lambda_F)$ & Pure LP Gap & Root-Cut Gap & 1-Open & Cold $T_K$ & Cold $T_{\mathrm{glob}}$ & Glob.\ 2\% & 1\% Wit. & Mean Nodes \\
-& & & Mean / Max & Mean / Max & Pairs & 2\% (s) & 2\% (s) & $\le 30$\,s (C/W) & $\le 60$/180\,s & (180\,s) \\
+& \multicolumn{5}{c}{\textbf{\texttt{MMCN\_P1} (LP 8.42\%, Root 3.37\%, 99 Arcs)}} & \multicolumn{5}{c}{\textbf{\texttt{MCNF\_B} (LP 12.08\%, Root 6.27\%, 60 Arcs)}} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-11}
+\textbf{Arm} & ID $Y$ & Fix & ID Good / & OOD-A & OOD-B & ID $Y$ & Fix & ID Good / & OOD-A & OOD-B \\
+& (s) & Arcs & Bad / Unc. & G / B & G / B & (s) & Arcs & Bad / Unc. & G / B & G / B \\
 \midrule
-\textbf{G1} & (36,72,32) & (1.35, 2.5) & 0.21\% / 0.36\% & 0.17\% / 0.34\% & 5.8/18 & 20.50 & 22.18 & 12/12 \,/\, 7/12 & 12/12 \,/\, 12/12 & 503 \\
-\textbf{G2} & (36,72,32) & (2.20, 2.5) & 0.81\% / 1.30\% & 0.75\% / 1.18\% & 13.0/18 & 16.55 & 16.55 & 12/12 \,/\, 12/12 & 11/12 \,/\, 12/12 & 999 \\
-\textbf{G3} & (24,48,32) & (2.20, 5.0) & 0.96\% / 1.23\% & 0.92\% / 1.20\% & 7.9/12 & 4.96  & 4.96  & 12/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 2,942 \\
-\textbf{G4} & (36,72,32) & (2.20, 5.0) & 0.60\% / 0.87\% & 0.54\% / 0.81\% & 10.3/18 & 15.57 & 15.57 & 11/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 1,131 \\
+\texttt{Cold-Start}          & 20.96 & ---  & 64 / 0 / 32 & 17 / 0 & 24 / 0 & 23.35 & ---  & 54 / 0 / 42 & 18 / 0 & 16 / 0 \\
+\texttt{Nearest-Context}     & 19.12 & ---  & 69 / 0 / 27 & 17 / 0 & 24 / 0 & \textbf{23.08} & ---  & 59 / 0 / 37 & 18 / 0 & 18 / 0 \\
+\texttt{LP-Thresh-1e-4}      & 8.27  & 73.9 & 84 / \textbf{12} / 0 & 24 / 0 & 24 / 0 & 17.37 & 11.4 & 76 / \textbf{4}$^\ddagger$ / 14 & 24 / 0 & 16 / \textbf{8} \\
+\texttt{OptSet-LPThresh}     & 20.97 & 0.0  & 64 / 0 / 32 & 17 / 0 & 24 / 0 & 23.34 & 0.0  & 54 / 0 / 42 & 18 / 0 & 16 / 0 \\
+\texttt{CS-Cold}             & 21.23 & ---  & 64 / 0 / 32 & 17 / 0 & 24 / 0 & 23.36 & ---  & 53 / 1 / 42 & 10 / \textbf{11} & 15 / 1 \\
+\texttt{CS-WarmLocPred}      & 19.00 & ---  & 72 / 0 / 24 & 19 / 0 & 24 / 0 & \textbf{23.91} & ---  & \textbf{62} / 0 / 34 & 20 / 0 & 17 / 0 \\
+\texttt{Witness-Coord-EB}    & 12.59 & 46.8 & 89 / 0 / 7  & 19 / 0 & 24 / 0 & 26.71 & 2.5  & 40 / 0 / 56 & 17 / 0 & 16 / 0 \\
+\texttt{OptSet-Coord-Equiv}  & \textbf{6.90} & 73.8 & 94 / 2 / 0  & 24 / 0 & 23 / 1 & 26.64 & 2.7  & 33 / 0 / 63 & 18 / 0 & 15 / 0 \\
+\texttt{OptSet-Coord-EB}     & \textbf{7.74} & 68.9 & \textbf{95} / \textbf{0} / 1 & 21 / 2 & 23 / 1 & 26.48 & 2.4  & 37 / 0 / 59 & 18 / 0 & 15 / 0 \\
+\texttt{OptSet-Coord-EB+B0}  & 12.59 & ---  & \textbf{95} / \textbf{0} / 1 & 21 / \textbf{0} & 24 / \textbf{0} & 28.72 & ---  & 24 / \textbf{0} / 72 & 17 / \textbf{0} & 10 / \textbf{0} \\
 \bottomrule
 \end{tabular}
 
 \smallskip
 \begin{minipage}{0.97\textwidth}
-\scriptsize \emph{Notes.} ``Pure LP Gap'' and ``Root-Cut Gap'' report conservative upper bounds $(U_{\mathrm{ref}} - z_{\mathrm{LP}})/U_{\mathrm{ref}}$ and $(U_{\mathrm{ref}} - L_{\mathrm{root}})/U_{\mathrm{ref}}$ relative to the 180\,s reference incumbent $U_{\mathrm{ref}}$. ``1-Open Pairs'' counts pairs with $y_{2k-1}+y_{2k}=1$ in the single 180\,s reference incumbent (not across all near-optimal solutions). ``Glob.\ 2\% $\le 30$\,s (C/W)'' compares cold starts (C) against instance-native LP-rounded warm starts (W); on G1, preparation took $2.71$--$3.97$\,s with zero completed/accepted warm-start candidates across all 12 runs, truncating the remaining solve without supplying an incumbent. Mean 180\,s node counts (individual range $5$--$4{,}693$) correspond to mean 180\,s residual gaps of $0.03\%$ (G1), $0.35\%$ (G2), $0.24\%$ (G3), and $0.19\%$ (G4).
+\scriptsize \emph{Notes.} $^\ddagger$\texttt{LP-Thresh-1e-4} on \texttt{MCNF\_B} ID also recorded $2$ \texttt{AMBIGUOUS} issuances ($76 + 4 + 2 + 14 = 96$); all other cells in the entire study had $0$ \texttt{AMBIGUOUS}. Because targets recur across the two archives, per-archive ($n = 48$) Clopper--Pearson 95\% CIs are $[0.00\%, 7.40\%]$ for $0/48$ BAD, $[0.51\%, 14.25\%]$ for $2/48$, and $[4.73\%, 25.25\%]$ for $6/48$ (\texttt{LP-Thresh-1e-4} incurred $6/48$ BAD in each \texttt{MMCN\_P1} archive). OOD-A is corridor surge (\texttt{MMCN\_P1}) / demand shift (\texttt{MCNF\_B}); OOD-B is cost shift. Across all $288$ blocks, \texttt{OptSet-Coord-EB+B0} recorded $191$ GOOD, $0$ BAD ($0/144$ per network), $0$ AMBIGUOUS, and $97$ uncertified.
 \end{minipage}
 \end{table}
 
+\begin{enumerate}
+\item \textbf{Uncalibrated LP Thresholding Trades Speed for Uncontrolled Risk.}
+On \texttt{MMCN\_P1} ID, uncalibrated \texttt{LP-Thresh-1e-4} achieves $8.27$\,s (not statistically slower than \texttt{OptSet-Coord-EB}'s $7.74$\,s, nominal $p = 0.346$), but incurs $6/48$ BAD certificates in \emph{each} archive ($12.5\%$ observed rate; two-sided 95\% Clopper--Pearson CI $[4.73\%, 25.25\%]$ per archive). On \texttt{MCNF\_B}, it records $4$ BAD plus $2$ AMBIGUOUS on ID and $8/24$ ($33.3\%$) BAD under cost shift. Once calibrated via Corollary~\ref{cor:optset_loc}, \texttt{OptSet-LPThresh} reverts to the full domain on both networks, showing that raw LP zero-thresholding cannot deliver both speed and $5\%$ risk control.
+
+\item \textbf{Cold Conformal Stopping Breaks Under Demand Shift, While Learned Calibration Remains Disciplined on ID.}
+On \texttt{MMCN\_P1} ID, \texttt{OptSet-Coord-EB} records $0/48$ BAD in both archives (95\% CI $[0\%, 7.40\%]$ per archive; note that zero observed BAD does not mean zero underlying risk), and \texttt{OptSet-Coord-Equiv} records $2/48$ on Archive~0 and $0/48$ on Archive~1. On \texttt{MCNF\_B} ID, every conformal localization arm records $0/48$ BAD per archive, whereas \texttt{CS-Cold} records $1/96$ ID BAD and collapses to $11/24$ ($45.8\%$) BAD under \texttt{MCNF\_B} demand shift (confirming that ID conformal bounds do not transfer automatically under covariate shift).
+
+\item \textbf{Theorem~\ref{thm:service_recovery}(c) $B_0$ Protection Eliminates All Observed BAD Certificates at a Delivery-Latency Cost.}
+Across all $288$ Study~2 blocks ($6$ splits across $2$ networks), \texttt{OptSet-Coord-EB+B0} records $191$ GOOD, $0$ BAD ($0/144$ per network, $0/288$ overall; treating these correlated, multi-distribution blocks as IID binomial draws would be inappropriate), $0$ AMBIGUOUS, and $97$ uncertified outcomes ($140/144$ GOOD on \texttt{MMCN\_P1}; $51/144$ GOOD on \texttt{MCNF\_B}, including $24/96$ on \texttt{MCNF\_B} ID). Inspecting the three shifted \texttt{MMCN\_P1} blocks where raw \texttt{OptSet-Coord-EB} issued BAD certificates reveals both protective pathways: on corridor-surge blocks $55$ and $56$, \texttt{OptSet-Coord-EB+B0} recorded the forward-only replay trigger ($L_R(t) > U_{\mathrm{full}}(B_0)+10^{-6}$) and issued no certificate; on cost-shift block $64$, its $5.0$\,s full-domain baseline branch issued a GOOD deterministic global certificate directly at $4.020$\,s before localization started. That safety comes with a clear cost: reserving $5.0$\,s slows \texttt{MMCN\_P1} ID mean latency from $7.74$\,s to $12.59$\,s (preserving $95/96$ GOOD) and reduces \texttt{MCNF\_B} ID delivery to $24/96$ GOOD ($28.72$\,s).
+\end{enumerate}
+
+\subsection{Comparator-Specific Projected Service-Score Crossovers}
+
+To audit offline amortization transparently without conflating distinct comparators or resource streams, let $N_{a:b} \coloneqq (C_a - C_b) / (\bar{Y}_b - \bar{Y}_a)$ denote the \emph{projected service-score crossover} in target equivalents for any comparator $b$ with positive mean saving $\bar{Y}_b - \bar{Y}_a > 0$ (calling these projected service-score crossovers rather than CPU recovery counts because $Y_{\mathrm{primary}}$ censors uncertified outcomes at $30$\,s and compares distinct certificate tiers). While reference solves ($120$ sources per archive: $4{,}487$\,s and $4{,}896$\,s on \texttt{MMCN\_P1} Archives~0 and~1) and \texttt{OptSet} calibration probes ($157.2$\,s and $193.5$\,s) are measured per archive, offline neural arc-predictor training ran jointly across three archives ($764.2 / 3 = 254.7$\,s mean per archive covering both \texttt{Equiv} and \texttt{EB}), so attributing $50\%$ ($127.4$\,s) or $100\%$ ($254.7$\,s) represents an explicit allocation scenario (full formulas and archive-level tables appear in Electronic Companion Section~\ref{ec:economics}).
+
+On \texttt{MMCN\_P1}, the cleanest economic result is the incremental payback of Corollary~\ref{cor:optset_loc}'s added calibration probes directly over matched \texttt{Witness-Coord-EB} (which uses the identical reference archive and trained ensemble): the extra $157.2$\,s (Archive~0) and $193.5$\,s (Archive~1) of restricted probing pay back in \textbf{$26$ whole targets ($25.4$)} on Archive~0 and \textbf{$56$ whole targets ($55.3$)} on Archive~1. Against \texttt{Cold-Start} under the 50\% training split, \texttt{OptSet-Coord-EB} crosses over in $18.2$ (Archive~0) and $29.7$ (Archive~1) targets when the reference archive is already sunk from routine operations ($26.4$ and $41.5$ under 100\% joint-training attribution), or $305.5$ and $482.6$ targets including full 120-instance archive construction. Against \texttt{Nearest-Context} when \emph{both} methods bear their own reference construction costs ($120$ vs.\ $60$ training references), \texttt{OptSet-Coord-EB} crosses over in \textbf{$187.5$ (Archive~0) and $278.6$ (Archive~1)} targets (versus $363.6$ and $542.2$ if \texttt{OptSet} alone is charged gross cost). By contrast, \texttt{CS-WarmLocPred} requires $1{,}985$ / $1{,}147$ incremental targets ($5{,}539$ / $2{,}984$ full) against \texttt{Cold-Start}. On \texttt{MCNF\_B}, \texttt{OptSet-Coord-EB} yields negative mean savings against \texttt{Cold-Start}, \texttt{Nearest-Context}, and \texttt{CS-WarmLocPred} in both archives, confirming that localization should not be deployed there.
+
+\subsection{Three-Regime Empirical Synthesis and Operational Boundaries}
+
+Figure~\ref{fig:fig3}(a) synthesizes all three investigated MILP settings (two older non-MILP pre-expansion micro-diagnostics---chance-constrained simulation residual and 56-dimensional trajectory planning---stopped cleanly at pre-specified gates and are documented in Electronic Companion Section~\ref{ec:boundaries}):
+
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{figures/fig4_structural_lp_tightness.pdf}
-\caption{48-instance structural diagnostic across grids G1--G4. (a)~Reference-relative pure LP gaps $(U_{\mathrm{ref}}-z_{\mathrm{LP}})/U_{\mathrm{ref}}$ and post-root-cut gaps remain at most $1.30\%$ across all 48 instances (below the $2.0\%$ tolerance). (b)~Cold discovery time $T_{K,2\%}$ versus global 2\% proof time $T_{\mathrm{global},2\%}$ ($47/48$ prove global 2\% within 30\,s), highlighting the single G1 separation outlier ($1.93$\,s vs.\ $22.15$\,s) alongside grid-mean 180\,s branch-and-bound node counts.}
-\label{fig:fig4}
+\includegraphics[width=\textwidth]{figures/fig3_three_regime_and_safety.pdf}
+\caption{Three-regime empirical synthesis and Study~2 safety profile. (a)~Mean ID capped 2\% certification time across Study~1 CFLP (tight LP $\le 1.30\%$; conformal stopping not executed), Study~2A \texttt{MCNF\_B} (loose LP $12.08\%$, low binary predictability), and Study~2B \texttt{MMCN\_P1} (loose LP $8.42\%$, predictable consolidation backbone). (b)~Observed invalid-certificate rates (\texttt{BAD}) across Study~2 ID and worst-shift OOD slices relative to the nominal $5\%$ ID level.}
+\label{fig:fig3}
 \end{figure}
 
-Table~\ref{tab:lp_tightness} and Figure~\ref{fig:fig4} establish why preregistered expansion stopped cleanly ($0/4$ grids passed the dual-bottleneck gate) while clarifying the exact mathematical link between relaxation tightness and global certification:
-\begin{enumerate}
-\item \textbf{Tight Native LP Relaxations Across All Four Grids ($\le 1.30\%$ Relative to $U_{\mathrm{ref}}$).} Moving from G1 ($\gamma = 1.35$) to G2 ($\gamma = 2.20$) increased the mean count of one-open pairs in the 180\,s reference incumbent ($5.8/18 \to 13.0/18$; $25.3$--$27.3$ fractional LP binaries across G2--G4) and raised the mean pure LP gap nearly fourfold ($0.21\% \to 0.81\%$). Yet across all $48$ instances, $(U_{\mathrm{ref}} - z_{\mathrm{LP}})/U_{\mathrm{ref}}$ never exceeded $1.30\%$ (maximum $1.298\%$), and post-root-cut gaps never exceeded $1.20\%$.
-\item \textbf{Necessary Incumbent Margin and Non-Zero Separation.} A tight LP gap does \emph{not} by itself guarantee automatic root certification. For positive lower bound and optimal value $0 < L_0 \le z^\star \le U$, writing $g_L = (z^\star - L_0)/z^\star$ and $g_U = (U - z^\star)/z^\star$, certifying a relative optimality gap $r$ using $L_0$ and $U$ requires $(U - L_0)/L_0 = (g_U + g_L)/(1-g_L) \le r$, equivalently
-\begin{equation}\label{eq:cert_margin}
-g_U \;\le\; r - (1+r)\, g_L,
-\end{equation}
-\emph{and} requires both $U$ and $L_0$ to arrive within the online budget. At $r = 0.02$ and $g_L = 0.013$, \eqref{eq:cert_margin} still demands $g_U \le 0.00674$ (for example, $z^\star = 100$, $L_0 = 98.7$, and $U = 101$ yield a 2.33\% gap despite both $g_L = 1.3\%$ and $g_U = 1.0\%$). Indeed, our data contain a direct non-zero separation: on G1 instance \texttt{seed 20400007}, cold discovery occurred at $T_{K,2\%} = 1.93$\,s whereas global 2\% proof required $T_{\mathrm{global},2\%} = 22.15$\,s (a $20.22$\,s separation; G1 grid means $20.50$\,s vs.\ $22.18$\,s). On G2--G4, cold discovery and global 2\% proof means coincided ($16.55$\,s, $4.96$\,s, $15.57$\,s), and $47/48$ cold runs certified deterministic 2\% optimality within $30$\,s. Because this diagnostic did not execute \texttt{Nearest-Context} or log per-node gap trajectories, it justifies our preregistered hard stop without claiming automatic root-node proof in confirmation.
-\item \textbf{Offline Witness Calibration Friction Under Tighter Tolerances.} Over $180$\,s, HiGHS explored substantial branch-and-bound trees on G2--G4 (grid means $999$--$2{,}942$ nodes; individual runs $5$--$4{,}693$, terminating at $0.19\%$--$0.35\%$ residual gaps; without node-vs-gap traces we do not claim all branching occurred strictly below $1\%$). As a feasibility warning for offline calibration, even at $60$\,s on G2, $1/12$ ($8.3\%$) development instances failed offline 1\% witness attainment (whereas a $3/60$ or $5\%$ failure rate on a 60-task calibration fold forces $\hat{q}_{(58)} = +\infty$ in Theorem~\ref{thm:retention}). Tightening tolerances toward sub-1\% levels thus raises both offline witness cost and online dual cost.
-\end{enumerate}
+\begin{itemize}
+\item \textbf{Tight Native LP Relaxations (Study~1 CFLP, LP gap $\le 1.30\%$):} For positive $0 < L_0 \le z^\star \le U$ with $g_L = (z^\star - L_0)/z^\star$ and $g_U = (U - z^\star)/z^\star$, certifying gap $r$ requires $g_U \le r - (1+r)g_L$ plus timely arrival of $U$ and $L_0$. Tight relaxations leave ample margin for fast deterministic global proof once an accurate warm start arrives; zero-training equivariant retrieval matches aggregate localization in pooled latency ($5.41$\,s vs.\ $5.14$\,s) while preserving deterministic global guarantees.
+\item \textbf{Loose LP Relaxations with High Binary Uncertainty (Study~2A \texttt{MCNF\_B}, LP gap $12.08\%$, OOF binary accuracy $76.6\%$--$80.5\%$):} Loose LP relaxations alone are insufficient to select pre-search localization. Under high binary uncertainty, valid conformal calibration safely fixes very few arcs ($2.4/60$ on average, $0/48$ BAD per archive); as a plausible mechanistic interpretation, sparse fixing combined with the stricter restricted tolerance $\varepsilon_R = 1/102 \approx 0.98\%$ (which reverts to full-domain $2\%$ only when zero arcs are fixed) leaves restricted solving slower than full-domain \texttt{Nearest-Context} ($23.08$\,s) and \texttt{CS-WarmLocPred} ($23.91$\,s)---noting that Study~2 does not causally isolate tolerance, prediction accuracy, and topology.
+\item \textbf{Loose LP Relaxations with Predictable Structural Backbones (Study~2B \texttt{MMCN\_P1}, LP gap $8.42\%$, OOF binary accuracy $93.9\%$--$94.4\%$):} Here full-domain deterministic dual bounds stall, and pre-search \texttt{OptSet-Loc} fixes $68.9$--$73.8$ of $99$ arcs while retaining near-optimal solutions ($0/48$ BAD per archive for \texttt{EB}, $2/48$ and $0/48$ for zero-arc-ID \texttt{Equiv}), cutting certified latency by $59\%$--$67\%$ over deterministic, retrieval, calibrated-LP, and conformal-stopping baselines and saving $4.85$\,s ($-38.5\%$) over matched single-witness calibration.
+\end{itemize}
 
-\subsection{Cross-Domain Applicability Boundaries}
-
-To probe whether the localization-and-generation map $C \mapsto (R(C), Q(\cdot \mid C))$ transfers beyond white-box MILP, we ran two bounded pre-expansion diagnostic gates and stopped immediately when pre-specified criteria were not met (Electronic Companion Section~\ref{ec:boundaries}). Table~\ref{tab:boundaries} summarizes all three regimes.
-
-\begin{table}[t]
-\centering
-\caption{Cross-Domain Empirical Summary and Applicability Boundaries Across Three Optimization Regimes.}
-\label{tab:boundaries}
-\scriptsize
-\setlength{\tabcolsep}{3.4pt}
-\renewcommand{\arraystretch}{1.12}
-\begin{tabular}{@{}p{2.00cm}p{2.75cm}p{3.50cm}p{3.15cm}p{3.35cm}@{}}
-\toprule
-\textbf{Domain} & \textbf{Structure \& Scale} & \textbf{Verified Outcome} & \textbf{Strongest Comparator} & \textbf{Structural Driver} \\
-\midrule
-Two-stage CFLP (Confirmation) & 24/48/32 MILP (11,520 runs) + 48-inst.\ diagnostic & \texttt{Agg-Loc (YA)} $-57.7\%$ vs.\ Cold, $-56.1\%$ vs.\ \texttt{Y}; $H_1$--$H_3$ not conf. & \texttt{Nearest-Context} (5.41\,s, 100\% global 2\%, $T_K=0.71$\,s) & Aggregate cuts speed discovery (0/8 exact-one); LP gap $\le 1.30\%$ \\
-\addlinespace[3pt]
-Chance-const.\ sim.\ residual & Continuous inventory sim., 8 ID + 8 OOD, $M=120$ & \textbf{Inconclusive} (in-sample ID joint-dyn.\ $+0.031$, nominal $t_7$ CI $[-0.089, +0.151]$; additions no finite $N_{\mathrm{BE}}$) & Warm single-slot KG / archive-assisted TS prototype & Existing summary + adaptive release leaves little residual \\
-\addlinespace[3pt]
-Constrained black-box & 56D B-spline trajectories, 4 corridors, $M_{\mathrm{trn}}=20$, $n=8$ & \textbf{Micro-gate fail} (37.5\% feas., obj.\ 4.25 vs.\ 1.35; box width 0.971) & \texttt{SCBO} + uncond.\ $Q$ (100\% feas., 1.35); \texttt{NN-Repair} (87.5\%) & $M_{\mathrm{trn}}=20 < 57$D context; cross-mode box inflation \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\paragraph{Residual Value in Chance-Constrained Simulation Optimization.}
-On the continuous chance-constrained inventory simulator of \citet{companion2026}, we evaluated eight fresh ID targets and eight fresh OOD targets ($M_{\mathrm{src}} = 120$) atop a frozen warm single-slot gate-power knowledge-gradient backend with Gaussian-margin updates and exact binomial terminal verification. Reporting nominal $t$-based descriptive intervals using $t_{7,0.975} = 2.3646$ without adjustment for in-sample model selection, the headline joint-dynamic $(R, Q)$ arm (selected in-sample across the eight ID targets) yielded $+0.0309$ mean ID saving (nominal 95\% CI $[-0.0889, +0.1508]$; generator-only yielded $+0.0243$, nominal CI $[-0.0611, +0.1096]$), and none of the 48 added-arm records at $M_{\mathrm{src}} = 120$ met the prespecified conditions for a finite CPU break-even count against the warm single-slot backend under either cost basis (\texttt{Not dom.}; in the OOD equal-train slice, generator-only vs.\ archive-assisted Thompson sampling gave a negative interval $[-0.0748, -0.0008]$, whereas archive-assisted TS itself achieved finite break-even counts of $11$ full / $2$ existing-archive cycles). Because full multi-slot cascade lookahead and archive-free Thompson sampling were not executed here, we report this strictly as an inconclusive pre-expansion boundary for the single-slot prototype.
-
-\paragraph{56-Dimensional Constrained Black-Box Trajectory Planning.}
-On a 56-dimensional four-corridor trajectory-planning benchmark adapted from \citet{eriksson2021scbo} ($57$-dimensional obstacle context, $M_{\mathrm{trn}} = 20$, $M_{\mathrm{cal}} = 20$, $200$-query budget, eight development targets), contextual static and dynamic $(R, Q)$ achieved only $37.5\%$ feasibility (mean capped objective $4.254$ static vs.\ $4.253$ dynamic; paired difference $+0.0010$, 95\% $t_7$ CI $[-0.0087, +0.0106]$, $p = 0.818$), lagging behind \texttt{SCBO} paired with an unconditional archive generator ($100\%$ feasibility, $1.351$) and nearest-context repair ($87.5\%$ feasibility). These results are consistent with small-sample high-dimensional conditioning ($M_{\mathrm{trn}} = 20 < 57$ features), cross-mode regression averaging across corridors, and unimodal box inflation (mean width $0.971$), without claiming causal isolation among them.
-
-\subsection{Operational Guidance for Operations Research Practice}
-
-Synthesizing Sections~\ref{sec:theory}--\ref{sec:diagnosis} yields four practical guidelines for learning-augmented optimization:
-\begin{enumerate}
-\item \textbf{Audit relaxation tightness and incumbent accuracy together before trading away deterministic guarantees.} By \eqref{eq:cert_margin}, tight native LP relaxations leave wide certification margin whenever a timely, sufficiently accurate incumbent is available; in such regimes, equivariant retrieval with exact recourse LP completion can match restricted-domain speed while retaining exchangeability-free deterministic certification.
-\item \textbf{Do not equate binary combinatorial pruning with MILP speedup.} Aggregate inequalities---especially global cardinality bounds---can accelerate primal discovery dramatically even when calibrated pair radii exceed the idealized exact-one threshold and prune fewer binary vectors than pair-only cuts.
-\item \textbf{Use restart-matched static controls in adaptive MILP pipelines.} Multi-epoch dynamic architectures must be benchmarked against exact restart-matched static controls to separate genuine online adaptation from epoch timing and dual-tree restart fragmentation.
-\item \textbf{Separate offline witness feasibility, break-even cost scope, and service tiers.} Conformal localization faces $\hat{q} = +\infty$ degeneracy if offline witness failures reach $5\%$ at $n_{\mathrm{cal}} = 60$ and delivers statistical rather than deterministic guarantees; break-even reporting should distinguish full archive construction ($N_{\mathrm{BE}}^{\mathrm{full}}$) from sunk-archive deployment ($N_{\mathrm{BE}}^{\mathrm{inc}}$) and keep service tiers explicit.
-\end{enumerate}
+Because Study~2 evaluates one fixed-topology generator per loose-LP regime, these three settings document measured boundaries of localization's value rather than a validated ex-ante selector for arbitrary unseen network families. In practice, decision makers should inspect continuous LP gaps, out-of-fold binary predictability, and calibrated fixing counts on historical calibration archives before trading away deterministic full-domain certification, and deploy $B_0$ baseline protection whenever distribution shift threatens invalid restricted certificates.

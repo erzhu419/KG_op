@@ -1,152 +1,194 @@
 \ECSwitch
-\ECHead{Electronic Companion: Complete Proofs, Counterexamples, Calibration Diagnostics, and Extended Tables}
+\ECHead{Electronic Companion: Complete Proofs, Formulations, Full Experimental Tables, Economics, and Provenance}
 
-\section{Complete Proofs of Theorems~\ref{thm:retention}--\ref{thm:service_recovery}, Corollaries~\ref{cor:anytime}--\ref{cor:econ_margin}, and Proposition~\ref{prop:cost_ratio}}\label{ec:proofs}
+\section{Complete Proofs, Analytic Log-Odds Bound, and Protocol Crosswalk}\label{ec:proofs}
 
 \subsection{Proofs of Theorem~\ref{thm:retention} and Corollary~\ref{cor:anytime} (Witness Dominance and Anytime Refinement)}
 
 \begin{proof}{Proof of Theorem~\ref{thm:retention}.}
-Condition throughout on the frozen training fold $\cH_{\mathrm{trn}}$ and write $n = n_{\mathrm{cal}}$. Because $S_i^\star = \min_{x \in X_{r_{\mathrm{cut}}}(C_i)} S(C_i, x)$ is measurable, finite-valued, and attained on $X_{r_{\mathrm{cut}}}(C_i)$, the retention event for the unseen target $C_{n+1}$ at any threshold $\lambda \in [0, +\infty]$ satisfies the exact equivalence
+Condition throughout on the frozen training fold $\cH_{\mathrm{trn}}$ and write $n = n_{\mathrm{cal}}$. Because $S_i^\star = \min_{x \in X_{r_{\mathrm{cut}}}(C_i)} S(C_i, x)$ is measurable, finite-valued, and attained on $X_{r_{\mathrm{cut}}}(C_i)$, the retention event for the unseen target $C_{n+1}$ at any threshold $\lambda \in [0, +\infty]$ satisfies
 \begin{equation}\label{ec:eq_ret_equiv}
 X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_\lambda^{\mathrm{raw}}(C_{n+1}) \neq \varnothing
 \quad\Longleftrightarrow\quad
 S_{n+1}^\star \le \lambda.
 \end{equation}
-Notice that any monotone enlargement $R_\lambda(C) \supseteq R_\lambda^{\mathrm{raw}}(C)$ (such as non-empty binary union closure) satisfies $\{S_{n+1}^\star \le \lambda\} \subseteq \{X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_\lambda(C_{n+1}) \neq \varnothing\}$, preserving every lower bound below.
+Any monotone outward enlargement $R_\lambda(C) \supseteq R_\lambda^{\mathrm{raw}}(C)$ (such as nonempty binary union closure) satisfies $\{S_{n+1}^\star \le \lambda\} \subseteq \{X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_\lambda(C_{n+1}) \neq \varnothing\}$, preserving every bound below.
 
 \emph{Part (a): Marginal split-conformal retention.}
-Let $k = \lceil (n+1)(1-\delta_{\mathrm{cut}}) \rceil$. If $k > n$, then $\hat{q} = +\infty$, so $S_{n+1}^\star \le \hat{q}$ holds with probability $1 \ge 1-\delta_{\mathrm{cut}}$. Suppose $k \le n$, and let $S_{(1)}^\star \le \dots \le S_{(n)}^\star$ be the order statistics of $(S_1^\star, \dots, S_n^\star)$, with $q^\star \coloneqq S_{(k)}^\star$. Since $\overline{S}_i \ge S_i^\star$ for every $i = 1, \dots, n$ on every sample path (including all realizations of $\Omega_{\mathrm{witness}}$), and the $k$-th order statistic is coordinate-wise nondecreasing on $[0, +\infty]^n$ (if $a_i \le b_i$ for all $i$, at least $n-k+1$ entries of $b$ are $\ge a_{(k)}$, whence $b_{(k)} \ge a_{(k)}$), we obtain pathwise
-\[
-\hat{q} \;=\; \overline{S}_{(k)} \;\ge\; S_{(k)}^\star \;=\; q^\star.
-\]
-This holds deterministically on every realization regardless of whether $(\overline{S}_1, \dots, \overline{S}_n)$ are exchangeable or adaptively budgeted. By \eqref{ec:eq_ret_equiv},
-\[
-\Prob\!\bigl\{ X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_{\hat{q}}^{\mathrm{raw}}(C_{n+1}) \neq \varnothing \mid \cH_{\mathrm{trn}} \bigr\}
-\;=\; \Prob\!\bigl\{ S_{n+1}^\star \le \hat{q} \mid \cH_{\mathrm{trn}} \bigr\}
-\;\ge\; \Prob\!\bigl\{ S_{n+1}^\star \le S_{(k)}^\star \mid \cH_{\mathrm{trn}} \bigr\}.
-\]
-Because $(S_1^\star, \dots, S_n^\star, S_{n+1}^\star)$ are exchangeable given $\cH_{\mathrm{trn}}$ and do not depend on $\Omega_{\mathrm{witness}}$, the split-conformal rank lemma \citep{vovk2005,lei2018} yields $\Prob\{S_{n+1}^\star \le S_{(k)}^\star \mid \cH_{\mathrm{trn}}\} \ge k / (n+1) \ge 1 - \delta_{\mathrm{cut}}$, proving \eqref{eq:marginal_retention}.
+Let $k = \lceil (n+1)(1-\delta_{\mathrm{cut}}) \rceil$. If $k > n$, then $\hat{q} = +\infty$ and $S_{n+1}^\star \le \hat{q}$ holds with probability $1 \ge 1-\delta_{\mathrm{cut}}$. For $k \le n$, let $S_{(1)}^\star \le \dots \le S_{(n)}^\star$ be the order statistics of $(S_1^\star, \dots, S_n^\star)$, with $q^\star \coloneqq S_{(k)}^\star$. Since $\overline{S}_i \ge S_i^\star$ for every $i = 1, \dots, n$ on every sample path (across all realizations of $\Omega_{\mathrm{witness}}$), and the $k$-th order statistic is coordinate-wise nondecreasing on $[0, +\infty]^n$, we obtain pathwise $\hat{q} = \overline{S}_{(k)} \ge S_{(k)}^\star = q^\star$, without requiring $(\overline{S}_1, \dots, \overline{S}_n)$ to be exchangeable. By \eqref{ec:eq_ret_equiv} and exchangeability of $(S_1^\star, \dots, S_n^\star, S_{n+1}^\star)$ given $\cH_{\mathrm{trn}}$, the split-conformal rank lemma \citep{vovk2005,lei2018} yields $\Prob\{X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_{\hat{q}}^{\mathrm{raw}}(C_{n+1}) \neq \varnothing \mid \cH_{\mathrm{trn}}\} = \Prob\{S_{n+1}^\star \le \hat{q} \mid \cH_{\mathrm{trn}}\} \ge \Prob\{S_{n+1}^\star \le S_{(k)}^\star \mid \cH_{\mathrm{trn}}\} \ge k/(n+1) \ge 1-\delta_{\mathrm{cut}}$.
 
 \emph{Part (b): PAC archive-conditional retention.}
-Assume $(C_1, \dots, C_n, C_{n+1})$ are i.i.d.\ given $\cH_{\mathrm{trn}}$, with $C_{n+1}$ independent of $\cA = \sigma(\cH_{\mathrm{trn}}, \cH_{\mathrm{cal}}, \Omega_{\mathrm{witness}})$ given $\cH_{\mathrm{trn}}$, so $(S_1^\star, \dots, S_n^\star, S_{n+1}^\star)$ are i.i.d.\ with common right-continuous CDF $F^\star(t) = \Prob\{S_{n+1}^\star \le t \mid \cH_{\mathrm{trn}}\}$. Because $\hat{q}_{\mathrm{PAC}}$ is $\cA$-measurable and $C_{n+1} \perp \cA \mid \cH_{\mathrm{trn}}$,
-\[
-\Prob\!\bigl\{ X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_{\hat{q}_{\mathrm{PAC}}}^{\mathrm{raw}}(C_{n+1}) \neq \varnothing \mid \cA \bigr\}
-\;=\; F^\star(\hat{q}_{\mathrm{PAC}}) \quad \text{a.s.}
-\]
-If no $k_{\mathrm{PAC}} \in \{1,\dots,n\}$ satisfies $\Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\} \le \beta_{\mathrm{cal}}$, then $\hat{q}_{\mathrm{PAC}} = +\infty$ and $F^\star(+\infty) = 1 \ge 1-\delta_{\mathrm{cut}}$. Otherwise, set $q_{\mathrm{PAC}}^\star \coloneqq S_{(k_{\mathrm{PAC}})}^\star$. Order-statistic dominance yields $\hat{q}_{\mathrm{PAC}} \ge q_{\mathrm{PAC}}^\star$ and hence $F^\star(\hat{q}_{\mathrm{PAC}}) \ge F^\star(q_{\mathrm{PAC}}^\star)$ pathwise. Let $t_0 \coloneqq \inf\{t \in \R : F^\star(t) \ge 1 - \delta_{\mathrm{cut}}\}$. By right-continuity, $F^\star(t_0) \ge 1-\delta_{\mathrm{cut}}$, so $F^\star(q_{\mathrm{PAC}}^\star) < 1-\delta_{\mathrm{cut}}$ implies $q_{\mathrm{PAC}}^\star < t_0$, which occurs only if at least $k_{\mathrm{PAC}}$ of $(S_1^\star, \dots, S_n^\star)$ fall strictly below $t_0$. Since $\Prob\{S_i^\star < t_0 \mid \cH_{\mathrm{trn}}\} = F^\star(t_0^-) \le 1-\delta_{\mathrm{cut}}$ (handling atoms and ties without continuity assumptions), $N_{< t_0} \coloneqq \sum_{i=1}^n \mathbb{I}[S_i^\star < t_0]$ is stochastically dominated by $\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}})$. Therefore,
-\[
-\Prob\!\bigl\{ F^\star(\hat{q}_{\mathrm{PAC}}) < 1-\delta_{\mathrm{cut}} \mid \cH_{\mathrm{trn}} \bigr\}
-\;\le\; \Prob\!\bigl\{ N_{< t_0} \ge k_{\mathrm{PAC}} \mid \cH_{\mathrm{trn}} \bigr\}
-\;\le\; \Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\}
-\;\le\; \beta_{\mathrm{cal}},
-\]
-proving \eqref{eq:pac_retention}. \Halmos
+Assume $(C_1, \dots, C_{n+1})$ are i.i.d.\ given $\cH_{\mathrm{trn}}$ with $C_{n+1} \perp \cA \mid \cH_{\mathrm{trn}}$, so $(S_1^\star, \dots, S_{n+1}^\star)$ are i.i.d.\ with right-continuous CDF $F^\star(t) = \Prob\{S_{n+1}^\star \le t \mid \cH_{\mathrm{trn}}\}$. Because $\hat{q}_{\mathrm{PAC}}$ is $\cA$-measurable, $\Prob\{X_{r_{\mathrm{cut}}}(C_{n+1}) \cap R_{\hat{q}_{\mathrm{PAC}}}^{\mathrm{raw}}(C_{n+1}) \neq \varnothing \mid \cA\} = F^\star(\hat{q}_{\mathrm{PAC}})$ a.s. If no $k_{\mathrm{PAC}} \in \{1,\dots,n\}$ satisfies $\Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\} \le \beta_{\mathrm{cal}}$, then $\hat{q}_{\mathrm{PAC}} = +\infty$ and $F^\star(+\infty) = 1$. Otherwise set $q_{\mathrm{PAC}}^\star \coloneqq S_{(k_{\mathrm{PAC}})}^\star$, whence $\hat{q}_{\mathrm{PAC}} \ge q_{\mathrm{PAC}}^\star$ and $F^\star(\hat{q}_{\mathrm{PAC}}) \ge F^\star(q_{\mathrm{PAC}}^\star)$ pathwise. Letting $t_0 \coloneqq \inf\{t \in \R : F^\star(t) \ge 1-\delta_{\mathrm{cut}}\}$, right-continuity yields $F^\star(t_0) \ge 1-\delta_{\mathrm{cut}}$, so $F^\star(q_{\mathrm{PAC}}^\star) < 1-\delta_{\mathrm{cut}}$ implies $q_{\mathrm{PAC}}^\star < t_0$ and hence $N_{< t_0} \coloneqq \sum_{i=1}^n \mathbb{I}[S_i^\star < t_0] \ge k_{\mathrm{PAC}}$. Because $\Prob\{S_i^\star < t_0 \mid \cH_{\mathrm{trn}}\} = F^\star(t_0^-) \le 1-\delta_{\mathrm{cut}}$ (handling atoms/ties without continuity), $N_{< t_0}$ is stochastically dominated by $\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}})$, giving $\Prob\{F^\star(\hat{q}_{\mathrm{PAC}}) < 1-\delta_{\mathrm{cut}} \mid \cH_{\mathrm{trn}}\} \le \Prob\{\mathrm{Bin}(n, 1-\delta_{\mathrm{cut}}) \ge k_{\mathrm{PAC}}\} \le \beta_{\mathrm{cal}}$. \Halmos
 \end{proof}
 
 \begin{proof}{Proof of Corollary~\ref{cor:anytime}.}
-Because the ideal scorer $S$ is fixed across all stages $t \in \mathbb{N}$, the ideal thresholds $q^\star$ and $q_{\mathrm{PAC}}^\star$ (taking value $+\infty$ whenever $k > n_{\mathrm{cal}}$ or no admissible PAC rank exists, matching Theorem~\ref{thm:retention}) do not depend on $t$. In the $+\infty$ fallback cases, $q_t = +\infty$ (resp.\ $q_t^{\mathrm{PAC}} = +\infty$) for all $t$, so the claim holds with probability $1$. Otherwise, since $\overline{S}_i(t)$ is $\cA$-measurable and satisfies $\overline{S}_i(t) \ge S_i^\star$ for every $i$ and $t$, coordinate-wise monotonicity of order statistics gives $q_t = \overline{S}_{(k)}(t) \ge q^\star$ and $q_t^{\mathrm{PAC}} = \overline{S}_{(k_{\mathrm{PAC}})}(t) \ge q_{\mathrm{PAC}}^\star$ simultaneously for all $t \in \mathbb{N}$ on every sample path. Hence $\{S_{n+1}^\star \le q^\star\} \subseteq \bigcap_{t \in \mathbb{N}} \{S_{n+1}^\star \le q_t\}$ and $\{F^\star(q_{\mathrm{PAC}}^\star) \ge 1-\delta_{\mathrm{cut}}\} \subseteq \bigcap_{t \in \mathbb{N}} \{F^\star(q_t^{\mathrm{PAC}}) \ge 1-\delta_{\mathrm{cut}}\}$, so \eqref{eq:anytime_retention} and its PAC counterpart follow directly from Theorem~\ref{thm:retention}. \Halmos
+For a single frozen scorer $S$, the ideal thresholds $q^\star$ and $q_{\mathrm{PAC}}^\star$ do not depend on $t \in \mathbb{N}$. Since $\overline{S}_i(t) \ge S_i^\star$ for all $i, t$, coordinate-wise monotonicity of order statistics yields $q_t = \overline{S}_{(k)}(t) \ge q^\star$ and $q_t^{\mathrm{PAC}} = \overline{S}_{(k_{\mathrm{PAC}})}(t) \ge q_{\mathrm{PAC}}^\star$ simultaneously for all $t \in \mathbb{N}$ pathwise (including the $+\infty$ fallback cases). Thus $\{S_{n+1}^\star \le q^\star\} \subseteq \bigcap_{t \in \mathbb{N}} \{S_{n+1}^\star \le q_t\}$ and $\{F^\star(q_{\mathrm{PAC}}^\star) \ge 1-\delta_{\mathrm{cut}}\} \subseteq \bigcap_{t \in \mathbb{N}} \{F^\star(q_t^{\mathrm{PAC}}) \ge 1-\delta_{\mathrm{cut}}\}$, proving uniform anytime validity via Theorem~\ref{thm:retention}. \Halmos
 \end{proof}
 
-\subsection{Proofs of Theorem~\ref{thm:substitutable} and Corollary~\ref{cor:econ_margin} (Aggregate Geometry and Economic Margin)}
+\subsection{Proofs of Theorem~\ref{thm:substitutable}, Corollary~\ref{cor:econ_margin}, and Theorem~\ref{thm:service_recovery}}
 
 \begin{proof}{Proof of Theorem~\ref{thm:substitutable}.}
-\emph{Part (a): Exact generating-function enumeration.}
-Because the pairs $\{(2k-1, 2k)\}_{k=1}^m$ partition $\{1,\dots,2m\}$, a binary vector $y \in \{0,1\}^{2m}$ belongs to $R_{YA,\mathrm{bin}}(C)$ if and only if each pair $(y_{2k-1}, y_{2k}) \in B_{2k-1}(C; q_{\mathrm{ind}}) \times B_{2k}(C; q_{\mathrm{ind}})$ has sum $s_k = y_{2k-1} + y_{2k} \in [l_k, u_k]$ and the total sum satisfies $\sum_{k=1}^m s_k \in [L, U]$. Grouping valid pair assignments by their sum $s \in \{0,1,2\}$ gives generating polynomial $P_k(t) = n_{k0} + n_{k1}t + n_{k2}t^2$ for pair $k$. Expanding $\prod_{k=1}^m P_k(t)$ shows that the coefficient $[t^h] \prod_{k=1}^m P_k(t)$ equals the exact number of pair-admissible binary vectors (prior to applying the total-cardinality filter) with total sum $\sum_{j=1}^{2m} y_j = h$. Summing over $h = L, \dots, U$ yields \eqref{eq:gen_func_count}, and sequential polynomial multiplication up to degree $2m$ executes in $O(m^2)$ arithmetic operations.
+\emph{Part (a).} Because the pairs $\{(2k-1,2k)\}_{k=1}^m$ partition $\{1,\dots,2m\}$, a binary vector $y$ lies in $R_{YA,\mathrm{bin}}(C)$ iff each pair $(y_{2k-1},y_{2k}) \in B_{2k-1}(C; q_{\mathrm{ind}}) \times B_{2k}(C; q_{\mathrm{ind}})$ satisfies $l_k \le y_{2k-1}+y_{2k} \le u_k$ and $\sum_{k=1}^m (y_{2k-1}+y_{2k}) \in [L, U]$. Expanding $\prod_{k=1}^m P_k(t)$ shows $[t^h]\prod_{k=1}^m P_k(t)$ equals the exact count of pair-admissible vectors of weight $h$; summing over $h = L,\dots,U$ proves \eqref{eq:gen_func_count} in $O(m^2)$ operations.
 
-\emph{Part (b): Conditional separation in the idealized exact-one regime.}
-Since $\hat{p}_j(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$ for all $j$, every $b \in \{0,1\}$ satisfies $|b - \hat{p}_j(C)| \le \tfrac{1}{2} + \epsilon$. Under $r_Y \ge \tfrac{1}{2}+\epsilon$ and $q_{\mathrm{ind}} \ge \tfrac{1}{2}+\epsilon$, we obtain $B_j(C; r_Y) = B_j(C; q_{\mathrm{ind}}) = \{0,1\}$ for every $j = 1, \dots, 2m$, whence $|R_{Y,\mathrm{bin}}(C)| = 2^{2m} = 4^m$. For $R_{YA,\mathrm{bin}}(C)$, the condition $|\hat{\mu}_k^{\mathrm{pair}}(C) - 1| \le q_{\mathrm{pair}}$ gives $\hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} \le 1 \le \hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}}$, so $1 \in [l_k, u_k]$. Simultaneously, $q_{\mathrm{pair}} < 1 - \eta$ and $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ imply
-\[
-\hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} \;>\; (1-\eta) - (1-\eta) \;=\; 0,
-\qquad
-\hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}} \;<\; (1+\eta) + (1-\eta) \;=\; 2,
-\]
-so exact integer closure \eqref{eq:int_closure} forces $l_k = \lceil \hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} \rceil = 1$ and $u_k = \lfloor \hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}} \rfloor = 1$ (under floating-point padding $\varepsilon_{\mathrm{fp}}$, the same holds when $q_{\mathrm{pair}} < 1 - \eta - \varepsilon_{\mathrm{fp}}$). Thus $P_k(t) = 2t$ for every $k = 1, \dots, m$, giving $\prod_{k=1}^m P_k(t) = 2^m t^m$. Since $|\hat{\mu}^{\mathrm{tot}}(C) - m| \le q_{\mathrm{tot}}$ implies $L \le m \le U$, formula \eqref{eq:gen_func_count} yields $|R_{YA,\mathrm{bin}}(C)| = 2^m$.
+\emph{Part (b).} Under $\hat{p}_j(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$ and $r_Y, q_{\mathrm{ind}} \ge \tfrac{1}{2}+\epsilon$, $B_j(C; r_Y) = B_j(C; q_{\mathrm{ind}}) = \{0,1\}$ for all $j$, so $|R_{Y,\mathrm{bin}}(C)| = 4^m$. From $|\hat{\mu}_k^{\mathrm{pair}}(C)-1| \le q_{\mathrm{pair}} < 1-\eta$ and $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$, we get $\hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} > 0$ and $\hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}} < 2$, forcing $l_k = u_k = 1$ (under padding $\varepsilon_{\mathrm{fp}}$, when $q_{\mathrm{pair}} < 1-\eta-\varepsilon_{\mathrm{fp}}$), hence $P_k(t) = 2t$, $\prod_{k=1}^m P_k(t) = 2^m t^m$, and $|R_{YA,\mathrm{bin}}(C)| = 2^m$ since $L \le m \le U$.
 
-\emph{Part (c): Integer-closed polyhedral separation.}
-Every integer vector $y \in \{0,1\}^{2m}$ satisfying $|y_{2k-1}+y_{2k}-\hat{\mu}_k^{\mathrm{pair}}(C)| \le q_{\mathrm{pair}}$ satisfies $l_k \le y_{2k-1}+y_{2k} \le u_k$. Whenever an LP optimum $x^{\mathrm{LP}} \in \cP_{\mathrm{LP}}(C)$ has $y_{2k-1}^{\mathrm{LP}} + y_{2k}^{\mathrm{LP}} < l_k$ or $> u_k$ (in particular, $y_{2k-1}^{\mathrm{LP}} + y_{2k}^{\mathrm{LP}} \neq 1$ when $l_k = u_k = 1$), $x^{\mathrm{LP}}$ violates the linear constraint $l_k \le y_{2k-1}+y_{2k} \le u_k$ and is strictly separated from the restricted LP relaxation $\cP_{\mathrm{LP}}(C) \cap \{x : l_k \le y_{2k-1}+y_{2k} \le u_k\}$ (by contrast, the unclosed slab with $\hat{\mu}_k^{\mathrm{pair}} = 1$, $q_{\mathrm{pair}} = 0.4$ admits fractional sum $0.8$). Strict increase of the LP optimal value requires excluding every point on the optimal face $\arg\min_{x \in \cP_{\mathrm{LP}}(C)} c^\top x$, because if any optimal LP point satisfies the new row, the optimal value remains unchanged. \Halmos
+\emph{Part (c).} Every integer $y$ in the slab obeys $l_k \le y_{2k-1}+y_{2k} \le u_k$. Any LP optimum $x^{\mathrm{LP}}$ violating that interval is strictly separated from $\cP_{\mathrm{LP}}(C) \cap \{x : l_k \le y_{2k-1}+y_{2k} \le u_k\}$ (whereas an unclosed continuous slab need not separate fractional sums); strict objective increase requires excluding the entire LP optimal face. \Halmos
 \end{proof}
 
 \begin{proof}{Proof of Corollary~\ref{cor:econ_margin}.}
-Because the $m$ clusters are separable and single-facility capacity covers every scenario demand in cluster $k$, opening $0$, $1$, or $2$ facilities in cluster $k$ incurs optimal cluster costs $\pi_k \E[D_k]$, $F_k + c_k \E[D_k]$, and $2F_k + c_k \E[D_k]$, respectively. Under $(\pi_k - c_k)\E[D_k] > F_k$, opening one facility strictly minimizes cluster cost, so $z^\star = \sum_{k=1}^m (F_k + c_k \E[D_k])$. Deviating from one-open in cluster $k$ adds cost at least $\Delta_k = \min\{F_k,\; (\pi_k - c_k)\E[D_k] - F_k\} > 0$. Therefore, the lowest-cost binary vector violating $y_{2k-1}+y_{2k}=1$ for at least one cluster has cost $z^\star + \min_k \Delta_k$, which lies strictly above $(1+r_{\mathrm{cut}}) z^\star$ if and only if $r_{\mathrm{cut}} z^\star < \min_k \Delta_k$. For $m$ fully homogeneous clusters with $F_k = F$, $c_k = 0$, $\pi_k = \pi$, and $\E[D_k] = \E[D]$, we have $z^\star = mF$ and $\Delta_k = \min\{F, \pi\E[D] - F\}$, so $r_{\mathrm{cut}} z^\star < \Delta_k$ is equivalent to $r_{\mathrm{cut}} < \frac{1}{m}\min\{1, \pi\E[D]/F - 1\}$, which simplifies to $r_{\mathrm{cut}} < 1/m$ if and only if $\pi\E[D] \ge 2F$. \Halmos
+In separable cluster $k$, opening $0$, $1$, or $2$ facilities costs $\pi_k\E[D_k]$, $F_k + c_k\E[D_k]$, and $2F_k + c_k\E[D_k]$. Under $(\pi_k - c_k)\E[D_k] > F_k$, one-open is optimal ($z^\star = \sum_k (F_k + c_k\E[D_k])$) and any deviation in cluster $k$ adds at least $\Delta_k = \min\{F_k, (\pi_k - c_k)\E[D_k] - F_k\} > 0$. Thus $X_{r_{\mathrm{cut}}}$ contains only exact-one solutions iff $z^\star + \min_k \Delta_k > (1+r_{\mathrm{cut}})z^\star \iff r_{\mathrm{cut}} z^\star < \min_k \Delta_k$, which reduces to $r_{\mathrm{cut}} < \frac{1}{m}\min\{1, \pi\E[D]/F - 1\}$ in the homogeneous $c_k = 0$ case. \Halmos
 \end{proof}
-
-\subsection{Proof of Theorem~\ref{thm:service_recovery} (Scoped Certification, Historical Evidence, and Realized \texorpdfstring{$B_0$}{B0} Floor)}
 
 \begin{proof}{Proof of Theorem~\ref{thm:service_recovery}.}
-\emph{Part (a).} On the retention event $\mathcal{E}_{\mathrm{ret}} = \{X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing\}$, there exists $\tilde{x} \in \cF(C) \cap R^{(0)}(C)$ with $J(\tilde{x}; C) \le (1 + r_{\mathrm{cut}}) z^\star(C)$. Any valid restricted lower bound satisfies $L_R \le \inf_{x \in \cF(C)\cap R^{(0)}(C)} J(x;C) \le J(\tilde{x};C) \le (1+r_{\mathrm{cut}}) z^\star(C)$. Consequently, if the algorithm stops with a statistical certificate ($D_\tau$), its original-feasible incumbent $x_{\mathrm{cert}} \in \cF(C)$ satisfies $J(x_{\mathrm{cert}}; C) \le \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} L_R \le (1+r_{\mathrm{target}}) z^\star(C)$, so $B_\tau$ cannot occur on $\mathcal{E}_{\mathrm{ret}}$. Hence $D_\tau \cap B_\tau \subseteq \mathcal{E}_{\mathrm{ret}}^c$, which yields $\Prob(D_\tau \cap B_\tau \mid \cH_{\mathrm{trn}}) \le \Prob(\mathcal{E}_{\mathrm{ret}}^c \mid \cH_{\mathrm{trn}}) \le \delta_{\mathrm{cut}}$. Dividing by $\Prob(D_\tau \mid \cH_{\mathrm{trn}}) > 0$ and capping at $1$ gives the conditional bound in \eqref{eq:false_cert_bound}.
-
-\emph{Part (b).} Whenever $R^{(k)}(C) \supseteq R^{(0)}(C)$ for every $k \ge 0$, every realization satisfies
-\[
-\mathcal{E}_{\mathrm{ret}} \;=\; \{X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing\}
-\;\subseteq\; \bigcap_{k \ge 0} \{X_{r_{\mathrm{cut}}}(C) \cap R^{(k)}(C) \neq \varnothing\}.
-\]
-For (i), if $R^{(k')}(C) \supsetneq R^{(k)}(C)$, then $\inf_{x \in \cF \cap R^{(k')}} J(x;C) \le \inf_{x \in \cF \cap R^{(k)}} J(x;C)$ can be strict, so $L^{(k)}(s)$ is not guaranteed by its restricted proof alone to lower-bound $R^{(k')}(C)$ or $\cX(C)$; only full-domain bounds $L_{\mathrm{full}}(s) \le z^\star(C)$ yield $\underline{L}_{\mathrm{det}}(t) = \sup_{s \in \cI_t^{\mathrm{full}}} L_{\mathrm{full}}(s) \le z^\star(C)$ deterministically (with $\sup\varnothing = -\infty$). For (ii), on the single event $\mathcal{E}_{\mathrm{ret}}$, every issued record $(k, s) \in \cI_t$ satisfies $L^{(k)}(s) \le \inf_{x \in \cF \cap R^{(k)}} J(x;C) \le (1+r_{\mathrm{cut}}) z^\star(C)$; taking the supremum over $(k, s) \in \cI_t$ (with $\sup\varnothing = -\infty$) gives $\underline{L}_{\mathrm{stat}}(t) \le z^\star(C)$ simultaneously for all $t \ge 0$ on $\mathcal{E}_{\mathrm{ret}}$. Thus any original-feasible $U_t \le (1+r_{\mathrm{target}})\underline{L}_{\mathrm{stat}}(t)$ can fail only on $\mathcal{E}_{\mathrm{ret}}^c$, preserving \eqref{eq:false_cert_bound} at zero additional risk.
-
-\emph{Part (c).} Because both branches evaluate feasible candidates with the exact deterministic objective $J(\cdot; C)$ (taking extended value $+\infty$ if no feasible incumbent is found) and output the incumbent achieving $\min\{J_{\mathrm{learn}}, J_{B_0,\mathrm{actual}}\}$, inequality \eqref{eq:b0_floor} holds identically on every sample path.
-
-\emph{Part (d).} By the tower property and monotone convergence,
-\[
-\Prob\!\left(\bigcup_{j \ge 1} E_{\mathrm{FC},j}\right)
-\;\le\; \sum_{j \ge 1} \Prob(E_{\mathrm{FC},j})
-\;=\; \sum_{j \ge 1} \E\bigl[\Prob(E_{\mathrm{FC},j} \mid \cF_{j-1})\bigr]
-\;\le\; \E\!\left[\sum_{j \ge 1} \delta_j\right]
-\;\le\; \delta_{\mathrm{verify}}.
-\]
-Combining with $\Prob(\mathcal{E}_{\mathrm{ret}}^c \mid \cH_{\mathrm{trn}}) \le \delta_{\mathrm{cut}}$ via a union bound gives combined invalid-certificate risk at most $\delta_{\mathrm{cut}} + \delta_{\mathrm{verify}}$. \Halmos
+\emph{Part (a).} On $\mathcal{E}_{\mathrm{ret}}$, there exists $\tilde{x} \in \cF(C) \cap R^{(0)}(C)$ with $J(\tilde{x}; C) \le (1+r_{\mathrm{cut}})z^\star(C)$, so any valid restricted bound satisfies $L_R \le J(\tilde{x};C) \le (1+r_{\mathrm{cut}})z^\star(C)$. On $D_\tau \cap \mathcal{E}_{\mathrm{ret}}$, \eqref{eq:stat_cert_rule} gives $J(x_{\mathrm{cert}}; C) \le \frac{1+r_{\mathrm{target}}}{1+r_{\mathrm{cut}}} L_R \le (1+r_{\mathrm{target}})z^\star(C)$, precluding $B_\tau$. Thus $D_\tau \cap B_\tau \subseteq \mathcal{E}_{\mathrm{ret}}^c$, giving \eqref{eq:false_cert_bound}.
+\emph{Part (b).} Monotone nesting $R^{(k)}(C) \supseteq R^{(0)}(C)$ implies $\mathcal{E}_{\mathrm{ret}} \subseteq \bigcap_{k \ge 0} \{X_{r_{\mathrm{cut}}}(C) \cap R^{(k)}(C) \neq \varnothing\}$. On $\mathcal{E}_{\mathrm{ret}}$, every issued record $(k,s) \in \cI_t$ obeys $L^{(k)}(s)/(1+r_{\mathrm{cut}}) \le z^\star(C)$, so $\underline{L}_{\mathrm{stat}}(t) \le z^\star(C)$ simultaneously for all $t \ge 0$ without consuming additional $\delta_{\mathrm{cut}}$; deterministic global certification relies exclusively on full-domain bounds $\underline{L}_{\mathrm{det}}(t)$.
+\emph{Part (c).} Exact deterministic objective evaluation of both branches gives $J_{\mathrm{out}}(\tau) = \min\{J_{\mathrm{learn}}, J_{B_0,\mathrm{actual}}\} \le J_{B_0,\mathrm{actual}}$ on every sample path; suppressing restricted certificates once $L_R(t) > U_{\mathrm{full}}(B_0)$ only removes restricted statistical certificates and cannot degrade the best feasible incumbent.
+\emph{Part (d).} By the tower property and monotone convergence, $\Prob(\bigcup_{j \ge 1} E_{\mathrm{FC},j}) \le \sum_{j \ge 1} \E[\Prob(E_{\mathrm{FC},j} \mid \cF_{j-1})] \le \E[\sum_{j \ge 1} \delta_j] \le \delta_{\mathrm{verify}}$; a union bound with $\mathcal{E}_{\mathrm{ret}}^c$ gives combined risk at most $\delta_{\mathrm{cut}} + \delta_{\mathrm{verify}}$. \Halmos
 \end{proof}
 
-\subsection{Proof of Proposition~\ref{prop:cost_ratio} (Stationary Conditional-Verification Cost Ratio)}
+\subsection{Proofs of Theorem~\ref{thm:discovery_floor}, Proposition~\ref{prop:cost_ratio}, and Analytic Log-Odds Bound}
+
+\begin{proof}{Proof of Theorem~\ref{thm:discovery_floor}.}
+\emph{Part (a): Fixed-trajectory capped discovery floor.}
+Condition on $\cH_{\mathrm{trn}}$ throughout. For any $t \ge 0$, consider the event $\{T^\star > t\} \cap \{\hat{\tau} \le t\}$. Because $U(\cdot)$ is nonincreasing and $T^\star = \inf\{s \ge 0 : g(s) \le \epsilon\}$, the event $\{T^\star > t\}$ implies $g(s) > \epsilon$ for all $s \in [0, t]$. Consequently, on $\{T^\star > t\} \cap \{\hat{\tau} \le t\}$ we have $\hat{\tau} \le t < \infty$ and $g(\hat{\tau}) > \epsilon$. Therefore,
+\begin{align*}
+\Prob\{T^\star > t \mid \cH_{\mathrm{trn}}\}
+&\;=\; \Prob\{T^\star > t,\, \hat{\tau} > t \mid \cH_{\mathrm{trn}}\} + \Prob\{T^\star > t,\, \hat{\tau} \le t \mid \cH_{\mathrm{trn}}\} \\
+&\;\le\; \Prob\{\hat{\tau} > t \mid \cH_{\mathrm{trn}}\} + \Prob\{\hat{\tau} < \infty,\, g(\hat{\tau}) > \epsilon \mid \cH_{\mathrm{trn}}\}.
+\end{align*}
+Applying the marginal validity constraint $\Prob\{\hat{\tau} < \infty,\, g(\hat{\tau}) > \epsilon \mid \cH_{\mathrm{trn}}\} \le \alpha$ and nonnegativity of probabilities yields $\Prob\{\hat{\tau} > t \mid \cH_{\mathrm{trn}}\} \ge [\Prob\{T^\star > t \mid \cH_{\mathrm{trn}}\} - \alpha]_+$ for every $t \ge 0$. Integrating over $t \in [0, B]$ via Tonelli's theorem gives $\E[\min(\hat{\tau}, B) \mid \cH_{\mathrm{trn}}] = \int_0^B \Prob\{\hat{\tau} > t \mid \cH_{\mathrm{trn}}\}\, dt \ge \int_0^B [\Prob\{T^\star > t \mid \cH_{\mathrm{trn}}\} - \alpha]_+\, dt$.
+
+\emph{Part (b): Tie-safe conservative-reference adaptation.}
+Condition on $\cH_{\mathrm{trn}}$ and let $n = n_{\mathrm{cal}}$. For any instance $C_i$, define the ideal pre-discovery minimum predicted gap $Z_i^\star \coloneqq \inf\{\hat{g}_i(t) : t \in \mathcal{T}_i,\; t < \min(B, T_i^\star)\}$ over monitored evaluation timestamps $\mathcal{T}_i$ strictly preceding $\min(B, T_i^\star)$ (taking $+\infty$ if the set is empty and $0$ if $T_i^\star > B$ under the conservative timeout rule). Because $0 < L_{\mathrm{ref},i} \le z_i^\star$, we have $U_i(t) \le (1+\epsilon)L_{\mathrm{ref},i} \Rightarrow U_i(t) \le (1+\epsilon)z_i^\star$, whence $T_i^{\mathrm{cons}} \ge T_i^\star$ pathwise. Under the common monitored-prefix premise on $[0, \min(B, T_i^{\mathrm{cons}})]$, the calibration scan includes every monitored timestamp strictly before $\min(B, T_i^\star)$ (and sets $Z_i^{\mathrm{cons}} = 0$ on timeout), so $Z_i^{\mathrm{cons}} \le Z_i^\star$ pathwise for every $i = 1, \dots, n$. Letting $r = \lfloor (n+1)\alpha \rfloor$, if $r = 0$ then $\kappa_{\mathrm{cons}} = 0$ disables statistical stopping and false statistical stopping occurs with probability $0 \le \alpha$. For $r \ge 1$, coordinate-wise monotonicity of order statistics gives $\kappa_{\mathrm{cons}} = Z_{(r)}^{\mathrm{cons}} \le Z_{(r)}^\star$. Online, a false statistical stop ($\hat{\tau} < \infty$ with $g(\hat{\tau}) > \epsilon$) requires $\kappa_{\mathrm{cons}} > 0$ and a monitored timestamp $t < \min(B, T_{n+1}^\star)$ with $\hat{g}_{n+1}(t) < \kappa_{\mathrm{cons}}$, which implies $Z_{n+1}^\star < \kappa_{\mathrm{cons}} \le Z_{(r)}^\star$. By exchangeability of $(Z_1^\star, \dots, Z_n^\star, Z_{n+1}^\star)$ given $\cH_{\mathrm{trn}}$, the strict inequality $Z_{n+1}^\star < Z_{(r)}^\star$ holds with probability at most $r/(n+1) \le \alpha$ even when ties or zero-score atoms occur (strict inequality prevents breaking validity on discrete plateaus). \Halmos
+\end{proof}
 
 \begin{proof}{Proof of Proposition~\ref{prop:cost_ratio}.}
-\emph{Part (a).} Under jointly i.i.d.\ unconstrained trials $\{(X_i, H_i, C_i)\}_{i \ge 1}$ with $p = \Prob(H_i = 1) > 0$ and $\E[C_i] = c_G + \overline{c}_V < \infty$, the event $\{N \ge i\} = \{H_1 = 0, \dots, H_{i-1} = 0\}$ is independent of trial $i$ (even when $C_i$ and $H_i$ correlate within trial $i$). Hence by Tonelli's theorem,
-\[
-\E[T_{\mathrm{gen}}]
-\;=\; \E\!\left[\sum_{i=1}^N C_i\right]
-\;=\; \sum_{i \ge 1} \Prob(N \ge i)\, \E[C_i]
-\;=\; \frac{c_G + \overline{c}_V}{p}.
-\]
-Under exact conditional trials inside $R$, $p_R = \Prob(H_i = 1 \mid X_i \in R) = (\kappa/\rho) p > 0$, giving $\E[N_R] = \rho / (\kappa p)$ and $\E[T_{\mathrm{cond}}] = \frac{\rho}{\kappa p}(c_R + \overline{c}_{V\mid R})$. Taking the ratio cancels $p$ and proves \eqref{eq:cost_ratio}.
-
-\emph{Part (b).} Substituting $c_R = c_G / \rho$ and $\overline{c}_{V\mid R} = \overline{c}_V = c_V$ gives
-\[
-\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}]
-\;=\; \frac{\rho(c_G/\rho + c_V)}{\kappa p} - \frac{c_G + c_V}{p}
-\;=\; \frac{(1-\kappa)c_G + (\rho - \kappa)c_V}{\kappa p}.
-\]
-If $\kappa > \rho$, the numerator is negative iff $c_V / c_G > (1-\kappa)/(\kappa-\rho)$. If $\kappa < \rho$, then $\E[N_R] = \frac{\rho}{\kappa}\E[N] > \E[N]$ and the excess cost is strictly positive and linear in $c_V$ with slope $(\rho-\kappa)/(\kappa p) > 0$. If $\kappa = \rho < 1$, then $\E[N_R] = \E[N]$ and excess cost equals the positive $c_V$-invariant constant $(1-\kappa)c_G/(\kappa p)$. If $\kappa = \rho = 1$, both $\E[N_R] = \E[N]$ and $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = 0$. Finally, adding screening cost $c_F \ge 0$ per raw proposal replaces $c_R = c_G/\rho$ by $(c_G + c_F)/\rho$, changing the strict gain condition to $(\kappa - \rho)c_V > (1-\kappa)c_G + c_F$. \Halmos
+Under jointly i.i.d.\ unconstrained trials with $p = \Prob(H_i = 1) > 0$ and $\E[C_i] = c_G + \overline{c}_V < \infty$, $\{N \ge i\}$ is independent of trial $i$, so Tonelli's theorem gives $\E[T_{\mathrm{gen}}] = \sum_{i \ge 1}\Prob(N \ge i)\E[C_i] = (c_G + \overline{c}_V)/p$. Under conditional trials inside $R$, $p_R = (\kappa/\rho)p$ gives $\E[T_{\mathrm{cond}}] = \frac{\rho}{\kappa p}(c_R + \overline{c}_{V\mid R})$. Taking the ratio cancels $p$; substituting $c_R = c_G/\rho$ and $\overline{c}_{V\mid R} = \overline{c}_V = c_V$ gives $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = [(1-\kappa)c_G + (\rho-\kappa)c_V]/(\kappa p)$, proving the trichotomy. \Halmos
 \end{proof}
 
-\section{Six Minimal Contract-Necessity Counterexamples}\label{ec:counterexamples}
-
-Each technical safeguard in Section~\ref{sec:theory} was verified against an explicit minimal counterexample:
+\begin{proposition}[Single-Row Log-Odds Localization and Selected-$\lambda$ Chernoff Bound]\label{prop:ec_logodds}
+Let $\hat{p}(C) \in [\eta, 1-\eta]^{d_b}$ ($\eta = 10^{-3}$ frozen identically across scoring, calibration, and export), $\hat{y}_j = \mathbb{I}\{\hat{p}_j \ge 1/2\}$, and $w_j = |\log(\hat{p}_j/(1-\hat{p}_j))|$ ($w_j = 0$ at $\hat{p}_j = 1/2$). Define the product-Bernoulli log-likelihood-ratio score $S_{\mathrm{LR}}(C, y) = \sum_{j=1}^{d_b} w_j |y_j - \hat{y}_j|$ and padded sublevel set $R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}}) = \{y \in \{0,1\}^{d_b} : \sum_j w_j |y_j - \hat{y}_j| \le \tau_{\mathrm{eff}}\}$ ($\tau_{\mathrm{eff}} = \tau + \varepsilon_{\mathrm{fp}} \ge 0$). Then:
 \begin{enumerate}
-\item \textbf{Score-MIP dual lower bound breaks coverage (Theorem~\ref{thm:retention}):} On a two-point near-optimal set where a score-minimization sub-MIP terminates with dual lower bound $0.1 < S_i^\star = 0.8$, calibrating on dual lower bounds drops empirical coverage below $1-\delta_{\mathrm{cut}}$, whereas any feasible witness upper bound $\overline{S}_i \ge S_i^\star$ preserves validity.
-\item \textbf{Missing coordinate-radius hypothesis reverses separation (Theorem~\ref{thm:substitutable}(b)):} For $m = 1$ with $\mathrm{proj}_y(X_r) = \{(0,1),(1,0)\}$, $\hat{p} = (0.4, 0.6)$, $\epsilon = 0.1$, $\hat{\mu}^{\mathrm{pair}} = \hat{\mu}^{\mathrm{tot}} = 1$, unit scales, $\hat{q}_Y = 0.4$, and $\hat{q}_{YA} = 0.6$ ($\eta = 0$), both regions retain a near-optimal point and $q_{\mathrm{pair}} = 0.6 < 1$, yet $|R_{Y,\mathrm{bin}}| = 1$ (retaining only $(0,1)$) whereas $|R_{YA,\mathrm{bin}}| = 2$. Thus $r_Y \ge \tfrac{1}{2}+\epsilon$ is essential for the $4^m$-to-$2^m$ comparison.
-\item \textbf{Empty binary interval at $q_b < 1/2$ (Section~\ref{sec:theory}):} When $\hat{p}_j(C) = 0.5 + 4\times 10^{-13}$ or $(0.4, 0.6)$ and $q_b = 0.35$, raw interval $\{b \in \{0,1\} : |b-\hat{p}_j| \le q_b\}$ is empty; monotone union closure with the rounded binary center restores non-emptiness and exact nesting.
-\item \textbf{Over-pruning with $\kappa < \rho$ (Proposition~\ref{prop:cost_ratio}):} When $Q$ places mass $\rho = 0.50$ inside $R$ but only $\kappa = 0.25$ of good mass inside $R$, exact rejection sampling doubles verification attempts and strictly increases total cost for every $c_V > 0$.
-\item \textbf{Hard certification tightening destroys boundary optimum:} For $J(x) = -x$ with chance constraint $p(x) = x \le \alpha$ ($x^\star = \alpha$), hard-cutting candidates with low finite-sample certification pass probability removes $x^\star$; using finite-sample margin strictly for soft acquisition ranking preserves original feasibility.
-\item \textbf{Hidden external valley without global exploration (Theorem~\ref{thm:service_recovery}(c)):} When a deep optimum lies outside $R^{(0)}(C)$ with identical context $\phi(C)$, purely interior search never reaches it; reserving an independent full-domain branch $B_0$ guarantees pathwise recovery $J_{\mathrm{out}} \le J_{B_0,\mathrm{actual}}$.
+\item[(a)] $R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}})$ is defined by a single linear inequality $\sum_{j:\hat{y}_j=0} w_j y_j + \sum_{j:\hat{y}_j=1} w_j (1-y_j) \le \tau_{\mathrm{eff}}$ and is always nonempty as $\hat{y} \in R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}})$ (MILP feasibility follows under complete recourse);
+\item[(b)] every coordinate with $w_j > \tau_{\mathrm{eff}}$ is implicitly fixed to $y_j = \hat{y}_j$, with cardinality $2^{\#\{j : w_j = 0\}}$ at $\tau_{\mathrm{eff}} = 0$;
+\item[(c)] for every $\lambda \ge 0$, $|R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}})| \le e^{\lambda \tau_{\mathrm{eff}}} \prod_{j=1}^{d_b} (1 + e^{-\lambda w_j})$ (minimizing over any finite grid $\lambda \in [0, 100]$ yields a valid conservative selected-$\lambda$ cardinality upper bound).
 \end{enumerate}
+\end{proposition}
 
-\section{Eight-Archive Calibration Thresholds and Reference-Relative Gap Audit}\label{ec:calibration}
-
-Table~\ref{ec:tab_cal} reports the frozen out-of-fold scales, calibrated thresholds, realized pair radii $q_{\mathrm{pair}} = s_{\mathrm{pair}}\hat{q}_{YA}$, and Stage~2 wall time (including scorer fitting, calibration, and both generator fits) across all eight independent outer archives. On every archive ($8/8$), $q_{\mathrm{pair}} \in [1.463, 2.043] > 1$ (confirming that $0/8$ archives enter Theorem~\ref{thm:substitutable}(b)'s idealized exact-one regime), pair-only threshold monotonicity $\hat{q}_{YP} \le \hat{q}_{YA}$ holds, and the 120-task neural generator is strictly isolated from the 60-task split bundle. Table~\ref{ec:tab_gaps} reports per-cell counts and maxima of the computable reference-relative gap upper bound $(U - L_{\mathrm{ref}})/L_{\mathrm{ref}}$ for the two frontier arms across all four cells, confirming that \texttt{Agg-Loc (YA)} remained $\le 1\%$ on all $1{,}152/1{,}152$ runs.
+\begin{proof}{Proof of Proposition~\ref{prop:ec_logodds}.}
+Part~(a) holds because $|y_j - \hat{y}_j| = y_j$ when $\hat{y}_j = 0$ and $1 - y_j$ when $\hat{y}_j = 1$, and $S_{\mathrm{LR}}(C, \hat{y}) = 0 \le \tau_{\mathrm{eff}}$. Part~(b) follows because $w_j \ge 0$ implies $w_j |y_j - \hat{y}_j| \le S_{\mathrm{LR}}(C, y) \le \tau_{\mathrm{eff}}$, forcing $y_j = \hat{y}_j$ whenever $w_j > \tau_{\mathrm{eff}}$. For Part~(c), for any $\lambda \ge 0$, every $y \in R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}})$ satisfies $1 \le \exp(\lambda(\tau_{\mathrm{eff}} - \sum_j w_j |y_j - \hat{y}_j|))$, and summing over all $y \in \{0,1\}^{d_b}$ factors as $e^{\lambda \tau_{\mathrm{eff}}} \prod_{j=1}^{d_b} (1 + e^{-\lambda w_j})$. \Halmos
+\end{proof}
 
 \begin{table}[htbp]
 \centering
-\caption{Frozen Calibration Thresholds, Scales, and Realized Pair Radii Across All Eight Outer Archives ($n_{\mathrm{trn}} = 60$, $n_{\mathrm{cal}} = 60$, $k = 58$ Marginal, $k_{\mathrm{PAC}} = 60$ PAC).}
+\caption{Protocol-to-Manuscript Crosswalk Mapping Preregistered Theorem Identifiers to Final Manuscript Labels.}
+\label{ec:tab_crosswalk}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Preregistration Protocol Label} & \textbf{Manuscript Label} & \textbf{Mathematical Statement} \\
+\midrule
+Theorem 1 \& Corollary 1 & Theorem~\ref{thm:retention} \& Corollary~\ref{cor:anytime} & Upper-bound witness dominance \& anytime refinement \\
+Theorem 2(b) (\texttt{OptSet-Loc}) & Corollary~\ref{cor:optset_loc} & Constructive optimality-set localization via ideal-index dominance \\
+Theorem 2(c) (Log-Odds Row) & Proposition~\ref{prop:ec_logodds} (EC) & Single-row log-odds localization \& selected-$\lambda$ Chernoff bound \\
+Study~1 Theorem 2(a)--(c) & Theorem~\ref{thm:substitutable} \& Corollary~\ref{cor:econ_margin} & Aggregate enumeration, idealized $4^m$-to-$2^m$ separation, LP cuts \\
+Theorem 3 & Theorem~\ref{thm:service_recovery} & Scoped certification, historical envelopes, realized-$B_0$ floor \\
+Theorem 4 & Theorem~\ref{thm:discovery_floor} & Fixed-trajectory capped discovery floor \& tie-safe CS adaptation \\
+Proposition 1 & Proposition~\ref{prop:cost_ratio} & Stationary first-hit conditional-verification cost ratio \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Contract-Necessity Counterexamples and Audit Regressions}\label{ec:counterexamples}
+
+Each theoretical safeguard was verified against minimal counterexamples:
+\begin{enumerate}
+\item \textbf{Score-MIP dual lower bound breaks coverage (Theorem~\ref{thm:retention}):} On a two-point near-optimal set where a score-minimization sub-MIP ends with dual lower bound $0.1 < S_i^\star = 0.8$, calibrating on dual lower bounds drops empirical coverage below $1-\delta_{\mathrm{cut}}$, whereas any feasible witness upper bound $\overline{S}_i \ge S_i^\star$ preserves validity.
+\item \textbf{Missing coordinate-radius hypothesis reverses separation (Theorem~\ref{thm:substitutable}(b)):} For $m = 1$ with $\mathrm{proj}_y(X_r) = \{(0,1),(1,0)\}$, $\hat{p}=(0.4,0.6)$, $\epsilon=0.1$, $\hat{\mu}^{\mathrm{pair}}=\hat{\mu}^{\mathrm{tot}}=1$, unit scales, $\hat{q}_Y=0.4$, and $\hat{q}_{YA}=0.6$ ($\eta=0$), $|R_{Y,\mathrm{bin}}|=1 < |R_{YA,\mathrm{bin}}|=2$.
+\item \textbf{Empty binary interval at $q_b < 1/2$:} When $\hat{p}_j(C) = 0.5 + 4\times 10^{-13}$ and $q_b = 0.35$, raw $\{b \in \{0,1\} : |b-\hat{p}_j| \le q_b\}$ is empty; monotone nearest-value union closure restores nonemptiness and exact nesting.
+\item \textbf{Over-pruning with $\kappa < \rho$ (Proposition~\ref{prop:cost_ratio}):} At $\rho = 0.50, \kappa = 0.25$, exact rejection sampling doubles verification attempts and strictly raises cost for every $c_V > 0$.
+\item \textbf{Hidden external valley without $B_0$ (Theorem~\ref{thm:service_recovery}(c)):} Purely interior search never reaches a shifted external optimum; an independent $B_0$ branch guarantees $J_{\mathrm{out}} \le J_{B_0,\mathrm{actual}}$.
+\item \textbf{Discrete score plateau at $\kappa = 0$ (Theorem~\ref{thm:discovery_floor}(b)):} When $\ge \lfloor(n_{\mathrm{cal}}+1)\alpha\rfloor$ calibration tasks have zero pre-discovery score, non-strict stopping $\hat{g}(t) \le \kappa$ triggers immediate premature stopping at $t = 0$ and violates $\alpha$; strict crossing ($\kappa > 0 \land \hat{g}(t) < \kappa$) restores finite-sample marginal validity.
+\item \textbf{Zero-slack $1\%$ acceptance predicate (Corollary~\ref{cor:optset_loc}):} With $L_{\mathrm{ref}} = 1.0$ and $u = 1.0100005$, outward slack $10^{-6}$ erroneously accepts an infeasible witness exceeding $1.01 L_{\mathrm{ref}}$; enforcing exact zero-slack $u \le (1+r_{\mathrm{cut}})L_{\mathrm{ref}}$ rejects it cleanly.
+\item \textbf{Zero-variance Welch interaction safeguard:} Identical constant within-target savings across both networks yield zero variance ($t = 0/0$); guarding zero-variance samples returns $p = 1.0$ and non-rejection rather than propagating \texttt{NaN} through Holm step-down.
+\end{enumerate}
+
+\section{Literature Positioning, Complete Formulations, and Development Provenance}\label{ec:formulations}
+
+Table~\ref{ec:tab_lit} summarizes methodological positioning relative to the closest literature.
+
+\begin{table}[htbp]
+\centering
+\caption{Methodological Positioning Relative to Closest Literature on Learned Mixed-Integer Optimization.}
+\label{ec:tab_lit}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{2.40cm}p{2.80cm}p{3.00cm}p{3.25cm}p{3.10cm}@{}}
+\toprule
+\textbf{Work} & \textbf{Learning Object} & \textbf{Operational Mechanism} & \textbf{Formal Guarantee} & \textbf{Comparison / Scope} \\
+\midrule
+\citet{bertsimas2022} & Optimal active strategy on known MIO & Top-$k$ strategy prediction + feasibility check & Exact recovery given correct strategy class & Millisecond online solve; no conformal set calibration \\
+\citet{han2023}; \citet{huang2024conpas} & Marginal binary scores on known MILP & Coordinate trust region / contrastive fixing & Heuristic primal speedup (no coverage bound) & Compared vs.\ cold solvers; no conformal risk control \\
+\citet{maragno2025} & Unknown constraints/objectives from data & Learned models + convex-hull trust regions & Extrapolation restriction; ensemble robustness & Models with unknown structural relations \\
+\citet{clarke2026} & Optimality gap along live solver trace & Conformal early stopping on full-domain B\&B & Finite-sample marginal gap guarantee at stop & Unmodified full domain; bounded by trajectory discovery \\
+\citet{cheng2026} & Worst-case B\&C tree sensitivity & Analytical tree-size lower bounds & Adversarial complexity separation & Local score/RHS/tie changes can blow up trees \\
+\textbf{This paper} & \textbf{Set-level pre-search $R(C)$ \& proposal $Q(\cdot \mid C)$ on known MILP} & \textbf{Constructive \texttt{OptSet-Loc}, aggregate cuts, retrieval, $B_0$ floor} & \textbf{Ideal-index retention, scoped cert., realized $B_0$, fixed-path discovery floor} & \textbf{14,400 runs across tight-LP CFLP \& two loose-LP MCNF/MMCN networks vs.\ retrieval \& CS} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Study~2 Network Generators, Feature Sets, and Calibration Grids.}
+In \texttt{MCNF\_B} ($|V|=15, |E|=60, |K|=26$), directed arcs are sampled on a connected random topology with fixed-to-variable cost ratio $12.0$ and capacity tightness $2.4$; OOD shifts apply $+35\%$ demand surge on a high-demand commodity subset (\emph{demand shift}) and multiplicative fixed-cost perturbation (\emph{cost shift}). In \texttt{MMCN\_P1} ($5$ core hubs, $13$ regional spokes, $38$ direct express arcs, $|E|=99$ candidate arcs, $|K|=38$), spoke-to-hub feeders, inter-hub backbone trunks, and direct express arcs compete under fixed-to-variable ratio $9.5$ and capacity tightness $2.25$; OOD shifts apply corridor-level demand surges (\emph{corridor surge}) and multiplicative fixed-cost shifts (\emph{cost shift}). For every arc $e \in E$, pre-decision features comprise continuous LP value $y_e^{\mathrm{LP}}$, LP reduced cost, flow utilization ratio, normalized fixed cost, normalized capacity, endpoint degree centrality, shortest-path participation, and global instance LP statistics (strictly zero arc-ID features in \texttt{OptSet-Coord-Equiv}; regularized empirical-Bayes historical arc-opening rate shrinkage in \texttt{OptSet-Coord-EB}). The frozen discrete log-odds grid is $\Gamma = \{0.5, 0.8, 1.1, 1.4, 1.7, 2.0, 2.25, 2.5, 2.9, 3.3, 3.8, 4.4, 5.0, 5.8, 6.8, \infty\}$ ($M = 16$), and the frozen LP-threshold grid is $\Theta = \{0.20, 0.15, 0.10, 0.05, 0.02, 0.01, 10^{-3}, 10^{-4}, 10^{-5}, 10^{-6}, -1\}$ ($M = 11$).
+
+\paragraph{Development-to-Confirmation Provenance and Common-Prefix Check.}
+Disjoint development seeds were used to select \texttt{CS-WarmLocPred} + \texttt{CS-Cold} over alternative warm-start CS variants (\texttt{CS-WarmNN}, \texttt{CS-WarmLPRound}) and to evaluate dense log-odds rows (Proposition~\ref{prop:ec_logodds}), which were outperformed in development by sparse coordinate fixing. Two deliberate differences between early development probes and frozen confirmation are disclosed transparently: (i)~development probes ran a probe-only \texttt{OptSet} variant without the verified-witness fallback, whereas confirmation runs the symmetric minimum $\min(m_i^{\mathrm{probe}}, m_i^{\mathrm{wit}})$ across all three \texttt{OptSet} arms (\texttt{EB}, \texttt{Equiv}, \texttt{LPThresh}); and (ii)~initial development arm selection used a single EB MLP, whereas confirmation shares one identical frozen 3-seed EB ensemble across \texttt{CS-WarmLocPred}, \texttt{Witness-Coord-EB}, \texttt{OptSet-Coord-EB}, and \texttt{OptSet-Coord-EB+B0}. The common monitored-prefix premise of Theorem~\ref{thm:discovery_floor}(b) was spot-checked empirically on three development seeds per network comparing single-threaded HiGHS~1.16.0 node counts, primal bounds, and dual bounds over the initial $15$ MIP callbacks under $30$\,s versus $120$\,s time limits (exact match on all $6/6$ instances; universal full-30\,s prefix invariance across arbitrary solvers is not claimed).
+
+\section{Complete Study~1 (CFLP) Archived Tables and Structural Diagnostic}\label{ec:study1}
+
+Tables~\ref{ec:tab_cflp_full}, \ref{ec:tab_cal}, \ref{ec:tab_gaps}, \ref{ec:tab_epoch}, and \ref{ec:tab_lp_tightness} preserve the complete sealed Study~1 experimental records ($11{,}520$ confirmatory runs + $48$-instance relaxation-tightness diagnostic), untouched from the frozen CFLP campaign.
+
+\begin{table}[htbp]
+\centering
+\caption{Study~1 Complete Ten-Arm Performance Across Primary and Mixed CFLP Regimes ($n = 288$ Runs per Arm-Cell; $11{,}520$ Runs Total).}
+\label{ec:tab_cflp_full}
+\scriptsize
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+& \multicolumn{5}{c}{\textbf{Primary Regime ($\bar{e}=0.20 K$, $\lambda_E=1.0$)}} & \multicolumn{5}{c}{\textbf{Mixed Regime ($\bar{e}=0.40 K$, $\lambda_E=2.5$)}} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-11}
+\textbf{Arm} & ID $Y$ & Stat/Glob & ID $T_K$ & OOD $T_K$ & $N_{\mathrm{BE}}^{\mathrm{full}}$ & ID $Y$ & Stat/Glob & ID $T_K$ & OOD $T_K$ & $N_{\mathrm{BE}}^{\mathrm{full}}$ \\
+& (s) & Deliv.\ (\%) & (s) & (s) & vs.\ Cold & (s) & Deliv.\ (\%) & (s) & (s) & vs.\ Cold \\
+\midrule
+\texttt{Cold-Start}          & 14.55 & 100 / 100 & 14.54 & 14.62 & ---     & 9.76 & 100 / 100 & 8.46 & 9.42 & --- \\
+\texttt{Coord-Loc (Y)}       & 13.79 & 100 / 19.8 & 13.46 & 13.48 & 3,758  & 9.66 & 100 / 22.2 & 8.03 & 8.26 & 31,622 \\
+\texttt{Agg-Loc (YA)}        & \textbf{6.34} & 100 / 0   & 2.65  & 2.40  & 346     & \textbf{3.95} & 100 / 0   & 1.92 & 1.91 & 548 \\
+\texttt{Neural-60}           & 7.78  & 99.7 / 99.7 & 2.21  & 3.39  & Not dom.& 6.25 & 99.7 / 99.7 & 1.34 & 2.37 & Not dom. \\
+\texttt{Neural-120}          & 8.40  & 99.3 / 99.3 & 2.54  & 3.92  & Not dom.& 5.95 & 99.3 / 99.3 & 1.37 & 1.95 & Not dom. \\
+\texttt{Nearest-Context}     & \textbf{6.05} & 100 / \textbf{100} & \textbf{0.76} & \textbf{1.30} & \textbf{334} & \textbf{4.78} & 100 / \textbf{100} & \textbf{0.67} & \textbf{0.77} & 639 \\
+\texttt{Monolithic-Static}   & 9.84  & 91.3 / 5.6  & 1.30  & 1.65  & Not dom.& 7.02 & 99.0 / 27.8 & 0.94 & 1.25 & Not dom. \\
+\texttt{EpochMatched-Static} & 7.25  & 91.0 / 5.2  & 1.20  & 1.51  & Not dom.& 6.16 & 94.8 / 27.4 & 0.92 & 1.13 & Not dom. \\
+\texttt{Dynamic-Coupled}     & 7.15  & 91.3 / 8.3  & 1.17  & 1.53  & Not dom.& 6.07 & 95.5 / 30.2 & 0.84 & 1.12 & Not dom. \\
+\texttt{Fixed-Portfolio}     & 7.23  & 94.4 / 87.2 & 2.36  & 2.47  & Not dom.& 4.33 & 98.3 / 89.6 & 1.87 & 1.88 & Not dom. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Study~1 Frozen Calibration Thresholds, Scales, and Realized Pair Radii Across All Eight Outer Archives ($n_{\mathrm{trn}}=n_{\mathrm{cal}}=60$; $0/8$ Satisfy $q_{\mathrm{pair}} < 1$).}
 \label{ec:tab_cal}
 \footnotesize
-\setlength{\tabcolsep}{4.2pt}
+\setlength{\tabcolsep}{4.0pt}
 \begin{tabular}{@{}lrrrrrrrr@{}}
 \toprule
-\textbf{Outer Archive} & $\hat{q}_Y$ & $\hat{q}_{YA}$ & $\hat{q}_{YA}^{\mathrm{PAC}}$ & $s_{\mathrm{ind}}$ & $s_{\mathrm{pair}}$ & $s_{\mathrm{tot}}$ & $q_{\mathrm{pair}}$ & Stage~2 (s) \\
+\textbf{Outer Archive} & $\hat{q}_Y$ & $\hat{q}_{YA}$ & $\hat{q}_{YA}^{\mathrm{PAC}}$ & $s_{\mathrm{ind}}$ & $s_{\mathrm{pair}}$ & $s_{\mathrm{tot}}$ & $q_{\mathrm{pair}}$ & Cal.\ (s) \\
 \midrule
 Primary Arch 0 & 0.9503 & 1.3447 & 1.3832 & 0.9241 & 1.1707 & 1.4873 & 1.5742 & 45.0 \\
 Primary Arch 1 & 0.9359 & 1.4216 & 1.7273 & 0.9460 & 1.4368 & 1.3873 & 2.0426 & 24.4 \\
 Primary Arch 2 & 0.9343 & 1.2386 & 1.3882 & 0.9410 & 1.3619 & 1.4647 & 1.6868 & 11.9 \\
 Primary Arch 3 & 0.9337 & 1.1471 & 1.2523 & 0.9436 & 1.2756 & 1.5560 & 1.4633 & 24.8 \\
-\addlinespace[2pt]
 Mixed Arch 0   & 0.9353 & 1.2613 & 1.4160 & 0.9135 & 1.1811 & 1.5295 & 1.4898 & 12.5 \\
 Mixed Arch 1   & 0.9206 & 1.3983 & 1.4938 & 0.9280 & 1.1568 & 1.3781 & 1.6176 & 24.4 \\
 Mixed Arch 2   & 0.9434 & 1.2682 & 1.5996 & 0.9244 & 1.3410 & 1.5850 & 1.7007 & 12.1 \\
@@ -157,10 +199,10 @@ Mixed Arch 3   & 0.9177 & 1.1691 & 1.2443 & 0.9031 & 1.4121 & 1.5060 & 1.6509 & 
 
 \begin{table}[htbp]
 \centering
-\caption{Ex-Post Reference-Relative Gap Upper Bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ for \texttt{Agg-Loc (YA)} and \texttt{Nearest-Context} Across All Four Confirmatory Cells ($n = 288$ Runs per Cell).}
+\caption{Study~1 Ex-Post Reference-Relative Gap Upper Bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ Across All Four Cells ($n = 288$ Runs per Cell).}
 \label{ec:tab_gaps}
 \footnotesize
-\begin{tabular}{@{}llrrrrrr@{}}
+\begin{tabular}{@{}llrrrrr@{}}
 \toprule
 \textbf{Cell} & \textbf{Arm} & $\le 1\%$ Count & $\le 2\%$ Count & Mean Gap & P95 Gap & Max Gap \\
 \midrule
@@ -168,7 +210,6 @@ Primary ID   & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.03
 Primary ID   & \texttt{Nearest-Context} & 287 / 288 (99.7\%)  & 288 / 288 & 0.038\% & 0.214\% & 1.231\% \\
 Primary OOD  & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.041\% & 0.277\% & 0.896\% \\
 Primary OOD  & \texttt{Nearest-Context} & 284 / 288 (98.6\%)  & 288 / 288 & 0.069\% & 0.358\% & 1.603\% \\
-\addlinespace[2pt]
 Mixed ID     & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.028\% & 0.124\% & 0.367\% \\
 Mixed ID     & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.037\% & 0.124\% & 0.972\% \\
 Mixed OOD    & \texttt{Agg-Loc (YA)}    & 288 / 288 (100.0\%) & 288 / 288 & 0.026\% & 0.149\% & 0.307\% \\
@@ -177,16 +218,12 @@ Mixed OOD    & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.02
 \end{tabular}
 \end{table}
 
-\section{Epoch-Scheduling Audit and Reconciled Compute Ledger}\label{ec:epoch_and_cost}
-
-Table~\ref{ec:tab_epoch} reports the solver-epoch and node-progression audit on ID runs, showing how 3-epoch restarts ($3.0$ MILP restarts/run) alongside the 6\,s $B_0$ reservation reduced branch-and-bound node progression and statistical delivery relative to uninterrupted \texttt{Agg-Loc (YA)}. Full campaign compute reconciled cleanly under all caps: for the 11,520-run CFLP confirmation, completed-item worker time totaled $99.3582$\,core-hours ($6.6306$\,h source archives, $2.1343$\,h target references, $0.0498$\,h fitting/calibration, and $90.5435$\,h online evaluation), shard-level billable allocation totaled $102.2587$\,core-hours (accounting for shard wall-clock $\times$ allocated workers), and $9.1010$\,core-hours carried over from the aborted preliminary launch prior to the symmetric 2.0\,s teardown adjustment, yielding an authoritative total of $111.3598 / 130.0$\,core-hours, plus $2.8157 / 6.0$\,core-hours for the 48-instance structural relaxation-tightness diagnostic.
-
 \begin{table}[htbp]
 \centering
-\caption{Epoch-Scheduling and MILP Node-Progression Audit on Primary and Mixed ID Slices ($n = 288$ Runs per Cell).}
+\caption{Study~1 Epoch-Scheduling and MILP Node-Progression Audit on Primary and Mixed ID Slices ($n = 288$ Runs per Cell).}
 \label{ec:tab_epoch}
 \footnotesize
-\setlength{\tabcolsep}{4.0pt}
+\setlength{\tabcolsep}{3.8pt}
 \begin{tabular}{@{}llrrrrrr@{}}
 \toprule
 \textbf{Regime} & \textbf{Arm} & Undeliv. & Mean Nodes & Restarts & Ep.\ 0/1/2 Wall (s) & Cert Ep.\ 0 ($<4$\,s) & Mon.\ Exp. \\
@@ -195,28 +232,157 @@ Primary & \texttt{Agg-Loc (YA)}        & 0  & 29.43 & 0.0 & ---                 
 Primary & \texttt{Monolithic-Static}   & 25 & 4.91  & 0.0 & ---                 & ---    & 0.0\% \\
 Primary & \texttt{EpochMatched-Static} & 26 & 0.09  & 3.0 & 3.08 / 6.02 / 7.99  & 62.8\% & 0.0\% \\
 Primary & \texttt{Dynamic-Coupled}     & 25 & 0.14  & 3.0 & 3.09 / 6.00 / 8.01  & 64.2\% & 3.1\% \\
-\addlinespace[2pt]
 Mixed   & \texttt{Agg-Loc (YA)}        & 0  & 44.85 & 0.0 & ---                 & ---    & 0.0\% \\
 Mixed   & \texttt{Monolithic-Static}   & 3  & 11.28 & 0.0 & ---                 & ---    & 0.0\% \\
 Mixed   & \texttt{EpochMatched-Static} & 15 & 0.95  & 3.0 & 3.30 / 6.37 / 8.53  & 67.7\% & 0.0\% \\
 Mixed   & \texttt{Dynamic-Coupled}     & 13 & 0.86  & 3.0 & 3.30 / 6.38 / 8.51  & 68.1\% & 4.9\% \\
 \bottomrule
 \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Study~1 48-Instance Structural Relaxation-Tightness Diagnosis Across Four Native CFLP Grids ($12$ Fresh Instances per Grid, $\xi = 0.01$).}
+\label{ec:tab_lp_tightness}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Grid} & $(I,J,S)$ & $(\gamma,\lambda_F)$ & Pure LP Gap & Root-Cut Gap & 1-Open & Cold $T_K$ & Cold $T_{\mathrm{glob}}$ & Glob.\ 2\% & 1\% Wit. & Mean Nodes \\
+& & & Mean / Max & Mean / Max & Pairs & 2\% (s) & 2\% (s) & $\le 30$\,s (C/W) & $\le 60$/180\,s & (180\,s) \\
+\midrule
+\textbf{G1} & (36,72,32) & (1.35, 2.5) & 0.21\% / 0.36\% & 0.17\% / 0.34\% & 5.8/18 & 20.50 & 22.18 & 12/12 \,/\, 7/12 & 12/12 \,/\, 12/12 & 503 \\
+\textbf{G2} & (36,72,32) & (2.20, 2.5) & 0.81\% / 1.30\% & 0.75\% / 1.18\% & 13.0/18 & 16.55 & 16.55 & 12/12 \,/\, 12/12 & 11/12 \,/\, 12/12 & 999 \\
+\textbf{G3} & (24,48,32) & (2.20, 5.0) & 0.96\% / 1.23\% & 0.92\% / 1.20\% & 7.9/12 & 4.96  & 4.96  & 12/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 2,942 \\
+\textbf{G4} & (36,72,32) & (2.20, 5.0) & 0.60\% / 0.87\% & 0.54\% / 0.81\% & 10.3/18 & 15.57 & 15.57 & 11/12 \,/\, 12/12 & 12/12 \,/\, 12/12 & 1,131 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Complete Study~2 (Network Design) Calibration Diagnostics and Full Ten-Arm Tables}\label{ec:study2}
+
+Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two confirmation-locked archives (and the third pre-gate source archive for completeness), including exact probe outcome counts (found / excluded / unresolved) and tie-safe conformal stopping thresholds $\kappa_{\mathrm{cons}}$. Tables~\ref{ec:tab_s2_mmcn} and \ref{ec:tab_s2_mcnf} provide the complete ten-arm ID and OOD latency, discovery, Theorem~\ref{thm:discovery_floor}(a) empirical plug-in floor, delivery, and per-archive Clopper--Pearson safety audits across all $2{,}880$ Study~2 runs.
+
+\begin{table}[htbp]
+\centering
+\caption{Study~2 Offline Calibration Diagnostics Across All Pre-Gate Source Archives (Archives~0 and~1 Locked for Confirmation).}
+\label{ec:tab_s2_cal}
+\scriptsize
+\setlength{\tabcolsep}{2.7pt}
+\begin{tabular}{@{}llrrrrrrrrr@{}}
+\toprule
+\textbf{Network} & \textbf{Arch.} & OOF Acc & $\hat{\gamma}_{\mathrm{wit}}$ & $\hat{\gamma}_{\mathrm{opt}}^{\mathrm{EB}}$ & $\hat{\gamma}_{\mathrm{opt}}^{\mathrm{Eq}}$ & $\hat{\theta}_{\mathrm{LP}}$ & LP Probes & EB Probes & $\kappa_{\mathrm{cold}}$ & $\kappa_{\mathrm{warm}}$ \\
+& & (Eq / EB) & (Cont.) & (Grid) & (Grid) & (Grid) & (F / Ex / Unr) & (Imp / 60) & ($n_0$) & ($n_0$) \\
+\midrule
+\texttt{MMCN\_P1} & Arch 0$^\star$ & 94.3 / 94.2\% & 5.321 & 3.30 & 3.30 & $-1.0$ & 43 / 56 / 0 & 33 / 60 & 0.00899 (0) & 0.00000 (10) \\
+\texttt{MMCN\_P1} & Arch 1$^\star$ & 94.0 / 93.9\% & 6.198 & 5.80 & 5.00 & $-1.0$ & 32 / 72 / 0 & 30 / 60 & 0.00737 (1) & 0.00340 (1) \\
+\texttt{MMCN\_P1} & Arch 2         & 94.3 / 94.4\% & 4.417 & 3.80 & 4.40 & $-1.0$ & 35 / 73 / 0 & 34 / 60 & 0.00530 (0) & 0.00199 (2) \\
+\addlinespace[2pt]
+\texttt{MCNF\_B}  & Arch 0$^\star$ & 76.6 / 76.9\% & 2.632 & 2.50 & 2.90 & $-1.0$ & 25 / 56 / 71 & 20 / 60 & 0.00354 (0) & 0.00517 (1) \\
+\texttt{MCNF\_B}  & Arch 1$^\star$ & 80.3 / 80.5\% & 3.092 & 3.30 & 2.90 & $-1.0$ & 41 / 51 / 64 & 23 / 60 & 0.00233 (0) & 0.00550 (1) \\
+\texttt{MCNF\_B}  & Arch 2         & 77.5 / 77.9\% & 3.104 & 2.90 & 2.50 & $-1.0$ & 22 / 49 / 82 & 25 / 60 & 0.00443 (0) & 0.00593 (0) \\
+\bottomrule
+\end{tabular}
 
 \smallskip
-\begin{minipage}{0.95\textwidth}
-\scriptsize \emph{Notes.} ``Cert Ep.\ 0 ($<4$\,s)'' measures statistical certification prior to the first scheduled 4\,s epoch update and is therefore logged only for multi-epoch arms (\texttt{---} for single-window arms \texttt{Agg-Loc (YA)} and \texttt{Monolithic-Static}).
+\begin{minipage}{0.97\textwidth}
+\scriptsize \emph{Notes.} $^\star$Archives~0 and~1 executed in locked balanced Tier-B confirmation. ``LP Probes (F / Ex / Unr)'' counts restricted probes returning a verified $1.01 L_{\mathrm{ref}}$ witness (F), proven excluded at $1.01 L_{\mathrm{ref}}$ (Ex), or unresolved within the $10$\,s probe cap (Unr). ``EB Probes (Imp / 60)'' counts calibration tasks where \texttt{OptSet} restricted probing strictly improved over the archived reference witness. $n_0$ denotes zero pre-discovery score counts in Theorem~\ref{thm:discovery_floor}(b).
 \end{minipage}
 \end{table}
 
-\section{Cross-Domain Boundary Diagnostic Details}\label{ec:boundaries}
+\begin{table}[htbp]
+\centering
+\caption{Study~2B (\texttt{MMCN\_P1}) Complete Ten-Arm Latency, Discovery Floor, and Per-Archive Safety Across ID and OOD Slices.}
+\label{ec:tab_s2_mmcn}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Arm} & ID $Y_{\mathrm{prim}}$ & SE & $T_{\mathrm{disc}}^U$ & Thm.~4 & Arch~0 ID & Arch~1 ID & Arch~0 / 1 & OOD-A & OOD-B \\
+& (s) & (s) & (s) & Floor (s) & $Y$ / Good & $Y$ / Good & BAD (CP95\%) & $Y$ / G / B & $Y$ / G / B \\
+\midrule
+\texttt{Cold-Start}         & 20.96 & 1.23 & 8.58 & 7.11 & 20.93 / 32 & 20.99 / 32 & 0 / 0 (0--7.4) & 18.56 / 17 / 0 & 6.01 / 24 / 0 \\
+\texttt{Nearest-Context}    & 19.12 & 1.21 & 7.56 & 6.06 & 18.43 / 35 & 19.80 / 34 & 0 / 0 (0--7.4) & 18.60 / 17 / 0 & 5.73 / 24 / 0 \\
+\texttt{LP-Thresh-1e-4}     & 8.27  & 1.23 & 5.31 & 3.81 & 8.27 / 42  & 8.27 / 42  & \textbf{6 / 6} (4.7--25.2) & 4.78 / 24 / 0 & 3.94 / 24 / 0 \\
+\texttt{OptSet-LPThresh}    & 20.97 & 1.23 & 8.58 & 7.11 & 20.95 / 32 & 20.98 / 32 & 0 / 0 (0--7.4) & 18.60 / 17 / 0 & 6.00 / 24 / 0 \\
+\texttt{CS-Cold}            & 21.23 & 1.21 & 8.91 & 7.44 & 21.21 / 32 & 21.24 / 32 & 0 / 0 (0--7.4) & 18.85 / 17 / 0 & 6.21 / 24 / 0 \\
+\texttt{CS-WarmLocPred}     & 19.00 & 1.09 & 8.30 & 6.80 & 19.66 / 33 & 18.33 / 39 & 0 / 0 (0--7.4) & 17.77 / 19 / 0 & 6.08 / 24 / 0 \\
+\texttt{Witness-Coord-EB}   & 12.59 & 0.97 & 4.23 & 3.21 & 11.50 / 46 & 13.68 / 43 & 0 / 0 (0--7.4) & 16.72 / 19 / 0 & 5.42 / 24 / 0 \\
+\texttt{OptSet-Coord-Equiv} & \textbf{6.90} & 0.56 & 2.87 & 1.92 & 5.62 / 46  & 8.18 / 48  & 2 / 0 (0.5--14.3) & 9.60 / 24 / 0 & 5.65 / 23 / 1 \\
+\texttt{OptSet-Coord-EB}    & \textbf{7.74} & 0.55 & 2.70 & 2.10 & 5.30 / 48  & 10.18 / 47 & 0 / 0 (0--7.4) & 10.57 / 21 / 2 & 5.86 / 23 / 1 \\
+\texttt{OptSet-Coord-EB+B0} & 12.59 & 0.54 & 7.52 & 6.67 & 10.22 / 48 & 14.96 / 47 & 0 / 0 (0--7.4) & 15.53 / 21 / 0 & 7.29 / 24 / 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\paragraph{Chance-Constrained Simulation Residual.}
-Eight fresh ID inventory targets and eight fresh OOD inventory targets (disjoint from all training/evaluation streams in \citealp{companion2026}) were evaluated at $M_{\mathrm{src}} = 120$ atop a frozen warm single-slot gate-power knowledge-gradient backend with Gaussian-margin updates and exact binomial terminal verification. Reporting nominal $t$-based descriptive intervals using $t_{7,0.975} = 2.3646$ without adjustment for in-sample selection, the equal-budget ID paired objective saving of the headline joint-dynamic $(R, Q)$ arm (selected in-sample across the eight ID targets) over the warm single-slot backend was $+0.0309$ ($\mathrm{SE} = 0.0507$, nominal 95\% CI $[-0.0889, +0.1508]$; generator-only yielded $+0.0243$, nominal CI $[-0.0611, +0.1096]$). None of the 48 added-arm records at $M_{\mathrm{src}} = 120$ met the prespecified conditions for a finite CPU break-even count against the warm single-slot backend under either cost basis (\texttt{Not dom.}; in the OOD equal-train slice, generator-only vs.\ archive-assisted Thompson sampling gave a negative interval $[-0.0748, -0.0008]$, whereas archive-assisted TS itself had finite break-even counts of $11$ full / $2$ existing-archive cycles). Multi-slot cascade lookahead and archive-free Thompson sampling were not executed, and expansion stopped per pre-specified diagnostic criteria.
+\begin{table}[htbp]
+\centering
+\caption{Study~2A (\texttt{MCNF\_B}) Complete Ten-Arm Latency, Discovery Floor, and Per-Archive Safety Across ID and OOD Slices.}
+\label{ec:tab_s2_mcnf}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Arm} & ID $Y_{\mathrm{prim}}$ & SE & $T_{\mathrm{disc}}^U$ & Thm.~4 & Arch~0 ID & Arch~1 ID & Arch~0 / 1 & OOD-A & OOD-B \\
+& (s) & (s) & (s) & Floor (s) & $Y$ / Good & $Y$ / Good & BAD (CP95\%) & $Y$ / G / B & $Y$ / G / B \\
+\midrule
+\texttt{Cold-Start}         & 23.35 & 1.07 & 11.45 & 9.95  & 23.32 / 27 & 23.38 / 27 & 0 / 0 (0--7.4) & 17.37 / 18 / 0 & 22.38 / 16 / 0 \\
+\texttt{Nearest-Context}    & \textbf{23.08} & 1.02 & 8.44 & 6.94 & 22.90 / 31 & 23.26 / 28 & 0 / 0 (0--7.4) & 17.38 / 18 / 0 & 20.43 / 18 / 0 \\
+\texttt{LP-Thresh-1e-4}     & 17.37 & 1.17 & 6.94  & 5.44  & 17.37 / 38 & 17.37 / 38 & 2 / 2$^\ddagger$ (0.5--14.3) & 12.47 / 24 / 0 & 19.70 / 16 / \textbf{8} \\
+\texttt{OptSet-LPThresh}    & 23.34 & 1.07 & 11.45 & 9.95  & 23.30 / 27 & 23.38 / 27 & 0 / 0 (0--7.4) & 17.37 / 18 / 0 & 22.43 / 16 / 0 \\
+\texttt{CS-Cold}            & 23.36 & 1.04 & 11.86 & 10.36 & 23.35 / 26 & 23.38 / 27 & 1 / 0 (0.1--11.1) & 22.36 / 10 / \textbf{11} & 23.39 / 15 / 1 \\
+\texttt{CS-WarmLocPred}     & \textbf{23.91} & 0.88 & 10.32 & 8.82 & 24.32 / 29 & 23.51 / 33 & 0 / 0 (0--7.4) & 16.02 / 20 / 0 & 22.12 / 17 / 0 \\
+\texttt{Witness-Coord-EB}   & 26.71 & 0.67 & 9.72  & 8.22  & 26.91 / 18 & 26.51 / 22 & 0 / 0 (0--7.4) & 19.52 / 17 / 0 & 23.77 / 16 / 0 \\
+\texttt{OptSet-Coord-Equiv} & 26.64 & 0.69 & 10.72 & 9.22  & 26.38 / 19 & 26.91 / 14 & 0 / 0 (0--7.4) & 19.03 / 18 / 0 & 22.57 / 15 / 0 \\
+\texttt{OptSet-Coord-EB}    & 26.48 & 0.73 & 10.86 & 9.36  & 26.97 / 17 & 25.98 / 20 & 0 / 0 (0--7.4) & 18.45 / 18 / 0 & 23.76 / 15 / 0 \\
+\texttt{OptSet-Coord-EB+B0} & 28.72 & 0.40 & 11.47 & 9.97  & 28.71 / 13 & 28.74 / 11 & 0 / 0 (0--7.4) & 23.58 / 17 / 0 & 26.71 / 10 / 0 \\
+\bottomrule
+\end{tabular}
 
-\paragraph{56-Dimensional Constrained Trajectory Planning.}
-Eight fresh 56-dimensional four-corridor trajectory targets ($57$-dimensional context, $M_{\mathrm{trn}} = 20$, $M_{\mathrm{cal}} = 20$, $200$-query budget, infeasible capped penalty $6.0$) yielded the following 200-query feasibility rates and mean capped objectives: \texttt{SCBO + unconditional Q}: $100\%$ ($1.351$); \texttt{Nearest-Context-Repair}: $87.5\%$; \texttt{Contextual Static}: $37.5\%$ ($4.254$); \texttt{Contextual Dynamic}: $37.5\%$ ($4.253$, paired difference $+0.0010$, $\mathrm{SE} = 0.0041$, 95\% $t_7$ CI $[-0.0087, +0.0106]$, $p = 0.818$); \texttt{Sobol-Random}: $12.5\%$ ($5.477$). Mean calibrated unimodal box width was $0.971$. Expansion stopped immediately per the pre-specified micro-gate.
+\smallskip
+\begin{minipage}{0.97\textwidth}
+\scriptsize \emph{Notes.} $^\ddagger$\texttt{LP-Thresh-1e-4} also recorded $1$ AMBIGUOUS per archive on \texttt{MCNF\_B} ID. Per-archive denominators are $n=48$ (ID) and $n=12$ (each OOD slice; $24$ blocks across two archives).
+\end{minipage}
+\end{table}
 
-\section{Reproducibility and Anonymous Artifact Provenance}\label{ec:provenance}
+\section{Comparator-Specific Projected Service-Score Crossovers}\label{ec:economics}
 
-All single-threaded MILP experiments executed on Linux CPU nodes with HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). A sanitized double-anonymous replication archive---stripped of all host paths, user account strings, commit hashes, and internal workspace identifiers---will accompany final publication, providing the two-stage CFLP generator, conformal witness calibration and integer-closed aggregate cut builders, neural flow and equivariant retrieval modules, single-threaded execution drivers, compact summary ledgers, and figure-generation scripts that reproduce Figures~\ref{fig:fig1}--\ref{fig:fig4} and Tables~\ref{tab:holm_and_contrasts}--\ref{ec:tab_epoch} directly from the archived records without re-invoking the cluster.
+Table~\ref{ec:tab_breakeven} presents the complete comparator-specific projected service-score crossovers $N_{a:b} = (C_a - C_b)/(\bar{Y}_b - \bar{Y}_a)$ on \texttt{MMCN\_P1} for Archives~0 and~1. Reference-solve costs ($120$ source instances: $4{,}487.1$\,s Archive~0, $4{,}896.0$\,s Archive~1; $60$ training references for \texttt{Nearest-Context}: $2{,}310.5$\,s and $2{,}536.5$\,s), warm-training traces ($1{,}775.1$\,s and $2{,}053.6$\,s), and offline calibration walls (\texttt{OptSet-EB}: $157.2$\,s and $193.5$\,s; \texttt{OptSet-Equiv}: $131.2$\,s and $225.7$\,s; \texttt{CS-Warm}: $542.1$\,s and $811.4$\,s) are exact archive-level measurements. Because offline neural arc-predictor training (fitting both \texttt{Equiv} and \texttt{EB} ensembles) and recurrent gap-predictor training ran across all three archives in single jobs, the archive training inputs ($764.2/3 = 254.7$\,s for arc predictors and $372.0/3 = 124.0$\,s for gap predictors) represent 3-archive averages; we report both the 50\% single-ensemble allocation ($127.4$\,s) and the conservative 100\% joint-training attribution ($254.7$\,s) for \texttt{OptSet-Coord-EB}. On \texttt{MCNF\_B}, mean ID savings of all four localized/CS arms relative to \texttt{Cold-Start} and \texttt{Nearest-Context} are negative in both archives (ruling out positive-saving crossovers against those comparators).
+
+\begin{table}[htbp]
+\centering
+\caption{Study~2B (\texttt{MMCN\_P1}) Comparator-Specific Projected Service-Score Crossovers in Target Equivalents ($N_{a:b} = (C_a - C_b)/(\bar{Y}_b - \bar{Y}_a)$).}
+\label{ec:tab_breakeven}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+& \multicolumn{4}{c}{\textbf{Archive 0 ($Y_{\mathrm{Cold}}=20.93$\,s, $Y_{\mathrm{NN}}=18.43$\,s)}} & \multicolumn{4}{c}{\textbf{Archive 1 ($Y_{\mathrm{Cold}}=20.99$\,s, $Y_{\mathrm{NN}}=19.80$\,s)}} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+\textbf{Arm / Cost Scenario} & $C_{\mathrm{inc}}$ / $C_{\mathrm{full}}$ & vs.\ Cold & vs.\ Cold & Net vs.\ NN & $C_{\mathrm{inc}}$ / $C_{\mathrm{full}}$ & vs.\ Cold & vs.\ Cold & Net vs.\ NN \\
+& (s) & (Inc.) & (Full) & ($C_a - C_{\mathrm{NN}}$) & (s) & (Inc.) & (Full) & ($C_a - C_{\mathrm{NN}}$) \\
+\midrule
+\texttt{OptSet-EB} (50\% Train)     & 284.6 / 4,771.7 & 18.2 & 305.5 & \textbf{187.5} & 320.9 / 5,216.9 & 29.7 & 482.6 & \textbf{278.6} \\
+\texttt{OptSet-EB} (100\% Train)    & 412.0 / 4,899.0 & 26.4 & 313.6 & 197.2          & 448.2 / 5,344.3 & 41.5 & 494.4 & 291.8 \\
+\texttt{OptSet-Equiv} (50\% Train)  & 258.5 / 4,745.6 & 16.9 & 310.1 & 190.2          & 353.1 / 5,249.1 & 27.6 & 409.8 & 233.4 \\
+\texttt{Witness-EB} (50\% Train)    & 127.4 / 4,614.4 & 13.5 & 489.6 & 332.7          & 127.4 / 5,023.4 & 17.4 & 687.1 & 406.2 \\
+\texttt{CS-WarmLocPred} (50\% Train)& 2,506.6 / 6,993.6 & 1,985.2 & 5,538.9 & ---        & 3,054.3 / 7,950.3 & 1,146.5 & 2,984.4 & 3,669.5 \\
+\texttt{OptSet-EB} probes vs.\ \texttt{Witness} & \multicolumn{4}{c}{157.2\,s / 6.20\,s = \textbf{25.4 targets (26 whole)}} & \multicolumn{4}{c}{193.5\,s / 3.50\,s = \textbf{55.3 targets (56 whole)}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Provenance, Compute Ledgers, Historical Boundaries, and Reproducibility}\label{ec:provenance}
+
+\paragraph{Reconciled Compute Ledgers and Study~2 Operational Provenance.}
+All single-threaded MILP experiments executed on homogeneous Linux CPU nodes under HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). Study~1 consumed $111.36 / 130.0$\,core-hours ($99.36$\,h completed-item worker time, $102.26$\,h shard allocation, plus $9.10$\,h from an aborted preliminary launch) and $2.82 / 6.0$\,core-hours for the 48-instance diagnostic. Study~2 consumed $44.93 / 60.0$\,paid allocated core-hours ($35.32$\,h completed-item worker time across $229$ settled admissions and receipts, $0$ unresolved admissions): $28.10$\,h pre-gate ($18.42$\,h source references, $4.20$\,h warm training traces, $4.50$\,h offline calibration, $0.53$\,h neural/LSTM training and finalization) and $16.83$\,h post-gate ($1.77$\,h confirmation target references, $14.39$\,h online evaluation, plus $0.6739$\,h conservatively charged for one memory-evicted 8-block \texttt{MCNF\_B} shard whose clean 8-block re-execution settled cleanly). The pre-target operational buffer amendment occurred at $27.66$\,h with zero confirmation targets accessed, and completed pre-gate spend ($28.0955$\,h) fell below even the original $28.10$\,h threshold. Removing the eight re-executed \texttt{MCNF\_B} targets from both archives post hoc yields cross-regime interactions of $+13.57$\,s (vs.\ \texttt{CS-WarmLocPred}) and $+14.17$\,s (vs.\ \texttt{Nearest-Context}), leaving all qualitative conclusions unchanged.
+
+\paragraph{Historical Cross-Domain Micro-Diagnostics Beyond White-Box MILP.}\label{ec:boundaries}
+Prior to focusing on white-box MILPs, two bounded pre-expansion diagnostic gates tested transfer beyond MILP and stopped immediately when pre-specified criteria were not met:
+\begin{itemize}
+\item \emph{Chance-constrained inventory simulation residual \citep{companion2026}:} Across eight fresh ID and eight OOD targets ($M_{\mathrm{src}} = 120$) atop a warm single-slot knowledge-gradient backend, the in-sample-selected joint-dynamic $(R, Q)$ arm yielded $+0.0309$ mean ID saving (nominal $t_7$ 95\% CI $[-0.0889, +0.1508]$), with $0/48$ added-arm records achieving a finite CPU break-even count; expansion stopped as an inconclusive single-slot boundary.
+\item \emph{56-dimensional constrained trajectory planning \citep{eriksson2021scbo}:} On eight development targets ($57$-dimensional context, $M_{\mathrm{trn}}=M_{\mathrm{cal}}=20$, $200$-query budget), contextual static and dynamic $(R, Q)$ reached only $37.5\%$ feasibility (capped objectives $4.254$ vs.\ $4.253$, $p = 0.818$, mean box width $0.971$), lagging \texttt{SCBO} with unconditional archive proposals ($100\%$ feasibility, $1.351$) and nearest-context repair ($87.5\%$); expansion stopped immediately.
+\end{itemize}
+
+\paragraph{Anonymous Replication Archive.}
+A sanitized double-anonymous replication deposit---stripped of host paths, account identifiers, and internal metadata---will accompany final publication. It separates the compact machine-readable summary tables, target-level evaluation vectors, and comparator-specific economic breakdown tables (reproducing all main-text and EC tables and Figures~\ref{fig:fig1}--\ref{fig:fig3} directly without re-running the cluster) from the full 2,131-file Study~2 execution manifest (verified byte-for-byte via SHA-256).
