@@ -821,7 +821,7 @@ def test_v2_p1_1_pregate_accounting_fault_injection_regressions(tmp_path) -> Non
     """GPT-6 Pro §4 exact 3 pre-gate accounting regressions:
       1. Surviving artifacts without settled paid receipt for canonical items -> gate DENIED.
       2. Unresolved crash -> gate DENIED -> reconcile_admission retains paid charge -> retry settles -> BOTH charges retained.
-      3. Concurrent pre-gate admissions near the 28.10h pre-gate ceiling -> collective over-admission REJECTED.
+      3. Concurrent pre-gate admissions near the 29.62h pre-gate ceiling (v2.1.1) -> collective over-admission REJECTED.
     """
     import json
     from experiments.run_optionc_study2_confirmation import (

@@ -1139,9 +1139,15 @@ REQUIRED_PRE_GATE_STAGES: Tuple[str, ...] = (
     "stage2d_finalize",
 )
 
-# Minimum Tier-B confirmation reserve (6.50h stage1-targets + 25.40h stage3-eval at W=36) = 31.90h
-PRE_GATE_MIN_CONFIRMATION_RESERVE_H = 31.90
-PRE_GATE_BUDGET_CEILING_H = HARD_CAP_PAID_CORE_HOURS - PRE_GATE_MIN_CONFIRMATION_RESERVE_H  # 28.10 h
+# Protocol v2.1.1 (pre-target addendum, targets_untouched=True): empirical process overhead on node001-node006
+# was <0.001h; tighten non-scientific startup/unit padding while retaining 100% worst-case timeout reservation
+# (152s/target, 302s/10-arm block) and preserving HARD_CAP_PAID_CORE_HOURS = 60.0h unchanged.
+POST_GATE_UNIT_HEADROOM_SEC = 2.0
+POST_GATE_S1T_STARTUP_H_PER_FAM = 0.02
+POST_GATE_S3_STARTUP_H_PER_FAM = 0.05
+# Minimum Tier-B confirmation reserve (6.12h stage1-targets + 24.26h stage3-eval at W=36) = 30.38h
+PRE_GATE_MIN_CONFIRMATION_RESERVE_H = 30.38
+PRE_GATE_BUDGET_CEILING_H = HARD_CAP_PAID_CORE_HOURS - PRE_GATE_MIN_CONFIRMATION_RESERVE_H  # 29.62 h
 
 
 def _expected_pre_gate_canonical_ids(family: str) -> Dict[str, set]:
@@ -1574,12 +1580,12 @@ def check_budget_gate(
         w_s1t = int(workers_s1t)
         w_s3 = int(workers_s3)
         waves_s1t = int(math.ceil(N_TARGETS_PER_FAMILY / w_s1t))
-        t_s1t_max = float(s1t_time_limit) + 5.0
-        c_startup_s1t_fam = 0.15
+        t_s1t_max = float(s1t_time_limit) + POST_GATE_UNIT_HEADROOM_SEC
+        c_startup_s1t_fam = POST_GATE_S1T_STARTUP_H_PER_FAM
         res_s1t_combined = 2.0 * (w_s1t * waves_s1t * t_s1t_max / 3600.0 + c_startup_s1t_fam)
 
-        t_blk_max = float(len(ALL_ARMS)) * float(s3_time_limit) + 5.0
-        c_startup_s3_fam = 0.50
+        t_blk_max = float(len(ALL_ARMS)) * float(s3_time_limit) + POST_GATE_UNIT_HEADROOM_SEC
+        c_startup_s3_fam = POST_GATE_S3_STARTUP_H_PER_FAM
         waves_s3_3arch = int(math.ceil((3 * N_TARGETS_PER_FAMILY) / w_s3))
         waves_s3_2arch = int(math.ceil((2 * N_TARGETS_PER_FAMILY) / w_s3))
         res_s3_3arch = 2.0 * (w_s3 * waves_s3_3arch * t_blk_max / 3600.0 + c_startup_s3_fam)
@@ -1639,6 +1645,7 @@ def check_budget_gate(
 
         report = {
             "gate_schema": "optionc_study2_pretarget_gate_v2p1",
+            "protocol_addendum": "v2.1.1_operational_buffer_calibration",
             "gate_id": uuid.uuid4().hex,
             "manifest_schema": MANIFEST_SCHEMA,
             "git_commit": git_commit,
@@ -2532,8 +2539,8 @@ def _compute_shard_reserve_h(
         plan_w = int(gate["stage1_targets_planned_workers_per_family"])
         max_waves = int(gate["stage1_targets_max_waves_per_family"])
         total_eligible = N_TARGETS_PER_FAMILY
-        t_unit_max = exp_tl + 5.0
-        startup_share = 0.15 * (n_shard / float(total_eligible))
+        t_unit_max = exp_tl + POST_GATE_UNIT_HEADROOM_SEC
+        startup_share = POST_GATE_S1T_STARTUP_H_PER_FAM * (n_shard / float(total_eligible))
     elif stage == "stage3-eval":
         if n_archives is None or int(n_archives) != auth_a:
             raise RuntimeError(
@@ -2546,8 +2553,8 @@ def _compute_shard_reserve_h(
         plan_w = int(gate["stage3_planned_workers_per_family"])
         max_waves = int(gate["stage3_max_waves_per_family"])
         total_eligible = int(auth_a) * N_TARGETS_PER_FAMILY
-        t_unit_max = float(len(ALL_ARMS)) * exp_tl + 5.0
-        startup_share = 0.50 * (n_shard / float(total_eligible))
+        t_unit_max = float(len(ALL_ARMS)) * exp_tl + POST_GATE_UNIT_HEADROOM_SEC
+        startup_share = POST_GATE_S3_STARTUP_H_PER_FAM * (n_shard / float(total_eligible))
     else:
         raise ValueError(f"Unknown gated stage={stage!r}")
 
