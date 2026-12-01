@@ -1,0 +1,76 @@
+{
+  "schema_version": "optionc_mmcn_probe_v1",
+  "generated_utc": "2026-12-01T01:46:12.466527+00:00",
+  "n_loaded": 24,
+  "total_core_hours_wall": 0.680071038583604,
+  "grid_summaries": [
+    {
+      "grid_id": "MMCN_P1_5h_13s_38dir_fr9p5",
+      "n_loaded": 12,
+      "dims": {
+        "n_cols": 4328,
+        "n_rows": 4974,
+        "n_bin": 110
+      },
+      "n_frac_lp_mean": 20.0,
+      "n_lp_pos_mean": 35.25,
+      "arc_profile": {
+        "always_1": 17,
+        "always_0": 71,
+        "stable_total": 88,
+        "stable_frac_pct": 80.0,
+        "lp_pos_but_always0": 1,
+        "variable_0p15_0p85": 15
+      },
+      "pure_lp_gap_mean_pct": 7.453557287406555,
+      "root_cut_gap_mean_pct": 2.8937816714308644,
+      "cold_T_K_2pct_mean_s": 7.14834949017192,
+      "cold_T_K_2pct_med_s": 5.230925492011011,
+      "cold_T_global_2pct_mean_s": 22.81556190069144,
+      "cold_T_global_1pct_mean_s": 24.58284530773138,
+      "cold_global_2pct_le_30s": "10/12",
+      "cold_1pct_witness_le_150s": "12/12",
+      "loo_nn3_warm_gap_mean_pct": 139.9757586440357,
+      "loo_stable_loc_probe_6inst": {
+        "retained_rate": 0.6666666666666666,
+        "lp_lift_pct_mean": 1.2414536169640407,
+        "t_disc_2pct_mean_s": 5.70430694365253,
+        "t_cert_1pct_mean_s": 2.129373674901823
+      }
+    },
+    {
+      "grid_id": "MMCN_P2_4h_15s_44dir_fr10p5",
+      "n_loaded": 12,
+      "dims": {
+        "n_cols": 5264,
+        "n_rows": 6056,
+        "n_bin": 116
+      },
+      "n_frac_lp_mean": 22.25,
+      "n_lp_pos_mean": 39.416666666666664,
+      "arc_profile": {
+        "always_1": 16,
+        "always_0": 72,
+        "stable_total": 88,
+        "stable_frac_pct": 75.86206896551724,
+        "lp_pos_but_always0": 5,
+        "variable_0p15_0p85": 17
+      },
+      "pure_lp_gap_mean_pct": 6.26481014557583,
+      "root_cut_gap_mean_pct": 3.645596911883415,
+      "cold_T_K_2pct_mean_s": 52.967027296777815,
+      "cold_T_K_2pct_med_s": 27.923193565104157,
+      "cold_T_global_2pct_mean_s": 89.6926244321124,
+      "cold_T_global_1pct_mean_s": 95.83851109266591,
+      "cold_global_2pct_le_30s": "2/12",
+      "cold_1pct_witness_le_150s": "8/12",
+      "loo_nn3_warm_gap_mean_pct": 212.15710588476816,
+      "loo_stable_loc_probe_6inst": {
+        "retained_rate": 0.8333333333333334,
+        "lp_lift_pct_mean": 3.482896779758072,
+        "t_disc_2pct_mean_s": 6.047906482437004,
+        "t_cert_1pct_mean_s": 3.9763011576918266
+      }
+    }
+  ]
+}
