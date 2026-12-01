@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
 """Double-anonymous fail-closed reviewer reproduction & verification entry point.
 
-Audits all packaged inputs strictly fail-closed, recomputes Study 2 primary/secondary
-tests (all 13 component estimates/t/p, 4 Holm-adjusted p-values, 10,000-resample
-target-level bootstrap), per-archive ID/OOD Clopper-Pearson intervals, fixing
-intensities, all 20 archive-specific ID means, all 6 calibration diagnostics,
-Table EC.11 unrounded IEEE-754 50%/100% break-even crossovers, and all 229 individual
-receipts, verifies copied sealed Study 1 Tables 1 and EC.3-EC.7, emits 8 CSV tables to
-`output_tables/`, and invokes `generate_figures.py` to generate Figures 1-3 in
-`output_figures/`.
+Audits all packaged inputs strictly fail-closed using explicit ValueError checks
+(never Python `assert`, so PYTHONOPTIMIZE=1 / `-O` cannot bypass validation):
+  - Verifies pinned SHA-256 digest and 2,131 unique paths of the anonymized Study 2 manifest;
+  - Recomputes Study 2 Table 2 (all 13/13 primary component estimates, t, df=47/Welch df,
+    relative-precision p-values, 4 Holm-adjusted p-values, 10,000-resample bootstrap floor
+    0.0004, and all 4/4 secondary contrasts);
+  - Recomputes Study 2 Table 3 & Tables EC.9-EC.10 (exact 10-arm set equality per family,
+    all 288 blocks, all 20/20 archive-specific ID means, per-archive ID n=48 & OOD n=12
+    Clopper-Pearson 95% CIs, fixing intensities, and EB+B0 = 191/0/0/97);
+  - Audits Study 2 Table EC.8 across all 6/6 offline calibration diagnostics;
+  - Recomputes Study 2 Table EC.11 across exact archive set {0, 1} from unrounded IEEE-754
+    offline cost scalars and per-archive ID means (both 50% and 100% allocations);
+  - Reconciles all 229/229 individual compute receipts against summary & stage subtotals;
+  - Audits ALL Study 1 tables cell-by-cell under `[COPIED SEALED SUMMARY CHECK]`
+    (Table 1 Panels A & B + 144-target recomputed p=0.4419, Table EC.3 all 10 arms incl.
+    N_BE_full, Table EC.4 all 8 archives, Table EC.5 all 8 rows, Table EC.6 all 8 rows incl.
+    Ep.0 cert rates, and Table EC.7 all 4 CFLP grids);
+  - Emits 8 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
+    generate all 6 vector PDF/PNG figures in `output_figures/`.
 
-Pass `--verify-only` to run every fail-closed check in memory without writing files.
-Zero external paths. Any missing, duplicated, or inconsistent input exits non-zero.
+Pass `--verify-only` in strictly read-only environments to execute every check in memory
+without importing Matplotlib or writing any files. Zero external paths.
 """
 
 from __future__ import annotations
@@ -28,14 +39,12 @@ from typing import Any
 import numpy as np
 from scipy import stats
 
-import generate_figures
-
 PKG_DIR = Path(__file__).resolve().parent
 DATA = PKG_DIR / "data"
 OUT_TABLES = PKG_DIR / "output_tables"
 OUT_FIGURES = PKG_DIR / "output_figures"
 
-EXPECTED_MANIFEST_SHA256 = "089fdfd675217f1a7109d6ff363179aa24c923bdc0bc978b1c768bbd6e5759b6"
+EXPECTED_MANIFEST_SHA256 = "51042150103b46ade40d85f88f7fe2c41d825ef191ef1607aeaf263f8b7f4bb8"
 
 REQUIRED_FILES = [
     "optionc_study2_global_holm_summary.json",
@@ -62,6 +71,11 @@ REQUIRED_FILES = [
 SHA_LINE_RE = re.compile(r"^([0-9a-f]{64})  (\S+)$")
 
 
+def require(cond: bool, msg: str) -> None:
+    if not cond:
+        raise ValueError(f"FAIL-CLOSED: {msg}")
+
+
 def load_json(rel_path: str) -> Any:
     p = DATA / rel_path
     if not p.is_file():
@@ -81,21 +95,21 @@ def write_csv(filename: str, fieldnames: list[str], rows: list[dict[str, Any]], 
     return path
 
 
-def assert_close(val: float, expected: float, tol: float, label: str) -> float:
+def check_close(val: float, expected: float, tol: float, label: str) -> float:
     err = abs(float(val) - float(expected))
-    assert err <= tol, f"FAIL-CLOSED mismatch on {label}: got {val!r}, expected {expected!r} (diff={err:.3e} > tol={tol:.3e})"
+    require(err <= tol, f"Mismatch on {label}: got {val!r}, expected {expected!r} (diff={err:.3e} > tol={tol:.3e})")
     return err
 
 
-def assert_rel_close(val: float, expected: float, rel_tol: float, abs_tol: float, label: str) -> float:
+def check_rel_close(val: float, expected: float, rel_tol: float, abs_tol: float, label: str) -> float:
     err = abs(float(val) - float(expected))
     limit = max(abs_tol, rel_tol * abs(float(expected)))
-    assert err <= limit, f"FAIL-CLOSED rel mismatch on {label}: got {val!r}, expected {expected!r} (diff={err:.3e} > limit={limit:.3e})"
+    require(err <= limit, f"Rel mismatch on {label}: got {val!r}, expected {expected!r} (diff={err:.3e} > limit={limit:.3e})")
     return err
 
 
 def clopper_pearson_95(k: int, n: int) -> tuple[float, float]:
-    assert 0 <= k <= n and n > 0
+    require(0 <= k <= n and n > 0, f"Invalid Clopper-Pearson counts k={k}, n={n}")
     lo = 0.0 if k == 0 else float(stats.beta.ppf(0.025, k, n - k + 1))
     hi = 1.0 if k == n else float(stats.beta.ppf(0.975, k + 1, n - k))
     return lo, hi
@@ -103,7 +117,7 @@ def clopper_pearson_95(k: int, n: int) -> tuple[float, float]:
 
 def paired_margin_test(ya: np.ndarray, yb: np.ndarray, m: float = 0.0) -> dict[str, float]:
     d = (1.0 - m) * yb - ya
-    n = d.size
+    n = int(d.size)
     mu = float(np.mean(d))
     se = float(np.std(d, ddof=1) / math.sqrt(n))
     t_stat = mu / se
@@ -125,7 +139,7 @@ def welch_one_sided(x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
     diff = float(np.mean(x) - np.mean(y))
     vx = float(np.var(x, ddof=1))
     vy = float(np.var(y, ddof=1))
-    nx, ny = x.size, y.size
+    nx, ny = int(x.size), int(y.size)
     se2 = vx / nx + vy / ny
     t_stat = diff / math.sqrt(se2)
     df = (se2 ** 2) / ((vx / nx) ** 2 / (nx - 1) + (vy / ny) ** 2 / (ny - 1))
@@ -173,40 +187,38 @@ def bootstrap_welch_one_sided_p(x: np.ndarray, y: np.ndarray, rng: np.random.Gen
 def check_required_files_and_manifest() -> None:
     print("=== 0. Fail-Closed Input & Pinned 2,131-File SHA-256 Manifest Gate ===")
     missing = [rel for rel in REQUIRED_FILES if not (DATA / rel).is_file()]
-    assert not missing, f"FAIL-CLOSED: Missing required files in data/: {missing}"
+    require(not missing, f"Missing required files in data/: {missing}")
 
     manifest_path = DATA / "study2_execution_SHA256SUMS.txt"
     manifest_bytes = manifest_path.read_bytes()
     actual_sha = hashlib.sha256(manifest_bytes).hexdigest()
-    assert actual_sha == EXPECTED_MANIFEST_SHA256, (
-        f"FAIL-CLOSED: Manifest digest mismatch: got {actual_sha}, expected {EXPECTED_MANIFEST_SHA256}"
+    require(
+        actual_sha == EXPECTED_MANIFEST_SHA256,
+        f"Manifest digest mismatch: got {actual_sha}, expected {EXPECTED_MANIFEST_SHA256}",
     )
 
     sha_lines = manifest_bytes.decode("utf-8").splitlines()
-    assert len(sha_lines) == 2131, f"FAIL-CLOSED: Expected 2131 manifest entries, got {len(sha_lines)}"
+    require(len(sha_lines) == 2131, f"Expected 2131 manifest entries, got {len(sha_lines)}")
     paths: list[str] = []
     for i, ln in enumerate(sha_lines):
         m = SHA_LINE_RE.match(ln)
-        assert m is not None, f"FAIL-CLOSED: Malformed SHA-256 line at index {i + 1}"
+        require(m is not None, f"Malformed SHA-256 line at index {i + 1}")
         paths.append(m.group(2))
-    assert len(set(paths)) == 2131, (
-        f"FAIL-CLOSED: Duplicate paths detected in manifest ({len(set(paths))} unique != 2131)"
-    )
+    require(len(set(paths)) == 2131, f"Duplicate paths detected in manifest ({len(set(paths))} unique != 2131)")
     print(f"  Verified all {len(REQUIRED_FILES)} packaged data files, pinned manifest SHA-256, and 2,131 unique entries [PASS]")
 
 
 def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
-    print("\n=== 1. Recomputing Table 2 (All 13 Primary Components, Global Holm, 10k Bootstrap & Secondary) ===")
+    print("\n=== 1. Recomputing Table 2 (All 13 Primary Components, df=47, Global Holm, 10k Bootstrap & Secondary) ===")
     mm = load_json("optionc_study2b_mmcn_confirmation_summary.json")
     mc = load_json("optionc_study2a_mcnf_confirmation_summary.json")
     holm_ref = load_json("optionc_study2_global_holm_summary.json")
 
     def vec(doc: dict[str, Any], arm: str, field: str = "y_primary") -> np.ndarray:
         arr = np.asarray(doc["target_id_vectors"][arm][field], dtype=float)
-        assert arr.size == 48, f"Expected 48 target observations, got {arr.size}"
+        require(arr.size == 48, f"Expected 48 target observations for {arm}.{field}, got {arr.size}")
         return arr
 
-    # All 13 primary component contrasts
     h1 = {
         "vs_Cold": paired_margin_test(vec(mm, "OptSet-Coord-EB"), vec(mm, "Cold-Start"), 0.25),
         "vs_NN": paired_margin_test(vec(mm, "OptSet-Coord-EB"), vec(mm, "Nearest-Context"), 0.25),
@@ -233,29 +245,30 @@ def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
         "saving_vs_NN": welch_one_sided(s_mm_nn, s_mc_nn),
     }
 
-    # Strictly verify ALL 11 paired primary component estimates, t-stats, and p-values (relative tolerance for tiny p)
     for hid, group in (("H_III_1", h1), ("H_III_2", h2), ("H_III_3", h3)):
         ref_group = holm_ref["components"][hid]
-        assert set(group.keys()) == set(ref_group.keys())
+        require(set(group.keys()) == set(ref_group.keys()), f"Component key mismatch in {hid}")
         for cname, c in group.items():
             ref = ref_group[cname]
-            assert_close(c["mean_a"], ref["mean_a"], 1e-10, f"{hid}.{cname} mean_a")
-            assert_close(c["mean_b"], ref["mean_b"], 1e-10, f"{hid}.{cname} mean_b")
-            assert_close(c["saving"], ref["mean_saving_sec"], 1e-10, f"{hid}.{cname} saving")
-            assert_close(c["t"], ref["t_stat"], 1e-10, f"{hid}.{cname} t_stat")
-            assert_rel_close(c["p"], ref["p_one_sided_t"], 1e-9, 1e-30, f"{hid}.{cname} p_one_sided_t")
+            require(c["n"] == int(ref["n_targets"]) == 48, f"{hid}.{cname} n_targets mismatch")
+            require(c["df"] == int(ref["df"]) == 47, f"{hid}.{cname} df mismatch: calc={c['df']}, ref={ref['df']}")
+            check_close(c["mean_a"], ref["mean_a"], 1e-10, f"{hid}.{cname} mean_a")
+            check_close(c["mean_b"], ref["mean_b"], 1e-10, f"{hid}.{cname} mean_b")
+            check_close(c["saving"], ref["mean_saving_sec"], 1e-10, f"{hid}.{cname} saving")
+            check_close(c["t"], ref["t_stat"], 1e-10, f"{hid}.{cname} t_stat")
+            check_rel_close(c["p"], ref["p_one_sided_t"], 1e-9, 1e-30, f"{hid}.{cname} p_one_sided_t")
 
-    # Strictly verify BOTH H_cross Welch interaction components
     ref_hc = holm_ref["components"]["H_cross"]
-    assert set(hcross.keys()) == set(ref_hc.keys())
+    require(set(hcross.keys()) == set(ref_hc.keys()), "Component key mismatch in H_cross")
     for cname, c in hcross.items():
         ref = ref_hc[cname]
-        assert_close(c["mean_a"], ref["mean_saving_profile_III"], 1e-10, f"H_cross.{cname} mean_III")
-        assert_close(c["mean_b"], ref["mean_saving_profile_II"], 1e-10, f"H_cross.{cname} mean_II")
-        assert_close(c["diff"], ref["interaction_diff_s"], 1e-10, f"H_cross.{cname} diff")
-        assert_close(c["t"], ref["t_stat"], 1e-10, f"H_cross.{cname} t_stat")
-        assert_close(c["df"], ref["df"], 1e-10, f"H_cross.{cname} df")
-        assert_rel_close(c["p"], ref["p_one_sided_t"], 1e-9, 1e-30, f"H_cross.{cname} p_one_sided_t")
+        require(int(ref["n_profile_III"]) == 48 and int(ref["n_profile_II"]) == 48, f"H_cross.{cname} n mismatch")
+        check_close(c["mean_a"], ref["mean_saving_profile_III"], 1e-10, f"H_cross.{cname} mean_III")
+        check_close(c["mean_b"], ref["mean_saving_profile_II"], 1e-10, f"H_cross.{cname} mean_II")
+        check_close(c["diff"], ref["interaction_diff_s"], 1e-10, f"H_cross.{cname} diff")
+        check_close(c["t"], ref["t_stat"], 1e-10, f"H_cross.{cname} t_stat")
+        check_close(c["df"], ref["df"], 1e-10, f"H_cross.{cname} df")
+        check_rel_close(c["p"], ref["p_one_sided_t"], 1e-9, 1e-30, f"H_cross.{cname} p_one_sided_t")
 
     raw_iut = {
         "H_III_1": max(c["p"] for c in h1.values()),
@@ -267,9 +280,8 @@ def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
     max_holm_err = 0.0
     for hid in ("H_III_1", "H_III_2", "H_III_3", "H_cross"):
         ref_p = holm_ref["global_holm_fwer_0.05_t"][hid]["holm_adj_p"]
-        max_holm_err = max(max_holm_err, assert_rel_close(adj_t[hid], ref_p, 1e-9, 1e-30, f"Holm {hid}"))
+        max_holm_err = max(max_holm_err, check_rel_close(adj_t[hid], ref_p, 1e-9, 1e-30, f"Holm {hid}"))
 
-    # 10,000-resample target-level bootstrap check (deterministic seed)
     rng = np.random.default_rng(20261201)
     raw_boot = {
         "H_III_1": max(
@@ -297,16 +309,15 @@ def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
     adj_boot = holm_adjust(raw_boot)
     for hid in ("H_III_1", "H_III_2", "H_III_3", "H_cross"):
         ref_bp = holm_ref["global_holm_fwer_0.05_boot"][hid]["holm_adj_p"]
-        assert_close(adj_boot[hid], ref_bp, 1e-12, f"Bootstrap Holm {hid}")
+        check_close(adj_boot[hid], ref_bp, 1e-12, f"Bootstrap Holm {hid}")
 
-    assert_close(hcross["saving_vs_CS_Warm"]["df"], 83.7, 0.05, "Welch df CS-Warm")
-    assert_close(hcross["saving_vs_CS_Warm"]["ci95"][0], 11.69, 0.01, "Welch CI95 lo CS-Warm")
-    assert_close(hcross["saving_vs_CS_Warm"]["ci95"][1], 15.94, 0.01, "Welch CI95 hi CS-Warm")
-    assert_close(hcross["saving_vs_NN"]["df"], 76.6, 0.05, "Welch df NN")
-    assert_close(hcross["saving_vs_NN"]["ci95"][0], 12.46, 0.01, "Welch CI95 lo NN")
-    assert_close(hcross["saving_vs_NN"]["ci95"][1], 17.08, 0.01, "Welch CI95 hi NN")
+    check_close(hcross["saving_vs_CS_Warm"]["df"], 83.7, 0.05, "Welch df CS-Warm")
+    check_close(hcross["saving_vs_CS_Warm"]["ci95"][0], 11.69, 0.01, "Welch CI95 lo CS-Warm")
+    check_close(hcross["saving_vs_CS_Warm"]["ci95"][1], 15.94, 0.01, "Welch CI95 hi CS-Warm")
+    check_close(hcross["saving_vs_NN"]["df"], 76.6, 0.05, "Welch df NN")
+    check_close(hcross["saving_vs_NN"]["ci95"][0], 12.46, 0.01, "Welch CI95 lo NN")
+    check_close(hcross["saving_vs_NN"]["ci95"][1], 17.08, 0.01, "Welch CI95 hi NN")
 
-    # All 4 secondary contrasts
     sec = {
         "Sec_1_MMCN_OptSetEB_vs_WitnessEB": paired_margin_test(vec(mm, "OptSet-Coord-EB"), vec(mm, "Witness-Coord-EB"), 0.0),
         "Sec_2_MMCN_OptSetEB_vs_LP1e4": paired_margin_test(vec(mm, "OptSet-Coord-EB"), vec(mm, "LP-Thresh-1e-4"), 0.0),
@@ -321,14 +332,15 @@ def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
     }
     for k, rk in ref_sec_map.items():
         r = holm_ref["secondary_mechanistic_contrasts"][rk]
-        assert_close(sec[k]["mean_a"], r["mean_a"], 1e-10, f"{k} mean_a")
-        assert_close(sec[k]["mean_b"], r["mean_b"], 1e-10, f"{k} mean_b")
-        assert_close(sec[k]["saving"], r["mean_saving_sec"], 1e-10, f"{k} saving")
-        assert_close(sec[k]["t"], r["t_stat"], 1e-10, f"{k} t")
-        assert_rel_close(sec[k]["p"], r["p_one_sided_t"], 1e-9, 1e-30, f"{k} p")
+        require(sec[k]["df"] == int(r["df"]) == 47, f"{k} df mismatch")
+        check_close(sec[k]["mean_a"], r["mean_a"], 1e-10, f"{k} mean_a")
+        check_close(sec[k]["mean_b"], r["mean_b"], 1e-10, f"{k} mean_b")
+        check_close(sec[k]["saving"], r["mean_saving_sec"], 1e-10, f"{k} saving")
+        check_close(sec[k]["t"], r["t_stat"], 1e-10, f"{k} t")
+        check_rel_close(sec[k]["p"], r["p_one_sided_t"], 1e-9, 1e-30, f"{k} p")
 
     rel_red_wit = 100.0 * sec["Sec_1_MMCN_OptSetEB_vs_WitnessEB"]["saving"] / sec["Sec_1_MMCN_OptSetEB_vs_WitnessEB"]["mean_b"]
-    assert_close(rel_red_wit, 38.50275792, 1e-4, "Sec 1 relative reduction %")
+    check_close(rel_red_wit, 38.50275792, 1e-4, "Sec 1 relative reduction %")
 
     rows: list[dict[str, Any]] = []
     for hid, group in [("H_III_1", h1), ("H_III_2", h2), ("H_III_3", h3)]:
@@ -377,17 +389,17 @@ def verify_table2_study2_holm_and_bootstrap(verify_only: bool) -> float:
         rows,
         verify_only,
     )
-    print(f"  All 13/13 primary component estimates/t/p + 4 Holm + 10k bootstrap (floor 0.0004) + 4/4 secondary checks PASSED (max Holm diff={max_holm_err:.2e})")
+    print(f"  All 13/13 primary components (incl. df=47 & Welch df) + 4 Holm + 10k bootstrap (0.0004) + 4/4 secondary checks PASSED (max Holm diff={max_holm_err:.2e})")
     return max_holm_err
 
 
 def verify_table3_and_ec9_ec10(verify_only: bool) -> None:
-    print("\n=== 2. Recomputing Table 3 & Tables EC.9-EC.10 (All 20 Per-Archive ID Means, CP95% CIs & Fixing) ===")
+    print("\n=== 2. Recomputing Table 3 & Tables EC.9-EC.10 (Exact 10-Arm Sets, 20/20 Archive Means, CP95% & Fixing) ===")
     mm = load_json("optionc_study2b_mmcn_confirmation_summary.json")
     mc = load_json("optionc_study2a_mcnf_confirmation_summary.json")
     pa = load_json("study2_per_archive_id_means.json")
 
-    assert pa["n_blocks_total"] == 288, f"Expected 288 total Study 2 blocks, got {pa['n_blocks_total']}"
+    require(pa["n_blocks_total"] == 288, f"Expected 288 total Study 2 blocks, got {pa['n_blocks_total']}")
 
     expected_fix = {
         "mmcn_p1": {
@@ -442,7 +454,16 @@ def verify_table3_and_ec9_ec10(verify_only: bool) -> None:
     ]:
         fam_pa = pa["families"][fam]
         arm_order = fam_pa["arm_order"]
-        assert len(arm_order) == 10
+        expected_arms = set(expected_arch_id_y[fam].keys())
+        require(
+            len(arm_order) == 10 and set(arm_order) == expected_arms,
+            f"{fam} arm_order must contain the exact 10 unique expected arms, got {arm_order}",
+        )
+        for sp in ("test_id", ood_a, ood_b):
+            require(set(fam_pa["by_split"][sp]["archive_0"].keys()) == expected_arms, f"{fam} {sp} arch0 arm set mismatch")
+            require(set(fam_pa["by_split"][sp]["archive_1"].keys()) == expected_arms, f"{fam} {sp} arch1 arm set mismatch")
+            require(set(doc["by_split"][sp]["arms"].keys()) == expected_arms, f"{fam} {sp} summary arm set mismatch")
+
         ec_rows: list[dict[str, Any]] = []
 
         for arm in arm_order:
@@ -453,30 +474,31 @@ def verify_table3_and_ec9_ec10(verify_only: bool) -> None:
                 sum_arm = doc["by_split"][sp]["arms"][arm]
 
                 n_tot = a0["n_blocks"] + a1["n_blocks"]
-                assert n_tot == sum_arm["n_blocks"]
+                require(n_tot == sum_arm["n_blocks"], f"{fam} {sp} {arm} n_blocks mismatch")
                 y_pool = 0.5 * (a0["y_primary_mean_s"] + a1["y_primary_mean_s"])
-                assert_close(y_pool, sum_arm["y_primary_mean_s"], 1e-9, f"{fam} {sp} {arm} y_primary")
+                check_close(y_pool, sum_arm["y_primary_mean_s"], 1e-9, f"{fam} {sp} {arm} y_primary")
                 tdu_pool = 0.5 * (a0["t_disc_uref_mean_s"] + a1["t_disc_uref_mean_s"])
-                assert_close(tdu_pool, sum_arm["t_disc_uref_mean_s"], 1e-9, f"{fam} {sp} {arm} t_disc_uref")
+                check_close(tdu_pool, sum_arm["t_disc_uref_mean_s"], 1e-9, f"{fam} {sp} {arm} t_disc_uref")
 
                 g_tot = a0["n_good"] + a1["n_good"]
                 b_tot = a0["n_bad"] + a1["n_bad"]
                 am_tot = a0["n_ambig"] + a1["n_ambig"]
                 u_tot = a0["n_uncertified"] + a1["n_uncertified"]
-                assert g_tot + b_tot + am_tot + u_tot == n_tot
-                assert b_tot == sum_arm["B30"]["n_bad"]
-                assert am_tot == sum_arm["B30"]["n_ambig"]
-                assert_close(g_tot / n_tot, sum_arm["B30"]["delivered_good_rate"], 1e-12, f"{fam} {sp} {arm} good_rate")
+                require(g_tot + b_tot + am_tot + u_tot == n_tot, f"{fam} {sp} {arm} partition mismatch")
+                require(b_tot == sum_arm["B30"]["n_bad"], f"{fam} {sp} {arm} n_bad mismatch")
+                require(am_tot == sum_arm["B30"]["n_ambig"], f"{fam} {sp} {arm} n_ambig mismatch")
+                check_close(g_tot / n_tot, sum_arm["B30"]["delivered_good_rate"], 1e-12, f"{fam} {sp} {arm} good_rate")
 
-                per_arch_ref = {entry["archive_id"]: entry for entry in sum_arm["per_archive_safety_B30"]}
+                per_arch_ref = {int(entry["archive_id"]): entry for entry in sum_arm["per_archive_safety_B30"]}
+                require(set(per_arch_ref.keys()) == {0, 1}, f"{fam} {sp} {arm} per_archive_safety_B30 archive set mismatch")
                 for aid, ad in ((0, a0), (1, a1)):
                     cp_lo, cp_hi = clopper_pearson_95(ad["n_bad"], ad["n_blocks"])
                     ref_entry = per_arch_ref[aid]
-                    assert ad["n_good"] == ref_entry["n_good"]
-                    assert ad["n_bad"] == ref_entry["n_bad"]
-                    assert ad["n_ambig"] == ref_entry["n_ambig"]
-                    assert_close(cp_lo, ref_entry["cp95_bad"][0], 1e-12, f"{fam} {sp} {arm} arch{aid} cp95_lo")
-                    assert_close(cp_hi, ref_entry["cp95_bad"][1], 1e-12, f"{fam} {sp} {arm} arch{aid} cp95_hi")
+                    require(ad["n_good"] == ref_entry["n_good"], f"{fam} {sp} {arm} arch{aid} n_good mismatch")
+                    require(ad["n_bad"] == ref_entry["n_bad"], f"{fam} {sp} {arm} arch{aid} n_bad mismatch")
+                    require(ad["n_ambig"] == ref_entry["n_ambig"], f"{fam} {sp} {arm} arch{aid} n_ambig mismatch")
+                    check_close(cp_lo, ref_entry["cp95_bad"][0], 1e-12, f"{fam} {sp} {arm} arch{aid} cp95_lo")
+                    check_close(cp_hi, ref_entry["cp95_bad"][1], 1e-12, f"{fam} {sp} {arm} arch{aid} cp95_hi")
 
                 split_totals[sp] = {
                     "y_pool": y_pool,
@@ -499,19 +521,19 @@ def verify_table3_and_ec9_ec10(verify_only: bool) -> None:
             id_a0 = split_totals["test_id"]["a0"]
             id_a1 = split_totals["test_id"]["a1"]
             exp_y0, exp_y1 = expected_arch_id_y[fam][arm]
-            assert_close(round(id_a0["y_primary_mean_s"], 2), exp_y0, 1e-9, f"{fam} {arm} arch0 ID Y")
-            assert_close(round(id_a1["y_primary_mean_s"], 2), exp_y1, 1e-9, f"{fam} {arm} arch1 ID Y")
+            check_close(round(id_a0["y_primary_mean_s"], 2), exp_y0, 1e-9, f"{fam} {arm} arch0 ID Y")
+            check_close(round(id_a1["y_primary_mean_s"], 2), exp_y1, 1e-9, f"{fam} {arm} arch1 ID Y")
 
             fix_mean = None
             if id_a0["n_fixed_binaries_mean"] is not None:
                 fix_mean = 0.5 * (id_a0["n_fixed_binaries_mean"] + id_a1["n_fixed_binaries_mean"])
-                assert_close(round(fix_mean, 1), expected_fix[fam][arm], 1e-9, f"{fam} {arm} fix_mean")
+                check_close(round(fix_mean, 1), expected_fix[fam][arm], 1e-9, f"{fam} {arm} fix_mean")
 
             for sp in ("test_id", ood_a, ood_b):
                 if fam == "mcnf_b" and sp == "test_id" and arm == "LP-Thresh-1e-4":
-                    assert split_totals[sp]["am"] == 2
+                    require(split_totals[sp]["am"] == 2, "MCNF LP-Thresh-1e-4 ID must have 2 AMBIGUOUS")
                 else:
-                    assert split_totals[sp]["am"] == 0
+                    require(split_totals[sp]["am"] == 0, f"{fam} {sp} {arm} must have 0 AMBIGUOUS")
 
             cp0 = clopper_pearson_95(id_a0["n_bad"], id_a0["n_blocks"])
             cp1 = clopper_pearson_95(id_a1["n_bad"], id_a1["n_blocks"])
@@ -551,11 +573,13 @@ def verify_table3_and_ec9_ec10(verify_only: bool) -> None:
                 "ood_b_bad": split_totals[ood_b]["b"],
             })
 
+        require(len(ec_rows) == 10, f"Expected 10 rows in {ec_csv}")
         write_csv(ec_csv, list(ec_rows[0].keys()), ec_rows, verify_only)
 
+    require(len(t3_rows) == 20, "Expected 20 rows in table3_study2_safety_and_fixing.csv")
     write_csv("table3_study2_safety_and_fixing.csv", list(t3_rows[0].keys()), t3_rows, verify_only)
-    assert tuple(tot_eb_b0) == (191, 0, 0, 97), f"EB+B0 total mismatch: {tot_eb_b0}"
-    print("  Verified all 288 blocks, all 20/20 archive-specific ID means, all per-archive ID (n=48) & OOD (n=12) CP95% CIs, fixing means, and EB+B0 = (191, 0, 0, 97) [PASS]")
+    require(tuple(tot_eb_b0) == (191, 0, 0, 97), f"EB+B0 total mismatch: {tot_eb_b0}")
+    print("  Verified exact 10-arm sets, all 288 blocks, all 20/20 archive ID means, ID (n=48) & OOD (n=12) CP95% CIs, fixing means, and EB+B0 = (191, 0, 0, 97) [PASS]")
 
 
 def verify_table_ec8_six_diagnostics(verify_only: bool) -> None:
@@ -571,20 +595,20 @@ def verify_table_ec8_six_diagnostics(verify_only: bool) -> None:
     rows: list[dict[str, Any]] = []
     for fam, aid, eq_a, eb_a, gw, geb, geq, th, lpf, lpex, lpu, ebi, kc, n0c, kw, n0w in expected:
         d = load_json(f"stage2_diag/{fam}_archive_{aid}_diag.json")
-        assert d["archive_id"] == aid
-        assert_close(round(100.0 * d["equiv_oof_acc"], 1), eq_a, 1e-9, f"{fam} a{aid} eq_acc")
-        assert_close(round(100.0 * d["eb_oof_acc"], 1), eb_a, 1e-9, f"{fam} a{aid} eb_acc")
-        assert_close(round(d["gamma_witness_eb"], 3), gw, 1e-9, f"{fam} a{aid} g_wit")
-        assert_close(d["gamma_optset_eb"], geb, 1e-9, f"{fam} a{aid} g_eb")
-        assert_close(d["gamma_optset_equiv"], geq, 1e-9, f"{fam} a{aid} g_eq")
-        assert_close(d["theta_optset_lp"], th, 1e-9, f"{fam} a{aid} theta_lp")
+        require(int(d["archive_id"]) == aid, f"{fam} diag archive_id mismatch")
+        check_close(round(100.0 * d["equiv_oof_acc"], 1), eq_a, 1e-9, f"{fam} a{aid} eq_acc")
+        check_close(round(100.0 * d["eb_oof_acc"], 1), eb_a, 1e-9, f"{fam} a{aid} eb_acc")
+        check_close(round(d["gamma_witness_eb"], 3), gw, 1e-9, f"{fam} a{aid} g_wit")
+        check_close(d["gamma_optset_eb"], geb, 1e-9, f"{fam} a{aid} g_eb")
+        check_close(d["gamma_optset_equiv"], geq, 1e-9, f"{fam} a{aid} g_eq")
+        check_close(d["theta_optset_lp"], th, 1e-9, f"{fam} a{aid} theta_lp")
         lp_p = d["optset_probe_audit"]["lp"]["probe_status_counts"]
-        assert (lp_p["found"], lp_p["proven_excluded"], lp_p["unresolved"]) == (lpf, lpex, lpu)
-        assert d["optset_probe_audit"]["eb"]["n_probe_improved_over_witness"] == ebi
-        assert_close(round(d["cs_cold_kappa"], 5), kc, 1e-9, f"{fam} a{aid} k_cold")
-        assert d["cs_cold_n_zero"] == n0c
-        assert_close(round(d["cs_warm_kappa"], 5), kw, 1e-9, f"{fam} a{aid} k_warm")
-        assert d["cs_warm_n_zero"] == n0w
+        require((lp_p["found"], lp_p["proven_excluded"], lp_p["unresolved"]) == (lpf, lpex, lpu), f"{fam} a{aid} LP probe counts mismatch")
+        require(int(d["optset_probe_audit"]["eb"]["n_probe_improved_over_witness"]) == ebi, f"{fam} a{aid} EB probe improvement mismatch")
+        check_close(round(d["cs_cold_kappa"], 5), kc, 1e-9, f"{fam} a{aid} k_cold")
+        require(int(d["cs_cold_n_zero"]) == n0c, f"{fam} a{aid} n0_cold mismatch")
+        check_close(round(d["cs_warm_kappa"], 5), kw, 1e-9, f"{fam} a{aid} k_warm")
+        require(int(d["cs_warm_n_zero"]) == n0w, f"{fam} a{aid} n0_warm mismatch")
 
         rows.append({
             "family": fam,
@@ -607,7 +631,7 @@ def verify_table_ec8_six_diagnostics(verify_only: bool) -> None:
 
 
 def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
-    print("\n=== 4. Recomputing Table EC.11 (Full IEEE-754 Unrounded Costs & Savings, 50% & 100%) ===")
+    print("\n=== 4. Recomputing Table EC.11 (Exact Archive Set {0, 1}, Full IEEE-754 Unrounded Costs & Savings) ===")
     be = load_json("optionc_study2_breakeven_audit.json")
     pa = load_json("study2_per_archive_id_means.json")
     ec_costs = pa["exact_cost_scalars_mmcn_p1"]
@@ -615,10 +639,13 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
     for aid in (0, 1):
         m_id = pa["families"]["mcnf_b"]["by_split"]["test_id"][f"archive_{aid}"]
         for arm in ("OptSet-Coord-EB", "OptSet-Coord-Equiv", "Witness-Coord-EB", "CS-WarmLocPred"):
-            assert m_id["Cold-Start"]["y_primary_mean_s"] - m_id[arm]["y_primary_mean_s"] < 0.0
-            assert m_id["Nearest-Context"]["y_primary_mean_s"] - m_id[arm]["y_primary_mean_s"] < 0.0
+            require(m_id["Cold-Start"]["y_primary_mean_s"] - m_id[arm]["y_primary_mean_s"] < 0.0, f"MCNF a{aid} {arm} vs Cold expected negative")
+            require(m_id["Nearest-Context"]["y_primary_mean_s"] - m_id[arm]["y_primary_mean_s"] < 0.0, f"MCNF a{aid} {arm} vs NN expected negative")
 
-    # Expected displayed Table EC.11 cells (c_inc, c_full, inc, full, net_nn)
+    archives = be["families"]["mmcn_p1"]["archives"]
+    archive_ids = [int(a["archive_id"]) for a in archives]
+    require(len(archive_ids) == 2 and set(archive_ids) == {0, 1}, f"Expected exact MMCN archives {{0, 1}}, got {archive_ids}")
+
     expected_ec11 = {
         0: {
             "OptSet-EB (50%)": (284.6, 4771.6, 18.2, 305.5, 187.5),
@@ -644,7 +671,7 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
     s2b = float(ec_costs["s2b_dual_lstm_fit_sec_avg_exact"])
     rows: list[dict[str, Any]] = []
 
-    for a_be in be["families"]["mmcn_p1"]["archives"]:
+    for a_be in archives:
         aid = int(a_be["archive_id"])
         arch_costs = ec_costs["archives"][f"archive_{aid}"]
         diag = load_json(f"stage2_diag/mmcn_p1_archive_{aid}_diag.json")
@@ -654,12 +681,11 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
         s1_60 = float(arch_costs["s1_60_trn_refs_sec_exact"])
         s1b_warm = float(arch_costs["s1b_60_trn_warm_sec_exact"])
 
-        # Cross-check exact scalars against hundredth-rounded breakeven audit JSON
-        assert_close(round(s1_120, 2), a_be["s1_120_refs_sec"], 1e-9, f"a{aid} s1_120")
-        assert_close(round(s1_60, 2), a_be["s1_60_trn_refs_sec"], 1e-9, f"a{aid} s1_60")
-        assert_close(round(s1b_warm, 2), a_be["s1b_60_trn_warm_sec"], 1e-9, f"a{aid} s1b_warm")
-        assert_close(round(s2a, 2), a_be["s2a_dual_loc_train_sec_avg"], 1e-9, f"a{aid} s2a")
-        assert_close(round(s2b, 2), a_be["s2b_dual_lstm_fit_sec_avg"], 1e-9, f"a{aid} s2b")
+        check_close(round(s1_120, 2), a_be["s1_120_refs_sec"], 1e-9, f"a{aid} s1_120")
+        check_close(round(s1_60, 2), a_be["s1_60_trn_refs_sec"], 1e-9, f"a{aid} s1_60")
+        check_close(round(s1b_warm, 2), a_be["s1b_60_trn_warm_sec"], 1e-9, f"a{aid} s1b_warm")
+        check_close(round(s2a, 2), a_be["s2a_dual_loc_train_sec_avg"], 1e-9, f"a{aid} s2a")
+        check_close(round(s2b, 2), a_be["s2b_dual_lstm_fit_sec_avg"], 1e-9, f"a{aid} s2b")
 
         mm_id = pa["families"]["mmcn_p1"]["by_split"]["test_id"][f"archive_{aid}"]
         y_cold = mm_id["Cold-Start"]["y_primary_mean_s"]
@@ -684,15 +710,15 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
             n_net_nn = (c_net_nn / sn) if sn > 0.0 else None
 
             exp_cinc, exp_cfull, exp_inc, exp_full, exp_nn = expected_ec11[aid][label]
-            assert_close(round(c_inc, 1), exp_cinc, 1e-9, f"EC.11 a{aid} {label} c_inc")
-            assert_close(round(c_full, 1), exp_cfull, 1e-9, f"EC.11 a{aid} {label} c_full")
-            assert_close(round(n_inc, 1), exp_inc, 1e-9, f"EC.11 a{aid} {label} inc")
-            assert_close(round(n_full, 1), exp_full, 1e-9, f"EC.11 a{aid} {label} full")
+            check_close(round(c_inc, 1), exp_cinc, 1e-9, f"EC.11 a{aid} {label} c_inc")
+            check_close(round(c_full, 1), exp_cfull, 1e-9, f"EC.11 a{aid} {label} c_full")
+            check_close(round(n_inc, 1), exp_inc, 1e-9, f"EC.11 a{aid} {label} inc")
+            check_close(round(n_full, 1), exp_full, 1e-9, f"EC.11 a{aid} {label} full")
             if exp_nn is None:
-                assert n_net_nn is None
+                require(n_net_nn is None, f"EC.11 a{aid} {label} net_nn expected None")
             else:
-                assert n_net_nn is not None
-                assert_close(round(n_net_nn, 1), exp_nn, 1e-9, f"EC.11 a{aid} {label} net_nn")
+                require(n_net_nn is not None, f"EC.11 a{aid} {label} net_nn expected finite")
+                check_close(round(n_net_nn, 1), exp_nn, 1e-9, f"EC.11 a{aid} {label} net_nn")
 
             rows.append({
                 "archive_id": aid,
@@ -708,10 +734,11 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
 
         sw = y_wit - mm_id["OptSet-Coord-EB"]["y_primary_mean_s"]
         probes_payback = float(cal["optset_eb"]) / sw
-        assert_close(round(probes_payback, 1), expected_ec11[aid]["Probes_vs_Witness"], 1e-9, f"EC.11 a{aid} probes_vs_wit")
+        check_close(round(probes_payback, 1), expected_ec11[aid]["Probes_vs_Witness"], 1e-9, f"EC.11 a{aid} probes_vs_wit")
 
+    require(len(rows) == 12, "Expected 12 rows in table_ec11_study2_breakeven.csv")
     write_csv("table_ec11_study2_breakeven.csv", list(rows[0].keys()), rows, verify_only)
-    print("  Verified all Table EC.11 costs & crossovers from unrounded IEEE-754 inputs (Arch 0 C_full=4,771.6, CS-Warm 100%=5,688.9; Arch 1 Net vs NN=3,797.8) [PASS]")
+    print("  Verified exact archive set {0, 1} & all Table EC.11 costs/crossovers from unrounded IEEE-754 inputs (4,771.6 / 5,688.9 / 3,797.8) [PASS]")
 
 
 def verify_229_receipts_ledger(verify_only: bool) -> None:
@@ -724,9 +751,9 @@ def verify_229_receipts_ledger(verify_only: bool) -> None:
 
     receipts = r229_doc["receipts"]
     embedded = mm["receipts"] + mc["receipts"]
-    assert r229_doc["n_receipts"] == 229 and len(receipts) == 229
-    assert len(embedded) == 229
-    assert receipts == embedded, "FAIL-CLOSED: study2_receipts_229.json disagrees with embedded family receipts"
+    require(int(r229_doc["n_receipts"]) == 229 and len(receipts) == 229, "Expected 229 receipts in study2_receipts_229.json")
+    require(len(embedded) == 229, f"Expected 229 embedded receipts, got {len(embedded)}")
+    require(receipts == embedded, "study2_receipts_229.json disagrees with embedded family receipts")
 
     pre_stages = {"stage1_sources", "stage1b_trn_warm", "stage2a_train_loc", "stage2b_fit_lstm", "stage2c_cal_all", "stage2d_finalize"}
     by_stage: dict[str, dict[str, float | int]] = {}
@@ -748,23 +775,23 @@ def verify_229_receipts_ledger(verify_only: bool) -> None:
         entry["eff_h"] = float(entry["eff_h"]) + eh
         entry["item_h"] = float(entry["item_h"]) + ih
 
-    assert rcpt_sum["n_receipts"] == 229
-    assert_close(rcpt_sum["pre_gate_eff_h"], pre_eff, 1e-9, "pre_gate_eff_h")
-    assert_close(rcpt_sum["post_gate_eff_h"], post_eff, 1e-9, "post_gate_eff_h")
-    assert_close(rcpt_sum["total_eff_h"], tot_eff, 1e-9, "total_eff_h")
-    assert_close(rcpt_sum["total_item_h"], tot_item, 1e-9, "total_item_h")
-    assert_close(holm["total_paid_core_hours_combined"], tot_eff, 1e-6, "holm total_paid_core_hours_combined")
-    assert_close(holm["total_item_wall_core_hours_combined"], tot_item, 1e-6, "holm total_item_wall_core_hours_combined")
-    assert pre_eff <= 28.10 and tot_eff <= 60.0
+    require(int(rcpt_sum["n_receipts"]) == 229, f"Receipt summary n_receipts={rcpt_sum['n_receipts']} != 229")
+    check_close(rcpt_sum["pre_gate_eff_h"], pre_eff, 1e-9, "pre_gate_eff_h")
+    check_close(rcpt_sum["post_gate_eff_h"], post_eff, 1e-9, "post_gate_eff_h")
+    check_close(rcpt_sum["total_eff_h"], tot_eff, 1e-9, "total_eff_h")
+    check_close(rcpt_sum["total_item_h"], tot_item, 1e-9, "total_item_h")
+    check_close(holm["total_paid_core_hours_combined"], tot_eff, 1e-6, "holm total_paid_core_hours_combined")
+    check_close(holm["total_item_wall_core_hours_combined"], tot_item, 1e-6, "holm total_item_wall_core_hours_combined")
+    require(pre_eff <= 28.10 and tot_eff <= 60.0, "Budget cap exceeded")
 
-    assert set(rcpt_sum["by_stage"].keys()) == set(by_stage.keys())
+    require(set(rcpt_sum["by_stage"].keys()) == set(by_stage.keys()), "Stage key set mismatch in receipt summary")
     rows: list[dict[str, Any]] = []
     for k in sorted(by_stage.keys()):
         calc = by_stage[k]
         ref = rcpt_sum["by_stage"][k]
-        assert int(ref["n"]) == int(calc["n"]), f"Stage {k} count mismatch"
-        assert_close(ref["eff_h"], calc["eff_h"], 1e-9, f"Stage {k} eff_h")
-        assert_close(ref["item_h"], calc["item_h"], 1e-9, f"Stage {k} item_h")
+        require(int(ref["n"]) == int(calc["n"]), f"Stage {k} count mismatch")
+        check_close(ref["eff_h"], calc["eff_h"], 1e-9, f"Stage {k} eff_h")
+        check_close(ref["item_h"], calc["item_h"], 1e-9, f"Stage {k} item_h")
         rows.append({
             "stage_status": k,
             "n_receipts": calc["n"],
@@ -776,28 +803,65 @@ def verify_229_receipts_ledger(verify_only: bool) -> None:
 
 
 def verify_study1_copied_sealed_summaries(verify_only: bool) -> None:
-    print("\n=== 6. [COPIED SEALED SUMMARY CHECK] Verifying Study 1 (Table 1 & Tables EC.3-EC.7) ===")
+    print("\n=== 6. [COPIED SEALED SUMMARY CHECK] Verifying ALL Study 1 Tables Cell-by-Cell (Table 1 & EC.3-EC.7) ===")
     s1 = load_json("phase1b_tracka_confirmation_summary.json")
     s1d = load_json("phase1b_tracka_v2_diagnostics.json")
     s1a = load_json("phase1b_tracka_v2_reporting_addendum.json")
     lp = load_json("path2a_dev_gate_summary.json")
 
-    # Table 1 Panel A
+    # --- Table 1 Panel A: all 6 confirmatory paired contrasts + H1/H2/H3 Holm IUT ---
     hf = s1["primary_holm_tests"]["holm_family_results"]
-    assert_close(hf["H1"]["iut_p_value"], 0.99633201, 1e-6, "S1 H1 p_IUT")
-    assert_close(hf["H2"]["iut_p_value"], 0.99999517, 1e-6, "S1 H2 p_IUT")
-    assert_close(hf["H3"]["iut_p_value"], 0.9944, 5e-4, "S1 H3 p_IUT")
-    assert not hf["H1"]["confirmed_stat_and_practical"]
-    assert not hf["H2"]["confirmed_stat_and_practical"]
-    assert not hf["H3"]["confirmed_stat_and_practical"]
+    pw = s1["primary_holm_tests"]["pairwise_welch_satterthwaite"]
+    t1_panel_a = [
+        ("FullDom-Q120-LPComp", 7.175, 0.566, 0.410, 1.38, 141.7, 0.0850),
+        ("NearestContext-LPComp", 5.414, -1.195, 0.439, -2.72, 142.0, 0.9963),
+        ("Rstar-Cut-Only", 5.144, -1.465, 0.319, -4.59, 141.4, 1.0000),
+        ("Monolithic-Static-RstarQ", 8.429, 1.820, 0.260, 6.99, 142.0, 0.0),
+        ("EpochMatched-Static-RstarQ", 6.701, 0.092, 0.100, 0.92, 133.2, 0.1795),
+        ("CutGen-Portfolio", 5.782, -0.827, 0.322, -2.57, 134.7, 0.9944),
+    ]
+    for ck, yb, dlt, se, ts, nu, pv in t1_panel_a:
+        r = pw[ck]
+        check_close(round(r["pooled_capped_mean_comparator"], 3), yb, 1e-9, f"T1A {ck} mean_b")
+        check_close(round(r["delta_hat"], 3), dlt, 1e-9, f"T1A {ck} delta")
+        check_close(round(r["se_welch_satterthwaite"], 3), se, 1e-9, f"T1A {ck} se")
+        check_close(round(r["T_stat"], 2), ts, 1e-9, f"T1A {ck} T")
+        check_close(round(r["df_nu"], 1), nu, 1e-9, f"T1A {ck} df")
+        if pv > 0.0:
+            check_close(round(r["p_value_one_sided"], 4), pv, 1e-9, f"T1A {ck} p")
+        else:
+            require(float(r["p_value_one_sided"]) < 1e-10, f"T1A {ck} p expected <1e-10")
+    check_close(hf["H1"]["iut_p_value"], 0.99633201, 1e-6, "S1 H1 p_IUT")
+    check_close(hf["H2"]["iut_p_value"], 0.99999517, 1e-6, "S1 H2 p_IUT")
+    check_close(hf["H3"]["iut_p_value"], 0.9944, 5e-4, "S1 H3 p_IUT")
+    require(not hf["H1"]["confirmed_stat_and_practical"] and not hf["H2"]["confirmed_stat_and_practical"] and not hf["H3"]["confirmed_stat_and_practical"], "S1 H1-H3 expected unconfirmed")
 
-    # Table 1 Panel B: directly recompute Welch-Satterthwaite YA vs NN from packaged 144 paired target differences
+    # --- Table 1 Panel B: all 4 exploratory contrasts + direct 144-target recomputation of YA vs NN ---
     ex = s1a["R8_P1_2_direct_exploratory_paired_contrasts"]
+    for ck, ya, yb, dlt, se, ts, nu in [
+        ("ID_Y_stat_YA_vs_Cold", 5.144, 12.154, 7.010, 0.461, 15.19, 141.9),
+        ("ID_Y_stat_YA_vs_Y", 5.144, 11.727, 6.583, 0.431, 15.26, 138.2),
+        ("ID_Y_stat_YA_vs_NN", 5.144, 5.414, 0.270, 0.350, 0.77, 118.7),
+    ]:
+        r = ex[ck]
+        check_close(round(r["pooled_mean_arm_a"], 3), ya, 1e-9, f"T1B {ck} a")
+        check_close(round(r["pooled_mean_arm_b"], 3), yb, 1e-9, f"T1B {ck} b")
+        check_close(round(r["delta_hat"], 3), dlt, 1e-9, f"T1B {ck} d")
+        check_close(round(r["se_welch_satterthwaite"], 3), se, 1e-9, f"T1B {ck} se")
+        check_close(round(r["T_stat"], 2), ts, 1e-9, f"T1B {ck} T")
+        check_close(round(r["df_nu"], 1), nu, 1e-9, f"T1B {ck} df")
+    nn_cold = [x for x in s1d["extra_welch_satterthwaite_contrasts"]["ID_Y_stat_2pct"] if x["arm_a"] == "NearestContext-LPComp" and x["arm_b"] == "Online-Cold"]
+    require(len(nn_cold) == 1, "Missing NearestContext-LPComp vs Online-Cold extra contrast")
+    check_close(round(nn_cold[0]["pooled_delta_b_minus_a"], 3), 6.740, 1e-9, "T1B NN vs Cold delta")
+    check_close(round(nn_cold[0]["se"], 3), 0.393, 1e-9, "T1B NN vs Cold se")
+    check_close(round(nn_cold[0]["t_stat"], 2), 17.14, 1e-9, "T1B NN vs Cold T")
+    check_close(round(nn_cold[0]["df"], 1), 141.6, 1e-9, "T1B NN vs Cold df")
+
     ya_nn = ex["ID_Y_stat_YA_vs_NN"]
     diffs_dict = ya_nn["target_level_paired_diffs_144"]
     d_prim = np.asarray([v for k, v in diffs_dict.items() if k.startswith("F_primary|")], dtype=float)
     d_mix = np.asarray([v for k, v in diffs_dict.items() if k.startswith("F_mixed|")], dtype=float)
-    assert d_prim.size == 72 and d_mix.size == 72
+    require(d_prim.size == 72 and d_mix.size == 72, "Expected 72 Primary + 72 Mixed target paired diffs")
     delta_recomp = 0.5 * (float(np.mean(d_prim)) + float(np.mean(d_mix)))
     v_p = float(np.var(d_prim, ddof=1)) / (4.0 * 72.0)
     v_m = float(np.var(d_mix, ddof=1)) / (4.0 * 72.0)
@@ -805,83 +869,152 @@ def verify_study1_copied_sealed_summaries(verify_only: bool) -> None:
     t_recomp = delta_recomp / se_recomp
     nu_recomp = ((v_p + v_m) ** 2) / ((v_p ** 2) / 71.0 + (v_m ** 2) / 71.0)
     p2_recomp = float(2.0 * stats.t.sf(abs(t_recomp), df=nu_recomp))
-    assert_close(delta_recomp, ya_nn["delta_hat"], 1e-6, "S1 YA vs NN delta")
-    assert_close(se_recomp, ya_nn["se_welch_satterthwaite"], 1e-6, "S1 YA vs NN se")
-    assert_close(t_recomp, ya_nn["T_stat"], 1e-5, "S1 YA vs NN T")
-    assert_close(nu_recomp, ya_nn["df_nu"], 1e-4, "S1 YA vs NN df")
-    assert_close(p2_recomp, ya_nn["p_two_sided"], 1e-6, "S1 YA vs NN p_two_sided")
+    check_close(delta_recomp, ya_nn["delta_hat"], 1e-6, "S1 YA vs NN delta")
+    check_close(se_recomp, ya_nn["se_welch_satterthwaite"], 1e-6, "S1 YA vs NN se")
+    check_close(t_recomp, ya_nn["T_stat"], 1e-5, "S1 YA vs NN T")
+    check_close(nu_recomp, ya_nn["df_nu"], 1e-4, "S1 YA vs NN df")
+    check_close(p2_recomp, ya_nn["p_two_sided"], 1e-6, "S1 YA vs NN p_two_sided")
 
-    # Table EC.3: all 10 arms x Primary & Mixed ID Y, Stat/Glob delivery %, ID/OOD T_K
+    # --- Table EC.3: all 10 arms x Primary & Mixed (incl. N_BE_full vs Cold) ---
     ec3_expected = [
-        # (key, prim_Y, prim_stat%, prim_glob%, prim_idTK, prim_oodTK, mix_Y, mix_stat%, mix_glob%, mix_idTK, mix_oodTK)
-        ("Online-Cold", 14.55, 100.0, 100.0, 14.54, 14.62, 9.76, 100.0, 100.0, 8.46, 9.42),
-        ("Y-Cut-Only-Baseline", 13.79, 100.0, 19.8, 13.46, 13.48, 9.66, 100.0, 22.2, 8.03, 8.26),
-        ("Rstar-Cut-Only", 6.34, 100.0, 0.0, 2.65, 2.40, 3.95, 100.0, 0.0, 1.92, 1.91),
-        ("FullDom-Q60-LPComp", 7.78, 99.7, 99.7, 2.21, 3.39, 6.25, 99.7, 99.7, 1.34, 2.37),
-        ("FullDom-Q120-LPComp", 8.40, 99.3, 99.3, 2.54, 3.92, 5.95, 99.3, 99.3, 1.37, 1.95),
-        ("NearestContext-LPComp", 6.05, 100.0, 100.0, 0.76, 1.30, 4.78, 100.0, 100.0, 0.67, 0.77),
-        ("Monolithic-Static-RstarQ", 9.84, 91.3, 5.6, 1.30, 1.65, 7.02, 99.0, 27.8, 0.94, 1.25),
-        ("EpochMatched-Static-RstarQ", 7.25, 91.0, 5.2, 1.20, 1.51, 6.16, 94.8, 27.4, 0.92, 1.13),
-        ("Dynamic-RstarQ", 7.15, 91.3, 8.3, 1.17, 1.53, 6.07, 95.5, 30.2, 0.84, 1.12),
-        ("CutGen-Portfolio", 7.23, 94.4, 87.2, 2.36, 2.47, 4.33, 98.3, 89.6, 1.87, 1.88),
+        ("Online-Cold", 14.55, 100.0, 100.0, 14.54, 14.62, None, 9.76, 100.0, 100.0, 8.46, 9.42, None),
+        ("Y-Cut-Only-Baseline", 13.79, 100.0, 19.8, 13.46, 13.48, 3758, 9.66, 100.0, 22.2, 8.03, 8.26, 31622),
+        ("Rstar-Cut-Only", 6.34, 100.0, 0.0, 2.65, 2.40, 346, 3.95, 100.0, 0.0, 1.92, 1.91, 548),
+        ("FullDom-Q60-LPComp", 7.78, 99.7, 99.7, 2.21, 3.39, "Not dom.", 6.25, 99.7, 99.7, 1.34, 2.37, "Not dom."),
+        ("FullDom-Q120-LPComp", 8.40, 99.3, 99.3, 2.54, 3.92, "Not dom.", 5.95, 99.3, 99.3, 1.37, 1.95, "Not dom."),
+        ("NearestContext-LPComp", 6.05, 100.0, 100.0, 0.76, 1.30, 334, 4.78, 100.0, 100.0, 0.67, 0.77, 639),
+        ("Monolithic-Static-RstarQ", 9.84, 91.3, 5.6, 1.30, 1.65, "Not dom.", 7.02, 99.0, 27.8, 0.94, 1.25, "Not dom."),
+        ("EpochMatched-Static-RstarQ", 7.25, 91.0, 5.2, 1.20, 1.51, "Not dom.", 6.16, 94.8, 27.4, 0.92, 1.13, "Not dom."),
+        ("Dynamic-RstarQ", 7.15, 91.3, 8.3, 1.17, 1.53, "Not dom.", 6.07, 95.5, 30.2, 0.84, 1.12, "Not dom."),
+        ("CutGen-Portfolio", 7.23, 94.4, 87.2, 2.36, 2.47, "Not dom.", 4.33, 98.3, 89.6, 1.87, 1.88, "Not dom."),
     ]
     pcd = s1d["per_cell_arm_diagnostics"]
-    for ak, py, ps, pg, ptk, potk, my, ms, mg, mtk, motk in ec3_expected:
-        pid = pcd["F_primary__ID"][ak]
-        pood = pcd["F_primary__Spatial_OOD"][ak]
-        mid = pcd["F_mixed__ID"][ak]
-        mood = pcd["F_mixed__Spatial_OOD"][ak]
-        assert_close(round(pid["Y_stat_mean"], 2), py, 1e-9, f"EC.3 prim {ak} Y")
-        assert_close(round(100.0 * pid["deliv_stat_rate"], 1), ps, 1e-9, f"EC.3 prim {ak} stat%")
-        assert_close(round(100.0 * pid["deliv_g_rate"], 1), pg, 1e-9, f"EC.3 prim {ak} glob%")
-        assert_close(round(pid["T_K_capped_mean"], 2), ptk, 1e-9, f"EC.3 prim {ak} idTK")
-        assert_close(round(pood["T_K_capped_mean"], 2), potk, 1e-9, f"EC.3 prim {ak} oodTK")
-        assert_close(round(mid["Y_stat_mean"], 2), my, 1e-9, f"EC.3 mix {ak} Y")
-        assert_close(round(100.0 * mid["deliv_stat_rate"], 1), ms, 1e-9, f"EC.3 mix {ak} stat%")
-        assert_close(round(100.0 * mid["deliv_g_rate"], 1), mg, 1e-9, f"EC.3 mix {ak} glob%")
-        assert_close(round(mid["T_K_capped_mean"], 2), mtk, 1e-9, f"EC.3 mix {ak} idTK")
-        assert_close(round(mood["T_K_capped_mean"], 2), motk, 1e-9, f"EC.3 mix {ak} oodTK")
+    nbe_p = s1d["service_separated_N_BE_id_only"]["F_primary"]["arms"]
+    nbe_m = s1d["service_separated_N_BE_id_only"]["F_mixed"]["arms"]
+    for ak, py, ps, pg, ptk, potk, pnbe, my, ms, mg, mtk, motk, mnbe in ec3_expected:
+        pid, pood = pcd["F_primary__ID"][ak], pcd["F_primary__Spatial_OOD"][ak]
+        mid, mood = pcd["F_mixed__ID"][ak], pcd["F_mixed__Spatial_OOD"][ak]
+        check_close(round(pid["Y_stat_mean"], 2), py, 1e-9, f"EC.3 prim {ak} Y")
+        check_close(round(100.0 * pid["deliv_stat_rate"], 1), ps, 1e-9, f"EC.3 prim {ak} stat%")
+        check_close(round(100.0 * pid["deliv_g_rate"], 1), pg, 1e-9, f"EC.3 prim {ak} glob%")
+        check_close(round(pid["T_K_capped_mean"], 2), ptk, 1e-9, f"EC.3 prim {ak} idTK")
+        check_close(round(pood["T_K_capped_mean"], 2), potk, 1e-9, f"EC.3 prim {ak} oodTK")
+        check_close(round(mid["Y_stat_mean"], 2), my, 1e-9, f"EC.3 mix {ak} Y")
+        check_close(round(100.0 * mid["deliv_stat_rate"], 1), ms, 1e-9, f"EC.3 mix {ak} stat%")
+        check_close(round(100.0 * mid["deliv_g_rate"], 1), mg, 1e-9, f"EC.3 mix {ak} glob%")
+        check_close(round(mid["T_K_capped_mean"], 2), mtk, 1e-9, f"EC.3 mix {ak} idTK")
+        check_close(round(mood["T_K_capped_mean"], 2), motk, 1e-9, f"EC.3 mix {ak} oodTK")
+        if pnbe is not None:
+            require(nbe_p[ak]["N_BE_stat_quality_vs_cold"] == pnbe, f"EC.3 prim {ak} N_BE mismatch")
+            require(nbe_m[ak]["N_BE_stat_quality_vs_cold"] == mnbe, f"EC.3 mix {ak} N_BE mismatch")
 
-    # Table EC.4: all 8 outer archives q_pair >= 1.463 (0/8 < 1)
+    # --- Table EC.4: ALL 8 outer archives across ALL 8 numeric columns ---
+    ec4_expected = [
+        ("F_primary_arch_0", 0.9503, 1.3447, 1.3832, 0.9241, 1.1707, 1.4873, 1.5742, 45.0),
+        ("F_primary_arch_1", 0.9359, 1.4216, 1.7273, 0.9460, 1.4368, 1.3873, 2.0426, 24.4),
+        ("F_primary_arch_2", 0.9343, 1.2386, 1.3882, 0.9410, 1.3619, 1.4647, 1.6868, 11.9),
+        ("F_primary_arch_3", 0.9337, 1.1471, 1.2523, 0.9436, 1.2756, 1.5560, 1.4633, 24.8),
+        ("F_mixed_arch_0", 0.9353, 1.2613, 1.4160, 0.9135, 1.1811, 1.5295, 1.4898, 12.5),
+        ("F_mixed_arch_1", 0.9206, 1.3983, 1.4938, 0.9280, 1.1568, 1.3781, 1.6176, 24.4),
+        ("F_mixed_arch_2", 0.9434, 1.2682, 1.5996, 0.9244, 1.3410, 1.5850, 1.7007, 12.1),
+        ("F_mixed_arch_3", 0.9177, 1.1691, 1.2443, 0.9031, 1.4121, 1.5060, 1.6509, 24.1),
+    ]
     archs = s1a["R8_P1_4_eight_archive_calibration_and_isolation"]["archives"]
-    assert len(archs) == 8
-    q_pairs = [float(a["q_hat_YA"]) * float(a["scales"]["s_pair"]) for a in archs.values()]
-    assert all(qp > 1.0 for qp in q_pairs)
-    assert_close(min(q_pairs), 1.4633, 5e-4, "S1 min q_pair")
-    assert_close(max(q_pairs), 2.0426, 5e-4, "S1 max q_pair")
+    require(set(archs.keys()) == {x[0] for x in ec4_expected}, "EC.4 archive key set mismatch")
+    for aid, qy, qya, qpac, si, sp, st, qp, cal in ec4_expected:
+        a = archs[aid]
+        check_close(round(a["q_hat_Y"], 4), qy, 1e-9, f"EC.4 {aid} q_hat_Y")
+        check_close(round(a["q_hat_YA"], 4), qya, 1e-9, f"EC.4 {aid} q_hat_YA")
+        check_close(round(a["q_hat_YA_pac"], 4), qpac, 1e-9, f"EC.4 {aid} q_hat_YA_pac")
+        check_close(round(a["scales"]["s_ind"], 4), si, 1e-9, f"EC.4 {aid} s_ind")
+        check_close(round(a["scales"]["s_pair"], 4), sp, 1e-9, f"EC.4 {aid} s_pair")
+        check_close(round(a["scales"]["s_total"], 4), st, 1e-9, f"EC.4 {aid} s_total")
+        q_pair = float(a["q_hat_YA"]) * float(a["scales"]["s_pair"])
+        require(q_pair > 1.0, f"EC.4 {aid} q_pair expected > 1")
+        check_close(round(q_pair, 4), qp, 1e-9, f"EC.4 {aid} q_pair")
+        check_close(round(a["stage2_total_wall_sec"], 1), cal, 1e-9, f"EC.4 {aid} cal_sec")
 
-    # Table EC.5: Agg-Loc (YA) <= 1% on 1152/1152 runs across all 4 cells
-    ya_le1 = sum(int(s1a["R8_P1_3_exact_gap_counts_and_maxima"][c]["Rstar-Cut-Only"]["count_gap_le_0p01"]) for c in ("F_primary__ID", "F_primary__Spatial_OOD", "F_mixed__ID", "F_mixed__Spatial_OOD"))
-    assert ya_le1 == 1152
+    # --- Table EC.5: ALL 8 cell x arm rows (BOTH Agg-Loc YA AND Nearest-Context) ---
+    ec5_expected = [
+        ("F_primary__ID", "Rstar-Cut-Only", 288, 288, 0.031, 0.196, 0.575),
+        ("F_primary__ID", "NearestContext-LPComp", 287, 288, 0.038, 0.214, 1.231),
+        ("F_primary__Spatial_OOD", "Rstar-Cut-Only", 288, 288, 0.041, 0.277, 0.896),
+        ("F_primary__Spatial_OOD", "NearestContext-LPComp", 284, 288, 0.069, 0.358, 1.603),
+        ("F_mixed__ID", "Rstar-Cut-Only", 288, 288, 0.028, 0.124, 0.367),
+        ("F_mixed__ID", "NearestContext-LPComp", 288, 288, 0.037, 0.124, 0.972),
+        ("F_mixed__Spatial_OOD", "Rstar-Cut-Only", 288, 288, 0.026, 0.149, 0.307),
+        ("F_mixed__Spatial_OOD", "NearestContext-LPComp", 288, 288, 0.028, 0.111, 0.415),
+    ]
+    gaps_blk = s1a["R8_P1_3_exact_gap_counts_and_maxima"]
+    for cell, ak, c1, c2, mg, p95, mxg in ec5_expected:
+        require(cell in gaps_blk and ak in gaps_blk[cell], f"EC.5 missing record {cell}/{ak}")
+        r = gaps_blk[cell][ak]
+        require(int(r["total_denom"]) == 288, f"EC.5 {cell}/{ak} denom != 288")
+        require(int(r["count_gap_le_0p01"]) == c1, f"EC.5 {cell}/{ak} <=1% count mismatch")
+        require(int(r["count_gap_le_0p02"]) == c2, f"EC.5 {cell}/{ak} <=2% count mismatch")
+        check_close(round(100.0 * r["mean_gap"], 3), mg, 1e-9, f"EC.5 {cell}/{ak} mean_gap%")
+        check_close(round(100.0 * r["p95_gap"], 3), p95, 1e-9, f"EC.5 {cell}/{ak} p95_gap%")
+        check_close(round(100.0 * r["max_gap"], 3), mxg, 1e-9, f"EC.5 {cell}/{ak} max_gap%")
 
-    # Table EC.6: epoch scheduling, undelivered, mean nodes, restarts, Ep 0/1/2 wall, monotone expansion
+    # --- Table EC.6: ALL 8 Primary & Mixed rows incl. Cert Ep. 0 (<4s) ---
     ec6_expected = [
-        ("F_primary__ID", "Rstar-Cut-Only", 0, 29.43, 0.0, None, 0.0),
-        ("F_primary__ID", "Monolithic-Static-RstarQ", 25, 4.91, 0.0, None, 0.0),
-        ("F_primary__ID", "EpochMatched-Static-RstarQ", 26, 0.09, 3.0, (3.08, 6.02, 7.99), 0.0),
-        ("F_primary__ID", "Dynamic-RstarQ", 25, 0.14, 3.0, (3.09, 6.00, 8.01), 3.1),
-        ("F_mixed__ID", "Rstar-Cut-Only", 0, 44.85, 0.0, None, 0.0),
-        ("F_mixed__ID", "Monolithic-Static-RstarQ", 3, 11.28, 0.0, None, 0.0),
-        ("F_mixed__ID", "EpochMatched-Static-RstarQ", 15, 0.95, 3.0, (3.30, 6.37, 8.53), 0.0),
-        ("F_mixed__ID", "Dynamic-RstarQ", 13, 0.86, 3.0, (3.30, 6.38, 8.51), 4.9),
+        ("F_primary__ID", "Rstar-Cut-Only", 0, 29.43, 0.0, None, None, 0.0),
+        ("F_primary__ID", "Monolithic-Static-RstarQ", 25, 4.91, 0.0, None, None, 0.0),
+        ("F_primary__ID", "EpochMatched-Static-RstarQ", 26, 0.09, 3.0, (3.08, 6.02, 7.99), 62.8, 0.0),
+        ("F_primary__ID", "Dynamic-RstarQ", 25, 0.14, 3.0, (3.09, 6.00, 8.01), 64.2, 3.1),
+        ("F_mixed__ID", "Rstar-Cut-Only", 0, 44.85, 0.0, None, None, 0.0),
+        ("F_mixed__ID", "Monolithic-Static-RstarQ", 3, 11.28, 0.0, None, None, 0.0),
+        ("F_mixed__ID", "EpochMatched-Static-RstarQ", 15, 0.95, 3.0, (3.30, 6.37, 8.53), 67.7, 0.0),
+        ("F_mixed__ID", "Dynamic-RstarQ", 13, 0.86, 3.0, (3.30, 6.38, 8.51), 68.1, 4.9),
     ]
     ep_blk = s1a["zero_recompute_epoch_milp_audit_breakdown"]
-    for cell, ak, undel, nodes, rest, ep_w, mon_exp in ec6_expected:
+    for cell, ak, undel, nodes, rest, ep_w, cert_ep0, mon_exp in ec6_expected:
         ep = ep_blk[cell][ak]
         dg = pcd[cell][ak]
-        assert int(ep["n_undelivered_stat"]) == undel, f"EC.6 {cell} {ak} undel"
-        assert_close(round(dg["milp_nodes_mean"], 2), nodes, 1e-9, f"EC.6 {cell} {ak} nodes")
-        assert_close(round(ep["mean_milp_restarts_per_run"], 1), rest, 1e-9, f"EC.6 {cell} {ak} restarts")
-        assert_close(round(100.0 * dg["monotone_exp_rate"], 1), mon_exp, 1e-9, f"EC.6 {cell} {ak} mon_exp")
+        require(int(ep["n_undelivered_stat"]) == undel, f"EC.6 {cell} {ak} undel")
+        check_close(round(dg["milp_nodes_mean"], 2), nodes, 1e-9, f"EC.6 {cell} {ak} nodes")
+        check_close(round(ep["mean_milp_restarts_per_run"], 1), rest, 1e-9, f"EC.6 {cell} {ak} restarts")
+        check_close(round(100.0 * dg["monotone_exp_rate"], 1), mon_exp, 1e-9, f"EC.6 {cell} {ak} mon_exp")
         if ep_w is not None:
-            assert_close(round(ep["mean_ep0_milp_wall"], 2), ep_w[0], 1e-9, f"EC.6 {cell} {ak} ep0")
-            assert_close(round(ep["mean_ep1_milp_wall"], 2), ep_w[1], 1e-9, f"EC.6 {cell} {ak} ep1")
-            assert_close(round(ep["mean_ep2_milp_wall"], 2), ep_w[2], 1e-9, f"EC.6 {cell} {ak} ep2")
+            check_close(round(ep["mean_ep0_milp_wall"], 2), ep_w[0], 1e-9, f"EC.6 {cell} {ak} ep0")
+            check_close(round(ep["mean_ep1_milp_wall"], 2), ep_w[1], 1e-9, f"EC.6 {cell} {ak} ep1")
+            check_close(round(ep["mean_ep2_milp_wall"], 2), ep_w[2], 1e-9, f"EC.6 {cell} {ak} ep2")
+            check_close(round(100.0 * dg["stat_before_upd_rate"], 1), cert_ep0, 1e-9, f"EC.6 {cell} {ak} cert_ep0%")
 
-    # Table EC.7: 48-instance diagnostic across 4 grids, max pure LP gap <= 1.30%
-    assert lp["n_loaded_items"] == 48 and len(lp["grid_summaries"]) == 4
+    # --- Table EC.7: ALL 4 native CFLP grids G1-G4 across ALL displayed columns ---
+    ec7_expected = [
+        ("G1_scale36_prim_xi0p01", (36, 72, 32), (1.35, 2.5), 0.21, 0.36, 0.17, 0.34, 70, 20.50, 22.18, "12/12", "7/12", "12/12", "12/12", 503),
+        ("G2_scale36_sub_g2p2_lF2p5", (36, 72, 32), (2.20, 2.5), 0.81, 1.30, 0.75, 1.18, 156, 16.55, 16.55, "12/12", "12/12", "11/12", "12/12", 999),
+        ("G3_scale24_sub_g2p2_lF5p0", (24, 48, 32), (2.20, 5.0), 0.96, 1.23, 0.92, 1.20, 95, 4.96, 4.96, "12/12", "12/12", "12/12", "12/12", 2942),
+        ("G4_scale36_sub_g2p2_lF5p0", (36, 72, 32), (2.20, 5.0), 0.60, 0.87, 0.54, 0.81, 123, 15.57, 15.57, "11/12", "12/12", "12/12", "12/12", 1131),
+    ]
+    require(int(lp["n_loaded_items"]) == 48 and len(lp["grid_summaries"]) == 4, "EC.7 expected 48 items across 4 grids")
+    grids_by_id = {g["grid_id"]: g for g in lp["grid_summaries"]}
+    require(set(grids_by_id.keys()) == {x[0] for x in ec7_expected}, "EC.7 grid_id set mismatch")
+    items_by_grid: dict[str, list[dict[str, Any]]] = {}
+    for it in lp["per_item_compact"]:
+        items_by_grid.setdefault(it["grid_id"], []).append(it)
+    for gid, dims, glf, lpm, lpx, rtm, rtx, one_p, tk, tg, gc, gw, w60, w180, nds in ec7_expected:
+        g = grids_by_id[gid]
+        pr = g["params"]
+        ts = g["timing_and_structure"]
+        require((pr["n_fac"], pr["n_cust"], pr["n_scen"]) == dims, f"EC.7 {gid} dims")
+        check_close(pr["gamma"], glf[0], 1e-9, f"EC.7 {gid} gamma")
+        check_close(pr["lambda_F"], glf[1], 1e-9, f"EC.7 {gid} lambda_F")
+        check_close(round(100.0 * ts["pure_lp_gap_to_Uref"]["mean"], 2), lpm, 1e-9, f"EC.7 {gid} pure_lp mean")
+        check_close(round(100.0 * ts["pure_lp_gap_to_Uref"]["max"], 2), lpx, 1e-9, f"EC.7 {gid} pure_lp max")
+        check_close(round(100.0 * ts["root_bound_gap_to_Uref"]["mean"], 2), rtm, 1e-9, f"EC.7 {gid} root mean")
+        check_close(round(100.0 * ts["root_bound_gap_to_Uref"]["max"], 2), rtx, 1e-9, f"EC.7 {gid} root max")
+        g_items = items_by_grid[gid]
+        require(len(g_items) == 12, f"EC.7 {gid} item count != 12")
+        sum_1open = sum(int(it["cold_ref_180s"]["pairs_open_0_1_2"][1]) for it in g_items)
+        require(sum_1open == one_p, f"EC.7 {gid} 1-open pair sum mismatch: got {sum_1open}, expected {one_p}")
+        check_close(round(ts["T_K_2pct_cold"]["mean"], 2), tk, 1e-9, f"EC.7 {gid} cold T_K")
+        check_close(round(ts["T_global_2pct_cold"]["mean"], 2), tg, 1e-9, f"EC.7 {gid} cold T_glob")
+        require(g["global_2pct_proved_30s_cold"] == gc and g["global_2pct_proved_30s_warm"] == gw, f"EC.7 {gid} glob 30s")
+        require(g["offline_witness_1pct_by_60s"] == w60 and g["offline_witness_1pct_by_180s"] == w180, f"EC.7 {gid} wit 60/180")
+        require(round(ts["mip_nodes_180s"]["mean"]) == nds, f"EC.7 {gid} mean nodes")
     max_lp = max(g["timing_and_structure"]["pure_lp_gap_to_Uref"]["max"] * 100.0 for g in lp["grid_summaries"])
-    assert_close(max_lp, 1.30, 0.01, "S1 max pure LP gap %")
 
     rows = [
         {"tier": "CopiedSealed_Holm", "contrast": "H1_Dynamic_vs_Q120_and_NN", "delta_s": "", "p_value": f"{hf['H1']['iut_p_value']:.6f}", "status": "Not_confirmed"},
@@ -891,25 +1024,31 @@ def verify_study1_copied_sealed_summaries(verify_only: bool) -> None:
         {"tier": "CopiedSealed_Diag", "contrast": "48_Inst_Max_Pure_LP_Gap_Pct", "delta_s": f"{max_lp:.4f}", "p_value": "", "status": "Tight_LP_le_1.30pct"},
     ]
     write_csv("table1_study1_copied_sealed_summary.csv", list(rows[0].keys()), rows, verify_only)
-    print(f"  [COPIED SEALED SUMMARY CHECK] Study 1 Tables 1 & EC.3-EC.7 verified (YA vs NN 144-target recomputed p={p2_recomp:.4f}, 10-arm EC.3, 8-row EC.6, 0/8 q_pair<1, 1152/1152 <=1% gap, max LP gap={max_lp:.2f}%) [PASS]")
+    print(f"  [COPIED SEALED SUMMARY CHECK] ALL Study 1 tables verified cell-by-cell: Table 1 (10 rows + 144-target p={p2_recomp:.4f}), EC.3 (10 arms + N_BE), EC.4 (8 archives), EC.5 (8 rows), EC.6 (8 rows + Ep.0%), EC.7 (4 grids, max LP={max_lp:.2f}%) [PASS]")
 
 
 def regenerate_figures(verify_only: bool) -> list[Path]:
     if verify_only:
-        print("\n=== 7. Skipping Figure File Writes (--verify-only mode) ===")
+        print("\n=== 7. Skipping Figure Generation & Matplotlib Import (--verify-only mode) ===")
         return []
     print("\n=== 7. Regenerating Figures 1-3 via Package-Relative generate_figures.py ===")
+    import generate_figures  # Lazy import so --verify-only requires zero Matplotlib cache/writes
+
     files = generate_figures.main(data_dir=DATA, out_dir=OUT_FIGURES)
-    assert len(files) == 6, f"Expected 6 figure files (3 PDF + 3 PNG), got {len(files)}"
+    require(len(files) == 6, f"Expected 6 figure files (3 PDF + 3 PNG), got {len(files)}")
     for f in files:
-        assert f.is_file() and f.stat().st_size > 10_000, f"FAIL-CLOSED: Missing or empty figure {f}"
+        require(f.is_file() and f.stat().st_size > 10_000, f"Missing or empty figure {f}")
     print(f"  Generated all 6 figure files in {OUT_FIGURES.relative_to(PKG_DIR)}/ (Fig. 1a: illustrative schematic; Figs. 2-3: data-driven) [PASS]")
     return files
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fail-closed double-anonymous replication verifier.")
-    parser.add_argument("--verify-only", action="store_true", help="Run all assertions in memory without writing output_tables/ or output_figures/.")
+    parser.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Run all fail-closed assertions in memory without importing Matplotlib or writing output_tables/ or output_figures/.",
+    )
     args = parser.parse_args()
 
     check_required_files_and_manifest()
@@ -924,20 +1063,22 @@ def main() -> None:
     if args.verify_only:
         print(
             f"\nALL FAIL-CLOSED IN-MEMORY VERIFICATION CHECKS PASSED (--verify-only): "
-            f"13/13 primary components, 20/20 archive ID means, 229/229 receipts, "
-            f"6/6 calibration diagnostics, Study 1 Tables 1 & EC.3-EC.7, "
-            f"pinned 2,131-entry manifest, max Holm diff = {max_holm_err:.2e}."
+            f"13/13 primary components (df=47/Welch), exact 10-arm & {{0,1}} archive sets, "
+            f"20/20 archive ID means, 229/229 receipts, 6/6 calibration diagnostics, "
+            f"Study 1 Tables 1 & EC.3-EC.7 cell-by-cell, pinned 2,131-entry manifest, "
+            f"max Holm diff = {max_holm_err:.2e}."
         )
     else:
         tbl_files = sorted(OUT_TABLES.glob("*.csv"))
-        assert len(tbl_files) == 8, f"Expected 8 CSV tables, got {len(tbl_files)}"
+        require(len(tbl_files) == 8, f"Expected 8 CSV tables, got {len(tbl_files)}")
         print(
             f"\nALL FAIL-CLOSED REPLICATION CHECKS PASSED: "
             f"{len(tbl_files)} CSV tables emitted to output_tables/, "
             f"{len(fig_files)} figure files emitted to output_figures/, "
-            f"13/13 primary components, 20/20 archive ID means, 229/229 receipts, "
-            f"6/6 calibration diagnostics, Study 1 Tables 1 & EC.3-EC.7, "
-            f"pinned 2,131-entry manifest, max Holm diff = {max_holm_err:.2e}."
+            f"13/13 primary components (df=47/Welch), exact 10-arm & {{0,1}} archive sets, "
+            f"20/20 archive ID means, 229/229 receipts, 6/6 calibration diagnostics, "
+            f"Study 1 Tables 1 & EC.3-EC.7 cell-by-cell, pinned 2,131-entry manifest, "
+            f"max Holm diff = {max_holm_err:.2e}."
         )
 
 
