@@ -780,9 +780,9 @@ def build_table_plan_b_facsize_diagnostics(plan_b2: dict[str, Any]) -> str:
         r"\begin{table}[!htbp]",
         r"\centering",
         (
-            r"\caption{\texttt{FACSIZE-Ext} acquisition attribution, warm-versus-cold backbone comparison, and search-stall telemetry across $24$ paired networks ($48$ streams; status-quo anchor $2.7980$, finite $400$-candidate reference \texttt{Ref-400} $=2.3324$; all arms share $136$ search calls and the identical three-slot terminal verifier while differing in realized verification calls). `Ref-400 Closure' is the anchor-to-\texttt{Ref-400} gap fraction closed ($25.3\%$ equals $4.20\%$ native reduction from anchor). Rows marked $^{\dagger}$ come from the paired \texttt{FACSIZE-Ext} run set without step-level telemetry. Telemetry records mean status-quo queries per $60$ steps (`SQ/60'), step-$59$ modeled eligible evaluated count ($a_0\!\ge\!0.55$ before the final query), and small-score steps ($\le\!10^{-14}$) versus executed tiebreak fallbacks separately; wall times are descriptive recorded means. Single-slot variants execute zero tiebreak fallbacks on sub-$10^{-14}$ steps whereas Cascade KG routes all $10.90/60$ sub-$10^{-14}$ steps through its revisit-excluding tiebreak fallback while also recording positive active-step refinement and admission VOI (mean "
-            f"${w_ref:.4f}/{w_adm:.4f}$ warm; ${c_ref:.4f}/{c_adm:.4f}$ cold). "
-            r"Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the leading arm; for the interaction row, $10/14/0$ means $10$ tasks with a larger cold-backbone multi-slot gap and $14$ with a larger warm-backbone gap), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}"
+            r"\caption{\texttt{FACSIZE-Ext} acquisition attribution, warm-versus-cold backbone comparison, and search-stall diagnostics across $24$ paired networks ($48$ streams; status-quo anchor $2.7980$, finite $400$-candidate reference \texttt{Ref-400} $=2.3324$; all arms share $136$ search calls and the identical three-slot terminal verifier while differing in realized verification calls). `Ref-400 Closure' is the anchor-to-\texttt{Ref-400} gap fraction closed ($25.3\%$ equals $4.20\%$ native reduction from anchor). Rows marked $^{\dagger}$ come from the paired \texttt{FACSIZE-Ext} run set without step-level diagnostics. Diagnostics record mean status-quo queries per $60$ steps (`SQ/60'), step-$59$ modeled eligible evaluated count ($a_0\!\ge\!0.55$ before the final query), and small-score steps ($\le\!10^{-14}$) versus executed small-score fallbacks separately; wall times are descriptive recorded means. Single-slot variants execute zero small-score fallbacks on sub-$10^{-14}$ steps whereas Cascade KG invokes its fallback (which zeroes zero-innovation revisit scores) on all $10.90/60$ sub-$10^{-14}$ steps; mean recorded refinement and admission scores across all $60$ steps are "
+            f"${w_ref:.4f}/{w_adm:.4f}$ (warm) and ${c_ref:.4f}/{c_adm:.4f}$ (cold). "
+            r"Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the first-listed arm; for the interaction row, $10/14/0$ means $10$ tasks with a larger warm-backbone multi-slot gap and $14$ with a larger cold-backbone gap), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}"
         ),
         r"\scriptsize",
         r"\renewcommand{\arraystretch}{0.88}",
@@ -790,7 +790,7 @@ def build_table_plan_b_facsize_diagnostics(plan_b2: dict[str, Any]) -> str:
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}lcccccccc@{}}",
         r"\toprule",
-        r"\multicolumn{9}{@{}l}{\textbf{Panel A: Closed-Loop Performance and Search Telemetry (Shared Three-Slot Verifier, $24$ Networks / $48$ Streams)}} \\",
+        r"\multicolumn{9}{@{}l}{\textbf{Panel A: Closed-Loop Performance and Search Diagnostics (Shared Three-Slot Verifier, $24$ Networks / $48$ Streams)}} \\",
         r"\textbf{Procedure (Backbone)} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$ (Mean $\pm$ SE)} & \textbf{Ref-400} & \textbf{Verif.} & \textbf{Cert.} & \textbf{SQ} & \textbf{Step-59} & \textbf{Small /} & \textbf{Wall} \\",
         r" & \textbf{(native cost)} & \textbf{Closure} & \textbf{Calls} & \textbf{(/48)} & \textbf{(/60)} & \textbf{$a_0{\ge}.55$} & \textbf{Tiebr.} & \textbf{(s)} \\",
         r"\midrule",
@@ -1906,7 +1906,7 @@ def build_table_independent_panel(readout: dict[str, Any]) -> str:
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Archived 432-run panel evaluating quadrature-aligned single-slot \textbf{GP-FTA-KG} (\texttt{LOO-PLL} posterior) at $N=60$ across 72 tasks (two streams per task).}\label{tab:independent_panel}",
+        r"\caption{Supplementary 432-run panel evaluating quadrature-aligned single-slot \textbf{GP-FTA-KG} (\texttt{LOO-PLL} posterior) at $N=60$ across 72 tasks (two streams per task).}\label{tab:independent_panel}",
         r"\scriptsize",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{llrrccccc}",
@@ -1947,7 +1947,7 @@ def build_table_operating_policy(readout: dict[str, Any]) -> str:
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Operating-policy risk classifications on the archived 432-run single-slot KG panel.}\label{tab:operating_policy}",
+        r"\caption{Operating-policy risk classifications on the supplementary 432-run single-slot KG panel.}\label{tab:operating_policy}",
         r"\scriptsize",
         r"\begin{tabular}{llccrrr}",
         r"\toprule",
@@ -2204,9 +2204,9 @@ def build_figures(
             )
             ax_r.annotate(
                 f"Fair frozen $K\\!=\\!253$: {fy[0]:+.3f}\n(141/172, $p\\!=\\!.001$)",
-                xy=(fx[0], fy[0]), xytext=(190, 0.008),
-                fontsize=6.6, color="#9E3B00",
-                bbox={"boxstyle": "round,pad=0.18", "facecolor": "#FFF9F4", "edgecolor": "#D55E00", "lw": 0.6},
+                xy=(fx[0], fy[0]), xytext=(185, 0.005),
+                fontsize=6.0, color="#9E3B00",
+                bbox={"boxstyle": "round,pad=0.15", "facecolor": "#FFF9F4", "edgecolor": "#D55E00", "lw": 0.6},
                 arrowprops={"arrowstyle": "->", "color": "#D55E00", "lw": 0.75},
                 zorder=6,
             )
@@ -2240,7 +2240,7 @@ def build_figures(
                 p = v["pooled"]
                 mv = float(p["mean_single_minus_cascade_sd"])
                 lo_v, hi_v = p["paired_task_t_interval_95"]
-                cx.append(float(v["total_calls"]) + 12.0)
+                cx.append(float(v["total_calls"]) + 14.0)
                 cy.append(mv)
                 clo.append(mv - float(lo_v))
                 chi.append(float(hi_v) - mv)
@@ -2252,14 +2252,14 @@ def build_figures(
             )
             ax_r.annotate(
                 f"{cs_box_prefix}:\n{cy[0]:+.3f} (139/172, $p\\!=\\!.001$)",
-                xy=(cx[0], cy[0]), xytext=(228, 0.295),
-                fontsize=6.2, color="#006B4E",
-                bbox={"boxstyle": "round,pad=0.18", "facecolor": "#F2FBF8", "edgecolor": "#009E73", "lw": 0.6},
+                xy=(cx[0], cy[0]), xytext=(238, 0.352),
+                fontsize=6.0, color="#006B4E",
+                bbox={"boxstyle": "round,pad=0.15", "facecolor": "#F2FBF8", "edgecolor": "#009E73", "lw": 0.6},
                 arrowprops={"arrowstyle": "->", "color": "#009E73", "lw": 0.75},
                 zorder=6,
             )
     ax_r.annotate(
-        "123/172\n($K\\!=\\!59$)", xy=(195, ys_eq[0]), xytext=(186, 0.475),
+        "123/172\n($K\\!=\\!59$)", xy=(195, ys_eq[0]), xytext=(185, 0.515),
         fontsize=6.6, color="#1F3B5C",
         arrowprops={"arrowstyle": "-", "color": "#666666", "lw": 0.65},
     )
@@ -2272,7 +2272,7 @@ def build_figures(
         zorder=6,
     )
     ax_r.set_xlim(182, 536)
-    ax_r.set_ylim(-0.118, 0.642)
+    ax_r.set_ylim(-0.122, 0.695)
     ax_r.set_xlabel("Total single-slot calls ($136 + K$, $\\delta=0.05$)", fontsize=8.2)
     ax_r.set_ylabel("Single-slot minus Cascade KG (SD)", fontsize=8.2)
     ax_r.set_title("(b) Single-slot vs. cascade ($n\\!=\\!86$)", fontweight="bold", fontsize=8.4)
