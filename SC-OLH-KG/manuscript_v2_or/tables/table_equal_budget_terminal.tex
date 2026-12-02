@@ -1,0 +1,29 @@
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Equal-budget single-slot verification versus the three-slot cascade across $86$ tasks ($172$ paired streams; $\alpha=\delta=0.05$; guarded cascade mean $389.1$ fixed-block / $342.0$ curtailed calls, $155/172$ certified; unguarded cascade $U$ mean $304.3$ calls). Contrasts report task-weighted standardized differences (`Single $-$ Cascade', $>0$ favors cascade; weights $24/86$ per DES domain and $14/86$ Grid) with pointwise 95\% CIs and raw two-sided $p$-values ($n=86$, $\mathrm{df}=85$; Holm sensitivity across the eight focal fair-control tests against cascade and $U$ keeps all $p<0.027$). Top panel: frozen \texttt{Cascade KG} primary nominee ($k^\star=11$ enters at $K=361$, matching $K=380$); second panel: fair single-slot re-nomination on frozen $\mathcal{F}_N$ ($a_0\ge 0.55$, no backup discounting); third panel: closed-loop co-designed single-slot KG (unthresholded and safeguarded $a_0\ge 0.55$; safeguarded $K=260$ Inventory point estimate $-0.027$ SD, $p=0.434$, both $47/48$ certified).}\label{tab:equal_budget_terminal}
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{0.88}
+\begin{tabular}{@{}lccccccccc@{}}\toprule
+ & & & \multicolumn{4}{c}{Certified by domain} & & \\
+\cmidrule(lr){4-7}
+Single-slot rule & Calls & Certified & Inventory & Staffing & Grid & Traffic & Single $-$ Cascade [95\% CI] & Raw $p$ \\\midrule
+\multicolumn{9}{@{}l}{\emph{Frozen-trajectory single-slot verification (archived \texttt{Cascade KG} primary nominee)}} \\
+$K=59,\ k^\star=0$ (min.\ zero-viol.) & 195 & 123/172 & 34/48 & 44/48 & 20/28 & 25/48 & $+0.294\ [+0.167,+0.421]$ & $<0.001$ \\
+$K=93,\ k^\star=1$ (min.\ one-viol.) & 229 & 129/172 & 34/48 & 45/48 & 21/28 & 29/48 & $+0.201\ [+0.105,+0.297]$ & $<0.001$ \\
+$K=234,\ k^\star=6$ (tight, below mean) & 370 & 143/172 & 41/48 & 46/48 & 21/28 & 35/48 & $+0.106\ [+0.037,+0.176]$ & $0.003$ \\
+$K=253,\ k^\star=6$ (mean-matched, 389) & 389 & 140/172 & 39/48 & 46/48 & 21/28 & 34/48 & $+0.124\ [+0.054,+0.194]$ & $<0.001$ \\
+$K=260,\ k^\star=7$ (tight, near mean) & 396 & 144/172 & 41/48 & 46/48 & 21/28 & 36/48 & $+0.087\ [+0.027,+0.147]$ & $0.005$ \\
+$K=380,\ k^\star=11$ (worst-case cap) & 516 & 146/172 & 42/48 & 47/48 & 21/28 & 36/48 & $+0.070\ [+0.013,+0.128]$ & $0.017$ \\
+$K=386,\ k^\star=12$ (above cap) & 522 & 146/172 & 42/48 & 47/48 & 21/28 & 36/48 & $+0.070\ [+0.013,+0.128]$ & $0.017$ \\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Fair single-slot re-nomination on frozen $\mathcal{F}_N$ ($a_0 \ge 0.55$ against $J$, no backup discounting)}} \\
+Fair re-nominated, $K=253,\ k^\star=6$ & 389 & 141/172 & 40/48 & 46/48 & 21/28 & 34/48 & $+0.119\ [+0.048,+0.190]$ & $0.001$ \\
+Fair re-nominated, $K=260,\ k^\star=7$ & 396 & 143/172 & 41/48 & 46/48 & 20/28 & 36/48 & $+0.084\ [+0.023,+0.145]$ & $0.007$ \\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Closed-loop co-designed single-slot KG (trained from step $n=0$ for full $\delta=0.05$)}} \\
+Co-designed (unthresh.), $K=253,\ k^\star=6$ & 389 & 139/172 & 45/48 & 44/48 & 21/28 & 29/48 & $+0.201\ [+0.080,+0.322]$ & $0.001$ \\
+Co-designed (unthresh.), $K=260,\ k^\star=7$ & 396 & 144/172 & 47/48 & 44/48 & 21/28 & 32/48 & $+0.178\ [+0.067,+0.290]$ & $0.002$ \\
+Co-designed ($a_0\!\ge\!.55$), $K=253,\ k^\star=6$ & 389 & 139/172 & 45/48 & 44/48 & 21/28 & 29/48 & $+0.202\ [+0.082,+0.322]$ & $0.001$ \\
+Co-designed ($a_0\!\ge\!.55$), $K=260,\ k^\star=7$ & 396 & 143/172 & 47/48 & 44/48 & 20/28 & 32/48 & $+0.169\ [+0.058,+0.281]$ & $0.003$ \\
+\midrule
+\textbf{Three-slot cascade (ref.)} & \textbf{389.1} & \textbf{155/172} & \textbf{47/48} & \textbf{48/48} & \textbf{25/28} & \textbf{35/48} & --- & --- \\
+\bottomrule\end{tabular}\end{table}

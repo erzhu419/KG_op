@@ -1,17 +1,26 @@
-# GP-FTA 第九轮投前精修定稿包（Operations Research, Simulation Area）
+# Operations Research 评审包（可投稿收敛版）
 
-[匿名主稿，34 页（正文不含参考文献严格 30 页）](upload/manuscript.pdf) · [电子附录，17 页](upload/electronic_companion.pdf) · [匿名代码与数据包](upload/code_and_data.zip)
+*Certification-Aligned Search for Chance-Constrained Simulation Optimization*
 
-在 100% 原封不动保留 `SC-OLH-KG/v2_or` 密封代码（`fe8df9098424...`）与全部既有科学批次（零新仿真运行）的前提下，本定稿包完成了 `GPT_revise_v8` 的全部 6 项投前统计标注、归因拆分、设计披露、置信区间措辞、附录校对与表格字号升级：
-1. **无偏性严格绑定于配对均方误差差值（`Gate SE vs. \widehat{C}_U` vs. `Unbiased Paired \Delta\mathrm{MSE}`）**：显式区分含公共审计参考方差 $\operatorname{Var}(\widehat{C}_U)$ 的单模型水平量 `Gate SE vs. \widehat{C}_U` 与精确消去 $\operatorname{Var}(\widehat{C}_U)$ 的无偏配对差值 `Unbiased Paired \Delta\mathrm{MSE}`（`unbiased_target_preserves_mse_diff`）；将辅助选择指标统一更名为 `Audit Pos.-Part Slot-0 Impr.`（$\max\{\hat{J}_{\mathrm{SQ}}-\hat{J}_{\mathrm{sel}},0\}\widehat{C}_U$）并注明其非无偏性。
-2. **谱模态方差形状归因与完整在线先验校准归因严格拆分**：将 `Table 8A`（零均值、等迹、固定基底与 HVD）的约束形状预测增益归因于源任务学习的模态特定方差（Holm $p < 0.001$），将 `Table 8B` 的配对门控功率均方误差风险下降归因于完整在线先验模型 `Online-FullSURE`（5 对照 Holm $p = 0.042$）；第 3.2 节四项离线假设统一表述为结构归纳假说（structural inductive hypotheses）。
-3. **实验协议细节、Holm 族与近似边界完整披露**：明确 `Table 8A`（128 候选池、4 次复制/探针）与 `Table 8B`/`Table EC.4`（160 源基底候选池、2 次复制/探针）共享同一批 72 个未见任务实例但采用独立预指定协议；明确 5 对照主校准 Holm 族、独立边际自助法排序加权集成 `RGPE-BootstrapRank-on-Psi` 的平局/剪枝规则、`TermOnly-UnthreshMaxU` 的前 14 已评估候选范围及逐复制串行流式截尾计时设置（`Table EC.2`）。
-4. **非显著置信区间严谨措辞与因果软化**：修正 `TermOnly-AllowUnvisited`（`[-0.0811, +0.0119]` SD 仍相容于松弛资格的适度潜在收益，已评估资格源于工程变更治理规则而非统计损失优势）、`TermOnly-UnthreshMaxU`（无统计显著合并损失差异，子标题改为 `unthresholded triple nomination`）与交通流 `LatentNEI`（`consistent with`）。
-5. **主文表格原生可读字号（`7.97 pt >= 7.8 pt`）与 `EC.1.3` 证明精校**：精简聚焦主文 `Table 8B` 并将完整 16 变体校准、4 组件消融、辅助指标与精确 $\omega_M$ 扩展表移入 `Table EC.4`，使 `Table 6` 与 `Table 8` 均在不缩放原生 `7.97 pt`（`\scriptsize`）下零 `Overfull \hbox` 排版，正文严格保持 30 页（摘要 195 词 $\le 200$）；同步修复 `EC.1.3` 中 `Part 2` 标签、移除 $\xi_k^2/\xi_k^2$、修正 `\eqref{eq:sure_uniform_path}` 引用并直接调用定理条件 $\widehat{R}_{\mathcal{I}}(\hat{\lambda}) \le \widehat{R}_{\mathcal{I}}(1)$。
+[Claude 审稿逐条回复](response_to_claude_round14.md) · [匿名主稿](upload/manuscript.pdf) · [电子附录](upload/electronic_companion.pdf) · [匿名代码与数据](upload/code_and_data.zip)
 
-## 复查入口
+主稿共 33 页（PDF 摘要 187 词，零未展开缩写），扣除第 27–29 页共 3 页参考文献后为 **30 页非参考文献页**（严格满足 *Operations Research* 非参考文献页 $\le 30$ 页上限：第 1–26 页为正文与图 1，第 27–29 页为参考文献，第 30–33 页按期刊规范集中排布后置主表 `Tables 1–8`）。电子附录共 33 页（含 Plan B 新增的 `Table EC.10` `FACSIZE-Ext` 五臂归因与停滞遥测表）。全稿共 66 页，编译零错误、零未定义引用、零 `Overfull \hbox`。稿件按 *Operations Research* 常规论文的 Simulation 方向双盲规范准备。[OR 作者指南](https://pubsonline.informs.org/page/opre/submission-guidelines)
 
-- [第九轮投前精修收据](../SC-OLH-KG/docs/gp_fta_referee_rev9_results_20261121.md) · [第八轮终极核验报告](../SC-OLH-KG/docs/gp_fta_referee_rev8_results_20261121.md) · [第七轮修订报告](../SC-OLH-KG/docs/gp_fta_referee_rev7_results_20261121.md)
-- [第八轮终极核验协议](../SC-OLH-KG/manuscript_v2_or/replication/PREREGISTRATION_REV8_DEFINITIVE_AUDIT_20261121.json) · [第八轮单因素/流式截尾/无偏校准/精确 $\omega_M$ 读数](../SC-OLH-KG/paper_artifacts/v2_or_rev8_definitive_v1/rev8_definitive_readout.json)
-- [第七轮预注册协议](../SC-OLH-KG/manuscript_v2_or/replication/PREREGISTRATION_REV7_OR_PANEL_20261121.json) · [闭环读数](../SC-OLH-KG/paper_artifacts/v2_or_rev7_or_panel_v1/rev7_closedloop_readout.json) · [Lean 4.31.0 24 声明验证收据](../SC-OLH-KG/paper_artifacts/v2_or_eckg_lean_receipt.json)
-- [匿名审稿复现说明](../SC-OLH-KG/manuscript_v2_or/replication/README_REVIEW.md) · [论文源码](../SC-OLH-KG/manuscript_v2_or/) · [第三方数据与模板许可](../SC-OLH-KG/docs/gp_fta_rights_audit_20261120.md)
+| 读者要查的问题 | 依据 |
+| --- | --- |
+| 同摘要轻量后端（`CA-TS`）、热启动内部对照（`Latent NEI`）、多槽 `Cascade KG` 与定理 1 收紧阈值基线（$\alpha' \in \{0.0149, 1/112\}$）的对比与归因 | [收紧阈值边际 KG 344 单元实证](../SC-OLH-KG/paper_artifacts/tightened_marginal_kg_baseline/summary.json) · [Plan B B2 设施选址五臂归因与停滞遥测](../SC-OLH-KG/paper_artifacts/v2_or_plan_b_facsize_diagnostics_v1/summary.json) · [Latent NEI 取证报告](../SC-OLH-KG/workflow/03_diagnosis/plan_b_latent_nei_forensics.md) |
+| 统一架构、四大数学定理（认证代价与小样本有限-$K$ 桥接、两槽级联相对单槽的有限预算充要阈值与渐近主导、无筛选一致性、验证律族错误率控制与逐路径截尾）及完整证明 | [统一框架与算法](../SC-OLH-KG/manuscript_v2_or/sections/04_tempered_hvd_vkg.tex) · [数学理论](../SC-OLH-KG/manuscript_v2_or/sections/05_theory.tex) · [电子附录证明与 28 条后备救援逐流明细](../SC-OLH-KG/manuscript_v2_or/sections/09_electronic_companion.tex) |
+| 同一候选生成器上，公开运营摘要表示与查询规则各贡献多少 | [86 个任务的析因读数](../SC-OLH-KG/paper_artifacts/v2_or_claude14_factorial_v1/factorial_readout.json) |
+| 只剩一次查询时，两种规则是否会选不同策略 | [冻结的边界问题与内部对照](../SC-OLH-KG/paper_artifacts/v2_or_boundary_one_query_v1/README.md) |
+| 等预算与上限预算下（$K \in \{59,\dots,386\}$），冻结轨迹单槽重放、Plan B 公平单槽重提名（$a_0\ge 0.55$ 无后备折现）及带保护阈值闭环联合设计单槽 KG（$K \in \{253, 260\}$）vs. 三槽级联 | [Plan B B1 公平单槽对照套件](../SC-OLH-KG/paper_artifacts/v2_or_plan_b_fair_single_slot_v1/summary.json) · [等预算 172 流曲线重放](../SC-OLH-KG/paper_artifacts/equal_budget_single_slot_replay/summary.json) · [闭环联合设计单槽 KG](../SC-OLH-KG/paper_artifacts/codesigned_single_slot_equal_budget/summary.json) |
+| 第三方原生二值设施模型（`SimOpt FACSIZE-1`）、同候选池同随机流 Model B（Probit-GP）二值链接验证与 9/97 节点高斯–埃尔米特及自适应积分敏感性 | [高斯链接原基线](../SC-OLH-KG/paper_artifacts/v2_or_round14_native/README.md) · [Model B 同候选池主实证](../SC-OLH-KG/paper_artifacts/v2_or_model_b_matched_pool/README.md) · [Model B 早期对照留档](../SC-OLH-KG/paper_artifacts/v2_or_model_b_native_facsize/README.md) |
+| 复现当前表图及辨认历史命名 | [匿名复现手册](../SC-OLH-KG/manuscript_v2_or/replication/README_REVIEW.md) |
+
+最终交付文件校验摘要：
+- 匿名代码与数据包 [`code_and_data.zip`](upload/code_and_data.zip)：SHA-256 为 `a116c3abe48ef70c9106cb9696a1aa6bc5f2022e7b5d75ff9ce7e015efd32c93`（`8,344,140` B）；
+- 匿名主稿 [`manuscript.pdf`](upload/manuscript.pdf)：SHA-256 为 `5cbf74b50a2df0f354968fd63c5d6b74f2c9ae0c61ce6881bf8e9978613a51f4`（`615,904` B）；
+- 电子附录 [`electronic_companion.pdf`](upload/electronic_companion.pdf)：SHA-256 为 `b291de88192b3a21b542f2319fce1a263e87cbe57c82ec2929eb111a4527d997`（`608,719` B）。
+
+从交付 ZIP 在空白目录独立解压后，**819 个清单条目**全部通过 SHA-256 校验（实验执行快照 `fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b` 完整封存），零作者身份、集群节点名或调度器任务号泄露；29 张 LaTeX 表与 3 幅矢量图逐字节一致重建，`verify_plan_b_readouts.py` 独立零仿真复算全部 24 项 B1 对比、7 臂 9 项 B2 设施选址对比（含 `rev10` `CA-TS` 与 `Marginal KG` 原始账本）及 300 行步级遥测全部通过。
+
+旧批次、失败及已有费用完整保留。上传目录仅用于送审上传文件核验，作者身份与相关声明见 `author_only/` 私有草稿。

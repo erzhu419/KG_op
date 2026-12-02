@@ -1,104 +1,160 @@
-\section{Theoretical Analysis and Approximation Scope}\label{sec:theory}
+\section{Mathematical Analysis of Certification-Aligned Search}\label{sec:theory}\label{sec:cascade_value}
 
-We establish four supporting structural results and two boundary propositions—covering self-normalized occupancy-weight clipping, shift-invariant within-policy dispersion and scalar transfer dominance, exact Gaussian Stein dominance alongside distribution-free excess-risk boundedness in a fixed-design shrinkage reference model, and shortlist-menu decomposition, conditional vanishing-innovation properties, static-versus-cascade scoring divergence, and distribution-free sequential clean-up safety—and delineate explicitly how each idealized model relates to the online algorithm. Electronic Companion Section~\ref*{ec:lean_map} maps the mechanized Lean~4.31.0 modules verifying the algebraic identities, finite-sum inequalities, and conditional implications underlying these results.
+We establish four structural properties that govern optimization under independent finite-sample certification: (i)~the optimal interior safety back-off and irreducible price of certification on a smooth cost--risk frontier (Theorem~\ref{thm:cert_price}); (ii)~two sufficient regimes comparing a multi-slot cascade against an equal-budget single-slot test for a fixed primary and backup (Theorem~\ref{thm:cascade_vs_single}); (iii)~almost-sure asymptotic consistency of unscreened \texttt{Cascade KG} and single-draw \texttt{CA-TS} on finite candidate sets (Theorem~\ref{thm:consistency}); and (iv)~distribution-free finite-sample safety with pathwise-equivalent sequential curtailment (Theorem~\ref{thm:vkg_safety}). Full proofs for Theorems~\ref{thm:cert_price} and~\ref{thm:consistency} appear in Companion Section~\ref*{ec:theory_proofs}.
 
-\subsection{Reference Occupancy Clipping, Shift Invariance, and Scalar Transfer Boundary}
+\subsection{Price of finite-sample certification and optimal interior back-off}
 
-Let $\nu$ denote a target reference probability measure on exposure domain $\mathcal{M}_\psi$ and $\pi_{\mathrm{occ}} > 0$ an oracle occupancy distribution with density ratio $\rho(\psi) = \nu(\psi)/\pi_{\mathrm{occ}}(\psi)$.
+Let $J^\star(p) \coloneqq \inf\{J(x) : x \in \cX,\, p(x) \le p\}$ denote the Pareto cost--risk frontier, assumed nonincreasing and bounded below on $[0,1]$, with status-quo saving $d(p) \coloneqq (J(x^{\mathrm{sq}}) - J^\star(p))_+$. For fixed risk cap $\alpha \in (0,1)$, false-certification error $\delta \in (0,1)$, and single-slot sample size $K \ge 1$, let $k^\star = k^\star(K,\delta) = \max(\{-1\}\cup\{k \in \{0,\dots,K\} : F_{K,k}(\alpha) \le \delta\})$ and define the single-slot expected saving $V_K(p) \coloneqq F_{K,k^\star}(p)\,d(p)$ and deployed cost $J_{\mathrm{deploy}}(K,p) \coloneqq J(x^{\mathrm{sq}}) - V_K(p)$. Write $\sigma_\alpha \coloneqq \sqrt{\alpha(1-\alpha)}$ and $z_\delta \coloneqq \Phi^{-1}(1-\delta)$.
 
-\begin{proposition}[Reference Self-Normalized Clipping Bias and Parseval Separation]\label{prop:subspace}
-Let clipped oracle ratios $\tilde{w}(\psi) = \min\{\bar{w}, \rho(\psi)\}$ define $\nu_{\bar{w}}(\mathrm{d}\psi) = \tilde{w}(\psi)\pi_{\mathrm{occ}}(\mathrm{d}\psi)$ and the self-normalized measure $\tilde{\nu}_{\bar{w}}(\mathrm{d}\psi) = \nu_{\bar{w}}(\mathrm{d}\psi)/Z_{\bar{w}}$ with $Z_{\bar{w}} = \int_{\mathcal{M}_\psi} \nu_{\bar{w}}(\mathrm{d}\psi) > 0$. Then:
+\begin{theorem}[Finite-sample log-concavity and price of certification]\label{thm:cert_price}
+Fix $\alpha, \delta \in (0,1)$.
 \begin{enumerate}
-  \item \emph{(Unnormalized and Self-Normalized Clipping Bias)} For any $f, h \in L^2(\nu)$, $|\langle f, h \rangle_{\nu_{\bar{w}}} - \langle f, h \rangle_\nu| \le \int_{\mathcal{M}_\psi} \max\{0, \rho(\psi) - \bar{w}\}|f(\psi)h(\psi)|\pi_{\mathrm{occ}}(\mathrm{d}\psi)$. Whenever $|f(\psi)h(\psi)| \le B$ almost everywhere, $Z_{\bar{w}}$ cancels algebraically to yield
-  \begin{equation}\label{eq:norm_clip_bias}
-    \big|\langle f, h \rangle_{\tilde{\nu}_{\bar{w}}} - \langle f, h \rangle_\nu\big| \;\le\; 2 B \int_{\mathcal{M}_\psi} \max\{0,\, \rho(\psi) - \bar{w}\}\,\pi_{\mathrm{occ}}(\mathrm{d}\psi),
-  \end{equation}
-  vanishing identically whenever $\sup_\psi \rho(\psi) \le \bar{w}$.
-  \item \emph{(Active--Pruned Orthonormal Parseval Separation)} For any $\tilde{\nu}_{\bar{w}}$-orthonormal dictionary $\{\tilde{\varphi}_k\}_{k=1}^{M_+}$ partitioned into $S_{\mathrm{act}}$ and $S_{\mathrm{act}}^c$, any $h(x) = \theta_0 + \sum_{k=1}^{M_+} \theta_k \tilde{\varphi}_k(\psi(x)) + r_{\mathrm{hf}}(x)$ with $r_{\mathrm{hf}} \perp \operatorname{span}(1, \tilde{\varphi})$ satisfies $\|h - \theta_0\|_{L^2(\tilde{\nu}_{\bar{w}})}^2 = \sum_{j \in S_{\mathrm{act}}} \theta_j^2 + \sum_{k \in S_{\mathrm{act}}^c} \theta_k^2 + \|r_{\mathrm{hf}}\|_{L^2(\tilde{\nu}_{\bar{w}})}^2$.
+\item[(a)] \emph{Finite-$K$ uniqueness and exact elasticity.} For every $K \ge 1$ with $0 \le k^\star < K$, $p \mapsto F_{K,k^\star}(p)$ is strictly log-concave on $(0,1)$. If $J^\star$ is continuous on $[0,\alpha]$ and convex and continuously differentiable on $(0,1)$ with $d(\alpha) > 0$, then $V_K(p)$ is strictly log-concave on $\{p \in (0,1) : d(p) > 0\}$ and admits a unique maximizer $p_K^\star \in [0,\alpha]$ over feasible risks. Whenever $p_K^\star \in (0,\alpha)$, it is the unique root in $\{p \in (0,\alpha) : d(p) > 0\}$ of
+\begin{equation}\label{eq:exact_elasticity}
+ -\frac{(J^\star)'(p)}{d(p)}
+ = \frac{K\binom{K-1}{k^\star} p^{k^\star}(1-p)^{K-1-k^\star}}{\sum_{j=0}^{k^\star}\binom{K}{j} p^j(1-p)^{K-j}}.
+\end{equation}
+\item[(b)] \emph{Asymptotic back-off and certification price as $K \to \infty$.} Suppose $J^\star$ is twice continuously differentiable in a neighborhood of $\alpha$ with $d_0 \coloneqq d(\alpha) > 0$ and boundary shadow price $\lambda \coloneqq -(J^\star)'(\alpha) > 0$. Then:
+\begin{itemize}
+\item Let $p_K \in [0,1]$ satisfy $p_K \to \alpha$. If $\sqrt{K}(\alpha - p_K)/\sigma_\alpha \to c \in \R$, then $\lim_{K\to\infty} F_{K,k^\star}(p_K) = \Phi(c - z_\delta)$ and $\lim_{K\to\infty}[J_{\mathrm{deploy}}(K,p_K) - J^\star(\alpha)] = d_0\,\bar\Phi(c - z_\delta) > 0$. In particular, any boundary-chasing sequence with $\limsup_{K\to\infty}\sqrt{K}(\alpha - p_K) \le 0$ (including $p_K \equiv \alpha$ and $p_K = \alpha - o(K^{-1/2})$) incurs $\liminf_{K\to\infty}[J_{\mathrm{deploy}}(K,p_K) - J^\star(\alpha)] \ge (1-\delta)d_0 > 0$, while evaluating at the critical rate $\hat p_K = k^\star/K = \alpha - z_\delta\sigma_\alpha K^{-1/2} + O(K^{-1})$ ($c = z_\delta$, an interior shift for $\delta < \tfrac12$) yields $\lim_{K\to\infty} F_{K,k^\star}(\hat p_K) = \tfrac{1}{2}$ and regret $\tfrac{1}{2}d_0 > 0$.
+\item For all sufficiently large $K$, $\arg\max_{p\in[0,1]} V_K(p)$ consists of a unique maximizer $p_K^\star \in (0,\alpha)$, which satisfies
+\begin{equation}\label{eq:backoff_scaling}
+ \alpha - p_K^\star = \sigma_\alpha\frac{\sqrt{\log K} + z_\delta}{\sqrt{K}} + O\!\left(\frac{1}{\sqrt{K\log K}}\right),
+ \qquad
+ 1 - F_{K,k^\star}(p_K^\star) = \Theta\!\left(\frac{1}{\sqrt{K\log K}}\right),
+\end{equation}
+with irreducible \emph{price of finite-sample certification} relative to the uncertified frontier optimum $J^\star(\alpha)$:
+\begin{equation}\label{eq:cert_price_scaling}
+ J_{\mathrm{deploy}}(K, p_K^\star) - J^\star(\alpha)
+ = \lambda\sigma_\alpha\sqrt{\frac{\log K}{K}} + \lambda\sigma_\alpha\frac{z_\delta}{\sqrt{K}} + O\!\left(\frac{1}{\sqrt{K\log K}}\right).
+\end{equation}
+\end{itemize}
 \end{enumerate}
+\end{theorem}
+
+\proof{Proof sketch.}
+For part~(a), the binomial--beta identity $F_{K,k^\star}(p) = \int_p^1 f_{\mathrm{B}}(u)\,du$ expresses $F_{K,k^\star}$ as the survival function of the log-concave $\mathrm{Beta}(k^\star+1, K-k^\star)$ density \citep{bagnoli2005log}, and differentiating $\log F_{K,k^\star}(p)$ via $F_{K,k^\star}(p)/f_{\mathrm{B}}(p) = \int_0^{1-p} [f_{\mathrm{B}}(p+t)/f_{\mathrm{B}}(p)]\,dt$ establishes strict log-concavity on $(0,1)$ whenever $0 \le k^\star < K$. Continuity on $[0,\alpha]$ and concavity of $d(p)$ on $\{p\in(0,1):d(p)>0\}$ yield a unique maximizer $p_K^\star \in [0,\alpha]$ satisfying~\eqref{eq:exact_elasticity} when interior. For part~(b), Berry--Esseen gives $\hat p_K = \alpha - z_\delta\sigma_\alpha/\sqrt{K} + O(K^{-1})$ and proves the fixed-$c$ limits. Hoeffding's inequality and moderate-deviation bounds \citep{petrov1975sums} localize every maximizer to $p = \alpha - \sigma_\alpha t/\sqrt{K}$ with $t \in [\tfrac12\sqrt{\log K}, C_1\sqrt{\log K}]$, where~\eqref{eq:exact_elasticity} and Stirling's expansion of $f_{\mathrm{B}}(p)$ pin down $u = t - z_\delta = \sqrt{\log K} + O(1/\sqrt{\log K})$ and give $V''_K(p) = -\Theta(\sqrt{K\log K}) < 0$, establishing uniqueness and~\eqref{eq:backoff_scaling}--\eqref{eq:cert_price_scaling} (Section~\ref*{ec:theory_proofs}).
+\Halmos\endproof
+
+Theorem~\ref{thm:cert_price} explains why finite-sample certification reshapes boundary search whenever the active constraint carries a positive shadow price $\lambda > 0$ (whereas on a finite menu whose cost-optimal policy already lies strictly inside $(0,\alpha)$, certification loss decays exponentially in $K$). Backing off by the confidence half-width $z_\delta\sigma_\alpha/\sqrt{K}$ ($\delta < \tfrac12$) still forfeits half of $d_0$, whereas adding the $\sigma_\alpha\sqrt{(\log K)/K}$ buffer lifts optimal pass power to $1 - \Theta((K\log K)^{-1/2}) \to 1$ and reduces deployment regret to $O(\sqrt{(\log K)/K})$. At modest primary budgets with small $k^\star$---such as $K_0=112$, $k_0^\star=1$, $\delta_0=0.025$, where the large-$K$ normal formula $\sigma_\alpha(\sqrt{\log K_0}+z_{\delta_0})/\sqrt{K_0}$ evaluates to $0.085 > \alpha = 0.05$---the exact Beta--Binomial elasticity~\eqref{eq:exact_elasticity} of part~(a) governs the finite-sample regime directly, lowering boundary pass power to $0.0221$ at $p=0.05$ and locating the 50\%-power median at $p=0.01494$. At discrete candidate pairs, the same binomial slope reverses policy rankings and governs one-step information value.
+
+\begin{corollary}[Interior--boundary ranking reversal and single-slot value of information]\label{prop:gate_ranking}\label{cor:gate_ranking}
+Suppose two feasible policies satisfy $p_A < p_B < \alpha$ with known savings $d_A, d_B > 0$ and fixed $0 \le k < K$. Marginal feasibility prefers $B$ while the finite test prefers $A$ precisely when $1 < d_B/d_A < F_{K,k}(p_A)/F_{K,k}(p_B)$. Moreover, for a query changing only the pass power of policy $x$ with fixed saving $d > 0$ against a fixed competing single-slot value $b \ge 0$ and mean-aligned fantasy powers $\{a_j\}$ of mean $a$ and positive weights $\{w_j\}$ ($\sum_j w_j = 1$), the single-slot KG score is
+\[
+ \tfrac12\Big\{\sum_j w_j |d a_j - b| - |d a - b|\Big\},
+\]
+which is strictly positive if and only if positive-weight fantasies lie strictly on both sides of $b/d$.
+\end{corollary}
+
+\proof{Proof.}
+Since $F'_{K,k}(p) = -K\binom{K-1}{k}p^k(1-p)^{K-1-k} < 0$ on $(0,1)$, $F_{K,k}(p_A)/F_{K,k}(p_B) > 1$, yielding the ranking reversal. Subtracting $\max\{da, b\}$ from $\sum_j w_j\max\{da_j, b\}$ and applying $2\max\{u,0\} = u + |u|$ gives the second claim.
+\Halmos\endproof
+
+For example, at $K=112$ and $k=1$, policies with risks $0.01$ and $0.049$ are both feasible, yet their pass probabilities are $0.691$ and $0.0244$; a boundary policy offering twice the saving ranks first under marginal feasibility and second under the test.
+
+\paragraph{Exact one-query mechanism illustration.}
+Consider three eligible policies $A,B,C$ with known savings $(2,1,0.8)$ over a status quo costing $10$. Risks of $A$ and $B$ independently take equiprobable values $(.045,.055)$ and $(.025,.045)$, while $C$ has known risk $.03$. A query revisits one policy twice; exact Bayesian enumeration over all four states and three violation counts compares marginal-feasibility KG against test-power KG ($K=112, k=1$). Marginal KG queries $A$ (values $(.0095,0,0)$), whereas test-power KG queries $B$ (values $(0,.000892,0)$): under the finite test, observing $A$ never changes the nominee from $B$, whereas observing $B$ retains $B$ on zero violations and switches to $C$ on one or two. Under identical test-power nomination and fresh certification, expected deployed costs are $9.868317$ and $9.867425$ (query selection shifts expected cost by $0.000892$); dividing all risks by four sets both query scores to zero.
+
+\subsection{Two sufficient regimes for a fixed primary and backup}
+
+Splitting $(B_{\mathrm{ver}}, \delta)$ across slots dilutes the primary slot's sample size and error share; Theorem~\ref{thm:cascade_vs_single} compares an unguarded two-slot cascade on $(x_0, x_1)$ against testing $x_0$ alone with all $B_{\mathrm{ver}}$ draws (and against the better single nominee in $\{x_0, x_1\}$).
+
+\begin{theorem}[Two sufficient regimes for a fixed primary and backup]\label{thm:cascade_vs_single}
+Fix total verification cap $B_{\mathrm{ver}} \ge 2$, error budget $\delta \in (0,1)$, and two distinct candidates $(x_0, x_1)$ with known savings $d_0 \ge d_1 > 0$ and joint posterior risk distribution $(P_0, P_1)$ conditional on $\mathcal{F}_N$. Conditional on $(P_0, P_1, \mathcal{F}_N)$, fresh slot verification blocks consist of independent Bernoulli draws. Compare the single-slot test $(B_{\mathrm{ver}}, \delta)$ on $x_0$, with expected saving $U_{\mathrm{single}}(B_{\mathrm{ver}}) = d_0\E[F_{B_{\mathrm{ver}}, k^\star(B_{\mathrm{ver}},\delta)}(P_0)]$, against an equal-cap unguarded two-slot cascade with budgets $K_0 + K_1 = B_{\mathrm{ver}}$ ($K_0,K_1 \ge 1$) and error shares $\delta_0 + \delta_1 = \delta$ ($\delta_0,\delta_1 > 0$), whose expected saving is
+\[
+ U_{\mathrm{cascade}}(K_0, K_1) = d_0\E\big[F_{K_0,k_0^\star}(P_0)\big] + d_1\E\big[(1 - F_{K_0,k_0^\star}(P_0))\,F_{K_1,k_1^\star}(P_1)\big]
+\]
+and whose expected verification spend is $K_0 + K_1\E[1 - F_{K_0,k_0^\star}(P_0)] \le B_{\mathrm{ver}}$ (whereas Section~\ref{sec:model}'s active guard evaluates both $K_0$ and $K_1$ whenever slot~1 holds the comparison policy). Let $q_0 \coloneqq \Prob(P_0 > \alpha \mid \mathcal{F}_N)$ and $h_{01} \coloneqq \Prob(P_0 > \alpha,\, P_1 < \alpha \mid \mathcal{F}_N)$.
+\begin{enumerate}
+\item[(a)] \emph{Finite-budget criterion and single-slot ceiling.} Whenever $\E[(1-F_{K_0,k_0^\star}(P_0))F_{K_1,k_1^\star}(P_1)] > 0$, $U_{\mathrm{cascade}}(K_0,K_1) > U_{\mathrm{single}}(B_{\mathrm{ver}})$ if and only if
+\begin{equation}\label{eq:equal_budget_iff}
+ \frac{d_1}{d_0} > \frac{\E\big[F_{B_{\mathrm{ver}}, k^\star(B_{\mathrm{ver}},\delta)}(P_0) - F_{K_0, k_0^\star}(P_0)\big]}{\E\big[(1 - F_{K_0, k_0^\star}(P_0))\,F_{K_1, k_1^\star}(P_1)\big]}.
+\end{equation}
+Moreover, for every $B_{\mathrm{ver}} \ge 1$, the single-slot saving obeys the universal ceiling $U_{\mathrm{single}}(B_{\mathrm{ver}}) \le d_0(1 - q_0 + q_0\delta)$.
+\item[(b)] \emph{Asymptotic interior vs.\ boundary-rescue regimes.} Suppose $\Prob(P_0=\alpha)=\Prob(P_1=\alpha)=0$, and let $K_0 = \lfloor\theta B_{\mathrm{ver}}\rfloor$, $K_1 = B_{\mathrm{ver}} - K_0$ with fixed $\theta \in (0,1)$ and fixed $\delta_0,\delta_1 > 0$ as $B_{\mathrm{ver}} \to \infty$.
+\begin{itemize}
+\item \emph{(Confident interior primary)} If $P_0 \le \alpha - \varepsilon$ almost surely for some $\varepsilon > 0$, $\Prob(P_0 > 0 \mid \mathcal{F}_N) > 0$, and $d_1 < d_0$, then $U_{\mathrm{single}}(B_{\mathrm{ver}}) > U_{\mathrm{cascade}}(K_0, K_1)$ for all sufficiently large $B_{\mathrm{ver}}$ (whereas if $P_0 = 0$ almost surely, both rules attain $d_0$ once $k_0^\star \ge 0$).
+\item \emph{(Epistemic boundary risk with viable backup)} If $h_{01} > 0$, then
+\begin{equation}\label{eq:cascade_limit_gap}
+ \begin{aligned}
+ \lim_{B_{\mathrm{ver}}\to\infty}\big[U_{\mathrm{cascade}}(K_0, K_1) - U_{\mathrm{single}}(B_{\mathrm{ver}})\big]
+ &= d_1 h_{01} \\
+ &= d_1\Big[q_0\Prob(P_1 < \alpha \mid \mathcal{F}_N) - \operatorname{Cov}\big(\mathbb{I}\{P_0 > \alpha\},\, \mathbb{I}\{P_1 > \alpha\} \,\big|\, \mathcal{F}_N\big)\Big] > 0,
+ \end{aligned}
+\end{equation}
+and relative to the best single nominee in $\{x_0,x_1\}$, $\lim_{B_{\mathrm{ver}}\to\infty}[U_{\mathrm{cascade}}(K_0,K_1) - \max_{i\in\{0,1\}} U_{\mathrm{single},i}(B_{\mathrm{ver}})] = d_0(1-q_0) + d_1 h_{01} - \max\{d_0(1-q_0),\, d_1\Prob(P_1<\alpha\mid\mathcal{F}_N)\}$, which is strictly positive whenever $h_{01} > 0$ and $d_0(1-q_0) > d_1\Prob(P_0\le\alpha,\, P_1<\alpha \mid \mathcal{F}_N)$. The unguarded cascade uses at most $B_{\mathrm{ver}}$ expected draws, saving $(1-\theta)B_{\mathrm{ver}}(1-q_0) + o(B_{\mathrm{ver}})$ whenever $1-q_0 > 0$.
+\end{itemize}
+\end{enumerate}
+\end{theorem}
+
+\proof{Proof.}
+Rearranging $U_{\mathrm{cascade}} > U_{\mathrm{single}}$ yields~\eqref{eq:equal_budget_iff}. On $\{P_0 > \alpha\}$, monotonicity of $F_{B,k^\star}$ gives $F_{B,k^\star}(P_0) \le F_{B,k^\star}(\alpha) \le \delta$, proving $U_{\mathrm{single}}(B_{\mathrm{ver}}) \le d_0\E[\mathbb{I}\{P_0\le\alpha\} + \mathbb{I}\{P_0>\alpha\}\delta] = d_0(1-q_0+q_0\delta)$. For part~(b), since $\hat p_K = k^\star(K,\delta)/K \to \alpha$, the strong law of large numbers yields $F_{K,k^\star}(p) \to \mathbb{I}\{p<\alpha\}$ for every $p \neq \alpha$. By dominated convergence, $U_{\mathrm{single},i}(B_{\mathrm{ver}}) \to d_i\Prob(P_i<\alpha\mid\mathcal{F}_N)$, $U_{\mathrm{cascade}}(K_0,K_1) \to d_0(1-q_0) + d_1 h_{01}$, and expected spend equals $K_0 + K_1\E[1 - F_{K_0,k_0^\star}(P_0)] = B_{\mathrm{ver}} - K_1(1-q_0) + o(B_{\mathrm{ver}})$, establishing~\eqref{eq:cascade_limit_gap} and the best-of-two gap. Finally, if $P_0 \le \alpha - \varepsilon$ a.s.\ with $\Prob(P_0 > 0) > 0$ and $d_1 < d_0$, let $p_{\max} \coloneqq \operatorname{ess\,sup} P_0 \in (0, \alpha-\varepsilon]$ and write $I(p) \coloneqq \alpha\log(\alpha/p) + (1-\alpha)\log((1-\alpha)/(1-p)) > 0$ for the continuous decreasing Bernoulli Kullback--Leibler divergence on $(0,\alpha)$. Choose $p_- \in (0, p_{\max}]$ close enough to $p_{\max}$ that $\theta I(p_-) < I(p_{\max})$ and $\pi_- \coloneqq \Prob(P_0 \ge p_-) > 0$. By binomial monotonicity and Sanov's theorem at the fixed scalars $p_{\max}$ and $p_-$, $d_0 - U_{\mathrm{single}}(B_{\mathrm{ver}}) \le d_0[1 - F_{B_{\mathrm{ver}},k^\star}(p_{\max})] = d_0\exp(-B_{\mathrm{ver}} I(p_{\max}) + o(B_{\mathrm{ver}}))$, whereas $d_0 - U_{\mathrm{cascade}}(K_0,K_1) \ge (d_0 - d_1)\E[1 - F_{K_0,k_0^\star}(P_0)] \ge (d_0 - d_1)\pi_-[1 - F_{K_0,k_0^\star}(p_-)] = (d_0 - d_1)\pi_-\exp(-\theta B_{\mathrm{ver}} I(p_-) + o(B_{\mathrm{ver}}))$. Since $\theta I(p_-) < I(p_{\max})$, $U_{\mathrm{single}}(B_{\mathrm{ver}}) > U_{\mathrm{cascade}}(K_0,K_1)$ for all sufficiently large $B_{\mathrm{ver}}$.
+\Halmos\endproof
+
+Theorem~\ref{thm:cascade_vs_single} is consistent with the domain split in Section~\ref{sec:contract_gates_results}: extra single-slot draws eliminate sampling error on a safe primary, but when finite search leaves epistemic boundary risk on an aggressive primary ($q_0 > 0$) alongside a viable safer backup ($h_{01} > 0$), backup hedging yields an $\Omega(1)$ advantage even against the better single nominee whenever $d_0(1-q_0) > d_1\Prob(P_0\le\alpha, P_1<\alpha \mid \mathcal{F}_N)$.
+
+\subsection{Asymptotic consistency of \texttt{Cascade KG} and \texttt{CA-TS}}
+
+We analyze the asymptotic behavior of the unscreened search backends on a finite candidate set $\cX = \{1,\dots,M\}$ under two observation models with mutually independent observation shocks across replications and across objective and constraint heads:
+\begin{itemize}
+\item \emph{Model~A (continuous Gaussian margins):} $Y_{f,\ell}(x) \sim N(J(x), v_f(x))$ and $Y_{g,\ell}(x) \sim N(g(x), v_g(x))$ (independent across $\ell$ and between $f,g$) with known $v_g(x) > 0$, independent priors on $J$ (either multivariate Gaussian with $\Sigma_{0,f} \succ 0$ and known $v_f(x) > 0$, or deterministic known $J$) and multivariate Gaussian prior on $g$ with $\Sigma_{0,g} \succ 0$, and $p(x) = \Phi(g(x)/\sqrt{v_g(x)})$.
+\item \emph{Model~B (binary violation indicators):} $Y_{f,\ell}(x) \sim N(J(x), v_f(x))$ (independent of $I_\ell(x)$, with independent Gaussian prior $\Sigma_{0,f} \succ 0$ and $v_f(x) > 0$, or deterministic known $J$) and $I_\ell(x) \sim \mathrm{Bernoulli}(p(x))$ with independent $\mathrm{Beta}(a_x, b_x)$ priors ($a_x, b_x \in (0,\infty)$) on $p(x) \in (0,1)$.
+\end{itemize}
+For fixed $(L, \{K_i, k_i^\star\}_{i=0}^{L-1})$ with $0 \le k_i^\star < K_i$, let $U^{\mathrm{true}}(S) = \sum_{i=0}^{|S|-1} (J^{\mathrm{sq}} - J(x_i))\big[\prod_{j<i}(1 - F_{K_j,k_j^\star}(p(x_j)))\big] F_{K_i,k_i^\star}(p(x_i))$ ($U^{\mathrm{true}}(\varnothing) = 0$) and $U_n(S) = \E[U^{\mathrm{true}}(S) \mid \mathcal{F}_n]$ be the true and posterior unguarded cascade savings over ordered lists of distinct policies $|S|\le L$, and let $V^{\mathrm{true}}(x) = \max\{U^{\mathrm{true}}((x)), 0\} = F_{K_0,k_0^\star}(p(x))(J^{\mathrm{sq}} - J(x))_+$ denote the single-slot value.
+
+\begin{theorem}[Asymptotic consistency of unscreened \texttt{Cascade KG} and \texttt{CA-TS}]\label{thm:consistency}
+Consider a finite candidate set $\cX = \{1,\dots,M\}$ with known $J^{\mathrm{sq}}$, fixed batch size $r \ge 1$, and initial evaluated set $\mathcal{D}_0 \subseteq \cX$, where $\mathcal{F}_0$ incorporates all initial observations on $\mathcal{D}_0$ (so $(\mu_{0,c}, \Sigma_{0,c})$ and $\mathrm{Beta}(a_x, b_x)$ denote the post-initialization $\mathcal{F}_0$-posterior laws) and any posterior sampling or tie-breaking randomization at step $s$ is conditionally independent of $(J, g, p)$ and future simulation shocks given $\mathcal{F}_{s-1}$.
+\begin{enumerate}
+\item[(a)] \emph{Multi-slot \texttt{Cascade KG}.} Let $\mathcal{M}_n$ denote either all ordered lists $\{S \subseteq \cX : |S|\le L\}$ or the evaluated-only lists $\{S \subseteq \mathcal{D}_n : |S|\le L\}$ (with $\mathcal{M}_{n+1}(q)$ replacing $\mathcal{D}_n$ by $\mathcal{D}_n \cup \{q\}$), let $\E_n^{(q)}[\max_{S\in\mathcal{M}_{n+1}(q)} U_{n+1}^{(q)}(S)]$ denote the $\mathcal{F}_n$-conditional predictive expectation after a hypothetical $r$-replication batch at $q$, and set
+\[
+ q_{n+1} \in \arg\max_{q\in\cX}\Big\{\E_n^{(q)}\Big[\max_{S\in\mathcal{M}_{n+1}(q)} U_{n+1}^{(q)}(S)\Big] - \max_{S\in\mathcal{M}_n} U_n(S)\Big\},
+ \qquad
+ \hat S_n^\star \in \arg\max_{S\in\mathcal{M}_n} U_n(S).
+\]
+Under Model~A with non-degenerate objective prior $\Sigma_{0,f} \succ 0$ (for any $L \ge 1$ and arbitrary $\Sigma_{0,g} \succ 0$), or under deterministic $J$, $L=1$, $\mathcal{M}_n = \{S \subseteq \cX : |S|\le 1\}$, and diagonal $\Sigma_{0,g}$,
+\[
+ \lim_{n\to\infty} U^{\mathrm{true}}(\hat S_n^\star) = \max_{|S|\le L} U^{\mathrm{true}}(S) \qquad \text{almost surely}.
+\]
+\item[(b)] \emph{Unthresholded single-draw \texttt{CA-TS} and backup allocation.} On the event that $x_K^\star = \arg\max_{x\in\cX} V^{\mathrm{true}}(x)$ is unique with $V^{\mathrm{true}}(x_K^\star) > 0$, under either Model~A or Model~B (with random or deterministic $J$), the unthresholded single-draw posterior-sampling policy $q_{n+1} \in \arg\max_{x\in\cX} F_{K_0,k_0^\star}(\tilde p_n(x))(J^{\mathrm{sq}}-\tilde J_n(x))_+$ with $(\tilde J_n,\tilde p_n) \sim \mathcal{P}_n$ satisfies
+\[
+ \lim_{n\to\infty} \hat x_n^\star = x_K^\star
+ \quad\text{and}\quad
+ \lim_{n\to\infty} \frac{N_n(x_K^\star)}{n} = 1 \qquad \text{almost surely},
+\]
+for $N_n(x) = \sum_{s=1}^n \mathbb{I}\{q_s=x\}$ and both unrestricted $\hat x_n^\star \in \arg\max_{x\in\cX} \max\{U_n((x)), 0\}$ and evaluated-only $\hat x_n^\star \in \arg\max_{x\in\mathcal{D}_n} \max\{U_n((x)), 0\}$. In particular, $N_n(b)/n \to 0$ almost surely for every $b \neq x_K^\star$.
+\end{enumerate}
+\end{theorem}
+
+\proof{Proof sketch.}
+Posterior moments converge a.s.\ to a limiting law $\mathcal{P}_\infty$ that collapses to $(J(x),p(x))$ on the set $\mathcal{O} \subseteq \cX$ sampled infinitely often, while retaining strictly positive conditional variance on $\cX \setminus \mathcal{O}$. In part~(a), queries in $\mathcal{O}$ have vanishing KG, forcing $\max_{q\in\cX} \nu_n^{\mathrm{CKG}}(q) \to 0$. Under $\Sigma_{0,f} \succ 0$, independent head innovations make $U_{\infty+1}(S)$ affine in the objective innovation $Z_f$ at $q \notin \mathcal{O}$ given $Y_g(q)$: since $(q), \varnothing \in \mathcal{M}_{n+1}(q)$ with $\beta_{(q)}(Y_g(q)) < 0$ and $U_{\infty+1}(\varnothing) = 0$, no fixed list stays optimal across $Z_f \in \R$, forcing $\nu_\infty^{\mathrm{CKG}}(q) > 0$ and $\mathcal{O} = \cX$. For deterministic $J$, $L=1$, and diagonal $\Sigma_{0,g}$, zero or one profitable arm ($d(x)>0$) immediately yields an optimal $\hat S_n^\star$, while with at least two profitable arms any unvisited maximizer crosses a strictly positive competing value across $Y_g \in \R$ (whereas correlated $\Sigma_{0,g}$ can exhibit simultaneous competitor shifts with zero KG). In part~(b), positive residual Gaussian or Beta variance on $x_K^\star \notin \mathcal{O}$ yields a positive conditional selection floor, contradicting $x_K^\star \notin \mathcal{O}$ by L\'evy's conditional Borel--Cantelli lemma, and the martingale strong law yields $N_n(x_K^\star)/n \to 1$ (Section~\ref*{ec:theory_proofs}).
+\Halmos\endproof
+
+Theorem~\ref{thm:consistency} clarifies three boundaries relative to Algorithm~1: (i)~Theorem~\ref{thm:consistency}(a) covers both unrestricted and evaluated-only menus ($S \subseteq \mathcal{D}_n \to \mathcal{D}_n \cup \{q\}$) under $\Sigma_{0,f} \succ 0$, whereas the deterministic-$J$ case requires $L=1$, independent margins, and an unrestricted menu (adding $10^{-4}$ jitter to a deterministic cost surface sustains numerical GP updates in practice but does not instantiate a true non-degenerate prior); (ii)~Algorithm~1's $0.50$/$0.55$ pass-power filters and state-dependent reference $J_1$ are finite-budget heuristics that can exclude or reorder the unthresholded fixed-reference optimum $x_K^\star$ on discrete menus lacking high-power policies or containing extreme-cost outliers, so Theorem~\ref{thm:consistency}(b) applies strictly to the unthresholded fixed-reference rule; and (iii)~Model~B in Theorem~\ref{thm:consistency}(b) uses independent Beta priors, whereas proving consistency for correlated Laplace Probit-GP, continuous $[0,1]^d$, or multi-slot Top-Two sampling \citep{russo2020simple} remains open.
+
+\paragraph{Backup covariance and the implemented finite screen.}
+Theorem~\ref{thm:consistency} omits the 16-contender screen and heuristic nominator $\widehat S$. Proposition~\ref{prop:implemented_menu} records the exact backup-covariance preference and screened decomposition of~\eqref{eq:working_cascade_utility}--\eqref{eq:eckg_score}.
+
+\begin{proposition}[Backup covariance and screened working-gain decomposition]\label{prop:implemented_menu}
+Fix the working posterior in~\eqref{eq:working_cascade_utility}, the first two policies, their slot thresholds $(K_i, k_i^\star)_{i=0,1}$, and the guard role, and set $H = (1-\pi_0)(1-\pi_1)$. Appending backup $b$ in slot~2 changes $U$ by $d_b\E[H\pi_b]$; for equal savings $d_b = d_c > 0$, a lower-power backup $b$ is preferred to $c$ precisely when $\operatorname{Cov}(H,\pi_b) - \operatorname{Cov}(H,\pi_c) > \E[H](\E\pi_c - \E\pi_b)$. Moreover, on the positive-score branch of \texttt{Cascade KG} over contender set $\mathcal{K}_n$, letting $S_{\mathrm{op}}^j$ be the deployment shortlist on fantasy $j$ with the original status-quo reference, $W(q) = \sum_j w_j U_j(S_{\mathrm{op}}^j) - U(\widehat S(\mathcal{D}_n))$, and $B(q) = \sum_j w_j[\max_{\mathfrak{M}_1^j} U_j - U_j(S_{\mathrm{op}}^j) - U_j(S^\star)] + U(S^\star)$, any $\hat q \in \arg\max_{\mathcal{K}_n} V(q)$ satisfies $0 \le \max_{q\in\mathcal{K}_n} W(q) - W(\hat q) \le \max_{q\in\mathcal{K}_n} B(q) - \min_{q\in\mathcal{K}_n} B(q)$.
 \end{proposition}
 
-Proposition~\ref{prop:subspace} quantifies the clipping-induced inner-product bias given exact density ratios $\rho(\psi)$ together with orthogonal active--pruned energy separation; in implementation~\eqref{eq:inv_occ_weights}, $\rho(\psi)$ is approximated on observed archive support via inverse kernel occupancy $\hat{\pi}_a^{-1}$, so additional finite-sample KDE error and unvisited-support gaps remain.
+\proof{Proof.}
+Expanding $\E[H\pi_b] = \E[H]\E[\pi_b] + \operatorname{Cov}(H,\pi_b)$ gives the backup condition, and writing $V(q) = W(q) + B(q) + U(\widehat S(\mathcal{D}_n)) - U(S^\star)$ yields the screened bound on $\mathcal{K}_n$.
+\Halmos\endproof
 
-\begin{theorem}[Within-Policy Shift Invariance and Scalar Transfer Dominance Boundary]\label{thm:transfer_boundary}
-Consider evaluating policy $x$ on target task $t$ where $Y_{t,g,\ell}(x) = \mu_{0,g}(x) + \Delta_g(x) + \varepsilon_\ell$ ($\ell = 1,\dots,r$) with independent zero-mean errors $\E[\varepsilon_\ell]=0$ and $\E[\varepsilon_\ell^2] = v_t(x)$.
-\begin{enumerate}
-  \item \emph{(Mean-Shift Contamination vs.\ Within-Policy Invariance)} Raw prior residuals satisfy $\E[(Y_{t,g,\ell}(x) - \mu_{0,g}(x))^2] = \Delta_g(x)^2 + v_t(x)$, whereas $S_{t,g}^2(x) = \sum_{\ell=1}^r (Y_{t,g,\ell}(x) - \bar{Y}_{t,g}(x))^2 = \sum_{\ell=1}^r (\varepsilon_\ell - \bar{\varepsilon})^2$ cancels $\mu_{0,g}(x) + \Delta_g(x)$ deterministically on every sample path and satisfies $\E[S_{t,g}^2(x)/(r-1)] = v_t(x)$ for any fixed batch size $r \ge 2$.
-  \item \emph{(Finite-$M_{\mathrm{src}}$ Mismatch Decomposition)} For a scalar coordinate where $\hat{\mu}_0 = \mu^\star + \xi_{\mathrm{meta}} + b_{\mathrm{occ}}$ ($\E[\xi_{\mathrm{meta}}]=0$, $\Var(\xi_{\mathrm{meta}}) = \sigma_{\mathrm{src}}^2 / M_{\mathrm{src}}$) and $\theta_t = \mu^\star + \Delta_{\mathrm{shift}}$, $\Delta_{\mathrm{eff}}^2 \coloneqq (\theta_t - \hat{\mu}_0)^2$ satisfies $\E[\Delta_{\mathrm{eff}}^2] = (\Delta_{\mathrm{shift}} - b_{\mathrm{occ}})^2 + \sigma_{\mathrm{src}}^2 / M_{\mathrm{src}}$.
-  \item \emph{(Scalar Linear Transfer Boundary)} Conditioning on $\hat{\mu}_0$ and combining prior precision $\kappa_0 > 0$ with an unbiased target estimator of precision $\rho_n > 0$ yields $\operatorname{MSE}(\kappa_0; \Delta_{\mathrm{eff}}) = (\kappa_0^2\Delta_{\mathrm{eff}}^2 + \rho_n)/(\kappa_0 + \rho_n)^2$, which strictly beats target-only estimation ($\rho_n^{-1}$) \textbf{if and only if}
-  \begin{equation}\label{eq:transfer_iff}
-    \operatorname{MSE}(\kappa_0; \Delta_{\mathrm{eff}}) < \frac{1}{\rho_n}
-    \qquad \Longleftrightarrow \qquad
-    \Delta_{\mathrm{eff}}^2 < \frac{1}{\rho_n} + \frac{2}{\kappa_0}.
-  \end{equation}
-\end{enumerate}
+Empirically, on $24$ frozen staffing and traffic states rescored with $24$ independent scrambles, \texttt{Cascade KG} captured $86.7\%$--$98.4\%$ of the full-pool reference query's mean single-nomination gain (Companion Table~\ref*{tab:prefix_census}). At deployment, directly maximizing $U$ over restricted triples (\texttt{T-MaxU}) differed from paired \texttt{Cascade KG} records by $+0.004$ SD on the $72$ discrete-event simulation (DES) tasks ($p = 0.878$) and $+0.013$ SD across all $86$ tasks ($95\%$ CI $[-0.036, 0.063]$, $p = 0.594$; $-0.005$ and $+0.006$ SD vs.\ the coupled streaming reference), matching the primary on $85/172$ streams and yielding lower, equal, and higher audited cost on $35$, $27$, and $25$ of the $87$ changed streams.
+
+\subsection{Distribution-free finite-sample safety and curtailment}
+
+\begin{theorem}[Safety under the verification law]\label{thm:vkg_safety}
+Conditional on search history $\mathcal{F}_N$, suppose the fresh verification violation indicators of each frozen nominated policy $x_i$ form a potential $K_i$-replication i.i.d.\ Bernoulli block with verification-law risk $p_i$. For the certification procedure in Section~\ref{sec:model} (including the guard objective comparison and sequential curtailment \citep{wald1945sequential}),
+\begin{equation}\label{eq:fwer_safety}
+ \Prob\big\{\text{operate a certified policy } x_i \text{ with } p_i > \alpha \;\big|\; \mathcal{F}_N\big\}
+ \le \sum_{i=0}^{L-1} \delta_i \le \delta.
+\end{equation}
+Stopping slot $i$ immediately if $k_i^\star = -1$, or after $m \le K_i$ replications as soon as its violation count exceeds $k_i^\star$ or its count plus $K_i - m$ is at most $k_i^\star$, preserves the full-block decision on every realization, provided dual-pass guard comparisons use both complete cost blocks.
 \end{theorem}
 
-While deterministic mean cancellation holds on any pooled sample, adaptive stopping or data-dependent revisiting can bias pooled sample variances across sequential batches (e.g., two symmetric $\{-1,1\}$ draws followed by two extra draws only upon initial disagreement yield $\E[\hat{s}_{\mathrm{pool}}^2] = 7/12 < 1$; Section~\ref*{ec:proofs}). We therefore audit both fixed-batch and pooled variance MSEs empirically on matched target paths.
-
-\subsection{Reference Gaussian Stein Dominance and Distribution-Free \texttt{SURE} Risk Cap}
-
-Theorem~\ref{thm:transfer_boundary}(3) motivates shrinking or releasing source priors when $\Delta_{\mathrm{eff}}^2$ is large. Consider an \emph{idealized fixed-design, known-precision linear shrinkage reference model} over an $m_{\mathrm{id}}$-dimensional identifiable subspace $\mathcal{I}$ ($m_{\mathrm{id}} \ge 1$) where whitened projections $\tilde{R}_k = \delta_k + \xi_k$ ($k \in \mathcal{I}$) combine unknown prior--target discrepancies $\delta_k$ with zero-mean errors $\xi_k$, comparing linear shrinkage $\hat{\theta}_k(\lambda) = (1-\lambda)\mu_{0,k} + \lambda(\mu_{0,k} + \tilde{R}_k)$ against target-only estimation ($\lambda = 1$) via normalized loss $L_{\mathcal{I}}(\lambda) = \frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} ((1 - \lambda)\delta_k - \lambda \xi_k)^2$ and Stein--Mallows risk proxy $\widehat{R}_{\mathcal{I}}(\lambda) = \frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} \big[(1 - \lambda)^2 \tilde{R}_k^2 + (2\lambda - 1)\sigma_k^2\big]$.
-
-\begin{theorem}[Exact Gaussian Stein Dominance at $m_{\mathrm{id}} \ge 5$ and Non-Gaussian Excess-Risk Cap]\label{thm:sure_uniform}
-Consider the reference model above, unclipped Stein--Mallows weight $\tilde{\lambda}_{m_{\mathrm{id}}} = 1 - m_{\mathrm{id}} / \|\tilde{R}\|_2^2$, and positive-part clipped selector $\hat{\lambda}^{\mathrm{SURE}} = \operatorname{clip}_{[0,1]}(1 - m_{\mathrm{id}} / \|\tilde{R}\|_2^2)$ matching~\eqref{eq:sure_closed_form}.
-\begin{enumerate}
-  \item \emph{(Exact Gaussian Minimax Dominance for $m_{\mathrm{id}} \ge 5$)} Suppose $\bm{\xi} \sim \mathcal{N}(0, I_{m_{\mathrm{id}}})$ ($\sigma_k^2 \equiv 1$, $\E[L_{\mathcal{I}}(1)] = 1$). For every $m_{\mathrm{id}} \ge 3$ and any $c \in \R$, Stein's identity gives $\E[L_{\mathcal{I}}(1 - c/\|\tilde{R}\|_2^2)] = 1 - \frac{2c(m_{\mathrm{id}}-2) - c^2}{m_{\mathrm{id}}}\E[\|\tilde{R}\|_2^{-2}]$. At $c = m_{\mathrm{id}}$, $2 m_{\mathrm{id}}(m_{\mathrm{id}} - 2) - m_{\mathrm{id}}^2 = m_{\mathrm{id}}(m_{\mathrm{id}} - 4)$, so for every $m_{\mathrm{id}} \ge 5$ and every $\bm{\delta} \in \R^{m_{\mathrm{id}}}$, both $\tilde{\lambda}_{m_{\mathrm{id}}}$ and positive-part $\hat{\lambda}^{\mathrm{SURE}}$ \textbf{strictly dominate} target-only estimation:
-  \begin{equation}\label{eq:stein_dominance}
-    \E\big[L_{\mathcal{I}}(\hat{\lambda}^{\mathrm{SURE}})\big]
-    \;<\;
-    \E\big[L_{\mathcal{I}}(\tilde{\lambda}_{m_{\mathrm{id}}})\big]
-    \;=\;
-    1 - (m_{\mathrm{id}} - 4)\,\E\!\left[\frac{1}{\|\tilde{R}\|_2^2}\right]
-    \;<\; 1
-    \qquad (\forall\, m_{\mathrm{id}} \ge 5,\; \forall\, \bm{\delta} \in \R^{m_{\mathrm{id}}}).
-  \end{equation}
-  At $m_{\mathrm{id}} = 4$, $\E[L_{\mathcal{I}}(\tilde{\lambda}_4)] = 1$ and positive-part clipping still yields $\E[L_{\mathcal{I}}(\hat{\lambda}^{\mathrm{SURE}})] < 1$.
-  \item \emph{(Distribution-Free Sample-Path Identity and Finite-Moment Cap for All $m_{\mathrm{id}} \ge 1$)} Without Gaussianity, let $\hat{\lambda} \in [0, 1]$ be any selector satisfying $\widehat{R}_{\mathcal{I}}(\hat{\lambda}) \le \widehat{R}_{\mathcal{I}}(1)$ (including $\hat{\lambda}^{\mathrm{SURE}}$ at $\sigma_k^2 \equiv 1$), and write $\bar{\delta}^2 = \frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} \delta_k^2$, $\bar{C} = \frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} \delta_k \xi_k$, and $\bar{\sigma}^2 = \frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} \sigma_k^2$. Setting $u = 1 - \lambda$, $\big(L_{\mathcal{I}}(\lambda) - L_{\mathcal{I}}(1)\big) - \frac{3}{2}\big(\widehat{R}_{\mathcal{I}}(\lambda) - \widehat{R}_{\mathcal{I}}(1)\big) = -\frac{1}{2}u^2 \bar{\delta}^2 - u(2 + u)\bar{C} - (2u + \frac{1}{2}u^2)\frac{1}{m_{\mathrm{id}}}\sum_{k \in \mathcal{I}} \xi_k^2 + 3u\bar{\sigma}^2$, which implies $L_{\mathcal{I}}(\hat{\lambda}) - L_{\mathcal{I}}(1) \le 3\bar{\sigma}^2$ at $\bar{\delta}^2 = 0$ and
-  \begin{equation}\label{eq:sure_uniform_path}
-    L_{\mathcal{I}}(\hat{\lambda}) - L_{\mathcal{I}}(1) \;\le\; 3\bar{\sigma}^2 + \frac{9\bar{C}^2}{2\bar{\delta}^2}
-    \qquad (\forall\, \bm{\delta} \neq 0).
-  \end{equation}
-  Whenever $\{\xi_k\}_{k \in \mathcal{I}}$ are pairwise orthogonal with $\E[\xi_k^2] \le \sigma_{\max}^2$ and $\sigma_k^2 \le \sigma_{\max}^2$, $\sup_{\bm{\delta} \in \R^{m_{\mathrm{id}}}} \E[L_{\mathcal{I}}(\hat{\lambda}) - L_{\mathcal{I}}(1)] \le (3 + \frac{9}{2 m_{\mathrm{id}}})\sigma_{\max}^2$.
-\end{enumerate}
-\end{theorem}
-
-\paragraph{Interpretation and relationship to the online GP implementation.}
-Parts~1 and~2 play complementary roles. Under Gaussian whitened errors,~\eqref{eq:stein_dominance} shows that choosing $c = m_{\mathrm{id}}$ via Mallows--Stein unbiased risk estimation achieves strict minimax dominance over target-only estimation ($\lambda = 1$) across all $\bm{\delta} \in \R^{m_{\mathrm{id}}}$ once $m_{\mathrm{id}} \ge 5$ (relevant across our $K_{\mathrm{act}} = 8$-mode active basis once initial policies span at least five directions; \citealp{james1961estimation,baranchik1970family}). Conversely, during very early low-rank stages ($1 \le m_{\mathrm{id}} \le 3$, where $c = m_{\mathrm{id}}$ exceeds the Gaussian James--Stein range $2(m_{\mathrm{id}}-2)$) or under skewed non-Gaussian simulation batch errors where Stein's Gaussian lemma fails, Part~2 guarantees that excess risk remains uniformly bounded over arbitrary shifts $\bm{\delta}$ rather than growing as $\propto \bar{\delta}^2$. Even so, Theorem~\ref{thm:sure_uniform} remains a \emph{design-motivating reference result} rather than an end-to-end bound for online \textbf{GP-FTA-ECKG}, because: (i)~plug-in HVD precision weights $\hat{W}_{n,c}$ differ from exact $V_{n,c}^{-1}$; (ii)~sequential queries are chosen adaptively \citep{deshpande2018accurate}; (iii)~$\hat{\lambda}_{n,c}^{\mathrm{SURE}}$ enters composite GP moments~\eqref{eq:sure_mean}--\eqref{eq:sure_kernel}; and (iv)~subspace risk on $\mathcal{I}_{n,c}$ does not bound unidentifiable directions or $\psi$-compression error. Finite-sample deployment safety therefore rests strictly on Theorem~\ref{thm:vkg_safety}.
-
-\subsection{Shortlist-Menu Decomposition, Consistency Boundaries, and Clean-Up Safety}\label{sec:cascade_value}
-
-\begin{theorem}[Shortlist-Menu \texttt{EC-KG} Decomposition and Single-Slot Innovation Cap]\label{thm:eckg_dual_voi}\label{thm:sequential_bgpkg}
-Fix search state $\mathcal{F}_n$ with evaluated policy set $\mathcal{D}_n$, non-negative fantasy weights $\{w_s\}$ ($\sum_s w_s = 1$), working-model cascade utility $U_{n+1}(\mathcal{S}; q, \xi^{(s)})$ ($U_{n+1}(\varnothing) \equiv 0$), current reference shortlist $\mathcal{S}_n^\star$, and nested shortlist menus $\mathfrak{M}_0^{(s)} = \{\varnothing, \mathcal{S}_n^\star, \hat{\mathcal{S}}_{n+1}(\mathcal{D}_n)\} \subseteq \mathfrak{M}_1^{(s)}(q) = \mathfrak{M}_0^{(s)} \cup \{\hat{\mathcal{S}}_{n+1}(\mathcal{D}_n \cup \{q\})\}$. Then:
-\begin{enumerate}
-  \item \emph{(Menu-Proxy Dual Decomposition)} Generalizing sampled-design \texttt{KGCP} \citep{scott2011correlated} to shortlist menus, every $q \in \mathcal{C}_n$ satisfies $\widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q) = \widehat{\mathrm{VOI}}_n^{\mathrm{refine}}(q) + \widehat{\mathrm{VOI}}_n^{\mathrm{admit}}(q)$ with $\widehat{\mathrm{VOI}}_n^{\mathrm{refine}}(q) \ge 0$, $\widehat{\mathrm{VOI}}_n^{\mathrm{admit}}(q) \ge 0$, and $\widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q) \ge 0$.
-  \item \emph{(Revisit Zero-Admission Identity)} For every evaluated revisit $q \in \mathcal{D}_n$, $\mathcal{D}_n \cup \{q\} = \mathcal{D}_n$ implies $\widehat{\mathrm{VOI}}_n^{\mathrm{admit}}(q) = 0$ identically, so $\widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q) = \widehat{\mathrm{VOI}}_n^{\mathrm{refine}}(q)$.
-  \item \emph{(Single-Slot Submartingale and Lipschitz Cap)} On a factored single-slot evaluation set $\mathcal{C}_n^{\mathrm{eval}}$ where $\E_n[\mu_{n+1,f}(x')] = \mu_{n,f}(x')$, $\E_n[p_{n+1,0}^{\mathrm{gate}}(x')] = p_{n,0}^{\mathrm{gate}}(x') \in [0,1]$, $|\mu_{n+1,f}(x')-\mu_{n,f}(x')| \le \varepsilon_f(q)$, $|p_{n+1,0}^{\mathrm{gate}}(x')-p_{n,0}^{\mathrm{gate}}(x')| \le \varepsilon_g(q)$, and $(\hat{J}_n^{\mathrm{ref}} - \mu_{n,f}(x'))_+ \le B_f$, single-slot utility $V_{n+1}(x')$ satisfies $0 \le \E_n[\max_{x' \in \mathcal{C}_n^{\mathrm{eval}}} V_{n+1}(x')] - \max_{x' \in \mathcal{C}_n^{\mathrm{eval}}} V_n(x') \le \varepsilon_f(q) + B_f\varepsilon_g(q)$.
-\end{enumerate}
-\end{theorem}
-
-\begin{proposition}[Conditional Vanishing-Innovation Property and Scoring Divergence]\label{prop:consistency_boundary}
-Consider a finite candidate set $\mathcal{C}$ with positive observation variances:
-\begin{enumerate}
-  \item \emph{(Conditional Unscreened No-Starvation Property)} Whenever $q \in \mathcal{D}_n$ satisfies $|U_{n+1}(\hat{\mathcal{S}}_{n+1}(\mathcal{D}_n); q, \xi^{(s)}) - U_{n+1}(\mathcal{S}_n^\star; q, \xi^{(s)})| \le \varepsilon_n(q)$ across fantasy nodes (with $U_{n+1}(\mathcal{S}_n^\star) \ge 0$), $\widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q) \le \varepsilon_n(q)$. Consequently, along any sample path where infinitely revisited candidates satisfy $\varepsilon_n(q) \to 0$, unscreened \textbf{EC-KG} ($\mathcal{K}_n = \mathcal{C}$) cannot sample only policies in a subset $\mathcal{A} \subset \mathcal{C}$ infinitely often while any $q' \in \mathcal{C} \setminus \mathcal{A}$ retains $\liminf_{n \to \infty} \widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q') > 0$. (Because $\hat{\mathcal{S}}_m$ applies discontinuous gate thresholds and role heuristics, this conditional property does not imply global shortlist optimality convergence.)
-  \item \emph{(Illustrative Static-vs.-Cascade Scoring Divergence)} There exist two-contender configurations where a backup candidate $q_{\mathrm{B}}$ has zero static single-slot marginal score $V_n(q_{\mathrm{B}}) = 0 < V_n(q_{\mathrm{M}})$ behind rival $q_{\mathrm{M}}$, yet admitting $q_{\mathrm{B}}$ into a backup slot strictly dominates $q_{\mathrm{M}}$ in three-slot cascade saving whenever Slot-0 pass power satisfies $p_0 < 1$.
-\end{enumerate}
-\end{proposition}
-
-\paragraph{Menu proxy vs.\ single nomination and Stage~A screening scope.}
-Proposition~\ref{prop:consistency_boundary} clarifies both the conditional no-starvation behavior of unscreened \textbf{EC-KG} and why single-slot and full-cascade criteria can rank backup contenders oppositely (in implementation, Stage~A uses rank-one post-query gains plus incumbent and backup slots rather than static $V_n$, so actual Stage~A screening loss is quantified empirically on frozen production states in Section~\ref{sec:results}). Likewise, because terminal clean-up invokes the nominator once to form $\hat{\mathcal{S}}_N(\mathcal{D}_N)$ rather than maximizing over $\{\varnothing, \mathcal{S}_{N-1}^\star, \hat{\mathcal{S}}_N(\mathcal{D}_N)\}$, single-nomination gain $\Delta_n^{\mathrm{term}}(q) = \E_n[U_{n+1}(\hat{\mathcal{S}}_{n+1}(\mathcal{D}_n \cup \{q\})) - U_{n+1}(\hat{\mathcal{S}}_n(\mathcal{D}_n))]$ need not be nonnegative and can rank high-variance shortlist perturbations differently from $\widehat{\mathrm{VOI}}_n^{\mathrm{EC}}(q)$, as audited directly in Section~\ref{sec:results}.
-
-\begin{theorem}[Distribution-Free Clean-Up Safety and Exact Sequential Binomial Curtailment]\label{thm:vkg_safety}
-Condition on any frozen shortlist $\mathcal{S} = (x_{(0)}, \dots, x_{(L-1)})$ ($1 \le L \le 3$) and search history $\mathcal{F}_N$. Suppose verification constraint indicators $I_{i,1},\dots,I_{i,K_i} \in \{0,1\}$ at each slot $i$ are i.i.d.\ Bernoulli($p_t^{\mathrm{ver}}(x_{(i)})$) under verification law $\mathbb{Q}_t^{\mathrm{ver}}$ (for finite-block historical benchmarks, $\mathbb{Q}_t^{\mathrm{ver}}$ denotes the empirical law of block trajectories drawn with replacement from the designated verification pool), and let $k_i^\star$ satisfy $\operatorname{BinomCDF}(k_i^\star; K_i, \alpha) \le \delta_i$ with $\sum_{i=0}^{L-1} \delta_i \le \delta$.
-\begin{enumerate}
-  \item \emph{(Exact Familywise False-Certification Bound)} Under both the incumbent-guarded branch and the sequential first-pass branch,
-  \begin{equation}\label{eq:fwer_safety}
-    \Prob_{\mathbb{Q}_t^{\mathrm{ver}}}\!\big(\mathrm{state} = \texttt{certified\_deployment} \;\text{and}\; p_t^{\mathrm{ver}}(\hat{x}_t) > \alpha \,\big|\, \mathcal{F}_N\big) \;\le\; \delta,
-  \end{equation}
-  using at most $B_{\mathrm{ver}} = \sum_{i=0}^{L-1} K_i$ replications ($\MaxVerifCalls$ for $(K_0,K_1,K_2) = (\SlotZeroK, \SlotOneK, \SlotTwoK)$, $k^\star = 1$ at $\alpha = \delta = 0.05$).
-  \item \emph{(Sample-Path Equivalence of Sequential Binomial Curtailment)} Writing $V_{i,m} = \sum_{\ell=1}^m I_{i,\ell}$, stopping any single-gate slot $i$ at $\tau_i = \min\big\{m \in \{1,\dots,K_i\} : V_{i,m} \ge k_i^\star + 1 \;\text{or}\; V_{i,m} + (K_i - m) \le k_i^\star\big\}$ (completing full blocks $(K_0, K_1)$ only when both guarded slots pass) yields $\{V_{i,\tau_i} \le k_i^\star\} = \{V_{i,K_i} \le k_i^\star\}$ identically on every sample path—preserving the exact certification decision, deployed policy, and bound~\eqref{eq:fwer_safety} while never increasing verification calls ($\tau_i \le K_i$ pathwise, with strict expected savings whenever early slot termination occurs without dual-pass guard completion).
-\end{enumerate}
-\end{theorem}
-
-\paragraph{Archive Call Amortization.}
-When historical trajectories are pre-existing sunk enterprise logs ($B_{\mathrm{src}}^{\mathrm{marginal}} = 0$), any per-task call reduction $\Delta B = B_{\mathrm{cold}} - B_{\mathrm{FTA}} > 0$ at equal or lower deployment loss yields immediate savings ($M_{\mathrm{break}}^{\mathrm{sunk}} = 1$); if $B_{\mathrm{src}} > 0$ offline source calls are generated specifically to build the archive across $M$ target tasks, full simulation cost breaks even at $M \ge M_{\mathrm{break}}^{\mathrm{full}} = \lceil B_{\mathrm{src}} / \Delta B \rceil$ (Table~\ref*{tab:amortization}).
+\proof{Proof.}
+Let $\tilde A_i$ be the event that slot $i$'s potential $K_i$-draw block contains at most $k_i^\star$ violations. Operating $x_i$ as certified implies $\tilde A_i$; for $p_i > \alpha$, $\Prob(\tilde A_i \mid \mathcal{F}_N) = F_{K_i,k_i^\star}(p_i) \le F_{K_i,k_i^\star}(\alpha) \le \delta_i$, and the union bound holds under arbitrary cross-slot dependence. At each stopping boundary, every completion of the remaining $K_i - m$ draws yields the identical pass indicator while dual-pass slots retain complete cost means.\Halmos
+\endproof

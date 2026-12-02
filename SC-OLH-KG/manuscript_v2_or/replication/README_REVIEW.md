@@ -1,20 +1,69 @@
 # GP-FTA anonymous review supplement
 
-This archive accompanies *Certification-Aligned Search and Transferable Spectral Priors in Chance-Constrained Simulation Optimization*. It includes Python execution snapshots, Lean 4.31.0 proofs and receipts, run and slot ledgers, task- and state-level diagnostics, and deterministic table and figure builders.
+This archive accompanies *Certification-Aligned Search for Chance-Constrained Simulation Optimization*. It includes Python execution snapshots, Lean 4.31.0 proofs and receipts, sealed run and slot CSV ledgers, task- and state-level compact diagnostics, and deterministic table and figure builders. Note the distinction between **(A) zero-simulation deterministic verification** (Sections 1--2 below, which take the bundled sealed per-run CSV ledgers, compact JSON receipts, and all 7 bundled `prior_default.pkl` files as inputs and deterministically regenerate every summary readout JSON, all 29 generated `.tex` tables, all 3 figures, and unit tests with zero simulator calls, and compile the PDFs once the publisher's `informs4.cls` and `informs_Logo.pdf` files are placed in `SC-OLH-KG/manuscript_v2_or/` per Section 4) and **(B) full from-scratch simulation and Lean 4.31.0 replay** (Sections 3--4 below; to re-run `run_rev10_or_complete_study.py` / `run_rev12_exact_audit_study.py` from scratch rather than summarizing the bundled ledgers and receipts, first restore the four-domain historical source `SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/archive.json` logs from the U3 companion archive described in `U3_REPLAY.md`, then execute `PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev10_or_complete_study.py describe --stage stage0 --out-dir "$rev10_new"`, `worker --stage stage0 --out-dir "$rev10_new" --start 0 --end 6 --workers 1`, and `finish_stage0 --out-dir "$rev10_new"`, which generates the 6 `FACSIZE` source logs and writes `facsize_prior_default.pkl` plus `pretrained_bundles/{*_miso_exact.pkl,*_rgpe_exact.pkl}`).
+
+## Certification-aligned search revision
+
+The current manuscript uses short names. Cascade KG, CA-TS, marginal KG and single-slot KG correspond to the preserved ledger identifiers GP-FTA-ECKG, PublicPsi-TargetGP-TS, GP-FTA-FeasibleKG and GP-FTA-SingleSlotKG. The closure and cost studies use matched tasks and two streams per task. The native external check has one SimOpt problem and eight paired streams. Historical cohort identifiers and original unfavorable runs remain available.
+
+The main table builder also regenerates the paired representation decomposition, tariff comparison, and equal-budget single-slot verification table. To reconstruct the task-level inputs and intervals, run the following from the extracted root:
+
+~~~sh
+python SC-OLH-KG/manuscript_v2_or/build_decision_comparisons.py --json decision_comparisons_check.json
+diff decision_comparisons_check.json SC-OLH-KG/paper_artifacts/v2_or_certification_referee_v1/decision_comparisons.json
+study=SC-OLH-KG/paper_artifacts
+fact="$study/v2_or_claude14_factorial_v1"
+delta="$study/full_delta_terminal_replay"
+eqbud="$study/equal_budget_single_slot_replay"
+codesig="$study/codesigned_single_slot_equal_budget"
+tight="$study/tightened_marginal_kg_baseline"
+checks=$(mktemp -d)
+python SC-OLH-KG/manuscript_v2_or/build_decision_comparisons.py --terminal-disagreement "$checks/disagreement.json"
+cmp "$checks/disagreement.json" "$study/v2_or_certification_referee_v1/terminal_disagreement.json"
+python scripts/analyze_round14_factorial.py --ledger "$fact/per_run_ledger.csv" --output "$checks/factorial.json"
+python scripts/verify_round14_factorial_readout.py "$fact/factorial_readout.json" "$checks/factorial.json"
+python scripts/run_full_delta_terminal_replay.py summarize --csv "$delta/paired_terminal_rows.csv" --out "$checks/terminal.json"
+cmp "$checks/terminal.json" "$delta/summary.json"
+python scripts/run_equal_budget_single_slot_replay.py summarize --csv "$eqbud/paired_equal_budget_rows.csv" --out "$checks/equal_budget.json"
+cmp "$checks/equal_budget.json" "$eqbud/summary.json"
+python scripts/run_codesigned_single_slot_equal_budget.py selftest
+python scripts/run_codesigned_single_slot_equal_budget.py summarize --csv "$codesig/paired_codesigned_rows.csv" --out "$checks/codesigned.json"
+cmp "$checks/codesigned.json" "$codesig/summary.json"
+python scripts/run_tightened_marginal_kg.py selftest
+python scripts/run_tightened_marginal_kg.py summarize --csv "$tight/paired_tightened_marginal_rows.csv" --out "$checks/tightened.json"
+cmp "$checks/tightened.json" "$tight/summary.json"
+python scripts/verify_round14_native_compact.py "$study/v2_or_round14_native"
+python scripts/run_model_b_native_facsize.py selftest
+python scripts/run_model_b_matched_pool.py selftest
+python scripts/run_model_b_matched_pool.py summarize --compact "$study/v2_or_model_b_matched_pool/model_b_compact.json" --out "$checks/model_b_matched.json"
+cmp "$checks/model_b_matched.json" "$study/v2_or_model_b_matched_pool/model_b_compact.json"
+python scripts/audit_model_b_quadrature_sensitivity.py selftest
+python scripts/audit_model_b_quadrature_sensitivity.py summarize --readout "$study/v2_or_model_b_matched_pool/quadrature_sensitivity_readout.json" --out "$checks/model_b_quad.json"
+cmp "$checks/model_b_quad.json" "$study/v2_or_model_b_matched_pool/quadrature_sensitivity_readout.json"
+python scripts/run_model_b_native_facsize.py summarize --compact "$study/v2_or_model_b_native_facsize/model_b_compact.json" --out "$checks/model_b.json"
+cmp "$checks/model_b.json" "$study/v2_or_model_b_native_facsize/model_b_compact.json"
+boundary="$study/v2_or_boundary_one_query_v1"
+python scripts/run_round14_boundary_one_query.py --protocol "$boundary/protocol.json" --output "$checks/boundary.json"
+cmp "$checks/boundary.json" "$boundary/readout.json"
+python verify_plan_b_readouts.py
+~~~
+
+The terminal replays fix the existing primary and compare full-$\delta$ single-slot verification across $K \in \{59,\dots,386\}$ (including $K=93$, mean-matched $K=253$ at $389$ vs.\ $389.1$ calls, and worst-case cap $K=380$) to the executed three-slot cascade; `codesigned_single_slot_equal_budget` adds closed-loop single-slot KG co-designed from step $n=0$ for $(K,\delta=0.05)$ at $K \in \{253, 260\}$, `v2_or_plan_b_fair_single_slot_v1` adds fair frozen single-slot re-nominations ($a_0\ge 0.55$, no backup discounting) and safeguarded closed-loop co-designed single-slot KG at $K \in \{253, 260\}$, and `v2_or_plan_b_facsize_diagnostics_v1` adds five-arm `FACSIZE-Ext` acquisition attribution, warm-versus-cold backbone comparisons, and step-level search-stall telemetry (paired against the bundled `v2_or_rev10_or_complete_v1` compact inputs). The native experiment uses the upstream FACSIZE-1 model. See the included study directories `full_delta_terminal_replay`, `equal_budget_single_slot_replay`, `codesigned_single_slot_equal_budget`, `tightened_marginal_kg_baseline`, `v2_or_plan_b_fair_single_slot_v1`, `v2_or_plan_b_facsize_diagnostics_v1`, `v2_or_round14_native`, `v2_or_model_b_matched_pool`, `v2_or_model_b_native_facsize`, and `v2_or_claude14_factorial_v1` under `SC-OLH-KG/paper_artifacts` for their frozen designs, split-specific calls, and compact readouts.
 
 ## Included studies
 
-- The sealed implementation under `SC-OLH-KG/v2_or` (`fe8df9098424...`) ran 1,376 distinct core optimization runs: 720 five-arm runs on the 72-task discrete-event simulation panel (`v2_or_eckg_sure_confirm_v1`) plus 432 additional cold-configuration runs and 224 14-market OPSD battery-storage runs (`v2_or_metaprior_opsd_confirm_v1`, pre-registered in `PREREGISTRATION_METAPRIOR_OPSD_20261120.json`). Search, verification, and held-out audit blocks alternate within the historical period.
-- Search comparators, counterfactual, curtailment, calibration, and generic-summary studies (`v2_or_rev7_or_panel_v1` and `v2_or_rev8_definitive_v1`, pre-registered in `PREREGISTRATION_REV7_OR_PANEL_20261121.json` and `PREREGISTRATION_REV8_DEFINITIVE_AUDIT_20261121.json`): (i) 1,204 four-domain closed-loop runs across `SCBO-3Slot`, `RGPE-on-Psi-3Slot`, `PooledSourceResGP-KG-3Slot` (stored under key `WarmStart-MTGP-KG-3Slot` in the `rev7` ledger), `GP-FTA-LatentNEI-3Slot`, `Unvisited+Slot0KG` (`GP-FTA-AllowUnvisited`), `RestrictedMaxU` (`GP-FTA-DirectMaxU`), and `GP-FTA-LongSearch-k0`, (ii) 172 pure single-factor frozen-`F_N` terminal counterfactuals (`TermOnly-AllowUnvisited` and top-14 `TermOnly-UnthreshMaxU`) and coupled draw-by-draw serial curtailment timings (`Streaming-Curtailed-k1` vs. `FixedLoop-k1`) in `v2_or_rev8_definitive_v1`, alongside 172 four-level exact binomial gate-stringency evaluations (`k* in {0, 1, 2, 3}`), (iii) 86 fixed 400-candidate offline audited reference benchmarks (`Ref-400`), (iv) 240 closed-loop runs on the author-constructed 24-task four-channel tandem queueing-newsvendor synthetic benchmark (`SimOpt_TandemCntNv`) using strictly simulator-free policy-profile summaries `psi_generic(x)`, (v) 24-state 24-scramble `LatentNEI` and HVD-buffer sensitivity diagnostics, and (vi) 72-task unseen-DES squared-error scores against the unbiased hypergeometric U-statistic `C_hat_U` (providing exact unbiased paired gate-power MSE differences), 400-draw audit-plug-in gate RMSE, audit-estimated positive-part Slot-0 improvement, representation-shared model controls (`EB-LinearDict-on-Psi`, `PooledSourceResGP-on-Psi`, independent-marginal 64-bootstrap `RGPE-BootstrapRank-on-Psi`, and `Fixed50-Ensemble-on-Psi`), four implementation-component ablations, forecast-fed HVD-controlled generic-`psi` (`Psi-GenericPhysOnly` and `Psi-GenericForecastFull`), public-forecast corruption (`ForecastNoise-15%`), shift-scale sensitivity (`{1.0, 1.3, 1.6}`), and exact-`omega_M = p/(M_src + p)` scaling across `M_src in {3, 4, 6, 12}` (protocol adjustments, design parameters, and baseline approximations are documented in Electronic Companion Table EC.2).
-- Earlier diagnostic receipts cover (i) static prediction after eight observations on 86 tasks (`propagation_audit`), (ii) direct single-probe cross-policy propagation on both the 86-task panel (`direct_propagation_exploratory_86`) and 72 newly generated unseen DES tasks (`direct_propagation_confirm_fresh_72`, pre-registered in `PREREGISTRATION_REV5_PROPAGATION_CONFIRM_20261121.json`), (iii) a separate 96-state query study, and (iv) the 24-state re-evaluated full-bank reference winner and sampled-incumbent `PlugIn-cEI` comparison across 24 independent `256 x 1,024` Sobol scrambles (`eckg_multiscramble_cei`, stored under key `UB-cEI` in the JSON receipt) alongside `eckg_reference_states.json`. All six compact fitted source priors (`SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/prior_default.pkl` plus `SC-OLH-KG/paper_artifacts/v2_or_rev7_or_panel_v1/simopt_prior_default.pkl`) are bundled directly in this supplement.
-- `maintenance/SC-OLH-KG/v2_or/simulators/opsd_storage.py` contains the audit-purpose accounting update. The sealed execution sources remain under `SC-OLH-KG/v2_or`. Compare `v2_or_metaprior_opsd_confirm_v1/metaprior_opsd_panel_readout.json` with `as_reported/metaprior_opsd_panel_readout.json` in the same study directory for the original classification.
+- The sealed implementation under `SC-OLH-KG/v2_or` (`fe8df9098424...`) ran 1,376 distinct core optimization runs: 720 five-arm runs on the 72-task discrete-event simulation panel (`v2_or_eckg_sure_confirm_v1`) plus 432 additional cold-configuration runs and 224 14-market OPSD battery-storage runs (`v2_or_metaprior_opsd_confirm_v1`, specified in internal protocol `PREREGISTRATION_METAPRIOR_OPSD_20261120.json`; note that all `PREREGISTRATION_*.json` and `PROTOCOL_*.json` files in this archive are internal project specifications with self-reported timestamps—earlier cohorts tracked in Git and later revision supplements `REV10`/`REV12`/`REV13` authored in the working tree—not registrations on an external public registry and not independently third-party timestamped). Search, verification, and held-out audit blocks alternate within the historical period.
+- Adapted external baselines, exact network/stream-paired cross-dimension `FACSIZE-Ext` (adapted from `SimOpt` `FACSIZE-1`), parsimonious `GP-FTA-Lite`, Stage-A contender caps, budget-aligned drift-hardened grid gates, same-curtailed-contract cost accounting, and dual-protocol bridge (`v2_or_rev10_or_complete_v1`, `v2_or_rev12_exact_audit_v1`, and `v2_or_rev13_exact_pairing_v1`, specified in `PROTOCOL_REV10_OR_COMPLETE_20261122.json`, `PROTOCOL_REV12_EXACT_AUDIT_20261122.json`, and `PROTOCOL_REV13_EXACT_PAIRING_20261122.json`): `v2_or_rev12_exact_audit_v1` and `v2_or_rev13_exact_pairing_v1` provide (i) exact fantasy-difference Ungredda & Branke (2024) Constrained KG adaptations in raw space (`UB24-Adap-RawGP-cKG-3Slot`) and shared `psi` (`UB24-Adap-PsiGP-cKG-3Slot`) over all 160 candidates without truncation (unit-tested in `test_external_baselines_exact.py` so single-candidate VOI == 0 identically), (ii) fixed-archive target-only multi-source discrepancy GP (`misoGP-GateKG-3Slot`, adapting Poloczek, Wang & Frazier 2017 to sunk cross-dimension archives), (iii) exact within-leave-one-out Feurer, Letham & Bakshy (2018) `RGPE-Adap2018-3Slot` and `RGPE-Adap2018-on-Psi`, (iv) pure single-factor `GP-FTA-SingleSlotKG-CommonScreen`, production-pool vs. diagnostic-pool `F_0` median candidate gate power (`f0_prod_p0_med` and `f0_p0_med`), and matched-worker non-simulation surrogate timing paired with prefix-recomputed curtailed call counts across `GP-FTA-ECKG`, `GP-FTA-SingleSlotKG`, and `GP-FTA-Lite`, (v) 24 author-constructed cross-dimension `FACSIZE-Ext` target networks (`d_s in {6,9} -> d_t in {18,24}`, target seeds `950000 + 521 * t_idx` strictly disjoint from source seeds `910000 + 521 * s_idx`, `x_sq = 0.88`, verified 48/48 fingerprint-and-stream paired across all eight arms in `v2_or_rev13_exact_pairing_v1`), and (vi) OPSD Grid drift-hardened clean-up (`alpha_ver = 0.03`, `(122,139,152)`) comparing pure verification tightening (`alpha_nom = 0.05` on `(112,128,140)`) against budget-aligned joint nomination+verification tightening (`alpha_nom = 0.03` AND `slot_budgets = (122,139,152)` in both nomination and verification, verified in `v2_or_rev13_exact_pairing_v1` so `k_crit = (0,0,0)` and gate power > 0) with exact `selected_slot` (`0/1/2`) and market tracking.
+- Implemented search comparators, counterfactual, curtailment, calibration, and `TandemQueueNv` generic-summary studies (`v2_or_rev7_or_panel_v1` and `v2_or_rev8_definitive_v1`, specified in internal protocols `PREREGISTRATION_REV7_OR_PANEL_20261121.json` and `PREREGISTRATION_REV8_DEFINITIVE_AUDIT_20261121.json`): (i) 1,204 four-domain closed-loop runs across `SCBO-3Slot`, `RGPE-on-Psi-3Slot`, `PooledSourceResGP-KG-3Slot` (stored under key `WarmStart-MTGP-KG-3Slot` in the `rev7` ledger), `GP-FTA-LatentNEI-3Slot`, `Unvisited+Slot0KG` (`GP-FTA-AllowUnvisited`), `RestrictedMaxU` (`GP-FTA-DirectMaxU`), and `GP-FTA-LongSearch-k0`, (ii) 172 pure single-factor frozen-`F_N` terminal counterfactuals (`TermOnly-AllowUnvisited` and top-14 `TermOnly-UnthreshMaxU`) and coupled draw-by-draw serial curtailment timings (`Streaming-Curtailed-k1` vs. `FixedLoop-k1`) in `v2_or_rev8_definitive_v1`, alongside 172 four-level exact binomial gate-stringency evaluations (`k* in {0, 1, 2, 3}`), (iii) 86 fixed 400-candidate offline audited reference benchmarks (`Ref-400`), (iv) 240 closed-loop runs on the author-constructed 24-task four-channel tandem queueing-newsvendor synthetic benchmark (`SimOpt_TandemCntNv`) using strictly simulator-free policy-profile summaries `psi_generic(x)`, (v) 24-state 24-scramble `LatentNEI` and HVD-buffer sensitivity diagnostics, and (vi) 72-task unseen-DES squared-error scores against the unbiased hypergeometric U-statistic `C_hat_U` (providing exact unbiased paired gate-power MSE differences), 400-draw audit-plug-in gate RMSE, audit-estimated positive-part Slot-0 improvement, representation-shared model controls (`EB-LinearDict-on-Psi`, `PooledSourceResGP-on-Psi`, independent-marginal 64-bootstrap `RGPE-BootstrapRank-on-Psi`, and `Fixed50-Ensemble-on-Psi`), four implementation-component ablations, forecast-fed HVD-controlled generic-`psi` (`Psi-GenericPhysOnly` and `Psi-GenericForecastFull`), public-forecast corruption (`ForecastNoise-15%`), shift-scale sensitivity (`{1.0, 1.3, 1.6}`), and exact-`omega_M = p/(M_src + p)` scaling across `M_src in {3, 4, 6, 12}` (protocol sequence, baseline fidelity distinctions, and global multiplicity are audited in the companion table “Comparison families used for blockwise Holm adjustment”).
+- Earlier diagnostic receipts cover (i) static prediction after eight observations on 86 tasks (`propagation_audit`), (ii) direct single-probe cross-policy propagation on both the 86-task panel (`direct_propagation_exploratory_86`) and 72 newly generated unseen DES tasks (`direct_propagation_confirm_fresh_72`, specified in internal protocol `PREREGISTRATION_REV5_PROPAGATION_CONFIRM_20261121.json`), (iii) a separate 96-state query study, and (iv) the 24-state re-evaluated full-bank reference winner and sampled-incumbent `PlugIn-cEI` comparison across 24 independent `256 x 1,024` Sobol scrambles (`eckg_multiscramble_cei`, stored under key `UB-cEI` in the JSON receipt) alongside `eckg_reference_states.json`. All seven compact fitted source priors (`SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/prior_default.pkl`, `SC-OLH-KG/paper_artifacts/v2_or_rev7_or_panel_v1/simopt_prior_default.pkl`, and `SC-OLH-KG/paper_artifacts/v2_or_rev10_or_complete_v1/facsize_prior_default.pkl`) are bundled directly in this supplement.
+- `maintenance/SC-OLH-KG/v2_or/simulators/opsd_storage.py` contains the post-campaign split-routing update so verification-pool rechecks route through `simulate_replications(split="verification")`. The sealed execution snapshot under `SC-OLH-KG/v2_or` preserves the exact code that produced the frozen ledgers, where `opsd_storage.py` metered the 201 verification-law 8,000-draw post-deployment rechecks (1,608,000 draws) under `audit_calls` rather than `verification_calls` (documented explicitly in `v2_or_metaprior_opsd_confirm_v1/metaprior_opsd_panel_readout.json`; compare `as_reported/metaprior_opsd_panel_readout.json` for the original counter breakdown).
 - Frozen execution snapshots `frozen_referee/SC-OLH-KG` (384-run matched coefficient-prior and terminal-replay study `v2_or_gpfta_referee_ablation_v1`), `frozen_independent/SC-OLH-KG` (432-run single-slot quadrature panel `v2_or_kg_quadrature_confirm_v1`), and `frozen_u3/SC-OLH-KG` (9,796-run four-domain benchmark across `v2_or_u3_confirm_v1`, `v2_or_u3_messy_archive_v1`, and `v2_or_u3_live_sumo_v1`).
 - Mechanized Lean 4.31.0 modules under `proof/SCOLHKG/V2OR/` (`DebiasedSubspace.lean`, `TemperedHVD.lean`, `FunctionalTransferRisk.lean`, `VerificationKGAmortization.lean`, `SequentialTheory.lean`) and `proof/SCOLHKG/V2ORProofInterface.lean` verifying all 24 audited declarations (algebraic identities, finite-sum inequalities, sample-path implications, and conditional ranking bounds) with zero `sorry`.
 - Third-party provenance and restoration recipes in `LICENSES.md` and `restore_review_inputs.py`, plus raw-archive audit documentation in `U3_REPLAY.md`.
 
-## 1. Verify archive contents and regenerate all 24 tables and 3 figures
+## 1. Verify archive contents and regenerate all 29 generated tables and 3 figures
 
-Run from the extracted supplement root on Linux x86_64 with CPython 3.10+. Every manuscript and Electronic Companion table (`24` `.tex` tables in `tables/`) and vector figure (`3` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
+Run from the extracted supplement root on Linux x86_64 with CPython 3.10+. Every generated manuscript and Electronic Companion table (`29` `.tex` tables in `tables/`) and vector figure (`3` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
 
 ```bash
 python3 verify_review_supplement.py
@@ -36,34 +85,57 @@ Use a temporary output directory to recompute the published readouts from the in
 ```bash
 readout=$(mktemp -d)
 
-# 720-run five-arm ablation readout (Tables 2-3, Table 5, Figure 1a)
+# 720-run five-arm ablation readout
 prosp=SC-OLH-KG/paper_artifacts/v2_or_eckg_sure_confirm_v1
 python summarize_prospective_panel.py --campaign-dir "$prosp" --output "$readout/prospective_panel_readout.json"
 cmp "$prosp/prospective_panel_readout.json" "$readout/prospective_panel_readout.json"
 
-# 656-run cold-configuration and 336-dimensional grid study (Table 7)
+# 656-run cold-configuration and 336-dimensional grid study
 mp_opsd=SC-OLH-KG/paper_artifacts/v2_or_metaprior_opsd_confirm_v1
 python summarize_metaprior_opsd_panel.py --campaign-dir "$mp_opsd" --prospective-dir "$prosp" \
   --output "$readout/metaprior_opsd_panel_readout.json"
 cmp "$mp_opsd/metaprior_opsd_panel_readout.json" "$readout/metaprior_opsd_panel_readout.json"
 
-# Search comparators, Ref-400 ratios, closed-loop contract variants, and gate curtailment (Tables 4A, 6)
+# Search comparators, Ref-400 ratios, closed-loop contract variants, and gate curtailment
 rev7=SC-OLH-KG/paper_artifacts/v2_or_rev7_or_panel_v1
 PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev7_closedloop_study.py summarize \
   --out-dir "$rev7" --ledger-csv "$rev7/per_run_ledger.csv" \
   --summary-path "$readout/rev7_closedloop_readout.json"
 cmp "$rev7/rev7_closedloop_readout.json" "$readout/rev7_closedloop_readout.json"
 
-# Author-constructed tandem queueing-newsvendor generic-psi benchmark, shift sensitivity, and 24-state LatentNEI (Tables 4B, 9, EC.1, EC.3)
+# Author-constructed tandem queueing-newsvendor generic-psi benchmark, shift sensitivity, and 24-state LatentNEI
 PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev7_prior_and_simopt_study.py summarize \
   --out-dir "$rev7" --summary-path "$readout/rev7_prior_and_simopt_readout.json"
 cmp "$rev7/rev7_prior_and_simopt_readout.json" "$readout/rev7_prior_and_simopt_readout.json"
 
-# Pure single-factor frozen-F_N counterfactuals, serial streaming curtailment, unbiased paired gate MSE differences, 64-bootstrap RGPE, and exact-omega_M scaling (Tables 6, 8B, EC.4)
+# Pure single-factor frozen-F_N counterfactuals, serial streaming curtailment, unbiased paired gate MSE differences, 64-bootstrap RGPE, and exact-omega_M scaling
 rev8=SC-OLH-KG/paper_artifacts/v2_or_rev8_definitive_v1
 PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev8_definitive_supplement.py summarize \
   --out-dir "$rev8" --summary-path "$readout/rev8_definitive_readout.json"
 cmp "$rev8/rev8_definitive_readout.json" "$readout/rev8_definitive_readout.json"
+
+# Adapted external baselines, FACSIZE-Ext, GP-FTA-Lite, Stage-A caps, OPSD drift gate, and dual-protocol bridge
+rev10=SC-OLH-KG/paper_artifacts/v2_or_rev10_or_complete_v1
+PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev10_or_complete_study.py summarize \
+  --out-dir "$rev10" --summary-path "$readout/rev10_complete_readout.json"
+cmp "$rev10/rev10_complete_readout.json" "$readout/rev10_complete_readout.json"
+
+rev12=SC-OLH-KG/paper_artifacts/v2_or_rev12_exact_audit_v1
+PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev12_exact_audit_study.py summarize \
+  --out-dir "$rev12" --rev10-dir "$rev10" \
+  --ledger-csv "$readout/rev12_per_run_ledger.csv" \
+  --summary-path "$readout/rev12_exact_audit_readout.json"
+cmp "$rev12/rev12_exact_audit_readout.json" "$readout/rev12_exact_audit_readout.json"
+cmp "$rev12/per_run_ledger.csv" "$readout/rev12_per_run_ledger.csv"
+
+rev13=SC-OLH-KG/paper_artifacts/v2_or_rev13_exact_pairing_v1
+PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev13_exact_pairing_study.py summarize \
+  --out-dir "$rev13" --rev10-dir "$rev10" --rev12-dir "$rev12" \
+  --ledger-csv "$readout/rev13_per_run_ledger.csv" \
+  --summary-path "$readout/rev13_exact_pairing_readout.json"
+cmp "$rev13/rev13_exact_pairing_readout.json" "$readout/rev13_exact_pairing_readout.json"
+cmp "$rev13/per_run_ledger.csv" "$readout/rev13_per_run_ledger.csv"
+PYTHONPATH=SC-OLH-KG:scripts python -m pytest -q test_external_baselines_exact.py
 
 # Verify the maintenance fix for per-pool metering on a disposable copy of the simulator
 meter_test=$(mktemp -d)
@@ -84,7 +156,7 @@ python scripts/run_eckg_reference_validation.py summarize \
   --out-dir "$prosp/eckg_ref_val" --summary-path "$readout/eckg_reference_validation_readout.json"
 cmp "$prosp/eckg_reference_validation_readout.json" "$readout/eckg_reference_validation_readout.json"
 
-# Corrected 24-state comparison and 24-scramble PlugIn-cEI audit (Table 9, Table EC.3, Figure 1b)
+# Corrected 24-state comparison and 24-scramble PlugIn-cEI audit
 python scripts/summarize_eckg_reference_correction.py summarize \
   --states "$prosp/eckg_reference_states.json" --output "$readout/eckg_reference_validation_corrected.json"
 cmp "$prosp/eckg_reference_validation_corrected.json" "$readout/eckg_reference_validation_corrected.json"
@@ -94,7 +166,7 @@ PYTHONPATH=SC-OLH-KG:scripts python scripts/run_eckg_multiscramble_cei_audit.py 
   --summary-path "$readout/eckg_multiscramble_cei_readout.json"
 cmp "$prosp/eckg_multiscramble_cei_readout.json" "$readout/eckg_multiscramble_cei_readout.json"
 
-# Direct single-probe cross-policy propagation (Table 8A: confirmatory 72 + Table EC.2A: exploratory 86)
+# Direct single-probe cross-policy propagation
 PYTHONPATH=SC-OLH-KG:scripts python scripts/run_direct_propagation_study.py summarize \
   --panel exploratory_86 --out-dir "$mp_opsd/direct_propagation_exploratory_86" \
   --summary-path "$readout/direct_propagation_exploratory_86_readout.json"
@@ -105,7 +177,7 @@ PYTHONPATH=SC-OLH-KG:scripts python scripts/run_direct_propagation_study.py summ
   --summary-path "$readout/direct_propagation_confirm_fresh_72_readout.json"
 cmp "$mp_opsd/direct_propagation_confirm_fresh_72_readout.json" "$readout/direct_propagation_confirm_fresh_72_readout.json"
 
-# 384-run matched coefficient-prior readout (Tables EC.6-EC.9)
+# 384-run matched coefficient-prior readout
 ref_dir="$readout/referee"
 cp -a SC-OLH-KG/paper_artifacts/v2_or_gpfta_referee_ablation_v1 "$ref_dir"
 PYTHONPATH=frozen_referee/SC-OLH-KG:SC-OLH-KG:scripts python -m v2_or.dispatch.summarize_gpfta_referee \
@@ -114,7 +186,7 @@ PYTHONPATH=frozen_referee/SC-OLH-KG:SC-OLH-KG:scripts python -m v2_or.dispatch.s
 cmp SC-OLH-KG/paper_artifacts/v2_or_gpfta_referee_ablation_v1/referee_ablation_readout.json \
     "$ref_dir/referee_ablation_readout.json"
 
-# 432-run single-slot quadrature readout (Tables EC.4-EC.5)
+# 432-run single-slot quadrature readout
 ind_dir="$readout/indep"
 cp -a SC-OLH-KG/paper_artifacts/v2_or_kg_quadrature_confirm_v1 "$ind_dir"
 PYTHONPATH=frozen_independent/SC-OLH-KG:SC-OLH-KG:scripts python -m v2_or.dispatch.summarize_independent_gpfta \
@@ -124,7 +196,7 @@ cmp SC-OLH-KG/paper_artifacts/v2_or_kg_quadrature_confirm_v1/independent_panel_r
     "$ind_dir/independent_panel_readout.json"
 
 # Saved query-diagnostic receipts and deterministic unit tests
-PYTHONPATH=SC-OLH-KG python summarize_eligible_prefix.py \
+PYTHONPATH=SC-OLH-KG:cluster_archive_tools python summarize_eligible_prefix.py \
   SC-OLH-KG/paper_artifacts/v2_or_gpfta_review3_v1/eligible_query_receipts.json \
   --output "$readout/eligible_query_readout.json"
 cmp SC-OLH-KG/paper_artifacts/v2_or_gpfta_review3_v1/eligible_query_readout.json \
@@ -172,7 +244,7 @@ INGOLSTADT21_SUMO_BACKEND=libsumo python verify_inputs.py --live-sumo
 
 ## 4. Recompile the LaTeX manuscript and verify Lean 4.31.0 proofs
 
-Install `informs4.cls` and `informs_Logo.pdf` from the official INFORMS *Operations Research* author template ZIP ([INFORMS LaTeX style files](https://pubsonline.informs.org/authorportal/latex-style-files)), then compile with pdfLaTeX and BibTeX:
+Install `informs4.cls` and `informs_Logo.pdf` from the official INFORMS *Operations Research* author template ZIP ([INFORMS LaTeX style files](https://pubsonline.informs.org/authorportal/latex-style-files)), then compile with pdfLaTeX and BibTeX. The splitter locates the companion title in the compiled PDF and retargets its links.
 
 ```bash
 python restore_review_inputs.py informs --zip opre-template.zip
@@ -181,6 +253,8 @@ python restore_review_inputs.py informs --zip opre-template.zip
   pdflatex -interaction=nonstopmode -halt-on-error main_or.tex &&
   pdflatex -interaction=nonstopmode -halt-on-error main_or.tex &&
   pdflatex -interaction=nonstopmode -halt-on-error main_or.tex)
+python -m pip install 'PyMuPDF==1.27.2.2'
+python SC-OLH-KG/manuscript_v2_or/split_review_pdf.py SC-OLH-KG/manuscript_v2_or/main_or.pdf ./review-pdfs
 ```
 
 Verify all 24 mechanized declarations in Lean 4.31.0 (`proof/lean-toolchain` and `proof/lake-manifest.json`):

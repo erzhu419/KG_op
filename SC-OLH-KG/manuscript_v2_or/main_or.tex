@@ -18,7 +18,7 @@
 \usepackage{natbib}
 \bibpunct[, ]{(}{)}{,}{a}{}{,}
 \def\bibfont{\small}
-\def\bibsep{\smallskipamount}
+\def\bibsep{1.8pt}
 \def\bibhang{24pt}
 \def\newblock{\ }
 \def\BIBand{and}
@@ -43,18 +43,18 @@
 
 \makeatletter
 \setlength{\@fptop}{0pt}
-\setlength{\@fpsep}{18pt}
+\setlength{\@fpsep}{14pt}
 \makeatother
 
 \MANUSCRIPTNO{}
 \RUNAUTHOR{Authors' names blinded for peer review}
-\RUNTITLE{Certification-Aligned Search and Transferable Spectral Priors}
-\TITLE{Certification-Aligned Search and Transferable Spectral Priors in Chance-Constrained Simulation Optimization}
+\RUNTITLE{Certification-Aligned Search}
+\TITLE{Certification-Aligned Search for Chance-Constrained Simulation Optimization}
 \ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
 
-\ABSTRACT{When a simulation study certifies only evaluated policies via an independent clean-up test, each query shapes both posterior beliefs and deployment eligibility. We study chance-constrained simulation optimization when historical traces come from related systems of different dimension. Our framework maps variable-dimension policies onto public operational summaries, learns an occupancy-balanced spectral prior with shift-invariant within-policy variance estimation, shrinks misspecified source structure online, scores queries via an Eligible-Cascade Knowledge Gradient shortlist-menu proxy, and certifies deployment through an objective-guarded three-slot exact-binomial cascade with sequential curtailment. Across 72 inventory, queueing, and traffic tasks under identical three-slot certification, certification-aligned search lowers standardized loss relative to marginal chance-feasibility KG by 0.169 standard deviations (Holm $p=0.039$; $+0.064$ SD over single-slot gate-power KG, Holm $p=0.382$) and outperforms four search comparators—trust-region constrained BO, ranking-weighted GP ensembles, pooled source-plus-discrepancy KG, and joint-draw latent noisy expected improvement (all Holm $p\le 0.039$)—while sequential curtailment cuts verification calls by 3.1\%--33.0\% across four domains with identical decisions. On 72 unseen tasks, source-learned mode variances improve constraint shape prediction under zero-mean trace-matched controls (Holm $p<0.001$), and the full online prior lowers paired gate-power squared-error risk over target-only GPs (Holm $p=0.042$), whereas cold-start closed-loop prior contrasts remain inconclusive (Holm $p\ge 0.055$).}
+\ABSTRACT{A policy at a 5\% violation boundary passes a 112-draw one-violation certification test with probability 0.022, so chance-constrained search rules valuing latent feasibility refine nominees likely to fail deployment. We develop \emph{certification-aligned search}, combining zero-leakage public summaries, pass-power search backends---archive-free Certification-Aligned Thompson Sampling (\texttt{CA-TS}) and multi-slot Cascade Knowledge Gradient (\texttt{Cascade KG})---and exact binomial multi-slot certification. Analytically, we establish (i)~strict log-concavity of binomial pass power, an interior $\Theta(\sqrt{\log(K)/K})$ safety back-off, and $\Omega(1)$ regret for $O(K^{-1/2})$ boundary sequences on smooth frontiers; (ii)~a finite-budget threshold and asymptotic dominance of unguarded two-slot cascades over primary-only testing; (iii)~almost-sure finite-menu consistency of idealized \texttt{Cascade KG} and single-draw \texttt{CA-TS}; and (iv)~verification-law familywise error control under pathwise curtailment. Across 86 tasks, \texttt{Cascade KG} saves 0.159 standard deviations (SD) over marginal KG (Holm $p=0.017$); \texttt{CA-TS} differs by $+0.012$ SD ($p=0.830$, $1.8$--$4.3\times$ faster). Three-slot certification beats equal-budget single-slot controls on fair frozen re-nominations ($+0.119$ SD at 389 calls, $p=0.001$) and safeguarded co-design ($+0.202$ SD, $p=0.001$). On 24 facility networks, \texttt{Cascade KG} beats single-slot lookahead under warm ($+0.074$, Holm $p=0.020$) and cold ($+0.075$, $p=0.001$) backbones.}
 
-\KEYWORDS{simulation optimization; chance constraints; knowledge gradient; functional meta-priors; Stein--Mallows shrinkage; heteroscedastic metamodeling; clean-up verification}
+\KEYWORDS{simulation optimization; chance constraints; knowledge gradient; certification; ranking and selection}
 \SUBJECTCLASS{Simulation: efficiency and statistical analysis; Programming: stochastic, chance-constrained.}
 \AREAOFREVIEW{Simulation}
 
@@ -71,14 +71,61 @@
 \input{sections/08_conclusion}
 
 \paragraph{Acknowledgments.}
-Generative AI tools (Gemini, ChatGPT, and Codex) assisted with refactoring, Lean scripting, verification, and editing; all mathematics, protocols, and ledgers were verified by the authors.
+Generative AI tools (Gemini, ChatGPT, and Codex) assisted with code refactoring, Lean proof scripting, and manuscript editing. The authors verified all analytical proofs, simulation implementations, and reported numerical results and take full responsibility for the manuscript.
 
 \paragraph{Data and code availability.}
-The anonymous supplement (\texttt{code\_and\_data.zip}) packages all Python code, frozen source priors, Lean~4.31.0 proofs, pre-registration protocols, ledgers, compact readouts, and zero-simulation table/figure builders (see Electronic Companion Section~\ref*{ec:provenance}).
+The anonymous supplement (\texttt{code\_and\_data.zip}) provides simulation benchmarks, Python implementations of all compared procedures, seven frozen source priors, Lean~4.31.0 formalizations, run-level ledgers, and deterministic table and figure builders (Companion Section~\ref*{ec:provenance}).
 
+\FloatBarrier
 \clearpage
 \bibliographystyle{informs2014}
 \bibliography{references_v2}
+
+\clearpage
+\begingroup
+\setlength{\floatsep}{6pt}
+\setlength{\textfloatsep}{6pt}
+\setlength{\intextsep}{6pt}
+\renewcommand{\topfraction}{0.96}
+\renewcommand{\bottomfraction}{0.96}
+\renewcommand{\textfraction}{0.03}
+\renewcommand{\floatpagefraction}{0.88}
+\section*{Tables}
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Decision roadmap (`Comparator $-$ \texttt{Cascade KG}', $>0$ favors \texttt{Cascade KG}; 86-task contrasts over 172 streams in within-domain status-quo SD, facility contrasts in installation-cost units).}\label{tab:rq_roadmap}
+\renewcommand{\arraystretch}{0.88}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.19\linewidth}>{\raggedright\arraybackslash}p{.23\linewidth}p{.53\linewidth}@{}}\toprule
+Decision & Comparator and population & Paired result and interpretation \\\midrule
+Anticipate certification during search & Marginal KG, 86 tasks & $+0.159$ SD, Holm $p=0.017$. Median-power cap ($0.0149$) recovers $+0.125$ SD ($+0.034$ SD vs.\ \texttt{Cascade KG}, $p=0.484$); critical-rate cap ($1/112$) overshoots ($+0.116$ SD, $p=0.045$).\\
+Choose lightweight vs.\ lookahead backend & \texttt{CA-TS} and \texttt{Latent NEI}, 86 tasks & \texttt{CA-TS}: $+0.012$ SD $[-0.101,0.126]$, $p=0.830$ ($1.8$--$4.3\times$ faster; leads Traffic $41/48$ vs.\ $35/48$); warm \texttt{Latent NEI}: $+0.099$ SD $[-0.005,0.202]$, $p=0.061$ ($42$ NEI / $41$ Cascade / $3$ ties; $2.4\times$ faster, trails Traffic $30/48$).\\
+Plan for backup nominations & Single-slot KG, 24 facility networks & Warm: $+0.0737$ $[0.0227,0.1248]$, Holm $p=0.020$; cold target-only: $+0.0749$ $[0.0334,0.1164]$, raw $p=0.001$ (interaction $-0.0012$, $p=0.969$; cold \texttt{Cascade KG} $2.680$ vs.\ \texttt{CA-TS} $2.683$, $p=0.921$, $24.2$ vs.\ $7.1$\,s).\\
+Split budget across backup slots & Full-error single slot, 86 tasks (172 streams) & Cascade ($389.1$ fixed / $342.0$ curtailed calls, $155/172$ certified) beats fair frozen re-nominations at $K{=}253,260$ ($+0.119,+0.084$ SD, $p\le 0.007$), safeguarded co-design ($+0.202,+0.169$ SD, $p\le 0.003$), and the $K{=}380$ cap ($+0.070$ SD, $p=0.017$).\\
+Match binary-indicator likelihood & Model~B Probit-GP vs.\ Gaussian link, \texttt{SimOpt} (8 streams) & Probit-GP \texttt{CA-TS} ($734.31$, $7/8$ certified, $7/0/1$ W/L/T) and \texttt{Cascade KG} ($734.86$, $8/8$ certified, $8/0/0$ W/L/T) lower cost by $163$--$165$ units ($p\le 0.0013$).\\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Scope and design mechanisms across adjacent simulation-optimization and risk-control streams.}\label{tab:lit_positioning}
+\renewcommand{\arraystretch}{0.86}
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}p{.36\textwidth}cccc@{}}\toprule
+Literature stream & High-$d$ & Upstream & Multi-candidate & Search \\
+ & interface & feasibility target & test stage & backends \\\midrule
+Unconstrained KG \& BAI \citep{scott2011correlated,russo2020simple,pearce2022bayesian} & Cont.\ / discrete & Unconstrained & None & KG / Top-Two TS \\
+Constrained BO \& cKG \citep{letham2019constrained,ungredda2024bayesian} & Low-$d$ GP & Latent $\Prob(p_t(x)\le\alpha)$ & None & Single-slot EI / cKG \\
+High-$d$ SK \& BO \citep{eriksson2021scalable,ding2024sample,wang2025gaussian} & Sparse SK / TR & Latent / unconstr. & None & SK / TR-TS / GP-RS \\
+Clean-up, CCSB \& LTT \citep{boesel2003using,hong2015chance,angelopoulos2025learn} & Pre-specified set & Fixed / exogenous & Post-hoc IZ / FWER & Fixed-set allocation \\
+\textbf{This paper (\texttt{CA-TS} / \texttt{Cascade KG})} & \textbf{Public $\psi$ ($d\le 336$)} & \textbf{Power $F_{K,k^\star}(P(x))$} & \textbf{Cascade + guard} & \textbf{Single-draw TS \& KG} \\
+\bottomrule\end{tabular}
+\end{table}
+
+\input{tables/table_prospective_main}
+\input{tables/table_prospective_contrasts}
+\input{tables/table_decision_factor}
+\input{tables/table_equal_budget_terminal}
+\input{tables/table_decision_price}
+\input{tables/table_native_facility}
+\FloatBarrier
+\endgroup
 
 \clearpage
 \input{sections/09_electronic_companion}

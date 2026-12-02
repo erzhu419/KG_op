@@ -1,17 +1,30 @@
 \begin{table}[htbp]
 \centering
-\caption{Logged Stage~A screening membership, missed-winner anatomy, and finite-grid discrepancies across the 24 production states ($6$ per family and stage). All-160 menu Spearman correlation, menu MAE, and 1-scramble screen/query losses are computed on the exhaustive single-scramble $256\times 1{,}024$ pass; 24-scramble screen and query losses re-evaluate the selected full-bank and Stage~A winners across $R=24$ independent $256\times 1{,}024$ Sobol scrambles (all losses $\times 10^{-3}$).}\label{tab:ec_screen_census}
+\caption{Candidate-screen membership, missed-winner anatomy, finite-grid discrepancies (Panel~A), and contender-cap sensitivity across $n_{\rm screen}\in\{8,16,32,64\}$ (Panel~B) on the $24$ production states ($6$ per family and stage; all gains/losses $\times 10^{-3}$).}\label{tab:ec_screen_census}
 \scriptsize
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llccccccccc}
 \toprule
-\textbf{Stage} & \textbf{Family} & \textbf{Screen} & \textbf{Menu Hits} & \textbf{Nom.\ Hits} & \textbf{Miss (Rev/New)} & \textbf{Spearman (Def.)} & \textbf{MAE (1-Scr)} & \textbf{Screen Loss (1 / 24-Scr)} & \textbf{Query Loss (1 / 24-Scr)} & \textbf{Ref.\ Time (s)} \\
+\multicolumn{11}{l}{\textbf{Panel A: Candidate Screen ($n_{\rm screen}=16$) Membership Anatomy and 1- vs.\ 24-Scramble Discrepancies}} \\
+\textbf{Stage} & \textbf{Family} & \textbf{Screen} & \textbf{Menu} & \textbf{Nom.} & \textbf{Miss} & \textbf{Spearman} & \textbf{MAE} & \textbf{Screen Loss} & \textbf{Query Loss} & \textbf{Ref.} \\
+ & & & \textbf{Hits} & \textbf{Hits} & \textbf{(Rev/New)} & \textbf{(Def.)} & \textbf{(1-Scr)} & \textbf{(1 / 24-Scr)} & \textbf{(1 / 24-Scr)} & \textbf{Time (s)} \\
 \midrule
-Initial & Queueing & 14.2 & 6/6 & 6/6 & 0/0 & 0.923 (6/6) & 2.106 & 0.000 / 0.000 & 2.406 / 2.297 & 59.2 \\
-Initial & Traffic-21 & 14.3 & 6/6 & 5/6 & 0/1 & 0.886 (6/6) & 1.573 & 0.563 / 0.580 & 5.680 / 5.293 & 58.9 \\
-Step 59 & Queueing & 16.0 & 1/6 & 1/6 & 2/3 & 0.814 (6/6) & 0.202 & 0.458 / 0.482 & 0.460 / 0.482 & 67.1 \\
-Step 59 & Traffic-21 & 15.8 & 5/6 & 6/6 & 0/0 & 0.847 (5/6) & 0.022 & 0.000 / 0.000 & 0.064 / 0.064 & 66.4 \\
+Initial & Staffing & 14.2 & 6/6 & 6/6 & 0/0 & 0.923 (6/6) & 2.106 & 0.000 / 0.000 & 2.406 / 2.297 & 59.2 \\
+Initial & Traffic & 14.3 & 6/6 & 5/6 & 0/1 & 0.886 (6/6) & 1.573 & 0.563 / 0.580 & 5.680 / 5.293 & 58.9 \\
+Step 59 & Staffing & 16.0 & 1/6 & 1/6 & 2/3 & 0.814 (6/6) & 0.202 & 0.458 / 0.482 & 0.460 / 0.482 & 67.1 \\
+Step 59 & Traffic & 15.8 & 5/6 & 6/6 & 0/0 & 0.847 (5/6) & 0.022 & 0.000 / 0.000 & 0.064 / 0.064 & 66.4 \\
 \bottomrule
 \end{tabular}%
-}
+}\par\smallskip
+\begin{tabular}{lcccc}
+\toprule
+\multicolumn{5}{l}{\textbf{Panel B: Screen-Cap Sensitivity Across $n_{\rm screen}\in\{8, 16, 32, 64\}$ ($24$ States, $R=24$ Scrambles)}} \\
+\textbf{Screen cap $n_{\rm screen}$} & \textbf{Mean 24-Scr.\ Gain ($\times 10^{-3}$)} & \textbf{Gain Ratio vs.\ $n_{\rm screen}=64$} & \textbf{Exact Query Agreement} & \textbf{Step Wall Mean / P95 (s)} \\
+\midrule
+$n_{\rm screen} = 8$ & $38.43$ & $83.4\%$ & 10/24 & $0.20$ / $0.26$ \\
+\textbf{$n_{\rm screen} = 16$ (Default)} & $45.96$ & $99.8\%$ & 21/24 & $0.40$ / $0.57$ \\
+$n_{\rm screen} = 32$ & $46.06$ & $100.0\%$ & 23/24 & $0.88$ / $1.23$ \\
+$n_{\rm screen} = 64$ & $46.06$ & $100.0\%$ & 24/24 & $1.78$ / $2.48$ \\
+\bottomrule
+\end{tabular}
 \end{table}

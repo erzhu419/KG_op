@@ -1,25 +1,26 @@
 \begin{table}[htbp]
 \centering
-\caption{Shortlist-menu census ($96$ states, Panel~A) and $24$-scramble ($256\times 1{,}024$ Sobol) single-nomination comparisons ($24$ states, Panel~B; W/T/L counts and timing details in Section~\ref{sec:eligible_queries}; $^{\ast}5/6$ non-saturated states in late traffic; Stage~A screening anatomy in Table~\ref*{tab:ec_screen_census}).}\label{tab:prefix_census}
+\caption{Shortlist-menu census ($96$ states, Panel~A; $\widehat{\mathrm{VOI}}_{\mathrm{CKG}}$ denotes one-step cascade gain $V(q)$) and $24$-scramble ($256\times 1{,}024$ Sobol) single-nomination comparisons ($24$ states, Panel~B; $^{\ast}5/6$ non-saturated states in late traffic; Candidate screening in Table~\ref*{tab:ec_screen_census}).}\label{tab:prefix_census}
 \scriptsize
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llcccccccc}
 \toprule
 \multicolumn{10}{l}{\textbf{Panel A: 96-State Menu-Proxy Mechanism Diagnostic ($n=24$ tasks per family, up to $24$ of $160$ candidates)}} \\
-\textbf{Stage} & \textbf{Family} & \textbf{$|\mathcal{D}_n|$} & \textbf{Diff.\ vs.\ Slot-0} & \textbf{Diff.\ vs.\ Feas.} & \textbf{EC-KG Revisit} & \textbf{$\widehat{\mathrm{VOI}}^{\mathrm{EC}}$ ($\times 10^{-3}$)} & \textbf{Refine / Admit} & \textbf{Slot-0 ($\times 10^{-3}$)} & \textbf{Wall Mean / P95 (s)} \\
+\textbf{Stage} & \textbf{Family} & \textbf{$|\mathcal{D}_n|$} & \textbf{Diff.\ vs.} & \textbf{Diff.\ vs.} & \textbf{Cascade KG} & \textbf{$\widehat{\mathrm{VOI}}_{\mathrm{CKG}}$} & \textbf{Refine /} & \textbf{Single-slot} & \textbf{Wall Mean /} \\
+ & & & \textbf{Single-slot} & \textbf{Feas.} & \textbf{Revisit} & \textbf{($\times 10^{-3}$)} & \textbf{Admit} & \textbf{($\times 10^{-3}$)} & \textbf{P95 (s)} \\
 \midrule
-Initial ($n=0$) & Queueing & 8.0 & 14/24 (58.3\%) & 15/24 (62.5\%) & 0/24 (0.0\%) & $183.138$ & 0.9\% / 99.1\% & $153.312$ & 0.46 / 0.50 \\
-Initial ($n=0$) & Traffic-21 & 8.0 & 11/24 (45.8\%) & 11/24 (45.8\%) & 0/24 (0.0\%) & $89.359$ & 0.5\% / 99.5\% & $73.656$ & 0.63 / 0.84 \\
-Near-term.\ ($n=59$) & Queueing & 51.5 & 17/24 (70.8\%) & 18/24 (75.0\%) & 6/24 (25.0\%) & $1.361$ & 53.0\% / 47.0\% & $0.584$ & 0.68 / 0.77 \\
-Near-term.\ ($n=59$) & Traffic-21 & 47.0 & 23/24 (95.8\%) & 20/24 (83.3\%) & 14/24 (58.3\%) & $0.936$ & 51.5\% / 48.5\% & $0.623$ & 0.68 / 0.81 \\
+Initial ($n=0$) & Staffing & 8.0 & 14/24 (58.3\%) & 15/24 (62.5\%) & 0/24 (0.0\%) & $183.138$ & 0.9\% / 99.1\% & $153.312$ & 0.46 / 0.50 \\
+Initial ($n=0$) & Traffic & 8.0 & 11/24 (45.8\%) & 11/24 (45.8\%) & 0/24 (0.0\%) & $89.359$ & 0.5\% / 99.5\% & $73.656$ & 0.63 / 0.84 \\
+Near-term.\ ($n=59$) & Staffing & 51.5 & 17/24 (70.8\%) & 18/24 (75.0\%) & 6/24 (25.0\%) & $1.361$ & 53.0\% / 47.0\% & $0.584$ & 0.68 / 0.77 \\
+Near-term.\ ($n=59$) & Traffic & 47.0 & 23/24 (95.8\%) & 20/24 (83.3\%) & 14/24 (58.3\%) & $0.936$ & 51.5\% / 48.5\% & $0.623$ & 0.68 / 0.81 \\
 \midrule
-\multicolumn{10}{l}{\textbf{Panel B: 24-Scramble Single-Nomination Gains ($\times 10^{-3}$), \texttt{PlugIn-cEI} \& \texttt{LatentNEI} Comparisons, and Ratio Metrics}} \\
-\textbf{Stage} & \textbf{Family} & \textbf{Ref-160} & \textbf{EC-KG} & \textbf{Slot-0} & \textbf{Feas.} & \textbf{PlugIn-cEI} & \textbf{LatentNEI (W/T/L)} & \textbf{Mean Ratio} & \textbf{State Ratio} \\
+\multicolumn{10}{l}{\textbf{Panel B: 24-Scramble Single-Nomination Gains ($\times 10^{-3}$), \texttt{Plug-in cEI} \& \texttt{Latent NEI} Comparisons, and Ratio Metrics}} \\
+\textbf{Stage} & \textbf{Family} & \textbf{Ref-160} & \textbf{Cascade KG} & \textbf{Single-slot} & \textbf{Feas.} & \textbf{Plug-in cEI} & \textbf{Latent NEI (W/T/L)} & \textbf{Mean Ratio} & \textbf{State Ratio} \\
 \midrule
-Initial & Queueing & 146.970 & 144.673 & 97.241 & 131.416 & 127.095 & 116.286 (3/3/0) & 98.4\% & 99.2\% \\
-Initial & Traffic-21 & 40.603 & 35.310 & 4.179 & 26.691 & 24.998 & 24.054 (2/4/0) & 87.0\% & 41.1\% \\
-Step 59 & Queueing & 3.638 & 3.156 & 0.556 & 0.261 & 0.387 & 0.861 (3/0/3) & 86.7\% & 58.1\% \\
-Step 59 & Traffic-21 & 0.767 & 0.703 & 0.251 & 0.044 & 0.404 & 0.316 (3/2/1) & 91.6\% & 44.3\%$^{\ast}$ \\
+Initial & Staffing & 146.970 & 144.673 & 97.241 & 131.416 & 127.095 & 116.286 (3/3/0) & 98.4\% & 99.2\% \\
+Initial & Traffic & 40.603 & 35.310 & 4.179 & 26.691 & 24.998 & 24.054 (2/4/0) & 87.0\% & 41.1\% \\
+Step 59 & Staffing & 3.638 & 3.156 & 0.556 & 0.261 & 0.387 & 0.861 (3/0/3) & 86.7\% & 58.1\% \\
+Step 59 & Traffic & 0.767 & 0.703 & 0.251 & 0.044 & 0.404 & 0.316 (3/2/1) & 91.6\% & 44.3\%$^{\ast}$ \\
 \bottomrule
 \end{tabular}%
 }

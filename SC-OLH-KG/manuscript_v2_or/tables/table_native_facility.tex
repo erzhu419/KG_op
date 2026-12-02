@@ -1,0 +1,24 @@
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Exploratory single-instance results on the upstream three-facility binary-indicator benchmark (\texttt{SimOpt FACSIZE-1}, eight paired solver-seed streams, status-quo cost 900). Top/middle panels report paired differences relative to Gaussian-link \texttt{Cascade KG} (which uses the facility archive prior and warm start; Gaussian-link \texttt{CA-TS} is the matched cold-DCT target-only baseline for the two Model~B Probit-GP rows, which fit a Mat\'ern-$5/2$ objective GP and Laplace Probit-GP with probit-adapted scoring and nomination on identical streams, pool generator, budget, and certification contract). Certified runs had $0/7$ (Probit \texttt{CA-TS}, $7/0/1$ W/L/T, exact $2^8$ sign-flip $p=0.0156$) and $0/8$ (Probit \texttt{Cascade KG}, $8/0/0$ W/L/T, sign-flip $p=0.0078$) independent 4,000-draw audit point estimates above 5\% ($0$ across all Gaussian-link arms). Bottom panel lists all eight paired stream deployed costs.}\label{tab:native_facility}
+\begin{tabular}{lrrrr}\toprule Search or setting & Mean cost & Certified & Test calls & Cost change [95\% interval]\\\midrule
+Cascade KG (Gaussian link) & 897.70 & 8/8 & 160.0 & $+0.00\ [+0.00,+0.00]$ \\
+Single-slot KG (Gaussian link) & 871.30 & 5/8 & 294.0 & $-26.40\ [-95.09,+42.29]$ \\
+Marginal KG (Gaussian link) & 871.30 & 5/8 & 294.0 & $-26.40\ [-95.09,+42.29]$ \\
+CA-TS (Gaussian link) & 899.81 & 8/8 & 128.0 & $+2.11\ [-0.63,+4.84]$ \\
+\midrule
+Release threshold 0.50 & 897.70 & 8/8 & 160.0 & $+0.00\ [+0.00,+0.00]$ \\
+Release threshold 0.80 & 897.70 & 8/8 & 160.0 & $+0.00\ [+0.00,+0.00]$ \\
+Variance buffer 0.175 & 897.15 & 8/8 & 144.0 & $-0.55\ [-2.77,+1.67]$ \\
+Variance buffer 0.70 & 897.73 & 8/8 & 144.0 & $+0.03\ [-1.41,+1.46]$ \\
+Screen cap 8 & 898.37 & 8/8 & 160.0 & $+0.67\ [-1.22,+2.56]$ \\
+Screen cap 32 & 896.05 & 8/8 & 176.0 & $-1.65\ [-4.90,+1.60]$ \\
+\midrule
+\textbf{CA-TS (Model~B, Probit-GP)} & 734.31 & 7/8 & 241.5 & $-163.39\ [-224.50,-102.27]$ \\
+\textbf{Cascade KG (Model~B, Probit-GP)} & 734.86 & 8/8 & 209.5 & $-162.85\ [-237.29,-88.40]$ \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Paired stream deployed costs: Gauss.\ Cascade / Gauss.\ CA-TS / Probit CA-TS / Probit Cascade}} \\
+\multicolumn{2}{@{}l}{Seed 18101: 900.00 / 900.00 / 709.09 / 815.14} & \multicolumn{3}{l@{}}{Seed 18102: 893.78 / 898.46 / 732.21 / 790.38} \\
+\multicolumn{2}{@{}l}{Seed 18103: 891.23 / 900.00 / 760.27 / 753.44} & \multicolumn{3}{l@{}}{Seed 18104: 900.00 / 900.00 / 900.00 / 655.10} \\
+\multicolumn{2}{@{}l}{Seed 18105: 900.00 / 900.00 / 685.34 / 882.93} & \multicolumn{3}{l@{}}{Seed 18106: 900.00 / 900.00 / 699.07 / 658.33} \\
+\multicolumn{2}{@{}l}{Seed 18107: 900.00 / 900.00 / 723.86 / 673.68} & \multicolumn{3}{l@{}}{Seed 18108: 896.60 / 900.00 / 664.67 / 649.85} \\
+\bottomrule\end{tabular}\end{table}

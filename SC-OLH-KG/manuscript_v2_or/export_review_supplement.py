@@ -37,25 +37,40 @@ CLUSTER_SCRIPTS = {"run_v2_lean_cluster.py", "sync_v2_cluster.py"}
 FROZEN_ROOTS = ("frozen_u3", "frozen_independent", "frozen_referee")
 STRICT_LEAK_RE = re.compile(
     r"/home/|/mnt/[a-z]/Users/|\\Users\\|zhengliang|erzhu|jtl110|202\.197\.46\.16|"
-    r"scheduleurm|cfcmt|InTAS|GPR[_-]KG|GPT[0-9]|KG_op|[\u4e00-\u9fff]",
+    r"scheduleurm|cfcmt|InTAS|GPR[_-]KG|GPT[0-9]|KG_op|node00\d|\bt\d{5,7}\b|[\u4e00-\u9fff]",
     re.I,
 )
 PRIVATE_PATH = re.compile(r"/home/[^\s\"'|<>]+")
+NODE_HOST_RE = re.compile(r"\bnode00(\d)\b", re.I)
+SCHED_TASK_RE = re.compile(r"\bt\d{5,7}\b")
 
 
-def _scrub(value):
+def _anon_sched_tasks(text: str, task_map: dict[str, str]) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok not in task_map:
+            task_map[tok] = f"shard-{len(task_map) + 1:04d}"
+        return task_map[tok]
+
+    return SCHED_TASK_RE.sub(_repl, text)
+
+
+def _scrub(value, task_map: dict[str, str] | None = None):
     if isinstance(value, dict):
         return {
-            k: _scrub(v)
+            k: _scrub(v, task_map)
             for k, v in value.items()
             if k not in {"server_path", "attempt_directory", "base_proof", "v2_proof"}
         }
     if isinstance(value, list):
-        return [_scrub(v) for v in value]
+        return [_scrub(v, task_map) for v in value]
     if isinstance(value, str):
         out = PRIVATE_PATH.sub("[execution-cluster path]", value)
         out = out.replace("scheduleurm.run_on", "cluster_scheduler.run_on")
         out = out.replace("cfcmt-sumo122-py310-v1", "sumo122-py310-v1")
+        out = NODE_HOST_RE.sub(r"worker-\1", out)
+        if task_map is not None:
+            out = _anon_sched_tasks(out, task_map)
         return out
     return value
 
@@ -95,16 +110,24 @@ def _scrub_historical_frozen_python(text: str, filename: str) -> str:
     return text
 
 
-def _copy_entry(source: Path, target: Path, relative: Path) -> None:
+def _copy_entry(source: Path, target: Path, relative: Path, task_map: dict[str, str]) -> None:
     is_frozen = bool(relative.parts and relative.parts[0] in FROZEN_ROOTS)
     if is_frozen and relative.name in {"campaign_runner.py", "traffic_signal_des.py"}:
         text = _scrub_historical_frozen_python(source.read_text(encoding="utf-8"), relative.name)
+        text = NODE_HOST_RE.sub(r"worker-\1", text)
         target.write_text(text, encoding="utf-8")
     elif relative.suffix == ".json" and relative.is_relative_to(ARTIFACTS) and STRICT_LEAK_RE.search(source.read_text(encoding="utf-8")):
-        data = _scrub(json.loads(source.read_bytes()))
+        data = _scrub(json.loads(source.read_bytes()), task_map)
         if relative.name == "p1_diagnostics_summary.json":
             data["sumo_platform_calibration"]["route_file"] = "ingolstadt21.rou.xml"
         target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    elif relative.suffix == ".md" and relative.is_relative_to(ARTIFACTS) and STRICT_LEAK_RE.search(source.read_text(encoding="utf-8")):
+        text = NODE_HOST_RE.sub(r"worker-\1", source.read_text(encoding="utf-8"))
+        text = _anon_sched_tasks(text, task_map)
+        target.write_text(text, encoding="utf-8")
+    elif relative.suffix in {".py", ".md"} and NODE_HOST_RE.search(source.read_text(encoding="utf-8")):
+        text = NODE_HOST_RE.sub(r"worker-\1", source.read_text(encoding="utf-8"))
+        target.write_text(text, encoding="utf-8")
     else:
         shutil.copy2(source, target)
 
@@ -124,6 +147,7 @@ def export(source: Path, target: Path) -> dict:
     target.mkdir(parents=True)
     omitted_hashes = {}
     adapted = []
+    task_map: dict[str, str] = {}
     for item in exact["files"]:
         relative = Path(item["relpath"])
         if relative in REVIEW_INPUTS:
@@ -133,7 +157,7 @@ def export(source: Path, target: Path) -> dict:
         out = target / relative
         out.parent.mkdir(parents=True, exist_ok=True)
         original = source / relative
-        _copy_entry(original, out, relative)
+        _copy_entry(original, out, relative, task_map)
         if record(target, item["relpath"])["sha256"] != item["sha256"]:
             adapted.append(item["relpath"])
 
@@ -144,7 +168,7 @@ def export(source: Path, target: Path) -> dict:
         ("restore_review_inputs.py", "restore_review_inputs.py"),
         ("verify_review_supplement.py", "verify_review_supplement.py"),
     ):
-        _copy_entry(REPLICATION / name, target / dest, Path(dest))
+        _copy_entry(REPLICATION / name, target / dest, Path(dest), task_map)
 
     (target / ".gpfta_portable_review").write_text(
         "GP-FTA portable anonymous review supplement marker\n",

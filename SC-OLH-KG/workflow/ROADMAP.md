@@ -1,6 +1,6 @@
 # SC-OLH-KG Research & Paper Roadmap (*Operations Research* `tier_s` — Plan B Upgrade)
 
-- **Status**: `code_hub_plan_b_active` -> `paper-writing-relay` (Neon Plan B full surgical upgrade following independent Neon *OR* audit).
+- **Status**: `paper_loop_round9_multitrack_signoff` — Phase 1 Code Hub signed off as `code_stage_complete` (`b7366a07` / `f15d7643`); Phase 2 manuscript overhaul, 29-table/3-figure rebuild, and 819-entry clean-room verified anonymous ZIP complete; running final multi-track sign-off (`Codex read-only` + `Gemini Web Neon Max` + `ChatGPT Web 6 Pro Max`).
 - **Core Thesis**: Certification-aligned search (`CA-TS` and `Cascade KG`) on zero-leakage public operational summaries with independent three-slot exact binomial certification.
 - **Sealed Invariant (NEVER MODIFY)**:
   - `SC-OLH-KG/v2_or` execution snapshot SHA `fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b` MUST remain untouched.

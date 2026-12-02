@@ -63,10 +63,14 @@ ROOT_REPLICATION_FILES = (
     "PREREGISTRATION_REV5_PROPAGATION_CONFIRM_20261121.json",
     "PREREGISTRATION_REV7_OR_PANEL_20261121.json",
     "PREREGISTRATION_REV8_DEFINITIVE_AUDIT_20261121.json",
+    "PROTOCOL_REV10_OR_COMPLETE_20261122.json",
+    "PROTOCOL_REV12_EXACT_AUDIT_20261122.json",
+    "PROTOCOL_REV13_EXACT_PAIRING_20261122.json",
     "requirements.txt",
     "requirements-live-sumo.txt",
     "RESCO_INGOLSTADT21_LICENSE.txt",
     "verify_inputs.py",
+    "verify_plan_b_readouts.py",
     "summarize_prospective_panel.py",
     "summarize_metaprior_opsd_panel.py",
     "summarize_inventory_covariance.py",
@@ -75,6 +79,7 @@ ROOT_REPLICATION_FILES = (
     "summarize_eligible_prefix.py",
     "test_cascade_prefix.py",
     "test_eligible_prefix.py",
+    "test_external_baselines_exact.py",
 )
 
 CLUSTER_ARCHIVE_TOOLS = (
@@ -221,7 +226,26 @@ def collect_clean_replication_files(independent_tree: Path, referee_tree: Path, 
         "scripts/run_rev7_closedloop_study.py",
         "scripts/run_rev7_prior_and_simopt_study.py",
         "scripts/run_rev8_definitive_supplement.py",
+        "scripts/run_rev10_or_complete_study.py",
+        "scripts/run_rev12_exact_audit_study.py",
+        "scripts/run_rev13_exact_pairing_study.py",
+        "scripts/run_full_delta_terminal_replay.py",
+        "scripts/run_equal_budget_single_slot_replay.py",
+        "scripts/run_codesigned_single_slot_equal_budget.py",
+        "scripts/run_tightened_marginal_kg.py",
+        "scripts/run_round14_native_facsize.py",
+        "scripts/run_model_b_native_facsize.py",
+        "scripts/run_model_b_matched_pool.py",
+        "scripts/audit_model_b_quadrature_sensitivity.py",
+        "scripts/run_round14_boundary_one_query.py",
+        "scripts/verify_round14_native_compact.py",
+        "scripts/run_round14_factorial.py",
+        "scripts/analyze_round14_factorial.py",
+        "scripts/verify_round14_factorial_readout.py",
+        "scripts/run_plan_b_fair_single_slot.py",
+        "scripts/run_plan_b_facsize_diagnostics.py",
         "SC-OLH-KG/paper_artifacts/v2_or_rev7_or_panel_v1/simopt_prior_default.pkl",
+        "SC-OLH-KG/paper_artifacts/v2_or_rev10_or_complete_v1/facsize_prior_default.pkl",
         "SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/Inventory_CrossHorizon/prior_default.pkl",
         "SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/Queueing_CrossHorizon/prior_default.pkl",
         "SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/OPSD_EuroGrid/prior_default.pkl",
@@ -304,6 +328,21 @@ def collect_clean_replication_files(independent_tree: Path, referee_tree: Path, 
         artifacts / METAPRIOR_OPSD_COHORT / "inventory_covariance_readout.json",
     ):
         add(path)
+    for name in ("README.md", "paired_terminal_rows.csv", "summary.json", "execution_receipt.json"):
+        add(artifacts / "full_delta_terminal_replay" / name)
+    for name in ("README.md", "paired_equal_budget_rows.csv", "summary.json", "execution_receipt.json"):
+        add(artifacts / "equal_budget_single_slot_replay" / name)
+    for name in ("README.md", "paired_codesigned_rows.csv", "summary.json", "execution_receipt.json"):
+        add(artifacts / "codesigned_single_slot_equal_budget" / name)
+    for name in ("README.md", "paired_tightened_marginal_rows.csv", "summary.json", "execution_receipt.json"):
+        add(artifacts / "tightened_marginal_kg_baseline" / name)
+    for name in ("README.md", "model_b_compact.json", "execution_receipt.json"):
+        add(artifacts / "v2_or_model_b_native_facsize" / name)
+    for name in ("README.md", "model_b_compact.json", "execution_receipt.json", "quadrature_sensitivity_readout.json"):
+        add(artifacts / "v2_or_model_b_matched_pool" / name)
+    factorial = artifacts / "v2_or_claude14_factorial_v1"
+    for name in ("execution_receipt.json", "attempt_ledger.json", "per_run_ledger.csv", "factorial_readout.json"):
+        add(factorial / "metering_as_recorded" / name)
     for directory in artifacts.glob("v2_or_*"):
         if directory.is_dir():
             for path in directory.iterdir():

@@ -1,36 +1,66 @@
 \begin{table}[htbp]
 \centering
-\caption{Task-paired status-quo decision-loss contrasts against \textbf{GP-FTA-ECKG} for the five-arm study in Table~\ref{tab:prospective_main}. Positive differences (`Arm $-$ ECKG') favor \textbf{GP-FTA-ECKG}. Primary $p$-values use two-sided paired-$t$ tests on stream-averaged task means ($n=24$ per DES family, $n=14$ for OPSD-336, and $n=72$ standardized by family anchor SD in the pooled DES block) with four-comparator Holm adjustment within each block.}\label{tab:prospective_contrasts}
-\footnotesize
-\setlength{\tabcolsep}{4.2pt}
-\begin{tabular}{llcccc}
+\caption{Task-paired deployed cost contrasts against \textbf{Cascade KG} (`Arm $-$ Cascade KG'; $>0$ favors \textbf{Cascade KG}). Panel~A reports per-domain contrasts, pooled DES ($n=72$), and all-four-domain pooled contrasts ($n=86$, within-domain status-quo SD; four-arm Holm $p$ across the four internal ablations, plus \textbf{Lite}, direct single-slot vs.\ marginal-feasibility, and tightened-threshold marginal KG diagnostics). Panel~B reports domain-regime and task-level initial $\mathcal{F}_0$ median primary pass-power ($\hat{a}_{0,\mathrm{med}}<0.25$) stratifications evaluated on both the $160$-policy production candidate pool ($\mathcal{C}_0$) and a fixed-template diagnostic pool (with each arm's own fixed [prefix-curtailed] $\Delta$Calls and $\Delta$Time vs.\ \textbf{Cascade KG}; between-stratum Welch difference for \textbf{Lite}: $+0.1795$ SD, $95\%$ CI $[-0.0553,0.4142]$, $p=0.130$).}\label{tab:prospective_contrasts}
+\scriptsize
+\renewcommand{\arraystretch}{0.85}
+\setlength{\tabcolsep}{1.9pt}
+\begin{tabular}{@{}llcccc@{}}
 \toprule
-\textbf{Domain / Panel} & \textbf{Comparator} & \textbf{Arm $-$ ECKG [95\% CI]} & \textbf{W/L/T} & \textbf{Two-sided $p$} & \textbf{Holm $p$} \\
+\multicolumn{6}{@{}l}{\textbf{Panel A: Per-Domain Internal Ablations, Pooled DES ($n=72$), and All-Domain Contrasts ($n=86$)}} \\
+\textbf{Domain / Panel} & \textbf{Comparator} & \textbf{Arm $-$ Cascade KG [95\% CI]} & \textbf{W/L/T} & \textbf{Raw $p$} & \textbf{Holm $p$} \\
 \midrule
-\multirow{4}{*}{Inventory ($n=24$)} & \texttt{GP-FTA-SingleSlotKG} & $+0.0174\ [-0.0007,\,0.0354]$ & 16/8/0 & $0.058$ & $0.175$ \\
- & \texttt{GP-FTA-FeasibleKG} & $+0.0178\ [-0.0067,\,0.0422]$ & 12/12/0 & $0.146$ & $0.292$ \\
- & \texttt{GP-FTA-LOO-ECKG} & $-0.0039\ [-0.0137,\,0.0058]$ & 9/15/0 & $0.413$ & $0.413$ \\
- & \texttt{PublicPsi-TargetGP-TS} & $+0.0171\ [0.0019,\,0.0323]$ & 15/9/0 & $0.029$ & $0.116$ \\
+\multirow{5}{*}{Inventory ($n=24$)} & \texttt{Single-slot KG} & $+0.0174\ [-0.0007,\,0.0354]$ & 16/8/0 & $0.058$ & $0.175$ \\
+ & \texttt{Marginal KG} & $+0.0178\ [-0.0067,\,0.0422]$ & 12/12/0 & $0.146$ & $0.292$ \\
+ & \texttt{Target-LOO KG} & $-0.0039\ [-0.0137,\,0.0058]$ & 9/15/0 & $0.413$ & $0.413$ \\
+ & \texttt{CA-TS} & $+0.0171\ [0.0019,\,0.0323]$ & 15/9/0 & $0.029$ & $0.116$ \\
+ & \texttt{Lite} & $+0.0088\ [-0.0031,\,0.0207]$ & 13/11/0 & $0.138$ & --- \\
 \midrule
-\multirow{4}{*}{Queueing ($n=24$)} & \texttt{GP-FTA-SingleSlotKG} & $+0.0114\ [-0.0061,\,0.0290]$ & 12/12/0 & $0.190$ & $0.571$ \\
- & \texttt{GP-FTA-FeasibleKG} & $+0.0016\ [-0.0173,\,0.0206]$ & 13/11/0 & $0.859$ & $1.000$ \\
- & \texttt{GP-FTA-LOO-ECKG} & $+0.0038\ [-0.0113,\,0.0189]$ & 14/10/0 & $0.609$ & $1.000$ \\
- & \texttt{PublicPsi-TargetGP-TS} & $+0.0643\ [0.0311,\,0.0976]$ & 19/5/0 & $0.0006$ & $0.002$ \\
+\multirow{5}{*}{Staffing ($n=24$)} & \texttt{Single-slot KG} & $+0.0114\ [-0.0061,\,0.0290]$ & 12/12/0 & $0.190$ & $0.571$ \\
+ & \texttt{Marginal KG} & $+0.0016\ [-0.0173,\,0.0206]$ & 13/11/0 & $0.859$ & $1.000$ \\
+ & \texttt{Target-LOO KG} & $+0.0038\ [-0.0113,\,0.0189]$ & 14/10/0 & $0.609$ & $1.000$ \\
+ & \texttt{CA-TS} & $+0.0643\ [0.0311,\,0.0976]$ & 19/5/0 & $0.0006$ & $0.002$ \\
+ & \texttt{Lite} & $+0.0167\ [-0.0007,\,0.0341]$ & 17/7/0 & $0.060$ & --- \\
 \midrule
-\multirow{4}{*}{OPSD-336 ($n=14$)} & \texttt{GP-FTA-SingleSlotKG} & $+0.0008\ [-0.0019,\,0.0036]$ & 8/6/0 & $0.534$ & $1.000$ \\
- & \texttt{GP-FTA-FeasibleKG} & $+0.0020\ [-0.0002,\,0.0042]$ & 8/5/1 & $0.067$ & $0.269$ \\
- & \texttt{GP-FTA-LOO-ECKG} & $-0.0011\ [-0.0026,\,0.0004]$ & 4/9/1 & $0.151$ & $0.453$ \\
- & \texttt{PublicPsi-TargetGP-TS} & $-0.0001\ [-0.0024,\,0.0023]$ & 7/6/1 & $0.952$ & $1.000$ \\
+\multirow{5}{*}{Grid ($n=14$)} & \texttt{Single-slot KG} & $+0.0008\ [-0.0019,\,0.0036]$ & 8/6/0 & $0.534$ & $1.000$ \\
+ & \texttt{Marginal KG} & $+0.0020\ [-0.0002,\,0.0042]$ & 8/5/1 & $0.067$ & $0.269$ \\
+ & \texttt{Target-LOO KG} & $-0.0011\ [-0.0026,\,0.0004]$ & 4/9/1 & $0.151$ & $0.453$ \\
+ & \texttt{CA-TS} & $-0.0001\ [-0.0024,\,0.0023]$ & 7/6/1 & $0.952$ & $1.000$ \\
+ & \texttt{Lite} & $+0.0006\ [-0.0020,\,0.0031]$ & 7/6/1 & $0.639$ & --- \\
 \midrule
-\multirow{4}{*}{Traffic-21 ($n=24$)} & \texttt{GP-FTA-SingleSlotKG} & $+0.0037\ [-0.0130,\,0.0205]$ & 16/6/2 & $0.647$ & $0.647$ \\
- & \texttt{GP-FTA-FeasibleKG} & $+0.0288\ [0.0036,\,0.0540]$ & 16/6/2 & $0.027$ & $0.107$ \\
- & \texttt{GP-FTA-LOO-ECKG} & $+0.0183\ [-0.0074,\,0.0440]$ & 11/11/2 & $0.154$ & $0.463$ \\
- & \texttt{PublicPsi-TargetGP-TS} & $-0.0192\ [-0.0463,\,0.0078]$ & 8/15/1 & $0.154$ & $0.463$ \\
+\multirow{5}{*}{Traffic ($n=24$)} & \texttt{Single-slot KG} & $+0.0037\ [-0.0130,\,0.0205]$ & 16/6/2 & $0.647$ & $0.647$ \\
+ & \texttt{Marginal KG} & $+0.0288\ [0.0036,\,0.0540]$ & 16/6/2 & $0.027$ & $0.107$ \\
+ & \texttt{Target-LOO KG} & $+0.0183\ [-0.0074,\,0.0440]$ & 11/11/2 & $0.154$ & $0.463$ \\
+ & \texttt{CA-TS} & $-0.0192\ [-0.0463,\,0.0078]$ & 8/15/1 & $0.154$ & $0.463$ \\
+ & \texttt{Lite} & $+0.0255\ [-0.0006,\,0.0517]$ & 16/6/2 & $0.055$ & --- \\
 \midrule
-\multirow{4}{*}{Pooled DES ($72$)} & \texttt{GP-FTA-SingleSlotKG} & $+0.0639\ [-0.0187,\,0.1465]$ & 44/26/2 & $0.127$ & $0.382$ \\
- & \texttt{GP-FTA-FeasibleKG} & $+0.1691\ [0.0423,\,0.2958]$ & 41/29/2 & $0.010$ & $0.039$ \\
- & \texttt{GP-FTA-LOO-ECKG} & $+0.0802\ [-0.0379,\,0.1982]$ & 34/36/2 & $0.180$ & $0.382$ \\
- & \texttt{PublicPsi-TargetGP-TS} & $+0.0154\ [-0.1192,\,0.1500]$ & 42/29/1 & $0.821$ & $0.821$ \\
+\multirow{5}{*}{Pooled DES ($72$)} & \texttt{Single-slot KG} & $+0.0639\ [-0.0187,\,0.1465]$ & 44/26/2 & $0.127$ & $0.382$ \\
+ & \texttt{Marginal KG} & $+0.1691\ [0.0423,\,0.2958]$ & 41/29/2 & $0.010$ & $0.039$ \\
+ & \texttt{Target-LOO KG} & $+0.0802\ [-0.0379,\,0.1982]$ & 34/36/2 & $0.180$ & $0.382$ \\
+ & \texttt{CA-TS} & $+0.0154\ [-0.1192,\,0.1500]$ & 42/29/1 & $0.821$ & $0.821$ \\
+ & \texttt{Lite} & $+0.1525\ [0.0305,\,0.2746]$ & 46/24/2 & $0.015$ & --- \\
+\midrule
+\multirow{9}{*}{All 4 Domains ($86$)} & \texttt{Single-slot KG} & $+0.0605\ [-0.0116,\,0.1325]$ & 52/32/2 & $0.099$ & $0.296$ \\
+ & \texttt{Marginal KG} & $+0.1587\ [0.0516,\,0.2658]$ & 49/34/3 & $0.004$ & $0.017$ \\
+ & \texttt{Target-LOO KG} & $+0.0580\ [-0.0417,\,0.1577]$ & 38/45/3 & $0.251$ & $0.502$ \\
+ & \texttt{CA-TS} & $+0.0123\ [-0.1014,\,0.1260]$ & 49/35/2 & $0.830$ & $0.830$ \\
+ & \texttt{Lite} & $+0.1325\ [0.0285,\,0.2366]$ & 53/30/3 & $0.013$ & --- \\
+\cmidrule(lr){2-6}
+ & \texttt{Marginal KG} $-$ \texttt{Single-slot KG} & $+0.0982\ [-0.0078,\,0.2043]$ & 43/40/3 & $0.069$ & diag. \\
+ & \texttt{Marginal KG} $-$ \texttt{Matched screen} & $+0.0530\ [-0.0340,\,0.1400]$ & 41/44/1 & $0.229$ & diag. \\
+ & Tightened marginal KG ($\alpha'\!=\!0.0149$) & $+0.0339\ [-0.0619,\,0.1297]$ & 40/44/2 & $0.484$ & diag. \\
+ & Tightened marginal KG ($\alpha'\!=\!1/112$) & $+0.1158\ [0.0027,\,0.2289]$ & 49/35/2 & $0.045$ & diag. \\
+\midrule
+\multicolumn{6}{@{}l}{\textbf{Panel B: Regime \& $\mathcal{F}_0$-Median Pass-Power Stratification ($\hat{a}_{0,\mathrm{med}}<0.25$; $\Delta$Calls [Curt.] / $\Delta$Time)}} \\
+\textbf{Regime Stratum ($n$)} & \textbf{Lightweight Arm} & \textbf{Arm $-$ Cascade KG [95\% CI]} & \textbf{W/L/T} & \textbf{Raw $p$} & \textbf{$\Delta$Calls (Curt.)/$\Delta$s} \\
+\midrule
+\multirow{2}{*}{Safe-Anchor Interior ($48$)} & \texttt{Lite} & $+0.0533\ [0.0098,\,0.0967]$ & 30/18/0 & $0.017$ & $-21.3$ ($-17.2$) / $-26.2$s \\
+ & \texttt{Single-slot KG} & $+0.0701\ [0.0110,\,0.1292]$ & 28/20/0 & $0.021$ & $-22.8$ ($-20.2$) / $-23.4$s \\
+\multirow{2}{*}{Tight-Boundary / Drift ($38$)} & \texttt{Lite} & $+0.2327\ [0.0016,\,0.4638]$ & 23/12/3 & $0.049$ & $+21.8$ ($-1.6$) / $-27.2$s \\
+ & \texttt{Single-slot KG} & $+0.0483\ [-0.1010,\,0.1976]$ & 24/12/2 & $0.516$ & $+5.7$ ($+1.5$) / $-21.6$s \\
+\multirow{2}{*}{Prod.\ Pool $\hat{a}_{0,\mathrm{med}}\!<\!.25$ ($31$)} & \texttt{Lite} & $+0.3026\ [0.0252,\,0.5801]$ & 22/7/2 & $0.034$ & $+10.2$ ($-17.8$) / $-28.4$s \\
+ & \texttt{Single-slot KG} & $+0.0723\ [-0.1119,\,0.2565]$ & 21/8/2 & $0.429$ & $-9.5$ ($-12.4$) / $-22.2$s \\
+\multirow{2}{*}{Diag.\ Pool $\hat{a}_{0,\mathrm{med}}\!<\!.25$ ($31$)} & \texttt{Lite} & $+0.2680\ [-0.0143,\,0.5503]$ & 21/8/2 & $0.062$ & $+5.9$ ($-21.1$) / $-28.3$s \\
+ & \texttt{Single-slot KG} & $+0.0529\ [-0.1356,\,0.2415]$ & 20/9/2 & $0.571$ & $-9.5$ ($-14.5$) / $-22.2$s \\
 \bottomrule
 \end{tabular}
 \end{table}
