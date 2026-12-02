@@ -101,11 +101,12 @@ def make_fig1(out_dir: Path = OUT_DIR) -> tuple[Path, Path]:
     ax1.annotate(
         "Pre-search $R_{\\hat{m}}(C)$\nshifts discovery earlier",
         xy=(t_disc_loc, 1.02),
-        xytext=(6.2, 1.125),
+        xytext=(7.6, 1.128),
         fontsize=6.7,
         color=C_NAVY,
         fontweight="bold",
         ha="center",
+        bbox=dict(boxstyle="round,pad=0.14", fc="white", ec="none", alpha=0.88),
         arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=0.9),
     )
     ax1.annotate(
@@ -231,12 +232,12 @@ def make_fig2(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
         return mu, t_crit_47 * se
 
     rows = [
-        ("EB vs. CS-Warm\n(MMCN, Profile III)", *paired_ci(mmcn, "OptSet-Coord-EB", "CS-WarmLocPred"), C_NAVY, "primary"),
-        ("EB vs. CS-Warm\n(MCNF, Profile II)", *paired_ci(mcnf, "OptSet-Coord-EB", "CS-WarmLocPred"), C_RED, "primary"),
-        ("EB vs. Nearest-Ctx\n(MMCN, Profile III)", *paired_ci(mmcn, "OptSet-Coord-EB", "Nearest-Context"), C_NAVY, "primary"),
-        ("EB vs. Nearest-Ctx\n(MCNF, Profile II)", *paired_ci(mcnf, "OptSet-Coord-EB", "Nearest-Context"), C_RED, "primary"),
-        ("Equiv vs. CS-Warm\n(MMCN, zero-arc-ID)", *paired_ci(mmcn, "OptSet-Coord-Equiv", "CS-WarmLocPred"), C_TEAL, "primary"),
-        ("OptSet-EB vs. Witness-EB\n(MMCN, secondary)", *paired_ci(mmcn, "OptSet-Coord-EB", "Witness-Coord-EB"), C_GREEN, "sec"),
+        ("EB vs. CS-Warm\n(MMCN_P1)", *paired_ci(mmcn, "OptSet-Coord-EB", "CS-WarmLocPred"), C_NAVY, "primary"),
+        ("EB vs. CS-Warm\n(MCNF_B)", *paired_ci(mcnf, "OptSet-Coord-EB", "CS-WarmLocPred"), C_RED, "primary"),
+        ("EB vs. Nearest-Ctx\n(MMCN_P1)", *paired_ci(mmcn, "OptSet-Coord-EB", "Nearest-Context"), C_NAVY, "primary"),
+        ("EB vs. Nearest-Ctx\n(MCNF_B)", *paired_ci(mcnf, "OptSet-Coord-EB", "Nearest-Context"), C_RED, "primary"),
+        ("Equiv vs. CS-Warm\n(MMCN_P1, zero-arc-ID)", *paired_ci(mmcn, "OptSet-Coord-Equiv", "CS-WarmLocPred"), C_TEAL, "primary"),
+        ("OptSet-EB vs. Witness-EB\n(MMCN_P1, secondary)", *paired_ci(mmcn, "OptSet-Coord-EB", "Witness-Coord-EB"), C_GREEN, "sec"),
     ]
 
     fig, (ax1, ax2) = plt.subplots(
@@ -345,8 +346,8 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
         "Study 2A: MCNF_B\n(LP 12.1%, 78% acc)",
         "Study 2B: MMCN_P1\n(LP 8.4%, 94% acc)",
     ]
-    x = np.arange(len(regimes)) * 1.12
-    w = 0.215
+    x = np.arange(len(regimes)) * 1.24
+    w = 0.22
 
     cold_vals = [cflp_cold, mc_id["Cold-Start"]["y_primary_mean_s"], mm_id["Cold-Start"]["y_primary_mean_s"]]
     nn_vals = [cflp_nn, mc_id["Nearest-Context"]["y_primary_mean_s"], mm_id["Nearest-Context"]["y_primary_mean_s"]]
@@ -361,8 +362,16 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
     for idx, val in enumerate(cold_vals):
         ax1.text(x[idx] - 1.5 * w, val + 0.45, f"{val:.1f}", ha="center", va="bottom", fontsize=6.1, color=C_SLATE)
     for idx, val in enumerate(nn_vals):
-        y_off = 1.65 if idx == 1 else 0.45
-        ax1.text(x[idx] - 0.5 * w, val + y_off, f"{val:.1f}", ha="center", va="bottom", fontsize=6.1, color=C_TEAL, fontweight="bold")
+        if idx == 1:
+            ax1.annotate(
+                f"{val:.1f}",
+                xy=(x[idx] - 0.5 * w, val),
+                xytext=(x[idx] - 0.5 * w, val + 2.55),
+                ha="center", va="bottom", fontsize=6.1, color=C_TEAL, fontweight="bold",
+                arrowprops=dict(arrowstyle="-", color=C_TEAL, lw=0.55, shrinkA=0, shrinkB=1),
+            )
+        else:
+            ax1.text(x[idx] - 0.5 * w, val + 0.45, f"{val:.1f}", ha="center", va="bottom", fontsize=6.1, color=C_TEAL, fontweight="bold")
     for idx in (1, 2):
         y_off = 1.65 if idx == 2 else 0.45
         ax1.text(x[idx] + 0.5 * w, cs_vals[idx] + y_off, f"{cs_vals[idx]:.1f}", ha="center", va="bottom", fontsize=6.1, color=C_ORANGE)
@@ -371,7 +380,8 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
 
     ax1.text(x[0] + 0.5 * w, 1.0, "N/A", ha="center", va="bottom", fontsize=6.2, color="#777777", style="italic")
     ax1.set_xticks(x)
-    ax1.set_xticklabels(regimes, fontsize=7.2)
+    ax1.set_xticklabels(regimes, fontsize=7.1)
+    ax1.set_xlim(-0.62, x[-1] + 0.62)
     ax1.set_ylim(0, 35.5)
     ax1.set_ylabel("Mean ID Capped Certification Time (s)")
     ax1.set_title("(a) Frontier Performance Across Three Regimes", pad=8)
@@ -410,7 +420,7 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
     ax2.axvline(5.0, color=C_RED, linestyle=":", linewidth=1.1, zorder=1)
     ax2.text(5.8, 3.62, "5% ID nominal $\\delta$", fontsize=6.6, color=C_RED, va="center")
 
-    ax2.barh(y3 - bh, mm_id_bad, height=bh, color=C_NAVY, alpha=0.90, label="MMCN ID ($n=96$ blks)")
+    ax2.barh(y3 - bh, mm_id_bad, height=bh, color=C_NAVY, alpha=0.90, label="MMCN ID ($n=96$ blocks)")
     ax2.barh(y3, mm_ood_bad, height=bh, color=C_ORANGE, alpha=0.88, label="MMCN worst OOD ($n=24$)")
     ax2.barh(y3 + bh, mc_ood_bad, height=bh, color=C_RED, alpha=0.85, label="MCNF worst OOD ($n=24$)")
 

@@ -25,7 +25,7 @@ Minimizing a frozen measurable nonconformity score $S(C, x) \in [0, \infty]$ ove
 \begin{equation}\label{eq:ideal_set_score}
 S_i^\star \;\coloneqq\; \min_{x \in X_{r_{\mathrm{cut}}}(C_i)} S(C_i, x), \qquad R_\lambda^{\mathrm{raw}}(C) \;\coloneqq\; \{ x \in \cX(C) : S(C, x) \le \lambda \}.
 \end{equation}
-Although $X_{r_{\mathrm{cut}}}(C_i)$ is unknown, any offline full-domain dual lower bound $0 < L_i \le z^\star(C_i)$ bound to the exact same instance defines a verifiable inner subset
+Although $X_{r_{\mathrm{cut}}}(C_i)$ is unknown, any offline full-domain dual lower bound $0 < L_i \le z^\star(C_i)$ certified for the exact same instance defines a verifiable inner subset
 \begin{equation}\label{eq:inner_subset}
 K_{r_{\mathrm{cut}}}(C_i) \;\coloneqq\; \bigl\{ x \in \cF(C_i) : J(x; C_i) \le (1 + r_{\mathrm{cut}})\, L_i \bigr\} \;\subseteq\; X_{r_{\mathrm{cut}}}(C_i).
 \end{equation}
@@ -99,7 +99,7 @@ Fix an instance $C$ with $m \ge 1$ disjoint binary pairs and exported calibrated
 \bigl|R_{YA,\mathrm{bin}}(C)\bigr| \;=\; \sum_{h=A_{\mathrm{tot}}}^{B_{\mathrm{tot}}} [t^h] \prod_{k=1}^{m} P_k(t),
 \end{equation}
 computable in $O(m^2)$ operations by one-dimensional dynamic programming.
-\item[(b)] \textbf{Conditional separation in the idealized exact-one regime.} Let $r_Y$ be the physical coordinate-only radius of $R_{Y,\mathrm{bin}}(C)$. If $\hat{p}_j(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$ ($\epsilon \in [0, 1/4)$), $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ ($\eta < \tfrac{1}{2} - 10^{-12}$, so $\mathcal{N}(\hat{\mu}_k^{\mathrm{pair}}(C), 2) = \{1\}$), $r_Y \ge \tfrac{1}{2}+\epsilon$, $q_{\mathrm{ind}} \ge \tfrac{1}{2}+\epsilon$, $\max_k |\hat{\mu}_k^{\mathrm{pair}}(C) - 1| \le q_{\mathrm{pair}}$, $q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 1-\eta$, and $|\hat{\mu}^{\mathrm{tot}}(C) - m| \le q_{\mathrm{tot}}$, then $a_k = b_k = 1$ for all $k$ and $A_{\mathrm{tot}} \le m \le B_{\mathrm{tot}}$, giving $|R_{Y,\mathrm{bin}}(C)| = 4^m$ versus $|R_{YA,\mathrm{bin}}(C)| = 2^m$.
+\item[(b)] \textbf{Conditional separation in the idealized exact-one regime.} Let $r_Y$ be the physical coordinate-only radius of $R_{Y,\mathrm{bin}}(C)$. If $\hat{p}_j(C) \in [\tfrac{1}{2}-\zeta, \tfrac{1}{2}+\zeta]$ ($\zeta \in [0, 1/4)$), $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ ($\eta < \tfrac{1}{2} - 10^{-12}$, so $\mathcal{N}(\hat{\mu}_k^{\mathrm{pair}}(C), 2) = \{1\}$), $r_Y \ge \tfrac{1}{2}+\zeta$, $q_{\mathrm{ind}} \ge \tfrac{1}{2}+\zeta$, $\max_k |\hat{\mu}_k^{\mathrm{pair}}(C) - 1| \le q_{\mathrm{pair}}$, $q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 1-\eta$, and $|\hat{\mu}^{\mathrm{tot}}(C) - m| \le q_{\mathrm{tot}}$, then $a_k = b_k = 1$ for all $k$ and $A_{\mathrm{tot}} \le m \le B_{\mathrm{tot}}$, giving $|R_{Y,\mathrm{bin}}(C)| = 4^m$ versus $|R_{YA,\mathrm{bin}}(C)| = 2^m$.
 \item[(c)] \textbf{Integer-closed polyhedral separation.} Whenever \eqref{eq:int_closure} excludes $y_{2k-1}^{\mathrm{LP}} + y_{2k}^{\mathrm{LP}}$, the linear inequality $a_k \le y_{2k-1}+y_{2k} \le b_k$ strictly separates that fractional LP optimum from the restricted relaxation; strict LP objective increase further requires excluding the entire LP optimal face.
 \end{enumerate}
 \end{theorem}

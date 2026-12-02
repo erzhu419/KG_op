@@ -34,7 +34,7 @@ Under $X_{r_{\mathrm{cut}}}(C) \neq \varnothing$ almost surely (requiring attain
 \begin{proof}{Proof of Theorem~\ref{thm:substitutable}.}
 \emph{Part (a).} Because the pairs $\{(2k-1,2k)\}_{k=1}^m$ partition $\{1,\dots,2m\}$, a binary vector $y$ lies in the exported set $R_{YA,\mathrm{bin}}(C)$ iff each pair $(y_{2k-1},y_{2k}) \in B_{2k-1}(C; q_{\mathrm{ind}}) \times B_{2k}(C; q_{\mathrm{ind}})$ satisfies the effective union-hull bounds $a_k \le y_{2k-1}+y_{2k} \le b_k$ and $\sum_{k=1}^m (y_{2k-1}+y_{2k}) \in [A_{\mathrm{tot}}, B_{\mathrm{tot}}]$. Expanding $\prod_{k=1}^m P_k(t)$ shows $[t^h]\prod_{k=1}^m P_k(t)$ equals the exact count of pair-admissible vectors of weight $h$; summing over $h = A_{\mathrm{tot}},\dots,B_{\mathrm{tot}}$ proves \eqref{eq:gen_func_count} in $O(m^2)$ operations.
 
-\emph{Part (b).} Under $\hat{p}_j(C) \in [\tfrac{1}{2}-\epsilon, \tfrac{1}{2}+\epsilon]$ and $r_Y, q_{\mathrm{ind}} \ge \tfrac{1}{2}+\epsilon$, both $B_j(C; r_Y)$ and $B_j(C; q_{\mathrm{ind}})$ equal $\{0,1\}$ for all $j$, so $|R_{Y,\mathrm{bin}}(C)| = 4^m$. Since $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ with $\eta < \tfrac{1}{2} - 10^{-12}$, the fixed nearest-integer set is $\mathcal{N}(\hat{\mu}_k^{\mathrm{pair}}(C), 2) = \{1\}$. From $|\hat{\mu}_k^{\mathrm{pair}}(C)-1| \le q_{\mathrm{pair}}$ and $q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 1-\eta$, the outward-padded raw pair interval satisfies $\hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} - \varepsilon_{\mathrm{fp}} > 0$ and $\hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 2$, so its raw integer interval and union hull with $\{1\}$ both collapse to $a_k = b_k = 1$. Hence $P_k(t) = 2t$, $\prod_{k=1}^m P_k(t) = 2^m t^m$, and $|R_{YA,\mathrm{bin}}(C)| = 2^m$ since $|\hat{\mu}^{\mathrm{tot}}(C) - m| \le q_{\mathrm{tot}}$ ensures $m \in [A_{\mathrm{tot}}, B_{\mathrm{tot}}]$.
+\emph{Part (b).} Under $\hat{p}_j(C) \in [\tfrac{1}{2}-\zeta, \tfrac{1}{2}+\zeta]$ and $r_Y, q_{\mathrm{ind}} \ge \tfrac{1}{2}+\zeta$, both $B_j(C; r_Y)$ and $B_j(C; q_{\mathrm{ind}})$ equal $\{0,1\}$ for all $j$, so $|R_{Y,\mathrm{bin}}(C)| = 4^m$. Since $\hat{\mu}_k^{\mathrm{pair}}(C) \in [1-\eta, 1+\eta]$ with $\eta < \tfrac{1}{2} - 10^{-12}$, the fixed nearest-integer set is $\mathcal{N}(\hat{\mu}_k^{\mathrm{pair}}(C), 2) = \{1\}$. From $|\hat{\mu}_k^{\mathrm{pair}}(C)-1| \le q_{\mathrm{pair}}$ and $q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 1-\eta$, the outward-padded raw pair interval satisfies $\hat{\mu}_k^{\mathrm{pair}}(C) - q_{\mathrm{pair}} - \varepsilon_{\mathrm{fp}} > 0$ and $\hat{\mu}_k^{\mathrm{pair}}(C) + q_{\mathrm{pair}} + \varepsilon_{\mathrm{fp}} < 2$, so its raw integer interval and union hull with $\{1\}$ both collapse to $a_k = b_k = 1$. Hence $P_k(t) = 2t$, $\prod_{k=1}^m P_k(t) = 2^m t^m$, and $|R_{YA,\mathrm{bin}}(C)| = 2^m$ since $|\hat{\mu}^{\mathrm{tot}}(C) - m| \le q_{\mathrm{tot}}$ ensures $m \in [A_{\mathrm{tot}}, B_{\mathrm{tot}}]$.
 
 \emph{Part (c).} Every integer $y \in R_{YA,\mathrm{bin}}(C)$ obeys $a_k \le y_{2k-1}+y_{2k} \le b_k$. Any LP optimum $x^{\mathrm{LP}}$ violating that interval is strictly separated from $\cP_{\mathrm{LP}}(C) \cap \{x : a_k \le y_{2k-1}+y_{2k} \le b_k\}$; strict LP objective increase further requires excluding the entire LP optimal face. \Halmos
 \end{proof}
@@ -110,7 +110,7 @@ Proposition 1 & Proposition~\ref{prop:cost_ratio} & Stationary first-hit conditi
 Each theoretical safeguard was verified against minimal counterexamples:
 \begin{enumerate}
 \item \textbf{Score-MIP dual lower bound breaks coverage (Theorem~\ref{thm:retention}):} On a two-point near-optimal set where a score-minimization sub-MIP ends with dual lower bound $0.1 < S_i^\star = 0.8$, calibrating on dual lower bounds drops empirical coverage below $1-\delta_{\mathrm{cut}}$, whereas any feasible witness upper bound $\overline{S}_i \ge S_i^\star$ preserves validity.
-\item \textbf{Missing coordinate-radius hypothesis reverses separation (Theorem~\ref{thm:substitutable}(b)):} For $m = 1$ with $\mathrm{proj}_y(X_r) = \{(0,1),(1,0)\}$, $\hat{p}=(0.4,0.6)$, $\epsilon=0.1$, $\hat{\mu}^{\mathrm{pair}}=\hat{\mu}^{\mathrm{tot}}=1$, unit scales, $\hat{q}_Y=0.4$, and $\hat{q}_{YA}=0.6$ ($\eta=0$), $|R_{Y,\mathrm{bin}}|=1 < |R_{YA,\mathrm{bin}}|=2$.
+\item \textbf{Missing coordinate-radius hypothesis reverses separation (Theorem~\ref{thm:substitutable}(b)):} For $m = 1$ with $\mathrm{proj}_y(X_r) = \{(0,1),(1,0)\}$, $\hat{p}=(0.4,0.6)$, $\zeta=0.1$, $\hat{\mu}^{\mathrm{pair}}=\hat{\mu}^{\mathrm{tot}}=1$, unit scales, $\hat{q}_Y=0.4$, and $\hat{q}_{YA}=0.6$ ($\eta=0$), $|R_{Y,\mathrm{bin}}|=1 < |R_{YA,\mathrm{bin}}|=2$.
 \item \textbf{Empty binary interval at $q_b < 1/2$:} When $\hat{p}_j(C) = 0.5 + 4\times 10^{-13}$ and $q_b = 0.35$, raw $\{b \in \{0,1\} : |b-\hat{p}_j| \le q_b\}$ is empty; monotone nearest-value union closure restores nonemptiness and exact nesting.
 \item \textbf{Over-pruning with $\kappa < \rho$ (Proposition~\ref{prop:cost_ratio}):} At $\rho = 0.50, \kappa = 0.25$, exact rejection sampling doubles verification attempts and strictly raises cost for every $c_V > 0$.
 \item \textbf{Hidden external valley without $B_0$ (Theorem~\ref{thm:service_recovery}(c)):} Purely interior search never reaches a shifted external optimum; an independent $B_0$ branch guarantees $J_{\mathrm{out}} \le J_{B_0,\mathrm{actual}}$.
@@ -130,7 +130,7 @@ Table~\ref{ec:tab_lit} summarizes methodological positioning relative to the clo
 \scriptsize
 \setlength{\tabcolsep}{3.4pt}
 \renewcommand{\arraystretch}{1.12}
-\begin{tabular}{@{}p{2.40cm}p{2.80cm}p{3.00cm}p{3.25cm}p{3.10cm}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.40cm}>{\raggedright\arraybackslash}p{2.80cm}>{\raggedright\arraybackslash}p{3.00cm}>{\raggedright\arraybackslash}p{3.25cm}>{\raggedright\arraybackslash}p{3.10cm}@{}}
 \toprule
 \textbf{Work} & \textbf{Learning Object} & \textbf{Operational Mechanism} & \textbf{Formal Guarantee} & \textbf{Comparison / Scope} \\
 \midrule
@@ -205,7 +205,7 @@ Mixed Arch 3   & 0.9177 & 1.1691 & 1.2443 & 0.9031 & 1.4121 & 1.5060 & 1.6509 & 
 
 \begin{table}[htbp]
 \centering
-\caption{Study~1 Ex-Post Reference-Relative Gap Upper Bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ Across All Four Cells ($n = 288$ Runs per Cell).}
+\caption{Study~1 Ex-Post Reference-Relative Gap Upper Bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ ($n = 288$ Runs/Cell).}
 \label{ec:tab_gaps}
 \footnotesize
 \begin{tabular}{@{}llrrrrr@{}}
@@ -226,7 +226,7 @@ Mixed OOD    & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.02
 
 \begin{table}[htbp]
 \centering
-\caption{Study~1 Epoch-Scheduling and MILP Node-Progression Audit on Primary and Mixed ID Slices ($n = 288$ Runs per Cell).}
+\caption{Study~1 Epoch-Scheduling and MILP Node-Progression Audit on ID Slices ($n = 288$ Runs/Cell).}
 \label{ec:tab_epoch}
 \footnotesize
 \setlength{\tabcolsep}{3.8pt}
@@ -267,11 +267,11 @@ Mixed   & \texttt{Dynamic-Coupled}     & 13 & 0.86  & 3.0 & 3.30 / 6.38 / 8.51  
 
 \section{Complete Study~2 (Network Design) Calibration Diagnostics and Full Ten-Arm Tables}\label{ec:study2}
 
-Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two confirmation-locked archives (and the third pre-gate source archive for completeness), including exact probe outcome counts (found / excluded / unresolved) and tie-safe conformal stopping thresholds $\kappa_{\mathrm{cons}}$. Tables~\ref{ec:tab_s2_mmcn} and \ref{ec:tab_s2_mcnf} provide the complete ten-arm ID and OOD latency, discovery, Theorem~\ref{thm:discovery_floor}(a) empirical plug-in floor, delivery, and per-archive Clopper--Pearson safety audits across all $2{,}880$ Study~2 runs.
+Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two confirmation-locked archives (and the third offline source archive for completeness), including exact probe outcome counts (found / excluded / unresolved) and tie-safe conformal stopping thresholds $\kappa_{\mathrm{cons}}$. Tables~\ref{ec:tab_s2_mmcn} and \ref{ec:tab_s2_mcnf} provide the complete ten-arm ID and OOD latency, discovery, Theorem~\ref{thm:discovery_floor}(a) empirical plug-in floor, delivery, and per-archive Clopper--Pearson safety audits across all $2{,}880$ Study~2 runs.
 
 \begin{table}[htbp]
 \centering
-\caption{Study~2 Offline Calibration Diagnostics Across All Pre-Gate Source Archives (Archives~0 and~1 Locked for Confirmation).}
+\caption{Study~2 Offline Calibration Diagnostics Across All Source Archives (Archives~0 and~1 Confirmed).}
 \label{ec:tab_s2_cal}
 \scriptsize
 \setlength{\tabcolsep}{2.7pt}
@@ -292,7 +292,7 @@ Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two
 
 \smallskip
 \begin{minipage}{0.97\textwidth}
-\scriptsize \emph{Notes.} $^\star$Archives~0 and~1 executed in locked balanced Tier-B confirmation; Archive~2 is an offline pre-gate source archive verified directly from its SHA-256-sealed diagnostic record (included for completeness). ``LP Probes (F / Ex / Unr)'' counts restricted probes returning a verified $1.01 L_{\mathrm{ref}}$ witness (F), proven excluded at $1.01 L_{\mathrm{ref}}$ (Ex), or unresolved within the $10$\,s probe cap (Unr). ``EB Probes (Imp / 60)'' counts calibration tasks where \texttt{OptSet} restricted probing achieved a strictly smaller qualifying grid index than the archived reference witness. $n_0$ denotes zero pre-discovery score counts in Theorem~\ref{thm:discovery_floor}(b).
+\scriptsize \emph{Notes.} $^\star$Archives~0 and~1 executed in locked balanced two-archive confirmation; Archive~2 is an additional offline source archive verified directly from its SHA-256-sealed diagnostic record (included for completeness). ``LP Probes (F / Ex / Unr)'' counts restricted probes returning a verified $1.01 L_{\mathrm{ref}}$ witness (F), proven excluded at $1.01 L_{\mathrm{ref}}$ (Ex), or unresolved within the $10$\,s probe cap (Unr). ``EB Probes (Imp / 60)'' counts calibration tasks where \texttt{OptSet} restricted probing achieved a strictly smaller qualifying grid index than the archived reference witness. $n_0$ denotes zero pre-discovery score counts in Theorem~\ref{thm:discovery_floor}(b).
 \end{minipage}
 \end{table}
 
@@ -382,12 +382,17 @@ Table~\ref{ec:tab_breakeven} presents the complete comparator-specific projected
 \texttt{OptSet-EB} probes vs.\ \texttt{Witness} & \multicolumn{4}{c}{157.2\,s / 6.20\,s = \textbf{25.4 targets (26 whole)}} & \multicolumn{4}{c}{193.5\,s / 3.50\,s = \textbf{55.3 targets (56 whole)}} \\
 \bottomrule
 \end{tabular}
+
+\smallskip
+\begin{minipage}{0.97\textwidth}
+\scriptsize \emph{Notes.} ``---'' denotes negative mean ID saving versus \texttt{Nearest-Context} on Archive~0 ($19.66$\,s vs.\ $18.43$\,s). $C_{\mathrm{inc}}$ amortizes incremental training and calibration (excluding sunk offline MILP references); $C_{\mathrm{full}}$ includes all $120$ archive reference solves ($4{,}487.1$\,s Archive~0; $4{,}896.0$\,s Archive~1); and $C_{\mathrm{NN}}$ covers the $60$ training references used by \texttt{Nearest-Context} ($2{,}310.5$\,s; $2{,}536.5$\,s).
+\end{minipage}
 \end{table}
 
 \section{Provenance, Compute Ledgers, Historical Boundaries, and Reproducibility}\label{ec:provenance}
 
 \paragraph{Reconciled Compute Ledgers and Study~2 Operational Provenance.}
-All single-threaded MILP experiments executed on homogeneous Linux CPU nodes under HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). Study~1 consumed $111.36 / 130.0$\,core-hours ($99.36$\,h completed-item worker time, $102.26$\,h shard allocation, plus $9.10$\,h from an aborted preliminary launch) and $2.82 / 6.0$\,core-hours for the 48-instance diagnostic. Study~2 consumed $44.93 / 60.0$\,paid allocated core-hours ($35.32$\,h completed-item worker time across $229$ settled admissions and receipts, $0$ unresolved admissions): $28.10$\,h pre-gate ($18.42$\,h source references, $4.20$\,h warm training traces, $4.94$\,h offline calibration, $0.53$\,h neural/LSTM training and finalization) and $16.83$\,h post-gate ($1.80$\,h confirmation target references, $14.35$\,h successful online evaluation, plus $0.6739$\,h conservatively charged for one memory-evicted 8-block \texttt{MCNF\_B} shard whose clean 8-block re-execution settled cleanly). The pre-target operational buffer amendment occurred at $27.66$\,h with zero confirmation targets accessed, and completed pre-gate spend ($28.0955$\,h) fell below even the original $28.10$\,h threshold. Removing the eight re-executed \texttt{MCNF\_B} targets from both archives post hoc yields cross-regime interactions of $+13.57$\,s (vs.\ \texttt{CS-WarmLocPred}) and $+14.17$\,s (vs.\ \texttt{Nearest-Context}), leaving all qualitative conclusions unchanged.
+All single-threaded MILP experiments executed on homogeneous Linux CPU nodes under HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). Study~1 consumed $111.36 / 130.0$\,core-hours ($99.36$\,h completed-item worker time, $102.26$\,h batch allocation, plus $9.10$\,h from an aborted preliminary launch) and $2.82 / 6.0$\,core-hours for the 48-instance diagnostic. Study~2 consumed $44.93 / 60.0$\,paid allocated core-hours ($35.32$\,h completed-item worker time across $229$ completed compute receipts, $0$ unresolved jobs): $28.10$\,h pre-target ($18.42$\,h source references, $4.20$\,h warm training traces, $4.94$\,h offline calibration, $0.53$\,h neural/LSTM training and finalization) and $16.83$\,h confirmation-phase ($1.80$\,h confirmation target references, $14.35$\,h successful online evaluation, plus $0.6739$\,h conservatively charged for one memory-evicted 8-block \texttt{MCNF\_B} batch whose full 8-block re-execution completed cleanly). The pre-target operational buffer amendment occurred at $27.66$\,h with zero confirmation targets accessed, and completed pre-target spend ($28.0955$\,h) fell below even the original $28.10$\,h threshold. Removing the eight re-executed \texttt{MCNF\_B} targets from both archives post hoc yields cross-regime interactions of $+13.57$\,s (vs.\ \texttt{CS-WarmLocPred}) and $+14.17$\,s (vs.\ \texttt{Nearest-Context}), leaving all qualitative conclusions unchanged.
 
 \paragraph{Historical Cross-Domain Micro-Diagnostics Beyond White-Box MILP.}\label{ec:boundaries}
 Prior to focusing on white-box MILPs, two bounded pre-expansion diagnostic gates tested transfer beyond MILP and stopped immediately when pre-specified criteria were not met:
