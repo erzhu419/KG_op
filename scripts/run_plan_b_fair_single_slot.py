@@ -976,7 +976,8 @@ def _load_validated_chain(
             _VALIDATED_STAGE_SEALS[marker] = seal
             _VALIDATED_STAGE_CELLS[marker] = stage_cells
         checked_snapshots.append((stage, directory, names, snapshot))
-        prereq_complete_sha = _file_sha256(marker)
+        seal_bytes = (json.dumps(seal, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        prereq_complete_sha = hashlib.sha256(seal_bytes).hexdigest()
     for stage, directory, names, snapshot in checked_snapshots:
         if _stage_snapshot(directory, names) != snapshot:
             raise RuntimeError(f"Cell files changed while validating {stage!r}")

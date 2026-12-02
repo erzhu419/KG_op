@@ -1106,33 +1106,38 @@ def _validate_stage2_source(
         prim_obj = float(aud["primary_mc_obj"])
         prim_viol = float(aud["primary_mc_viol"])
         if np.allclose(x_prim, x_anc, atol=1e-10, rtol=0.0):
+            eff_prim = x_anc
             if not (math.isclose(prim_obj, anc_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(prim_viol, anc_viol, rel_tol=0.0, abs_tol=1e-12)):
                 raise RuntimeError(f"{arm_label}: primary equals anchor but primary audit metrics disagree with anchor")
         else:
+            eff_prim = x_prim
             expected_audit_calls += 2000
         for prev_x, prev_obj, prev_viol in seen_policy_metrics:
-            if np.allclose(x_prim, prev_x, atol=1e-10, rtol=0.0):
+            if np.array_equal(eff_prim, prev_x):
                 if not (math.isclose(prim_obj, prev_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(prim_viol, prev_viol, rel_tol=0.0, abs_tol=1e-12)):
                     raise RuntimeError(f"{arm_label}: primary audit metrics disagree with identical audited policy")
-        seen_policy_metrics.append((x_prim, prim_obj, prim_viol))
+        seen_policy_metrics.append((eff_prim, prim_obj, prim_viol))
 
         if source["certified"] and source["deployed_policy"] is not None:
             x_dep = np.asarray(source["deployed_policy"], dtype=float)
             dep_obj = float(aud["sq_loss"])
             dep_viol = float(aud["deployed_viol"])
             if np.allclose(x_dep, x_prim, atol=1e-10, rtol=0.0):
+                eff_dep = eff_prim
                 if not (math.isclose(dep_obj, prim_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, prim_viol, rel_tol=0.0, abs_tol=1e-12)):
                     raise RuntimeError(f"{arm_label}: deployed equals primary but audit metrics disagree")
             elif np.allclose(x_dep, x_anc, atol=1e-10, rtol=0.0):
+                eff_dep = x_anc
                 if not (math.isclose(dep_obj, anc_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, anc_viol, rel_tol=0.0, abs_tol=1e-12)):
                     raise RuntimeError(f"{arm_label}: deployed equals anchor but audit metrics disagree")
             else:
+                eff_dep = x_dep
                 expected_audit_calls += 2000
             for prev_x, prev_obj, prev_viol in seen_policy_metrics:
-                if np.allclose(x_dep, prev_x, atol=1e-10, rtol=0.0):
+                if np.array_equal(eff_dep, prev_x):
                     if not (math.isclose(dep_obj, prev_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, prev_viol, rel_tol=0.0, abs_tol=1e-12)):
                         raise RuntimeError(f"{arm_label}: deployed audit metrics disagree with identical audited policy")
-            seen_policy_metrics.append((x_dep, dep_obj, dep_viol))
+            seen_policy_metrics.append((eff_dep, dep_obj, dep_viol))
 
     if int(s2_doc["audit_calls_used"]) != expected_audit_calls:
         raise RuntimeError(
