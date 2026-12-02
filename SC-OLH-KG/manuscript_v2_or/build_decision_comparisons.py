@@ -210,14 +210,14 @@ def write_tables(tab_dir):
         plan_b1_path = ART / "v2_or_plan_b_fair_single_slot_v1" / "summary.json"
         eq_rows = [
             r"\begin{table}[!htbp]\centering\scriptsize",
-            r"\caption{Equal-budget single-slot verification versus the three-slot cascade across $86$ tasks ($172$ paired streams; $\alpha=\delta=0.05$; guarded cascade mean $389.1$ fixed-block / $342.0$ curtailed calls, $155/172$ certified; unguarded cascade $U$ mean $304.3$ calls). Contrasts report task-weighted standardized differences (`Single $-$ Cascade', $>0$ favors cascade; weights $24/86$ per DES domain and $14/86$ Grid) with pointwise 95\% CIs and raw two-sided $p$-values ($n=86$, $\mathrm{df}=85$; Holm sensitivity across the eight focal fair-control tests against cascade and $U$ keeps all $p<0.027$). Top panel: frozen \texttt{Cascade KG} primary nominee ($k^\star=11$ enters at $K=361$, matching $K=380$); second panel: fair single-slot re-nomination on frozen $\mathcal{F}_N$ ($a_0\ge 0.55$, no backup discounting); third panel: closed-loop co-designed single-slot KG (unthresholded and safeguarded $a_0\ge 0.55$; safeguarded $K=260$ Inventory point estimate $-0.027$ SD, $p=0.434$, both $47/48$ certified).}\label{tab:equal_budget_terminal}",
+            r"\caption{Equal-budget single-slot verification versus the three-slot cascade across $86$ tasks ($172$ paired streams; $\alpha=\delta=0.05$; guarded cascade mean $389.1$ fixed-block / $342.0$ curtailed calls, $155/172$ certified; unguarded cascade $U$ mean $304.3$ calls). Contrasts report task-weighted standardized differences (`Single $-$ Cascade', $>0$ favors cascade; weights $24/86$ per DES domain and $14/86$ Grid) with pointwise 95\% CIs and raw two-sided $p$-values ($n=86$, $\mathrm{df}=85$; Holm sensitivity across the eight focal fair-control tests against cascade and $U$ keeps all $p<0.027$). Top panel: frozen \texttt{Cascade KG} primary nominee ($k^\star=11$ enters at $K=361$, matching $K=380$); second panel: fair re-nomination on frozen $\mathcal{F}_N$ (Section~\ref{sec:nominator} $a_0\ge 0.55$ rule with $H=\varnothing$ fallback on $25/172$ streams, no backup discounting); third panel: closed-loop co-designed single-slot KG (unthresholded and safeguarded $a_0\ge 0.55$ with $H=\varnothing$ fallback on $28/172, 27/172$ streams; safeguarded $K=260$ Inventory $-0.027$ SD, $p=0.434$, both $47/48$ certified).}\label{tab:equal_budget_terminal}",
             r"\setlength{\tabcolsep}{2.5pt}",
             r"\renewcommand{\arraystretch}{0.88}",
             r"\begin{tabular}{@{}lccccccccc@{}}\toprule",
             r" & & & \multicolumn{4}{c}{Certified by domain} & & \\",
             r"\cmidrule(lr){4-7}",
             r"Single-slot rule & Calls & Certified & Inventory & Staffing & Grid & Traffic & Single $-$ Cascade [95\% CI] & Raw $p$ \\\midrule",
-            r"\multicolumn{9}{@{}l}{\emph{Frozen-trajectory single-slot verification (archived \texttt{Cascade KG} primary nominee)}} \\",
+            r"\multicolumn{9}{@{}l}{\emph{Frozen-trajectory single-slot verification (fixed \texttt{Cascade KG} primary nominee)}} \\",
         ]
         sel = [
             ("K59_k0",  r"$K=59,\ k^\star=0$ (min.\ zero-viol.)"),
@@ -247,7 +247,7 @@ def write_tables(tab_dir):
             b1a = plan_b1["b1a_fair_frozen_replay"]["arms"]
             eq_rows.append(r"\midrule")
             eq_rows.append(
-                r"\multicolumn{9}{@{}l}{\emph{Fair single-slot re-nomination on frozen $\mathcal{F}_N$ ($a_0 \ge 0.55$ against $J$, no backup discounting)}} \\"
+                r"\multicolumn{9}{@{}l}{\emph{Fair single-slot re-nomination on frozen $\mathcal{F}_N$ ($a_0 \ge 0.55$ with fallback when $H=\varnothing$, no backup discounting)}} \\"
             )
             for key, lbl in (
                 ("B1a-FairFrozen-K253", r"Fair re-nominated, $K=253,\ k^\star=6$"),

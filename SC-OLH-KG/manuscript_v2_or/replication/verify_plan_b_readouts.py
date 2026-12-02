@@ -26,14 +26,27 @@ def _paired_t(diffs: list[float]) -> tuple[float, float, float, float]:
     arr = np.asarray(diffs, dtype=float)
     n = len(arr)
     mean = float(np.mean(arr))
+    scale = float(np.max(np.abs(arr))) if n > 0 else 0.0
+    if n <= 1 or scale == 0.0 or float(np.ptp(arr)) <= 1e-12 * scale:
+        return mean, mean, mean, (1.0 if scale == 0.0 else 0.0)
     sd = float(np.std(arr, ddof=1))
     se = sd / math.sqrt(n)
-    scale = max(float(np.max(np.abs(arr))), 1.0)
-    if n <= 1 or se == 0.0 or float(np.ptp(arr)) <= 1e-12 * scale:
-        return mean, mean, mean, (1.0 if abs(mean) <= 1e-12 * scale else 0.0)
     half = float(student_t.ppf(0.975, n - 1)) * se
     p_val = float(2.0 * student_t.sf(abs(mean) / se, n - 1))
     return mean, mean - half, mean + half, p_val
+
+
+def _verify_paired_t_scale_invariance() -> None:
+    """Regression test: 21 zeros + three 1e-14 values must stay nondegenerate and scale-invariant."""
+    small = [0.0] * 21 + [1e-14, 1e-14, 1e-14]
+    m1, lo1, hi1, p1 = _paired_t(small)
+    assert abs(p1 - 0.0829598794) < 1e-7, f"Unexpected small-vector p-value: {p1}"
+    m2, lo2, hi2, p2 = _paired_t([x * 1e6 for x in small])
+    assert abs(p1 - p2) < 1e-12
+    assert abs(m2 - m1 * 1e6) < 1e-12 and abs(lo2 - lo1 * 1e6) < 1e-12 and abs(hi2 - hi1 * 1e6) < 1e-12
+    # Exact zero and nonzero constant vectors
+    assert _paired_t([0.0] * 10)[3] == 1.0
+    assert _paired_t([1e-18] * 10)[3] == 0.0
 
 
 def verify_b1() -> dict:
@@ -168,7 +181,8 @@ def verify_b2() -> dict:
 
 
 def main() -> None:
-    res = {**verify_b1(), **verify_b2(), "status": "PASS"}
+    _verify_paired_t_scale_invariance()
+    res = {**verify_b1(), **verify_b2(), "scale_invariance_regression": "PASS", "status": "PASS"}
     print(json.dumps(res, indent=2))
 
 

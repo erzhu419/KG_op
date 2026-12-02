@@ -255,7 +255,7 @@ def build_table_prospective_main(
     lines = [
         r"\begin{table}[!htbp]",
         r"\centering",
-        r"\caption{Active four-domain performance across $86$ tasks ($72$ DES plus $14$ ENTSO-E grid markets, $d_t=336$; $N_0=8, N=60, m_{\mathrm{batch}}=2$, two paired streams/task, zero new source calls), including \textbf{GP-FTA-Lite} (\texttt{DiagSURE} + \texttt{SingleSlotKG}). Online Time averages single-thread search-plus-certification seconds; Cert.\ S/A/U classifies certified runs under two-sided 95\% Clopper--Pearson audit CIs vs.\ $\alpha=0.05$ ($0$ verification-pool exceedances $>5\%$ on grid; contrasts in Table~\ref{tab:prospective_contrasts}).}\label{tab:prospective_main}",
+        r"\caption{Main four-domain performance across $86$ tasks ($72$ DES plus $14$ ENTSO-E grid markets, $d_t=336$; $N_0=8, N=60, m_{\mathrm{batch}}=2$, two paired streams/task, zero new source calls), including \textbf{GP-FTA-Lite} (\texttt{DiagSURE} + \texttt{SingleSlotKG}). Online Time averages single-thread search-plus-certification seconds; Cert.\ S/A/U classifies certified runs under two-sided 95\% Clopper--Pearson audit CIs vs.\ $\alpha=0.05$ ($0$ verification-pool exceedances $>5\%$ on grid; contrasts in Table~\ref{tab:prospective_contrasts}).}\label{tab:prospective_main}",
         r"\scriptsize",
         r"\renewcommand{\arraystretch}{0.82}",
         r"\setlength{\tabcolsep}{5.0pt}",
@@ -421,7 +421,7 @@ def build_table_prospective_contrasts(
 
     lines.extend([
         r"\midrule",
-        r"\multicolumn{6}{@{}l}{\textbf{Panel B: Regime \& $\mathcal{F}_0$-Median Pass-Power Stratification ($\hat{a}_{0,\mathrm{med}}<0.25$; $\Delta$Calls [Curt.] / $\Delta$Time)}} \\",
+        r"\multicolumn{6}{@{}l}{\textbf{Panel B: Regime \& $\mathcal{F}_0$-Median Pass-Power Stratification ($\hat{a}_{0,\mathrm{med}}<0.25$; $\Delta$Calls (Curt.) / $\Delta$Time)}} \\",
         r"\textbf{Regime Stratum ($n$)} & \textbf{Lightweight Arm} & \textbf{Arm $-$ ECKG [95\% CI]} & \textbf{W/L/T} & \textbf{Raw $p$} & \textbf{$\Delta$Calls (Curt.)/$\Delta$s} \\",
         r"\midrule",
     ])
@@ -467,7 +467,7 @@ def build_table_surge_compliance(prosp: dict[str, Any], mp_opsd: dict[str, Any])
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Operating-policy risk, cascade guard/rescue activity, and posterior shrinkage across the five prospective cohort arms (the separate parsimonious \texttt{Lite} arm in Table~\ref{tab:prospective_main} certified $30/48$ traffic runs with $29.78\%$ mean operating violation rate and $\mathcal{L}_{\mathrm{comp}}=1.7962$). Operating S/A/U counts safe, borderline, and unsafe policies under independent audit intervals, including retained anchors ($63.50\%$ mean anchor violation in traffic). Guard/Rescue counts Slot-1 objective overrides and Slot-1/Slot-2 fallback rescues. For grid, Same-Law gives verification-pool point exceedances above $5\%$ (parentheses give mean risk); Electronic Companion Table~\ref*{tab:verification_audit} reports interleaved audit-pool counts.}\label{tab:surge_compliance}",
+        r"\caption{Operating-policy risk, cascade guard/rescue activity, and posterior shrinkage across the five main four-domain procedures (the separate parsimonious \texttt{Lite} arm in Table~\ref{tab:prospective_main} certified $30/48$ traffic runs with $29.78\%$ mean operating violation rate and $\mathcal{L}_{\mathrm{comp}}=1.7962$). Operating S/A/U counts safe, borderline, and unsafe policies under independent audit intervals, including retained anchors ($63.50\%$ mean anchor violation in traffic). Guard/Rescue counts Slot-1 objective overrides and Slot-1/Slot-2 fallback rescues. For grid, column~8 reports verification-pool point exceedances above $5\%$ (parentheses give mean risk; initial $\eta_g$ is omitted in that column because the slot-0 pool check is shown instead); Electronic Companion Table~\ref*{tab:verification_audit} reports interleaved audit-pool counts.}\label{tab:surge_compliance}",
         r"\scriptsize",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{llcccccccc}",
@@ -588,7 +588,7 @@ def build_table_frontier_and_oracle(
     lines = [
         r"\begin{table}[htbp]",
         r"\centering",
-        r"\caption{Adapted external baselines (\texttt{UB24-Adap-cKG} in raw/$\psi$ space, fixed-archive target-only \texttt{misoGP-GateKG}, and fixed-hyperparameter within-LOO \texttt{RGPE-Adap2018}), additional implemented comparators, finite \texttt{Ref-400} gap-closure ratios (anchor-to-\texttt{Ref-400} fraction; values above $100\%$ reflect outperforming the finite $400$-candidate reference), and author-constructed variable-dimension benchmarks (\texttt{FACSIZE-Ext} adapted from \texttt{SimOpt} \texttt{FACSIZE-1}, plus \texttt{TandemQueueNv}) under identical $(112,128,140)$ three-slot certification ($N=60$). Positive contrasts (`Arm $-$ ECKG') favor \textbf{GP-FTA-ECKG}; `W/L/T' counts tasks where \textbf{GP-FTA-ECKG} achieved lower / higher / equal deployed cost; Holm $p$-values adjust within each reported four-arm (Panel~A) or five/four-arm (Panel~B) comparator block.}\label{tab:frontier_oracle}",
+        r"\caption{Adapted external baselines (\texttt{UB24-Adap-cKG} in raw/$\psi$ space, fixed-archive target-only \texttt{misoGP-GateKG}, and fixed-hyperparameter within-LOO \texttt{RGPE-Adap2018}), additional implemented comparators, finite \texttt{Ref-400} gap-closure ratios (anchor-to-\texttt{Ref-400} fraction; values above $100\%$ reflect outperforming the finite $400$-candidate reference; in Panel~B \texttt{TandemQueueNv}, column~4 reports mean operating violation `Viol.' in place of `Ref.\ Ratio'), and author-constructed variable-dimension benchmarks (\texttt{FACSIZE-Ext} adapted from \texttt{SimOpt} \texttt{FACSIZE-1}, plus \texttt{TandemQueueNv}) under identical $(112,128,140)$ three-slot certification ($N=60$). Positive contrasts (`Arm $-$ ECKG') favor \textbf{GP-FTA-ECKG}; `W/L/T' counts tasks where \textbf{GP-FTA-ECKG} achieved lower / higher / equal deployed cost (pooled W/L/T applies a $10^{-12}$ tie tolerance to standardized task differences); Holm $p$-values adjust within each reported four-arm (Panel~A) or five/four-arm (Panel~B) comparator block.}\label{tab:frontier_oracle}",
         r"\scriptsize",
         r"\renewcommand{\arraystretch}{0.88}",
         r"\setlength{\tabcolsep}{1.7pt}",
@@ -664,7 +664,7 @@ def build_table_frontier_and_oracle(
     for idx, m in enumerate(orig_arms):
         f_col = r"\multirow{4}{*}{All-86 / DES-72 (Adap.)}" if idx == 0 else ""
         s86, s72 = p86_12[m], p72_12[m]
-        d72_s = f"$72$:\\,${_fmt_num(s72['mean_diff'], 3, signed=True)}$"
+        d72_s = f"${_fmt_num(s72['mean_diff'], 3, signed=True)}$"
         hp72_s = _fmt_p(s72["p_holm_4ext"])
         diff86 = rf"${_fmt_num(s86['mean_diff'], 4, signed=True)}\,[{_fmt_num(s86['ci95_lo'], 4)},{_fmt_num(s86['ci95_hi'], 4)}]$"
         wlt86 = f"{s86['wins']}/{s86['losses']}/{s86['ties']}"
@@ -675,7 +675,7 @@ def build_table_frontier_and_oracle(
     for idx, m in enumerate(impl_arms):
         f_col = r"\multirow{4}{*}{All-86 / DES-72 (Impl.)}" if idx == 0 else ""
         s86, s72 = p86_12[m], p72_r7[m]
-        d72_s = f"$72$:\\,${_fmt_num(s72['mean_diff'], 3, signed=True)}$"
+        d72_s = f"${_fmt_num(s72['mean_diff'], 3, signed=True)}$"
         hp72_s = _fmt_p(s72["p_holm_4frontier"])
         diff86 = rf"${_fmt_num(s86['mean_diff'], 4, signed=True)}\,[{_fmt_num(s86['ci95_lo'], 4)},{_fmt_num(s86['ci95_hi'], 4)}]$"
         wlt86 = f"{s86['wins']}/{s86['losses']}/{s86['ties']}"
@@ -762,20 +762,28 @@ def build_table_plan_b_facsize_diagnostics(plan_b2: dict[str, Any]) -> str:
     c_fac = plan_b2["factorial_and_mechanism_contrasts"]
 
     row_specs = [
-        ("GP-FTA-FeasibleKG", r"Marginal KG (warm, $\alpha\!=\!0.05$, archived)", False),
+        ("GP-FTA-FeasibleKG", r"Marginal KG (warm, $\alpha\!=\!0.05$)$^{\dagger}$", False),
         ("Tightened-MarginalKG-p50", r"Tightened marginal KG (warm, $\alpha'\!=\!0.0149$)", True),
-        ("SingleSlotKG-Trace", r"Single-slot KG (warm, trace)", True),
-        ("CascadeKG-Trace", r"Cascade KG (warm, trace)", True),
+        ("SingleSlotKG-Trace", r"Single-slot KG (warm)", True),
+        ("CascadeKG-Trace", r"Cascade KG (warm)", True),
         ("SingleSlotKG-ColdTarget", r"Single-slot KG (cold target-only)", True),
         ("CascadeKG-ColdTarget", r"\textbf{Cascade KG (cold target-only)}", True),
-        ("PublicPsi-TargetGP-TS", r"CA-TS (cold target-only, archived)", False),
+        ("PublicPsi-TargetGP-TS", r"CA-TS (cold target-only)$^{\dagger}$", False),
     ]
     min_loss = min(arms_d[k]["mean_sq_loss"] for k, _, _ in row_specs)
+    w_ref = tel_d["CascadeKG-Trace"]["mean_voi_refine"]
+    w_adm = tel_d["CascadeKG-Trace"]["mean_voi_admit"]
+    c_ref = tel_d["CascadeKG-ColdTarget"]["mean_voi_refine"]
+    c_adm = tel_d["CascadeKG-ColdTarget"]["mean_voi_admit"]
 
     lines = [
         r"\begin{table}[!htbp]",
         r"\centering",
-        r"\caption{\texttt{FACSIZE-Ext} acquisition attribution, warm-versus-cold backbone comparison, and search-stall telemetry across $24$ paired networks ($48$ streams; status-quo anchor $2.7980$, finite $400$-candidate reference \texttt{Ref-400} $=2.3324$; all arms share $136$ search calls and the identical three-slot terminal verifier while differing in realized verification calls). `Ref-400 Closure' is the anchor-to-\texttt{Ref-400} gap fraction closed ($25.3\%$ equals $4.20\%$ native reduction from anchor). Telemetry records mean status-quo queries per $60$ steps (`SQ/60'), step-$59$ modeled eligible evaluated count ($a_0\!\ge\!0.55$ before the final query), and small-score steps ($\le\!10^{-14}$) versus executed tiebreak fallbacks separately; wall times are descriptive recorded means. Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the leading arm), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}",
+        (
+            r"\caption{\texttt{FACSIZE-Ext} acquisition attribution, warm-versus-cold backbone comparison, and search-stall telemetry across $24$ paired networks ($48$ streams; status-quo anchor $2.7980$, finite $400$-candidate reference \texttt{Ref-400} $=2.3324$; all arms share $136$ search calls and the identical three-slot terminal verifier while differing in realized verification calls). `Ref-400 Closure' is the anchor-to-\texttt{Ref-400} gap fraction closed ($25.3\%$ equals $4.20\%$ native reduction from anchor). Rows marked $^{\dagger}$ come from the paired \texttt{FACSIZE-Ext} run set without step-level telemetry. Telemetry records mean status-quo queries per $60$ steps (`SQ/60'), step-$59$ modeled eligible evaluated count ($a_0\!\ge\!0.55$ before the final query), and small-score steps ($\le\!10^{-14}$) versus executed tiebreak fallbacks separately; wall times are descriptive recorded means. Single-slot variants execute zero tiebreak fallbacks on sub-$10^{-14}$ steps whereas Cascade KG routes all $10.90/60$ sub-$10^{-14}$ steps through its revisit-excluding tiebreak fallback while also recording positive active-step refinement and admission VOI (mean "
+            f"${w_ref:.4f}/{w_adm:.4f}$ warm; ${c_ref:.4f}/{c_adm:.4f}$ cold). "
+            r"Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the leading arm; for the interaction row, $10/14/0$ means $10$ tasks with a larger cold-backbone multi-slot gap and $14$ with a larger warm-backbone gap), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}"
+        ),
         r"\scriptsize",
         r"\renewcommand{\arraystretch}{0.88}",
         r"\setlength{\tabcolsep}{2.4pt}",
@@ -820,8 +828,8 @@ def build_table_plan_b_facsize_diagnostics(plan_b2: dict[str, Any]) -> str:
         (r"Warm Single-slot KG $-$ Warm Cascade KG", c_vs["SingleSlotKG-Trace"]["native"], True),
         (r"Cold Single-slot KG $-$ Cold Cascade KG", c_fac["cold_singleslot_minus_cold_cascade"]["native"], False),
         (r"Multi-slot interaction: Warm diff $-$ Cold diff", c_fac["warm_minus_cold_multislot_interaction"]["native"], False),
-        (r"Warm Single-slot KG $-$ Cold Single-slot KG (bundled)", c_fac["warm_minus_cold_singleslot"]["native"], False),
-        (r"Warm Cascade KG $-$ Cold Cascade KG (bundled)", c_fac["warm_minus_cold_cascade"]["native"], False),
+        (r"Warm Single-slot KG $-$ Cold Single-slot KG (joint prior + init.)", c_fac["warm_minus_cold_singleslot"]["native"], False),
+        (r"Warm Cascade KG $-$ Cold Cascade KG (joint prior + init.)", c_fac["warm_minus_cold_cascade"]["native"], False),
         (r"Cold Single-slot KG $-$ CA-TS", c_fac["cold_singleslot_minus_ca_ts"]["native"], False),
         (r"Cold Cascade KG $-$ CA-TS", c_fac["cold_cascade_minus_ca_ts"]["native"], False),
     ]
@@ -1855,11 +1863,11 @@ def build_table_verification_audit(
     rows_opsd_fta = [row for row in rows_opsd if row["method_name"] in fta]
     rows_mp_grid = [row for row in rows_mp_opsd if row["family"] == "OPSD_EuroGrid"]
     strata = [
-        ("Prospective 720-run DES panel, all 5 arms", rows_prosp),
-        ("Prospective 720-run DES panel, GP-FTA-ECKG", [row for row in rows_prosp if row["method_name"] == "GP-FTA-ECKG"]),
-        ("Prospective 336-dim OPSD Grid, all 8 arms", rows_mp_grid),
-        ("Prospective 336-dim OPSD Grid, GP-FTA-ECKG", [row for row in rows_mp_grid if row["method_name"] == "GP-FTA-ECKG"]),
-        ("Cold-init meta-prior DES ladder, all 3 arms", [row for row in rows_mp_opsd if row["family"] != "OPSD_EuroGrid"]),
+        ("Main 72-task DES panel, all 5 arms", rows_prosp),
+        ("Main 72-task DES panel, GP-FTA-ECKG", [row for row in rows_prosp if row["method_name"] == "GP-FTA-ECKG"]),
+        ("Main 14-market OPSD Grid, all 8 arms", rows_mp_grid),
+        ("Main 14-market OPSD Grid, GP-FTA-ECKG", [row for row in rows_mp_grid if row["method_name"] == "GP-FTA-ECKG"]),
+        ("Cold-start prior-decomposition DES suite, all 3 arms", [row for row in rows_mp_opsd if row["family"] != "OPSD_EuroGrid"]),
         ("Shared 4-family \\& raw-tail suite, all methods", rows_u3),
         ("Shared OPSD Grid (clipped + raw), all methods", rows_opsd),
         ("Shared OPSD Grid (clipped + raw), GP-FTA-KG/TS", rows_opsd_fta),
@@ -2178,7 +2186,7 @@ def build_figures(
     if plan_b1 and "b1a_fair_frozen_replay" in plan_b1:
         b1a_arms = plan_b1["b1a_fair_frozen_replay"]["arms"]
         fx, fy, flo, fhi = [], [], [], []
-        for ak, xoff in (("B1a-FairFrozen-K253", -3.0), ("B1a-FairFrozen-K260", -3.0)):
+        for ak, xoff in (("B1a-FairFrozen-K253", -11.0), ("B1a-FairFrozen-K260", -11.0)):
             if ak in b1a_arms:
                 v = b1a_arms[ak]
                 p = v["pooled"]
@@ -2196,8 +2204,8 @@ def build_figures(
             )
             ax_r.annotate(
                 f"Fair frozen $K\\!=\\!253$: {fy[0]:+.3f}\n(141/172, $p\\!=\\!.001$)",
-                xy=(fx[0], fy[0]), xytext=(190, 0.012),
-                fontsize=6.7, color="#9E3B00",
+                xy=(fx[0], fy[0]), xytext=(190, 0.008),
+                fontsize=6.6, color="#9E3B00",
                 bbox={"boxstyle": "round,pad=0.18", "facecolor": "#FFF9F4", "edgecolor": "#D55E00", "lw": 0.6},
                 arrowprops={"arrowstyle": "->", "color": "#D55E00", "lw": 0.75},
                 zorder=6,
@@ -2232,7 +2240,7 @@ def build_figures(
                 p = v["pooled"]
                 mv = float(p["mean_single_minus_cascade_sd"])
                 lo_v, hi_v = p["paired_task_t_interval_95"]
-                cx.append(float(v["total_calls"]) + 3.8)
+                cx.append(float(v["total_calls"]) + 12.0)
                 cy.append(mv)
                 clo.append(mv - float(lo_v))
                 chi.append(float(hi_v) - mv)
@@ -2244,15 +2252,15 @@ def build_figures(
             )
             ax_r.annotate(
                 f"{cs_box_prefix}:\n{cy[0]:+.3f} (139/172, $p\\!=\\!.001$)",
-                xy=(cx[0], cy[0]), xytext=(204, 0.244),
-                fontsize=6.4, color="#006B4E",
+                xy=(cx[0], cy[0]), xytext=(228, 0.295),
+                fontsize=6.2, color="#006B4E",
                 bbox={"boxstyle": "round,pad=0.18", "facecolor": "#F2FBF8", "edgecolor": "#009E73", "lw": 0.6},
                 arrowprops={"arrowstyle": "->", "color": "#009E73", "lw": 0.75},
                 zorder=6,
             )
     ax_r.annotate(
-        "123/172\n($K\\!=\\!59$)", xy=(195, ys_eq[0]), xytext=(186, 0.112),
-        fontsize=6.8, color="#1F3B5C",
+        "123/172\n($K\\!=\\!59$)", xy=(195, ys_eq[0]), xytext=(186, 0.475),
+        fontsize=6.6, color="#1F3B5C",
         arrowprops={"arrowstyle": "-", "color": "#666666", "lw": 0.65},
     )
     ax_r.annotate(
@@ -2264,11 +2272,14 @@ def build_figures(
         zorder=6,
     )
     ax_r.set_xlim(182, 536)
-    ax_r.set_ylim(-0.118, 0.585)
+    ax_r.set_ylim(-0.118, 0.642)
     ax_r.set_xlabel("Total single-slot calls ($136 + K$, $\\delta=0.05$)", fontsize=8.2)
     ax_r.set_ylabel("Single-slot minus Cascade KG (SD)", fontsize=8.2)
     ax_r.set_title("(b) Single-slot vs. cascade ($n\\!=\\!86$)", fontweight="bold", fontsize=8.4)
-    ax_r.legend(loc="upper right", fontsize=6.4, frameon=True, framealpha=0.95, borderpad=0.25, labelspacing=0.20)
+    ax_r.legend(
+        loc="upper right", fontsize=6.2, frameon=True, framealpha=1.0,
+        facecolor="white", edgecolor="#BDBDBD", borderpad=0.25, labelspacing=0.20,
+    )
     ax_r.grid(True, linestyle=":", alpha=0.55)
 
     fig.tight_layout()
@@ -2435,7 +2446,7 @@ def main() -> None:
         build_table_frontier_and_oracle(rev7_cl_readout, rev7_ps_readout, rev12_readout, rev13_readout), encoding="utf-8"
     )
     if plan_b2_readout is not None:
-        (tab_dir / "table_plan_b_facsize_diagnostics.tex").write_text(
+        (tab_dir / "table_facsize_diagnostics.tex").write_text(
             build_table_plan_b_facsize_diagnostics(plan_b2_readout), encoding="utf-8"
         )
     (tab_dir / "table_surge_compliance.tex").write_text(build_table_surge_compliance(prosp_readout, mp_opsd_readout), encoding="utf-8")
