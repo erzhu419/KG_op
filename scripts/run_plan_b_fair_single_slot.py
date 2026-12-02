@@ -714,6 +714,12 @@ def _validate_audit_fields(data: dict[str, Any], label: str) -> None:
     if data["certified"]:
         if data["deployed_mc_obj"] is None or data["deployed_mc_viol_prob"] is None or data["safety_audit_class"] == "abstained":
             raise ValueError(f"Certified audit missing deployed metrics at {label}")
+        if not math.isclose(float(data["status_quo_loss"]), float(data["deployed_mc_obj"]), rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError(f"Certified audit status_quo_loss differs from deployed_mc_obj at {label}")
+        if not (0.0 <= float(data["deployed_mc_viol_prob"]) <= 1.0):
+            raise ValueError(f"Certified audit deployed_mc_viol_prob out of [0, 1] at {label}")
+        if data["verif_law_viol_prob"] is not None and not (0.0 <= float(data["verif_law_viol_prob"]) <= 1.0):
+            raise ValueError(f"Certified audit verif_law_viol_prob out of [0, 1] at {label}")
     else:
         if (
             data["deployed_mc_obj"] is not None
@@ -839,6 +845,25 @@ def _validate_cell(
                 or a253["sample_mean_112"] != a260["sample_mean_112"]
             ):
                 raise ValueError(f"Shared verification stream disagrees between K=253 and K=260 at {label}")
+        if stage == "b1a_audit":
+            a253, a260 = data["arms"]["253"], data["arms"]["260"]
+            v253, v260 = v_rec["arms"]["253"], v_rec["arms"]["260"]
+            if (
+                a253["certified"]
+                and a260["certified"]
+                and _same_policy(v253["deployed_policy"], v260["deployed_policy"])
+            ):
+                for sk in (
+                    "status_quo_loss", "deployed_mc_obj", "deployed_mc_viol_prob",
+                    "safety_audit_class", "verif_law_viol_prob",
+                ):
+                    if a253[sk] != a260[sk]:
+                        raise ValueError(f"Shared B1a audit disagrees on {sk!r} between K=253 and K=260 at {label}")
+            elif not a253["certified"] and not a260["certified"]:
+                if a253["status_quo_loss"] != a260["status_quo_loss"]:
+                    raise ValueError(f"Abstained B1a anchor loss disagrees between K=253 and K=260 at {label}")
+                if data["audit_calls_executed"] != 0 or data["verif_law_audit_calls_executed"] != 0:
+                    raise ValueError(f"Abstained B1a audit must execute zero audit calls at {label}")
     else:
         _require_fields(data, {"arm": lambda v: v == item["arm"]}, label)
         if stage != "b1b_audit":
@@ -1086,7 +1111,7 @@ def _load_sv_receipt(stream: dict[str, Any], *, _selftest_allow_missing: bool = 
 def run_b1a_search_cell(
     idx: int, stream: dict[str, Any], *, _selftest_allow_missing_sv: bool = False,
 ) -> dict[str, Any]:
-    """Reconstruct exact GP-FTA-ECKG terminal state (D_N, F_N) and compute fair single-slot nominees."""
+    """Reconstruct archive-checked GP-FTA-ECKG terminal state (D_N, F_N) and compute fair single-slot nominees."""
     _pin_single_thread_env()
     from v2_or.acquisition import verification_kg as kg
     from v2_or.verification.gated_verifier_v2 import posterior_binomial_gate_power
@@ -1710,13 +1735,18 @@ def run_b1b_audit_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
 
 
 def _paired_vec_stats(vec: np.ndarray) -> tuple[float, list[float], float]:
-    m = float(np.mean(vec))
-    se = float(np.std(vec, ddof=1) / math.sqrt(len(vec)))
-    half = float(student_t.ppf(0.975, len(vec) - 1) * se)
-    if se > 1e-15:
-        p = float(2.0 * student_t.sf(abs(m / se), df=len(vec) - 1))
+    arr = np.asarray(vec, dtype=float)
+    n = int(arr.size)
+    m = float(np.mean(arr))
+    se = float(np.std(arr, ddof=1) / math.sqrt(n)) if n > 1 else 0.0
+    scale = float(np.max(np.abs(arr))) if n > 0 else 0.0
+    is_const = (n <= 1) or (scale == 0.0) or (float(np.ptp(arr)) <= 1e-12 * scale)
+    if not is_const and se > 0.0:
+        half = float(student_t.ppf(0.975, n - 1) * se)
+        p = float(2.0 * student_t.sf(abs(m / se), df=n - 1))
     else:
-        p = 0.0 if abs(m) > 1e-15 else 1.0
+        half = 0.0
+        p = 0.0 if scale > 0.0 and abs(m) > 0.0 else 1.0
     return m, [m - half, m + half], p
 
 
@@ -2830,6 +2860,14 @@ def selftest() -> None:
     assert abs(m_neg + 0.10) < 1e-12 and np.allclose(ci_neg, [-0.10, -0.10], rtol=0.0, atol=1e-12) and p_neg == 0.0
     m_zero, ci_zero, p_zero = _paired_vec_stats(np.zeros(24))
     assert m_zero == 0.0 and ci_zero == [0.0, 0.0] and p_zero == 1.0
+    # Scale-invariant nonconstant small vector: 21 zeros + 3 values of 1e-14 (t_23=1.81265, p=0.0829599).
+    small_nc = np.array([0.0] * 21 + [1e-14] * 3, dtype=float)
+    _, ci_s1, p_s1 = _paired_vec_stats(small_nc)
+    _, ci_s10, p_s10 = _paired_vec_stats(10.0 * small_nc)
+    exp_p_nc = float(2.0 * student_t.sf(math.sqrt(3.0 * 23.0 / 21.0), df=23))
+    assert math.isclose(p_s1, exp_p_nc, rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(p_s1, p_s10, rel_tol=1e-12, abs_tol=1e-12)
+    assert ci_s1[0] < 0.0 < ci_s1[1] and ci_s10[0] < 0.0 < ci_s10[1]
 
     with tempfile.TemporaryDirectory() as tmpd, patch.object(module, "OUT", Path(tmpd) / "linkage"):
         _VALIDATED_STAGE_SEALS.clear()
@@ -2888,6 +2926,20 @@ def selftest() -> None:
                 },
             }
             save_json(cell_path("b1a_audit", i), a_doc)
+        check_barrier("b1a_audit")
+
+        # Tamper 0: shared certified B1a policy audited once cannot report contradictory losses (0.900 vs 0.910).
+        a0_orig = read_json(cell_path("b1a_audit", 0))
+        a0_bad_shared = copy.deepcopy(a0_orig)
+        a0_bad_shared["arms"]["260"]["status_quo_loss"] = 0.91
+        a0_bad_shared["arms"]["260"]["deployed_mc_obj"] = 0.91
+        save_json(cell_path("b1a_audit", 0), a0_bad_shared)
+        with np.testing.assert_raises_regex(ValueError, "Shared B1a audit disagrees"):
+            check_barrier("b1a_audit")
+        with patch.object(module, "verify_v2_or_sealed_sha", return_value=SEALED_V2_OR_SHA256):
+            with np.testing.assert_raises_regex(ValueError, "Shared B1a audit disagrees"):
+                run_worker_item(("b1a_audit", 0, b1a_streams[0]))
+        save_json(cell_path("b1a_audit", 0), a0_orig)
         check_barrier("b1a_audit")
 
         # Tamper 1: missing search_receipt_sha256 on 1 of 172 B1a verify cells fails barrier AND audit cache reuse.

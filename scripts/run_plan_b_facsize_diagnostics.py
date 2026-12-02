@@ -1369,12 +1369,14 @@ def _paired_stats(diffs: np.ndarray) -> dict[str, Any]:
     mean_d = float(np.mean(d))
     sd_d = float(np.std(d, ddof=1)) if n > 1 else 0.0
     se_d = sd_d / math.sqrt(max(n, 1))
-    if se_d > 1e-15 and n > 1:
+    scale = float(np.max(np.abs(d))) if n > 0 else 0.0
+    is_const = (n <= 1) or (scale == 0.0) or (float(np.ptp(d)) <= 1e-12 * scale)
+    if not is_const and se_d > 0.0:
         t_stat = mean_d / se_d
         p_t = float(2.0 * student_t.sf(abs(t_stat), df=n - 1))
         t_crit = float(student_t.ppf(0.975, df=n - 1))
     else:
-        p_t = 0.0 if abs(mean_d) > 1e-15 else 1.0
+        p_t = 0.0 if scale > 0.0 and abs(mean_d) > 0.0 else 1.0
         t_crit = 0.0
     nz = d[np.abs(d) > 1e-12]
     if nz.size >= 5:
@@ -1987,10 +1989,17 @@ def selftest() -> None:
             with checks.assertRaisesRegex(RuntimeError, "invalid idx"):
                 execute_stage2_item(c0, out)
 
-            # Zero-SE paired stats edge cases (constant nonzero -> p=0.0; constant zero -> p=1.0).
+            # Zero-SE paired stats edge cases + scale-invariant nonconstant test (21 zeros + 3x1e-14).
             assert _paired_stats(np.full(24, 0.25))["p_two_sided"] == 0.0
             assert _paired_stats(np.full(24, -0.10))["p_two_sided"] == 0.0
             assert _paired_stats(np.zeros(24))["p_two_sided"] == 1.0
+            small_nc = np.array([0.0] * 21 + [1e-14] * 3, dtype=float)
+            ps1 = _paired_stats(small_nc)
+            ps10 = _paired_stats(10.0 * small_nc)
+            exp_p_nc = float(2.0 * student_t.sf(math.sqrt(3.0 * 23.0 / 21.0), df=23))
+            assert math.isclose(ps1["p_two_sided"], exp_p_nc, rel_tol=1e-11, abs_tol=1e-12)
+            assert math.isclose(ps1["p_two_sided"], ps10["p_two_sided"], rel_tol=1e-11, abs_tol=1e-12)
+            assert ps1["ci95_lo"] < 0.0 < ps1["ci95_hi"] and ps10["ci95_lo"] < 0.0 < ps10["ci95_hi"]
 
             # Verifier guard & sequential stopping path checks (gated_verifier_v2.py:527-554).
             p0 = prob.domain_heuristic_anchor().tolist()
