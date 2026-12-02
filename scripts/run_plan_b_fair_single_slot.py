@@ -120,6 +120,7 @@ PRE_AUDIT_KEYS = frozenset({
     "arm", "K", "k_star", "cell_id",
 })
 _VALIDATED_STAGE_SEALS: dict[Path, dict[str, Any]] = {}
+_VALIDATED_STAGE_CELLS: dict[Path, dict[int, tuple[dict[str, Any], str]]] = {}
 
 
 def _pin_single_thread_env() -> None:
@@ -920,13 +921,25 @@ def _stage_snapshot(directory: Path, names: set[str]) -> dict[str, list[Any]]:
     return snapshot
 
 
+def _stage_chain(stage: str) -> tuple[str, ...]:
+    if stage not in STAGES[:-1]:
+        raise ValueError(f"Invalid barrier stage {stage!r}")
+    chain = [stage]
+    cur = stage
+    while cur in STAGE_PREREQ:
+        cur = STAGE_PREREQ[cur]
+        chain.append(cur)
+    return tuple(reversed(chain))
+
+
 def _load_validated_chain(
     stages: tuple[str, ...],
     *,
-    force: bool = True,
+    force: bool = False,
 ) -> dict[tuple[str, int], tuple[dict[str, Any], str]]:
     """Validate an ordered stage chain via single-read parse+hash and return the validated in-memory snapshot."""
     cache: dict[tuple[str, int], tuple[dict[str, Any], str]] = {}
+    checked_snapshots: list[tuple[str, Path, set[str], dict[str, list[Any]]]] = []
     prereq_complete_sha: str | None = None
     for stage in stages:
         if stage not in STAGES[:-1]:
@@ -937,17 +950,7 @@ def _load_validated_chain(
             raise RuntimeError(f"Expected {n_req} inputs for {stage}, got {len(roster)}")
         directory = _require_output_path(OUT / "stages" / stage)
         names = {f"{i:03d}.json" for i in range(n_req)}
-        files = {path.name: _require_output_path(path) for path in directory.glob("*.json")}
-        if names != files.keys():
-            missing, extra = names - files.keys(), files.keys() - names
-            raise RuntimeError(f"Stage barrier {directory.name!r} incomplete: {len(missing)} missing, {len(extra)} extra")
-        snapshot: dict[str, list[Any]] = {}
-        for idx, item in enumerate(roster):
-            doc, sha, n_bytes = _read_cell_with_sha(stage, idx, item, upstream_cache=cache)
-            cache[(stage, idx)] = (doc, sha)
-            snapshot[f"{idx:03d}.json"] = [n_bytes, sha]
-        if _stage_snapshot(directory, names) != snapshot:
-            raise RuntimeError(f"Cell files changed while validating {stage!r}")
+        snapshot = _stage_snapshot(directory, names)
         marker = _require_output_path(OUT / "stages" / f"{stage}_complete.json")
         seal = {
             "stage": stage, "count": n_req, "execution_code_sha256": SEALED_V2_OR_SHA256,
@@ -955,48 +958,33 @@ def _load_validated_chain(
             "cell_ids": [item["cell_id"] for item in roster], "files": snapshot,
         }
         stored = read_json(marker) if marker.is_file() else None
-        if stored != seal:
-            save_json(marker, seal)
-        _VALIDATED_STAGE_SEALS[marker] = seal
+        if not force and stored == seal and _VALIDATED_STAGE_SEALS.get(marker) == seal and marker in _VALIDATED_STAGE_CELLS:
+            for idx, entry in _VALIDATED_STAGE_CELLS[marker].items():
+                cache[(stage, idx)] = entry
+        else:
+            parsed_snapshot: dict[str, list[Any]] = {}
+            stage_cells: dict[int, tuple[dict[str, Any], str]] = {}
+            for idx, item in enumerate(roster):
+                doc, sha, n_bytes = _read_cell_with_sha(stage, idx, item, upstream_cache=cache)
+                cache[(stage, idx)] = (doc, sha)
+                stage_cells[idx] = (doc, sha)
+                parsed_snapshot[f"{idx:03d}.json"] = [n_bytes, sha]
+            if parsed_snapshot != snapshot:
+                raise RuntimeError(f"Cell files changed while validating {stage!r}")
+            if stored != seal:
+                save_json(marker, seal)
+            _VALIDATED_STAGE_SEALS[marker] = seal
+            _VALIDATED_STAGE_CELLS[marker] = stage_cells
+        checked_snapshots.append((stage, directory, names, snapshot))
         prereq_complete_sha = _file_sha256(marker)
+    for stage, directory, names, snapshot in checked_snapshots:
+        if _stage_snapshot(directory, names) != snapshot:
+            raise RuntimeError(f"Cell files changed while validating {stage!r}")
     return cache
 
 
-def check_barrier(stage: str, *, force: bool = False) -> None:
-    if stage not in STAGES[:-1]:
-        raise ValueError(f"Invalid barrier stage {stage!r}")
-    prereq_complete_sha = None
-    if stage in STAGE_PREREQ:
-        prereq = STAGE_PREREQ[stage]
-        check_barrier(prereq, force=force)
-        prereq_marker = _require_output_path(OUT / "stages" / f"{prereq}_complete.json")
-        prereq_complete_sha = _file_sha256(prereq_marker)
-    roster = _barrier_roster(ART, stage.startswith("b1a_"))
-    n_req = stage_item_count(stage)
-    if len(roster) != n_req:
-        raise RuntimeError(f"Expected {n_req} inputs for {stage}, got {len(roster)}")
-    directory = _require_output_path(OUT / "stages" / stage)
-    names = {f"{i:03d}.json" for i in range(n_req)}
-    snapshot = _stage_snapshot(directory, names)
-    marker = _require_output_path(OUT / "stages" / f"{stage}_complete.json")
-    seal = {
-        "stage": stage, "count": n_req, "execution_code_sha256": SEALED_V2_OR_SHA256,
-        "prereq_complete_sha256": prereq_complete_sha,
-        "cell_ids": [item["cell_id"] for item in roster], "files": snapshot,
-    }
-    stored = read_json(marker) if marker.is_file() else None
-    # Only this process's validation of the same content-hash snapshot and prerequisite seal can skip reparsing.
-    if not force and stored == seal and _VALIDATED_STAGE_SEALS.get(marker) == seal:
-        return
-    parsed_snapshot: dict[str, list[Any]] = {}
-    for idx, item in enumerate(roster):
-        _, sha, n_bytes = _read_cell_with_sha(stage, idx, item)
-        parsed_snapshot[f"{idx:03d}.json"] = [n_bytes, sha]
-    if parsed_snapshot != snapshot or _stage_snapshot(directory, names) != snapshot:
-        raise RuntimeError(f"Cell files changed while validating {stage!r}")
-    if stored != seal:
-        save_json(marker, seal)
-    _VALIDATED_STAGE_SEALS[marker] = seal
+def check_barrier(stage: str, *, force: bool = False) -> dict[tuple[str, int], tuple[dict[str, Any], str]]:
+    return _load_validated_chain(_stage_chain(stage), force=force)
 
 
 def _assert_eval_records_match_mechanism(
@@ -1311,8 +1299,8 @@ def _assert_matches_equal_budget_replay(
 
 def run_b1a_verify_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
     """Verify B1a fair single-slot nominees on coupled `split='verification'` draws."""
-    check_barrier("b1a_search")
-    s_rec, s_sha, _ = _read_cell_with_sha("b1a_search", idx, stream)
+    chain = check_barrier("b1a_search")
+    s_rec, s_sha = chain[("b1a_search", idx)]
     return _verify_b1a_frozen_search(idx, stream, s_rec, search_receipt_sha256=s_sha)
 
 
@@ -1397,10 +1385,9 @@ def _verify_b1a_frozen_search(
 def run_b1a_audit_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
     """Audit certified B1a deployments on exact `audit_seed` (strictly after `b1a_verify`)."""
     _pin_single_thread_env()
-    check_barrier("b1a_search")
-    check_barrier("b1a_verify")
-    s_rec, s_sha, _ = _read_cell_with_sha("b1a_search", idx, stream)
-    v_rec, v_sha, _ = _read_cell_with_sha("b1a_verify", idx, stream, upstream_cache={("b1a_search", idx): (s_rec, s_sha)})
+    chain = check_barrier("b1a_verify")
+    s_rec, s_sha = chain[("b1a_search", idx)]
+    v_rec, v_sha = chain[("b1a_verify", idx)]
     if v_rec.get("search_receipt_sha256") != s_sha:
         raise ValueError(f"B1a verification receipt search_receipt_sha256 mismatch on {stream['cell_id']}")
 
@@ -1609,8 +1596,8 @@ def run_b1b_verify_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
     _pin_single_thread_env()
     from v2_or.verification.gated_verifier_v2 import verify_and_deploy_shortlist
 
-    check_barrier("b1b_search")
-    s_rec, s_sha, _ = _read_cell_with_sha("b1b_search", idx, cell)
+    chain = check_barrier("b1b_search")
+    s_rec, s_sha = chain[("b1b_search", idx)]
 
     problem = build_target_problem(cell["campaign"], cell["family"], cell["target_task_idx"])
     problem.search_calls = 0
@@ -1649,12 +1636,9 @@ def run_b1b_verify_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
 def run_b1b_audit_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
     """Audit certified B1b policy on exact paired `audit_seed`."""
     _pin_single_thread_env()
-    check_barrier("b1b_search")
-    check_barrier("b1b_verify")
-    s_rec, expected_s_sha, _ = _read_cell_with_sha("b1b_search", idx, cell)
-    v_rec, expected_v_sha, _ = _read_cell_with_sha(
-        "b1b_verify", idx, cell, upstream_cache={("b1b_search", idx): (s_rec, expected_s_sha)},
-    )
+    chain = check_barrier("b1b_verify")
+    s_rec, expected_s_sha = chain[("b1b_search", idx)]
+    v_rec, expected_v_sha = chain[("b1b_verify", idx)]
     if v_rec.get("search_receipt_sha256") != expected_s_sha:
         raise ValueError(f"B1b verification receipt search_receipt_sha256 mismatch on {cell['cell_id']}")
     if bool(v_rec["certified"]) != (int(v_rec["observed_violations"]) <= int(v_rec["k_star"])):
@@ -2319,11 +2303,10 @@ def run_worker_item(arg: tuple[str, int, dict[str, Any]]) -> None:
     if not stage.endswith("_audit") and not item.keys() <= PRE_AUDIT_KEYS:
         raise ValueError(f"Unexpected input fields for pre-audit worker {stage}/{idx:03d}")
     if out.is_file():
-        if stage in STAGE_PREREQ:
-            check_barrier(STAGE_PREREQ[stage])
+        upstream_cache = check_barrier(STAGE_PREREQ[stage]) if stage in STAGE_PREREQ else None
         if stage == "b1a_search":
             _load_sv_receipt(item)
-        _read_cell(stage, idx, item)
+        _read_cell_with_sha(stage, idx, item, upstream_cache=upstream_cache)
         return
     t0 = time.monotonic()
     if stage == "b1a_search":
@@ -2344,7 +2327,8 @@ def run_worker_item(arg: tuple[str, int, dict[str, Any]]) -> None:
         "stage": stage, "idx": idx, "cell_id": item["cell_id"], "execution_code_sha256": code_sha,
         "wall_seconds": float(time.monotonic() - t0),
     })
-    _validate_cell(stage, idx, item, res)
+    post_upstream = check_barrier(STAGE_PREREQ[stage]) if stage in STAGE_PREREQ else None
+    _validate_cell(stage, idx, item, res, upstream_cache=post_upstream)
     save_json(out, res)
 
 
@@ -2848,6 +2832,7 @@ def selftest() -> None:
 
     with tempfile.TemporaryDirectory() as tmpd, patch.object(module, "OUT", Path(tmpd) / "linkage"):
         _VALIDATED_STAGE_SEALS.clear()
+        _VALIDATED_STAGE_CELLS.clear()
         pol0 = [0.2, 0.3]
         pol1 = [0.4, 0.5]
         # Construct complete synthetic B1a and B1b stage chains to test barrier, cache reuse, and linkage tamper.
@@ -3032,7 +3017,19 @@ def selftest() -> None:
             # Hash MUST bind the bytes parsed before verification (s0_orig_sha), NOT the replacement on disk!
             assert r_toctou["search_receipt_sha256"] == s0_orig_sha
             assert r_toctou["search_receipt_sha256"] != _file_sha256(cell_path("b1b_search", 0))
+
+        # Tamper 4: mutating cell 343's search receipt to truth_used=True and re-linking verify 343 fails cell-0 audit barrier!
+        save_json(cell_path("b1b_search", 0), s0_b)
+        save_json(cell_path("b1b_verify", 0), v0_b)
+        check_barrier("b1b_verify")
+        s343 = read_json(cell_path("b1b_search", 343))
+        v343 = read_json(cell_path("b1b_verify", 343))
+        save_json(cell_path("b1b_search", 343), {**s343, "truth_used": True})
+        save_json(cell_path("b1b_verify", 343), {**v343, "search_receipt_sha256": _file_sha256(cell_path("b1b_search", 343))})
+        with np.testing.assert_raises_regex(ValueError, "Invalid cell identity or execution provenance"):
+            check_barrier("b1b_verify")
         _VALIDATED_STAGE_SEALS.clear()
+        _VALIDATED_STAGE_CELLS.clear()
 
     print(f"B1 selftest v2_or SHA-256 verified: {code_sha}")
     print(

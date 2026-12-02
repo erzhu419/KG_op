@@ -73,6 +73,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 
 from run_rev10_or_complete_study import SimOptFacilitySizingBenchmark
 from v2_or.acquisition import verification_kg as kg
+from v2_or.contracts import clopper_pearson_interval
 from v2_or.dispatch.campaign_runner import compute_v2_or_code_sha256
 from v2_or.verification.gated_verifier_v2 import exact_binomial_critical_k, posterior_binomial_gate_power
 
@@ -685,6 +686,21 @@ def _require_schema(doc: Any, schema: dict[str, Any], label: str) -> None:
             raise RuntimeError(f"{label}: non-finite {key}")
 
 
+_CERTIFIED_SAFETY_CLASSES = frozenset({"confidently_safe", "boundary_ambiguous", "confidently_unsafe"})
+
+
+def _expected_safety_audit_class(viol_prob: float, n_eval: int = 2000) -> str:
+    k_viol = int(round(float(viol_prob) * float(n_eval)))
+    if not (0 <= k_viol <= n_eval) or not math.isclose(k_viol / float(n_eval), float(viol_prob), rel_tol=0.0, abs_tol=1e-12):
+        raise RuntimeError(f"Audit violation probability {viol_prob!r} is not a valid count/{n_eval} ratio")
+    ci_lo, ci_hi = clopper_pearson_interval(k_viol, n_eval, conf=0.95)
+    if ci_hi <= ALPHA:
+        return "confidently_safe"
+    if ci_lo > ALPHA:
+        return "confidently_unsafe"
+    return "boundary_ambiguous"
+
+
 _NUMBER = (int, float)
 _RUN_SCHEMA = {
     "certified": bool,
@@ -782,8 +798,11 @@ def _validate_run(run: dict[str, Any], cell: dict[str, Any], arm: str, *, stage:
                 raise RuntimeError(f"{label}: certified operating_viol differs from deployed_viol")
             if run["audit_exceed_05"] is not (float(run["deployed_viol"]) > 0.05):
                 raise RuntimeError(f"{label}: certified audit_exceed_05 disagrees with deployed_viol > 0.05")
-            if not run["safety_audit_class"] or run["safety_audit_class"] == "abstained_not_deployed":
-                raise RuntimeError(f"{label}: certified audit has invalid safety_audit_class")
+            exp_cls = _expected_safety_audit_class(float(run["deployed_viol"]))
+            if run["safety_audit_class"] not in _CERTIFIED_SAFETY_CLASSES or run["safety_audit_class"] != exp_cls:
+                raise RuntimeError(
+                    f"{label}: certified audit has invalid safety_audit_class={run['safety_audit_class']!r}, expected {exp_cls!r}"
+                )
         else:
             if run["deployed_viol"] is not None:
                 raise RuntimeError(f"{label}: abstained audit must have deployed_viol=None")
@@ -1065,14 +1084,60 @@ def _validate_stage2_source(
     s2_doc: dict[str, Any],
     *,
     expected_s1_sha: str | None = None,
+    cell: dict[str, Any] | None = None,
 ) -> None:
     if expected_s1_sha is not None:
         _require_values(s2_doc, {"stage1_receipt_sha256": expected_s1_sha}, f"{s2_doc['job_id']} vs stage1")
+    use_cell = build_roster()[int(s1_doc["idx"])] if cell is None else cell
+    x_anc = _make_problem(use_cell).domain_heuristic_anchor()
+    anc_obj = float(s2_doc["anchor_obj"])
+    anc_viol = float(s2_doc["anchor_viol"])
+    expected_audit_calls = 2000
+    seen_policy_metrics: list[tuple[np.ndarray, float, float]] = [(x_anc, anc_obj, anc_viol)]
     for arm in PLAN_B_ARMS:
         source = s1_doc["runs"][arm]
+        aud = s2_doc["audited_runs"][arm]
+        arm_label = f"{s2_doc['job_id']} [{arm}] vs stage1"
         _require_values(
-            s2_doc["audited_runs"][arm], {key: source[key] for key in _RUN_SCHEMA},
-            f"{s2_doc['job_id']} [{arm}] vs stage1",
+            aud, {key: source[key] for key in _RUN_SCHEMA},
+            arm_label,
+        )
+        x_prim = np.asarray(source["primary_policy"], dtype=float)
+        prim_obj = float(aud["primary_mc_obj"])
+        prim_viol = float(aud["primary_mc_viol"])
+        if np.allclose(x_prim, x_anc, atol=1e-10, rtol=0.0):
+            if not (math.isclose(prim_obj, anc_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(prim_viol, anc_viol, rel_tol=0.0, abs_tol=1e-12)):
+                raise RuntimeError(f"{arm_label}: primary equals anchor but primary audit metrics disagree with anchor")
+        else:
+            expected_audit_calls += 2000
+        for prev_x, prev_obj, prev_viol in seen_policy_metrics:
+            if np.allclose(x_prim, prev_x, atol=1e-10, rtol=0.0):
+                if not (math.isclose(prim_obj, prev_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(prim_viol, prev_viol, rel_tol=0.0, abs_tol=1e-12)):
+                    raise RuntimeError(f"{arm_label}: primary audit metrics disagree with identical audited policy")
+        seen_policy_metrics.append((x_prim, prim_obj, prim_viol))
+
+        if source["certified"] and source["deployed_policy"] is not None:
+            x_dep = np.asarray(source["deployed_policy"], dtype=float)
+            dep_obj = float(aud["sq_loss"])
+            dep_viol = float(aud["deployed_viol"])
+            if np.allclose(x_dep, x_prim, atol=1e-10, rtol=0.0):
+                if not (math.isclose(dep_obj, prim_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, prim_viol, rel_tol=0.0, abs_tol=1e-12)):
+                    raise RuntimeError(f"{arm_label}: deployed equals primary but audit metrics disagree")
+            elif np.allclose(x_dep, x_anc, atol=1e-10, rtol=0.0):
+                if not (math.isclose(dep_obj, anc_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, anc_viol, rel_tol=0.0, abs_tol=1e-12)):
+                    raise RuntimeError(f"{arm_label}: deployed equals anchor but audit metrics disagree")
+            else:
+                expected_audit_calls += 2000
+            for prev_x, prev_obj, prev_viol in seen_policy_metrics:
+                if np.allclose(x_dep, prev_x, atol=1e-10, rtol=0.0):
+                    if not (math.isclose(dep_obj, prev_obj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(dep_viol, prev_viol, rel_tol=0.0, abs_tol=1e-12)):
+                        raise RuntimeError(f"{arm_label}: deployed audit metrics disagree with identical audited policy")
+            seen_policy_metrics.append((x_dep, dep_obj, dep_viol))
+
+    if int(s2_doc["audit_calls_used"]) != expected_audit_calls:
+        raise RuntimeError(
+            f"{s2_doc['job_id']} vs stage1: audit_calls_used={s2_doc['audit_calls_used']} disagrees with "
+            f"policy-reuse expected count {expected_audit_calls}"
         )
 
 
@@ -2045,12 +2110,33 @@ def selftest() -> None:
             _write_json(s1_path, s1_doc)
             assert execute_stage2_item(c0, out)["status"] == "cached"
 
-            # Stage 2 audit outcome semantics & bounds (reject contradictory abstention & negative audit_calls_used).
+            # Stage 2 audit outcome semantics, policy-reuse fees/metrics, and sealed safety_audit_class checks.
             s2_bad_calls = json.loads(json.dumps(s2_valid_c0))
             s2_bad_calls["audit_calls_used"] = -2000
             _write_json(stage_item_path(out, "stage2", c0), s2_bad_calls)
             with checks.assertRaisesRegex(RuntimeError, "invalid audit_calls_used"):
                 execute_stage2_item(c0, out)
+            # Counterexample: all 5 primaries equal anchor & all abstain -> expected 2000 calls, so 22000 rejected!
+            s2_inflated_calls = json.loads(json.dumps(s2_valid_c0))
+            s2_inflated_calls["audit_calls_used"] = 22000
+            _write_json(stage_item_path(out, "stage2", c0), s2_inflated_calls)
+            with checks.assertRaisesRegex(RuntimeError, "policy-reuse expected count 2000"):
+                execute_stage2_item(c0, out)
+            # Counterexample: primary equals anchor, changing primary_mc_viol from 0.02 to 0.90 rejected!
+            s2_bad_reuse = json.loads(json.dumps(s2_valid_c0))
+            s2_bad_reuse["audited_runs"][PLAN_B_ARMS[0]]["primary_mc_viol"] = 0.90
+            _write_json(stage_item_path(out, "stage2", c0), s2_bad_reuse)
+            with checks.assertRaisesRegex(RuntimeError, "primary equals anchor"):
+                execute_stage2_item(c0, out)
+            # Counterexample: certified arm with invented safety_audit_class rejected!
+            bad_cert_run = {
+                **s2_valid_c0["audited_runs"][PLAN_B_ARMS[0]],
+                "certified": True, "decision_state": "certified_deployment", "selected_slot": 0,
+                "deployed_viol": 0.01, "operating_viol": 0.01, "audit_exceed_05": False,
+                "safety_audit_class": "invented_safe_class",
+            }
+            with checks.assertRaisesRegex(RuntimeError, "invalid safety_audit_class"):
+                _validate_run(bad_cert_run, c0, PLAN_B_ARMS[0], stage="stage2", label="invented_cls")
             s2_bad_abstain = json.loads(json.dumps(s2_valid_c0))
             s2_bad_abstain["audited_runs"][PLAN_B_ARMS[0]]["operating_viol"] = 1.9
             _write_json(stage_item_path(out, "stage2", c0), s2_bad_abstain)
@@ -2073,7 +2159,7 @@ def selftest() -> None:
                 return {
                     "mc_objective_mean": float(r10_ref0["anchor_obj"]),
                     "mc_violation_prob": float(r10_ref0["anchor_viol"]),
-                    "safety_audit_class": "safe",
+                    "safety_audit_class": _expected_safety_audit_class(float(r10_ref0["anchor_viol"])),
                     "n_audit_samples": int(n_eval),
                 }
 
