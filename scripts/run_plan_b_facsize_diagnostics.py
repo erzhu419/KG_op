@@ -74,7 +74,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 from run_rev10_or_complete_study import SimOptFacilitySizingBenchmark
 from v2_or.acquisition import verification_kg as kg
 from v2_or.dispatch.campaign_runner import compute_v2_or_code_sha256
-from v2_or.verification.gated_verifier_v2 import posterior_binomial_gate_power
+from v2_or.verification.gated_verifier_v2 import exact_binomial_critical_k, posterior_binomial_gate_power
 
 SEALED_V2_OR_SHA256 = "fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b"
 FROZEN_GIT_HEAD_V2_OR_SHA256 = "278f6f6669ae44feccf35a6a12a815e1bd976f8c5cf80b614b500de4237e09e3"
@@ -663,6 +663,10 @@ def stage_item_path(out_dir: Path, stage: str, cell: dict[str, Any]) -> Path:
     return _output_path(out_dir / "stages" / stage / "items" / f"{jid}.json")
 
 
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(_output_path(path).read_bytes()).hexdigest()
+
+
 def _require_values(doc: dict[str, Any], expected: dict[str, Any], label: str) -> None:
     for key, value in expected.items():
         if key not in doc or type(doc[key]) is not type(value) or doc[key] != value:
@@ -793,17 +797,87 @@ def _validate_run(run: dict[str, Any], cell: dict[str, Any], arm: str, *, stage:
         or run["primary_policy"] != run["shortlist_policies"][0]
     ):
         raise RuntimeError(f"{label}: invalid terminal receipt")
+    roles = run["shortlist_roles"]
+    n_slots = len(roles)
+    if n_slots == 1:
+        expected_deltas = (DELTA,)
+    elif n_slots == 2:
+        expected_deltas = (0.625 * DELTA, 0.375 * DELTA)
+    else:
+        expected_deltas = (0.50 * DELTA, 0.30 * DELTA, 0.20 * DELTA)
     certificates = run["slot_certificates"]
     for idx, cert in enumerate(certificates):
         _require_schema(cert, _CERTIFICATE_SCHEMA, label)
+        exp_budget = (112, 128, 140)[idx]
+        exp_delta = expected_deltas[idx]
+        exp_k = int(exact_binomial_critical_k(exp_budget, ALPHA, exp_delta))
         _require_values(cert, {
-            "slot_index": idx, "role": run["shortlist_roles"][idx], "method": "exact_binomial",
-            "n_samples": (112, 128, 140)[idx],
+            "slot_index": idx, "role": roles[idx], "method": "exact_binomial",
+            "n_samples": exp_budget, "critical_k": exp_k,
         }, label)
+        if not math.isclose(float(cert["delta_allocated"]), exp_delta, rel_tol=0.0, abs_tol=1e-12):
+            raise RuntimeError(f"{label}: unexpected delta_allocated for slot {idx}")
         if not 0 <= cert["observed_violations"] <= cert["n_samples"]:
             raise RuntimeError(f"{label}: invalid violation count for slot {idx}")
-        if cert["critical_k"] != 1 or bool(cert["certified"]) != (int(cert["observed_violations"]) <= int(cert["critical_k"])):
+        if not math.isclose(
+            float(cert["observed_violation_rate"]),
+            float(cert["observed_violations"]) / float(cert["n_samples"]),
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            raise RuntimeError(f"{label}: observed_violation_rate disagrees with count for slot {idx}")
+        if bool(cert["certified"]) != (int(cert["observed_violations"]) <= int(cert["critical_k"])):
             raise RuntimeError(f"{label}: certificate pass flag disagrees with exact binomial critical_k for slot {idx}")
+
+    # Replay the exact guard and sequential stopping path from gated_verifier_v2.py:527-554.
+    has_incumbent_guard = n_slots >= 2 and roles[1] in {
+        "empirical_feasible_incumbent",
+        "safe_initial_incumbent",
+    }
+    if has_incumbent_guard:
+        if len(certificates) < 2:
+            raise RuntimeError(f"{label}: incumbent-guarded shortlist must test both slots 0 and 1")
+        c0, c1 = certificates[0], certificates[1]
+        if c0["certified"] and c1["certified"]:
+            expected_n_certs = 2
+            expected_selected = 0 if float(c0["sample_mean_obj"]) <= float(c1["sample_mean_obj"]) else 1
+        elif c0["certified"]:
+            expected_n_certs = 2
+            expected_selected = 0
+        elif c1["certified"]:
+            expected_n_certs = 2
+            expected_selected = 1
+        else:
+            expected_selected = None
+            expected_n_certs = n_slots
+            for idx in range(2, n_slots):
+                if idx >= len(certificates):
+                    raise RuntimeError(f"{label}: incomplete guarded verification cascade at slot {idx}")
+                if certificates[idx]["certified"]:
+                    expected_selected = idx
+                    expected_n_certs = idx + 1
+                    break
+    else:
+        expected_selected = None
+        expected_n_certs = n_slots
+        for idx in range(n_slots):
+            if idx >= len(certificates):
+                raise RuntimeError(f"{label}: incomplete unguarded verification cascade at slot {idx}")
+            if certificates[idx]["certified"]:
+                expected_selected = idx
+                expected_n_certs = idx + 1
+                break
+
+    if len(certificates) != expected_n_certs:
+        raise RuntimeError(
+            f"{label}: verification cascade tested {len(certificates)} slots, expected {expected_n_certs}"
+        )
+    expected_certified = expected_selected is not None
+    if run["certified"] != expected_certified or selected != expected_selected:
+        raise RuntimeError(
+            f"{label}: terminal decision (certified={run['certified']}, slot={selected}) "
+            f"disagrees with verifier cascade (certified={expected_certified}, slot={expected_selected})"
+        )
     if run["verification_calls_used"] != sum(cert["n_samples"] for cert in certificates):
         raise RuntimeError(f"{label}: verification fees differ from certificates")
     if deployed is not None:
@@ -855,7 +929,13 @@ def _read_receipt(path: Path) -> dict[str, Any]:
 
 
 def _read_valid_stage_item(
-    path: Path, stage: str, cell: dict[str, Any], fp: str, code_sha: str,
+    path: Path,
+    stage: str,
+    cell: dict[str, Any],
+    fp: str,
+    code_sha: str,
+    *,
+    expected_s1_sha: str | None = None,
 ) -> dict[str, Any]:
     doc = _read_receipt(path)
     label = str(path)
@@ -865,11 +945,15 @@ def _read_valid_stage_item(
     if set(doc[runs_key]) != set(PLAN_B_ARMS):
         raise RuntimeError(f"{label}: expected all five Plan B arms")
     if stage == "stage2":
-        _require_values(doc, {
+        expected_s2: dict[str, Any] = {
             "s1_job_id": cell["job_id"], "audit_seed": cell["audit_seed"],
             "deployed_outcome_and_cert_parity": True,
-        }, label)
+        }
+        if expected_s1_sha is not None:
+            expected_s2["stage1_receipt_sha256"] = expected_s1_sha
+        _require_values(doc, expected_s2, label)
         _require_schema(doc, {
+            "stage1_receipt_sha256": str,
             "audit_calls_used": int, **dict.fromkeys(("anchor_obj", "anchor_viol", "ref400_obj"), _NUMBER),
         }, label)
     for arm, run in doc[runs_key].items():
@@ -892,10 +976,15 @@ def _validate_full_stage(
     items_dir = _output_path(out_dir / "stages" / stage / "items")
     if {path.name for path in items_dir.glob("*.json")} != {path.name for path in paths}:
         raise RuntimeError(f"{stage} barrier expected exactly 48 roster receipts in {items_dir}")
-    return [
-        _read_valid_stage_item(path, stage, cell, _expected_fingerprint(cell, rev13_dir), code_sha)
-        for cell, path in zip(cells, paths)
-    ]
+    out_docs: list[dict[str, Any]] = []
+    for cell, path in zip(cells, paths):
+        s1_sha = _file_sha256(stage_item_path(out_dir, "stage1", cell)) if stage == "stage2" else None
+        out_docs.append(
+            _read_valid_stage_item(
+                path, stage, cell, _expected_fingerprint(cell, rev13_dir), code_sha, expected_s1_sha=s1_sha,
+            )
+        )
+    return out_docs
 
 
 def _check_roster_cell(cell: dict[str, Any]) -> None:
@@ -905,7 +994,14 @@ def _check_roster_cell(cell: dict[str, Any]) -> None:
     _require_values(cell, build_roster()[idx], "FACSIZE roster cell")
 
 
-def _validate_stage2_source(s1_doc: dict[str, Any], s2_doc: dict[str, Any]) -> None:
+def _validate_stage2_source(
+    s1_doc: dict[str, Any],
+    s2_doc: dict[str, Any],
+    *,
+    expected_s1_sha: str | None = None,
+) -> None:
+    if expected_s1_sha is not None:
+        _require_values(s2_doc, {"stage1_receipt_sha256": expected_s1_sha}, f"{s2_doc['job_id']} vs stage1")
     for arm in PLAN_B_ARMS:
         source = s1_doc["runs"][arm]
         _require_values(
@@ -1001,10 +1097,13 @@ def execute_stage2_item(
     code_sha = _verify_sealed_v2_or_sha()
     _check_roster_cell(cell)
     s1_doc = _validate_full_stage(out_dir, "stage1", rev13_dir, code_sha)[cell["idx"]]
+    s1_sha = _file_sha256(stage_item_path(out_dir, "stage1", cell))
     item_path = stage_item_path(out_dir, "stage2", cell)
     if item_path.is_file():
-        s2_doc = _read_valid_stage_item(item_path, "stage2", cell, s1_doc["task_fingerprint"], code_sha)
-        _validate_stage2_source(s1_doc, s2_doc)
+        s2_doc = _read_valid_stage_item(
+            item_path, "stage2", cell, s1_doc["task_fingerprint"], code_sha, expected_s1_sha=s1_sha,
+        )
+        _validate_stage2_source(s1_doc, s2_doc, expected_s1_sha=s1_sha)
         return {"idx": cell["idx"], "job_id": cell["s2_job_id"], "status": "cached"}
 
     t0 = time.monotonic()
@@ -1101,6 +1200,7 @@ def execute_stage2_item(
         "idx": int(cell["idx"]),
         "job_id": cell["s2_job_id"],
         "s1_job_id": cell["job_id"],
+        "stage1_receipt_sha256": s1_sha,
         "target_idx": int(cell["target_idx"]),
         "n_fac": int(cell["n_fac"]),
         "task_seed": int(cell["task_seed"]),
@@ -1136,7 +1236,7 @@ def _paired_stats(diffs: np.ndarray) -> dict[str, Any]:
         p_t = float(2.0 * student_t.sf(abs(t_stat), df=n - 1))
         t_crit = float(student_t.ppf(0.975, df=n - 1))
     else:
-        p_t = 1.0
+        p_t = 0.0 if abs(mean_d) > 1e-15 else 1.0
         t_crit = 0.0
     nz = d[np.abs(d) > 1e-12]
     if nz.size >= 5:
@@ -1190,8 +1290,10 @@ def reduce_all(
 
     s1_docs = _validate_full_stage(out_dir, "stage1", rev13_dir, code_sha)
     s2_docs = _validate_full_stage(out_dir, "stage2", rev13_dir, code_sha)
-    for s1_doc, s2_doc in zip(s1_docs, s2_docs):
-        _validate_stage2_source(s1_doc, s2_doc)
+    for cell, s1_doc, s2_doc in zip(cells, s1_docs, s2_docs):
+        _validate_stage2_source(
+            s1_doc, s2_doc, expected_s1_sha=_file_sha256(stage_item_path(out_dir, "stage1", cell)),
+        )
 
     rev10_ro = _read_json(rev10_dir / "rev10_complete_readout.json")
     r10_fac = rev10_ro["simopt_facsize1_external_benchmark"]
@@ -1746,12 +1848,143 @@ def selftest() -> None:
             with checks.assertRaisesRegex(RuntimeError, "invalid idx"):
                 execute_stage2_item(c0, out)
 
+            # Zero-SE paired stats edge cases (constant nonzero -> p=0.0; constant zero -> p=1.0).
+            assert _paired_stats(np.full(24, 0.25))["p_two_sided"] == 0.0
+            assert _paired_stats(np.full(24, -0.10))["p_two_sided"] == 0.0
+            assert _paired_stats(np.zeros(24))["p_two_sided"] == 1.0
+
+            # Verifier guard & sequential stopping path checks (gated_verifier_v2.py:527-554).
+            p0 = prob.domain_heuristic_anchor().tolist()
+            p1 = (0.5 * prob.domain_heuristic_anchor()).tolist()
+            p2 = (0.25 * prob.domain_heuristic_anchor()).tolist()
+            base_g = dict(s1_doc["runs"][PLAN_B_ARMS[0]])
+            base_g.update({
+                "shortlist_roles": ["posterior_primary", "empirical_feasible_incumbent", "conservative_fallback"],
+                "primary_policy": p0,
+                "shortlist_policies": [p0, p1, p2],
+            })
+            c0_fail = {
+                "slot_index": 0, "role": "posterior_primary", "method": "exact_binomial", "certified": False,
+                "n_samples": 112, "critical_k": 1, "delta_allocated": 0.025,
+                "observed_violations": 8, "p_value_or_margin": 0.9,
+                "observed_violation_rate": 8 / 112, "sample_mean_obj": 2.0, "sample_mean_con": 0.1,
+            }
+            c0_pass = {
+                **c0_fail, "certified": True, "observed_violations": 1,
+                "observed_violation_rate": 1 / 112, "sample_mean_obj": 2.1, "sample_mean_con": -0.2,
+            }
+            c1_pass_better = {
+                "slot_index": 1, "role": "empirical_feasible_incumbent", "method": "exact_binomial", "certified": True,
+                "n_samples": 128, "critical_k": 1, "delta_allocated": 0.015,
+                "observed_violations": 0, "p_value_or_margin": 0.001,
+                "observed_violation_rate": 0.0, "sample_mean_obj": 1.9, "sample_mean_con": -0.3,
+            }
+            c1_pass_tie = {**c1_pass_better, "sample_mean_obj": 2.1}
+            c1_fail = {
+                **c1_pass_better, "certified": False, "observed_violations": 5, "observed_violation_rate": 5 / 128,
+            }
+            c2_pass = {
+                "slot_index": 2, "role": "conservative_fallback", "method": "exact_binomial", "certified": True,
+                "n_samples": 140, "critical_k": 1, "delta_allocated": 0.010,
+                "observed_violations": 1, "p_value_or_margin": 0.006,
+                "observed_violation_rate": 1 / 140, "sample_mean_obj": 2.5, "sample_mean_con": -0.4,
+            }
+            # Counterexample 1: guarded 3-slot fails slot 0 (8/112) and stops early after 112 calls -> rejected!
+            bad_early_stop = {
+                **base_g, "verification_calls_used": 112, "total_target_calls": 248,
+                "certified": False, "decision_state": "abstention", "selected_slot": None,
+                "selected_role": "abstained_uncertified", "deployed_policy": None,
+                "slot_certificates": [c0_fail],
+            }
+            with checks.assertRaisesRegex(RuntimeError, "must test both slots 0 and 1"):
+                _validate_run(bad_early_stop, c0, PLAN_B_ARMS[0], stage="stage1", label="guard_early")
+            # Guarded dual-pass must pick lower sample_mean_obj (slot 1 here), breaking ties to slot 0.
+            bad_dual = {
+                **base_g, "verification_calls_used": 240, "total_target_calls": 376,
+                "certified": True, "decision_state": "certified_deployment", "selected_slot": 0,
+                "selected_role": "posterior_primary", "deployed_policy": p0,
+                "slot_certificates": [c0_pass, c1_pass_better],
+            }
+            with checks.assertRaisesRegex(RuntimeError, "disagrees with verifier cascade"):
+                _validate_run(bad_dual, c0, PLAN_B_ARMS[0], stage="stage1", label="guard_dual")
+            ok_dual_tie = {
+                **bad_dual, "slot_certificates": [c0_pass, c1_pass_tie],
+            }
+            _validate_run(ok_dual_tie, c0, PLAN_B_ARMS[0], stage="stage1", label="guard_dual_tie")
+            # Guarded slots 0 & 1 both fail -> must test slot 2; stopping at 2 slots rejected, testing slot 2 accepted.
+            bad_missing_s2 = {
+                **base_g, "verification_calls_used": 240, "total_target_calls": 376,
+                "certified": False, "decision_state": "abstention", "selected_slot": None,
+                "selected_role": "abstained_uncertified", "deployed_policy": None,
+                "slot_certificates": [c0_fail, c1_fail],
+            }
+            with checks.assertRaisesRegex(RuntimeError, "incomplete guarded verification cascade"):
+                _validate_run(bad_missing_s2, c0, PLAN_B_ARMS[0], stage="stage1", label="guard_missing_s2")
+            ok_slot2 = {
+                **base_g, "verification_calls_used": 380, "total_target_calls": 516,
+                "certified": True, "decision_state": "certified_deployment", "selected_slot": 2,
+                "selected_role": "conservative_fallback", "deployed_policy": p2,
+                "slot_certificates": [c0_fail, c1_fail, c2_pass],
+            }
+            _validate_run(ok_slot2, c0, PLAN_B_ARMS[0], stage="stage1", label="guard_slot2_pass")
+            # Unguarded 2-slot shortlist stopping late after slot 0 passed -> rejected!
+            bad_unguarded_extra = {
+                **base_g,
+                "shortlist_roles": ["posterior_primary", "conservative_fallback"],
+                "shortlist_policies": [p0, p1],
+                "verification_calls_used": 240, "total_target_calls": 376,
+                "certified": True, "decision_state": "certified_deployment", "selected_slot": 0,
+                "selected_role": "posterior_primary", "deployed_policy": p0,
+                "slot_certificates": [
+                    {**c0_pass, "delta_allocated": 0.625 * DELTA},
+                    {**c1_pass_better, "role": "conservative_fallback", "delta_allocated": 0.375 * DELTA},
+                ],
+            }
+            with checks.assertRaisesRegex(RuntimeError, "tested 2 slots, expected 1"):
+                _validate_run(bad_unguarded_extra, c0, PLAN_B_ARMS[0], stage="stage1", label="unguard_extra")
+
+            # Counterexample 2: Stage 2 binds full Stage 1 receipt SHA-256 (mutating a cold arm policy invalidates cache & full check).
+            s1_sha_c0 = _file_sha256(s1_path)
+            s2_valid_c0 = {
+                **_expected_item_values(c0, s1_doc["task_fingerprint"], test_sha, stage="stage2"),
+                "s1_job_id": c0["job_id"], "stage1_receipt_sha256": s1_sha_c0,
+                "audit_seed": c0["audit_seed"], "anchor_obj": 2.8, "anchor_viol": 0.02, "ref400_obj": 2.4,
+                "audit_calls_used": 2000, "deployed_outcome_and_cert_parity": True, "wall_seconds": 0.1,
+                "audited_runs": {
+                    arm: {
+                        **{k: s1_doc["runs"][arm][k] for k in _RUN_SCHEMA},
+                        "method_name": arm, "anchor_obj": 2.8, "anchor_viol": 0.02, "sq_loss": 2.8,
+                        "operating_viol": 0.02, "deployed_viol": None, "primary_mc_obj": 2.8,
+                        "primary_mc_viol": 0.02, "safety_audit_class": "abstained_not_deployed",
+                        "audit_exceed_05": False,
+                    }
+                    for arm in PLAN_B_ARMS
+                },
+            }
+            _write_json(stage_item_path(out, "stage2", c0), s2_valid_c0)
+            assert execute_stage2_item(c0, out)["status"] == "cached"
+            # Mutate cold arm's nominated primary_policy in Stage 1 without changing summary/selected_slot -> rejected!
+            s1_mut = json.loads(json.dumps(s1_doc))
+            cold_arm = "CascadeKG-ColdTarget"
+            s1_mut["runs"][cold_arm]["primary_policy"] = p1
+            s1_mut["runs"][cold_arm]["shortlist_policies"] = [p1]
+            _write_json(s1_path, s1_mut)
+            with checks.assertRaisesRegex(RuntimeError, "stage1_receipt_sha256"):
+                execute_stage2_item(c0, out)
+            with checks.assertRaisesRegex(RuntimeError, "stage1_receipt_sha256"):
+                _validate_stage2_source(s1_mut, s2_valid_c0, expected_s1_sha=_file_sha256(s1_path))
+            _write_json(s1_path, s1_doc)
+            assert execute_stage2_item(c0, out)["status"] == "cached"
+
     print(json.dumps({
         "selftest": "PASSED",
         "v2_or_sha256": code_sha,
         "paired_fingerprints_verified": len(cells),
         "stage1_arms_resumed": len(resumed_arms),
         "incomplete_and_corrupt_stage1_rejected": True,
+        "verifier_cascade_guard_and_stopping_checked": True,
+        "stage2_full_stage1_sha_linkage_checked": True,
+        "zero_se_paired_stats_checked": True,
         "output_escape_rejected": True,
         "unsealed_production_sha_rejected": True,
         "small_scores_fallbacks_and_innovation_checked": True,

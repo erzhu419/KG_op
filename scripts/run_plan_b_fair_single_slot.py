@@ -6,8 +6,9 @@ Eliminates single-slot nomination asymmetry across the sealed four-domain panel
 without modifying `SC-OLH-KG/v2_or` or any existing `paper_artifacts/*` directory:
 
 - Arm B1a (`Frozen-F_N Fair Single-Slot Re-Nomination Replay`, 172 streams x {K=253, K=260}):
-  Reconstructs each stream's exact `GP-FTA-ECKG` terminal evaluated set `D_N` and posterior
-  `F_N` (verifying bit-for-bit primary nominee & sufficient-statistics agreement), re-nominates
+  Reconstructs each stream's `GP-FTA-ECKG` terminal evaluated set `D_N` and posterior
+  `F_N` (verifying archive-checked deterministic reconstruction of primary nominee, shortlist,
+  and sufficient statistics), re-nominates
   a true single-slot primary under `(K=253, k*=6, delta=0.05)` and `(K=260, k*=7, delta=0.05)`
   via `_safeguarded_single_slot_nominator` (`a_0 >= 0.55` against status-quo reference `j_ref`,
   with NO `J_1` backup discounting), verifies on the exact coupled `split="verification"` stream,
@@ -690,12 +691,27 @@ def _optional_number(value: Any) -> bool:
     return value is None or _is_number(value)
 
 
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(_require_output_path(path).read_bytes()).hexdigest()
+
+
 def _validate_audit_fields(data: dict[str, Any], label: str) -> None:
     _require_fields(data, {
         "certified": _is_bool, "status_quo_loss": _is_number, "deployed_mc_obj": _optional_number,
         "deployed_mc_viol_prob": _optional_number, "verif_law_viol_prob": _optional_number,
         "safety_audit_class": lambda v: isinstance(v, str) and bool(v),
     }, label)
+    if data["certified"]:
+        if data["deployed_mc_obj"] is None or data["deployed_mc_viol_prob"] is None or data["safety_audit_class"] == "abstained":
+            raise ValueError(f"Certified audit missing deployed metrics at {label}")
+    else:
+        if (
+            data["deployed_mc_obj"] is not None
+            or data["deployed_mc_viol_prob"] is not None
+            or data["verif_law_viol_prob"] is not None
+            or data["safety_audit_class"] != "abstained"
+        ):
+            raise ValueError(f"Abstained audit carries unexpected deployed metrics at {label}")
 
 
 def _validate_verify_fields(data: dict[str, Any], K: int, k_star: int, label: str) -> None:
@@ -739,25 +755,50 @@ def _validate_cell(stage: str, idx: int, item: dict[str, Any], data: Any) -> dic
                 raise ValueError(f"Inconsistent nominee identity at {label}, K={K}")
     elif stage in {"b1a_verify", "b1a_audit"}:
         _require_fields(data, {"arms": lambda v: isinstance(v, dict) and v.keys() == {"253", "260"}}, label)
+        s_path = cell_path("b1a_search", idx)
+        if not s_path.is_file():
+            raise ValueError(f"Missing upstream search receipt {s_path} for {label}")
+        expected_s_sha = _file_sha256(s_path)
+        _require_fields(data, {"search_receipt_sha256": lambda v: v == expected_s_sha}, label)
+        s_rec = read_json(s_path)
+        v_rec = None
         if stage == "b1a_verify":
             _require_fields(data, {
                 "verif_seed": lambda v: v == item["verif_seed"], "same_nominee_253_and_260": _is_bool,
                 **dict.fromkeys(("simulator_verification_calls_raw", "reconstruct_112_calls", "coupled_ext_148_calls"), _is_count),
             }, label)
+            expected_same = _same_policy(s_rec["fair_nominees"]["253"]["policy"], s_rec["fair_nominees"]["260"]["policy"])
+            if data["same_nominee_253_and_260"] != expected_same:
+                raise ValueError(f"Inconsistent same_nominee_253_and_260 vs search receipt at {label}")
             n_policies = 1 if data["same_nominee_253_and_260"] else 2
             if (data["simulator_verification_calls_raw"], data["reconstruct_112_calls"], data["coupled_ext_148_calls"]) != (
                 n_policies * REPLAY_MAX_K, n_policies * OLD_K, n_policies * COUPLED_EXT_PREFIX,
             ):
                 raise ValueError(f"Inconsistent verification fees at {label}")
         else:
-            _require_fields(data, dict.fromkeys(("audit_calls_executed", "verif_law_audit_calls_executed"), _is_count), label)
+            v_path = cell_path("b1a_verify", idx)
+            if not v_path.is_file():
+                raise ValueError(f"Missing upstream verify receipt {v_path} for {label}")
+            expected_v_sha = _file_sha256(v_path)
+            _require_fields(data, {
+                "verify_receipt_sha256": lambda v: v == expected_v_sha,
+                **dict.fromkeys(("audit_calls_executed", "verif_law_audit_calls_executed"), _is_count),
+            }, label)
+            v_rec = read_json(v_path)
+            if v_rec.get("search_receipt_sha256") != expected_s_sha:
+                raise ValueError(f"Upstream verify receipt search_receipt_sha256 mismatch at {label}")
         for arm, K, k_star in B1A_ARMS:
-            arm_data = data["arms"][str(K)]
+            K_str = str(K)
+            arm_data = data["arms"][K_str]
             _require_fields(arm_data, {"arm": lambda v: v == arm, "K": lambda v: v == K}, label)
             if stage == "b1a_audit":
                 _validate_audit_fields(arm_data, label)
+                if arm_data["certified"] != v_rec["arms"][K_str]["certified"]:
+                    raise ValueError(f"Audit certification differs from verify receipt at {label}, K={K}")
                 continue
             _validate_verify_fields(arm_data, K, k_star, label)
+            if arm_data["certified"] and not _same_policy(arm_data["deployed_policy"], s_rec["fair_nominees"][K_str]["policy"]):
+                raise ValueError(f"Verified deployment differs from search nominee at {label}, K={K}")
             _require_fields(arm_data, {
                 "k_star": lambda v: v == k_star, "configured_verification_calls": lambda v: v == K,
                 "sample_mean_112": lambda v: isinstance(v, list) and len(v) == 2 and all(map(_is_number, v)),
@@ -789,11 +830,36 @@ def _validate_cell(stage: str, idx: int, item: dict[str, Any], data: Any) -> dic
             if diag["changed_vs_unthresh_codesigned"] == _same_policy(diag["unthresh_policy"], data["shortlist"][0][1]):
                 raise ValueError(f"Inconsistent nominee identity at {label}")
         elif stage == "b1b_verify":
-            _require_fields(data, {"verification_calls": lambda v: v == item["K"]}, label)
+            s_path = cell_path("b1b_search", idx)
+            if not s_path.is_file():
+                raise ValueError(f"Missing upstream search receipt {s_path} for {label}")
+            expected_s_sha = _file_sha256(s_path)
+            _require_fields(data, {
+                "search_receipt_sha256": lambda v: v == expected_s_sha,
+                "verification_calls": lambda v: v == item["K"],
+            }, label)
             _validate_verify_fields(data, item["K"], item["k_star"], label)
+            s_rec = read_json(s_path)
+            if data["certified"] and not _same_policy(data["deployed_policy"], s_rec["shortlist"][0][1]):
+                raise ValueError(f"Verified deployment differs from search nominee at {label}")
         else:
+            s_path = cell_path("b1b_search", idx)
+            v_path = cell_path("b1b_verify", idx)
+            if not s_path.is_file() or not v_path.is_file():
+                raise ValueError(f"Missing upstream search/verify receipt for {label}")
+            expected_s_sha = _file_sha256(s_path)
+            expected_v_sha = _file_sha256(v_path)
             _validate_audit_fields(data, label)
-            _require_fields(data, dict.fromkeys(("audit_calls", "verif_law_audit_calls"), _is_count), label)
+            _require_fields(data, {
+                "search_receipt_sha256": lambda v: v == expected_s_sha,
+                "verify_receipt_sha256": lambda v: v == expected_v_sha,
+                **dict.fromkeys(("audit_calls", "verif_law_audit_calls"), _is_count),
+            }, label)
+            v_rec = read_json(v_path)
+            if v_rec.get("search_receipt_sha256") != expected_s_sha:
+                raise ValueError(f"Upstream verify receipt search_receipt_sha256 mismatch at {label}")
+            if data["certified"] != v_rec["certified"]:
+                raise ValueError(f"Audit certification differs from verify receipt at {label}")
     return data
 
 
@@ -807,23 +873,29 @@ def _barrier_roster(artifact_root: Path, is_b1a: bool) -> tuple[dict[str, Any], 
     return tuple(base if is_b1a else build_b1b_roster(base))
 
 
-def _stage_snapshot(directory: Path, names: set[str]) -> dict[str, list[int]]:
+def _stage_snapshot(directory: Path, names: set[str]) -> dict[str, list[Any]]:
     files = {path.name: _require_output_path(path) for path in directory.glob("*.json")}
     if names != files.keys():
         missing, extra = names - files.keys(), files.keys() - names
         raise RuntimeError(f"Stage barrier {directory.name!r} incomplete: {len(missing)} missing, {len(extra)} extra")
     snapshot = {}
-    for name, path in files.items():
+    for name, path in sorted(files.items()):
         if not path.is_file():
             raise RuntimeError(f"Expected a regular cell receipt at {path}")
-        st = path.stat()
-        snapshot[name] = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+        raw = path.read_bytes()
+        snapshot[name] = [len(raw), hashlib.sha256(raw).hexdigest()]
     return snapshot
 
 
 def check_barrier(stage: str, *, force: bool = False) -> None:
     if stage not in STAGES[:-1]:
         raise ValueError(f"Invalid barrier stage {stage!r}")
+    prereq_complete_sha = None
+    if stage in STAGE_PREREQ:
+        prereq = STAGE_PREREQ[stage]
+        check_barrier(prereq, force=force)
+        prereq_marker = _require_output_path(OUT / "stages" / f"{prereq}_complete.json")
+        prereq_complete_sha = _file_sha256(prereq_marker)
     roster = _barrier_roster(ART, stage.startswith("b1a_"))
     n_req = stage_item_count(stage)
     if len(roster) != n_req:
@@ -834,10 +906,11 @@ def check_barrier(stage: str, *, force: bool = False) -> None:
     marker = _require_output_path(OUT / "stages" / f"{stage}_complete.json")
     seal = {
         "stage": stage, "count": n_req, "execution_code_sha256": SEALED_V2_OR_SHA256,
+        "prereq_complete_sha256": prereq_complete_sha,
         "cell_ids": [item["cell_id"] for item in roster], "files": snapshot,
     }
     stored = read_json(marker) if marker.is_file() else None
-    # Only this process's validation of the same file snapshot can skip parsing all cells.
+    # Only this process's validation of the same content-hash snapshot and prerequisite seal can skip reparsing.
     if not force and stored == seal and _VALIDATED_STAGE_SEALS.get(marker) == seal:
         return
     for idx, item in enumerate(roster):
@@ -855,7 +928,7 @@ def _assert_eval_records_match_mechanism(
     mech_ref: dict[str, Any],
     job_id: str,
 ) -> None:
-    """Verify exact bit-for-bit terminal D_N sufficient statistics against sealed mechanism_receipt."""
+    """Verify archive-checked terminal D_N sufficient statistics against sealed mechanism_receipt."""
     var_all = mech_ref["variance"]["all"]
     assert len(eval_recs) == int(var_all["n_policies"]), (
         f"Unique policy count mismatch on {job_id}: {len(eval_recs)} vs {var_all['n_policies']}"
@@ -1147,10 +1220,17 @@ def _assert_matches_equal_budget_replay(
 def run_b1a_verify_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
     """Verify B1a fair single-slot nominees on coupled `split='verification'` draws."""
     check_barrier("b1a_search")
-    return _verify_b1a_frozen_search(idx, stream, _read_cell("b1a_search", idx, stream))
+    s_sha = _file_sha256(cell_path("b1a_search", idx))
+    return _verify_b1a_frozen_search(idx, stream, _read_cell("b1a_search", idx, stream), search_receipt_sha256=s_sha)
 
 
-def _verify_b1a_frozen_search(idx: int, stream: dict[str, Any], s_rec: dict[str, Any]) -> dict[str, Any]:
+def _verify_b1a_frozen_search(
+    idx: int,
+    stream: dict[str, Any],
+    s_rec: dict[str, Any],
+    *,
+    search_receipt_sha256: str | None = None,
+) -> dict[str, Any]:
     _pin_single_thread_env()
     assert s_rec["truth_used"] is False and s_rec["job_id"] == stream["cell_id"]
 
@@ -1181,7 +1261,7 @@ def _verify_b1a_frozen_search(idx: int, stream: dict[str, Any], s_rec: dict[str,
     cert_260 = bool(obs_260 <= 7)
 
     assert problem.search_calls == 0 and problem.audit_calls == 0
-    return {
+    out = {
         "stream_idx": int(idx),
         "job_id": stream["cell_id"],
         "verif_seed": vseed,
@@ -1217,6 +1297,9 @@ def _verify_b1a_frozen_search(idx: int, stream: dict[str, Any], s_rec: dict[str,
         },
         "truth_used": False,
     }
+    if search_receipt_sha256 is not None:
+        out["search_receipt_sha256"] = search_receipt_sha256
+    return out
 
 
 def run_b1a_audit_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
@@ -1226,6 +1309,10 @@ def run_b1a_audit_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
     check_barrier("b1a_verify")
     s_rec = _read_cell("b1a_search", idx, stream)
     v_rec = _read_cell("b1a_verify", idx, stream)
+    s_sha = _file_sha256(cell_path("b1a_search", idx))
+    v_sha = _file_sha256(cell_path("b1a_verify", idx))
+    if v_rec.get("search_receipt_sha256") != s_sha:
+        raise ValueError(f"B1a verification receipt search_receipt_sha256 mismatch on {stream['cell_id']}")
 
     problem = None
     audit_cache: list[tuple[np.ndarray, dict[str, Any], float | None]] = []
@@ -1311,6 +1398,8 @@ def run_b1a_audit_cell(idx: int, stream: dict[str, Any]) -> dict[str, Any]:
     return {
         "stream_idx": int(idx),
         "job_id": stream["job_id"],
+        "search_receipt_sha256": s_sha,
+        "verify_receipt_sha256": v_sha,
         "audit_seed": int(stream["audit_seed"]),
         "audit_calls_executed": audit_calls_exec,
         "verif_law_audit_calls_executed": verif_law_calls_exec,
@@ -1474,7 +1563,8 @@ def run_b1b_audit_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
     check_barrier("b1b_verify")
     s_rec = _read_cell("b1b_search", idx, cell)
     v_rec = _read_cell("b1b_verify", idx, cell)
-    expected_s_sha = hashlib.sha256(cell_path("b1b_search", idx).read_bytes()).hexdigest()
+    expected_s_sha = _file_sha256(cell_path("b1b_search", idx))
+    expected_v_sha = _file_sha256(cell_path("b1b_verify", idx))
     if v_rec.get("search_receipt_sha256") != expected_s_sha:
         raise ValueError(f"B1b verification receipt search_receipt_sha256 mismatch on {cell['cell_id']}")
     if bool(v_rec["certified"]) != (int(v_rec["observed_violations"]) <= int(v_rec["k_star"])):
@@ -1491,6 +1581,8 @@ def run_b1b_audit_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
             "idx": int(idx),
             "cell_id": cell["cell_id"],
             "arm": cell["arm"],
+            "search_receipt_sha256": expected_s_sha,
+            "verify_receipt_sha256": expected_v_sha,
             "certified": False,
             "status_quo_loss": float(cell["anchor_mc_obj"]),
             "deployed_mc_obj": None,
@@ -1528,6 +1620,8 @@ def run_b1b_audit_cell(idx: int, cell: dict[str, Any]) -> dict[str, Any]:
         "idx": int(idx),
         "cell_id": cell["cell_id"],
         "arm": cell["arm"],
+        "search_receipt_sha256": expected_s_sha,
+        "verify_receipt_sha256": expected_v_sha,
         "certified": True,
         "status_quo_loss": float(aud["mc_objective_mean"]),
         "deployed_mc_obj": float(aud["mc_objective_mean"]),
@@ -1544,7 +1638,10 @@ def _paired_vec_stats(vec: np.ndarray) -> tuple[float, list[float], float]:
     m = float(np.mean(vec))
     se = float(np.std(vec, ddof=1) / math.sqrt(len(vec)))
     half = float(student_t.ppf(0.975, len(vec) - 1) * se)
-    p = float(2.0 * student_t.sf(abs(m / se), df=len(vec) - 1)) if se > 1e-15 else 1.0
+    if se > 1e-15:
+        p = float(2.0 * student_t.sf(abs(m / se), df=len(vec) - 1))
+    else:
+        p = 0.0 if abs(m) > 1e-15 else 1.0
     return m, [m - half, m + half], p
 
 
@@ -1950,7 +2047,7 @@ def reduce_all(
     b1b_cells: list[dict[str, Any]],
 ) -> dict[str, Any]:
     for st in ("b1a_search", "b1a_verify", "b1a_audit", "b1b_search", "b1b_verify", "b1b_audit"):
-        check_barrier(st)
+        check_barrier(st, force=True)
 
     b1a_rows: list[dict[str, Any]] = []
 
@@ -2162,7 +2259,7 @@ def run_worker_item(arg: tuple[str, int, dict[str, Any]]) -> None:
 
 
 def selftest() -> None:
-    """Deterministic single-process local wiring & bit-for-bit reconstruction selftest."""
+    """Deterministic single-process local wiring & archive-checked reconstruction selftest."""
     _pin_single_thread_env()
     from v2_or.acquisition import verification_kg as kg
     from v2_or.contracts import NominalTrajectoryExposure, SufficientStatsRecord
@@ -2641,11 +2738,161 @@ def selftest() -> None:
         assert abs(p253_b["contrasts"]["vs_unguarded_cascade_U"]["mean_arm_minus_comparator_sd"] - 0.18674921) < 1e-6
         assert abs(p253_b["contrasts"]["vs_prior_unthresholded_codesigned"]["mean_arm_minus_comparator_sd"]) < 1e-12
 
+    # 5. Zero-SE paired t-test edge cases + upstream SHA-256 receipt linkage across B1a and B1b
+    m_pos, ci_pos, p_pos = _paired_vec_stats(np.full(24, 0.25))
+    assert abs(m_pos - 0.25) < 1e-12 and ci_pos == [0.25, 0.25] and p_pos == 0.0
+    m_neg, ci_neg, p_neg = _paired_vec_stats(np.full(24, -0.10))
+    assert abs(m_neg + 0.10) < 1e-12 and np.allclose(ci_neg, [-0.10, -0.10], rtol=0.0, atol=1e-12) and p_neg == 0.0
+    m_zero, ci_zero, p_zero = _paired_vec_stats(np.zeros(24))
+    assert m_zero == 0.0 and ci_zero == [0.0, 0.0] and p_zero == 1.0
+
+    with tempfile.TemporaryDirectory() as tmpd, patch.object(module, "OUT", Path(tmpd) / "linkage"):
+        _VALIDATED_STAGE_SEALS.clear()
+        pol0 = [0.2, 0.3]
+        pol1 = [0.4, 0.5]
+        # Construct complete synthetic B1a and B1b stage chains to test barrier, cache reuse, and linkage tamper.
+        for i, st in enumerate(b1a_streams):
+            s_doc = {
+                "stage": "b1a_search", "idx": i, "cell_id": st["cell_id"], "stream_idx": i, "job_id": st["cell_id"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": False,
+                "archived_sv_checked": True, "archived_sv_had_eval_records": False, "search_calls": 136,
+                "n_unique_evaluated": 8, "verif_seed": st["verif_seed"], "cascade_primary_policy": pol0,
+                "fair_nominees": {
+                    str(K): {
+                        "arm": arm, "K": K, "k_star": ks, "policy": pol0, "changed_vs_cascade_primary": False,
+                        "nomination_branch": "high_pow_pos_saving", "high_pow_count": 1, "j_ref": 1.0,
+                        "l2_vs_cascade_primary": 0.0, "a0_cascade_primary": 0.8, "a0_cascade_primary_slot0_112": 0.6,
+                        "a0_fair_primary": 0.8, "mf_cascade_primary": 0.9, "mf_fair_primary": 0.9,
+                    }
+                    for arm, K, ks in B1A_ARMS
+                },
+            }
+            save_json(cell_path("b1a_search", i), s_doc)
+            s_sha = _file_sha256(cell_path("b1a_search", i))
+            v_doc = {
+                "stage": "b1a_verify", "idx": i, "cell_id": st["cell_id"], "stream_idx": i, "job_id": st["cell_id"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": False,
+                "search_receipt_sha256": s_sha, "verif_seed": st["verif_seed"], "same_nominee_253_and_260": True,
+                "simulator_verification_calls_raw": REPLAY_MAX_K, "reconstruct_112_calls": OLD_K,
+                "coupled_ext_148_calls": COUPLED_EXT_PREFIX,
+                "arms": {
+                    str(K): {
+                        "arm": arm, "K": K, "k_star": ks, "configured_verification_calls": K,
+                        "observed_violations": 1, "sample_mean_112": [0.9, -0.5],
+                        "coupled_violation_positions260": [10], "violation_positions": [10],
+                        "certified": True, "deployed_policy": pol0,
+                    }
+                    for arm, K, ks in B1A_ARMS
+                },
+            }
+            save_json(cell_path("b1a_verify", i), v_doc)
+            v_sha = _file_sha256(cell_path("b1a_verify", i))
+            a_doc = {
+                "stage": "b1a_audit", "idx": i, "cell_id": st["cell_id"], "stream_idx": i, "job_id": st["cell_id"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": True,
+                "search_receipt_sha256": s_sha, "verify_receipt_sha256": v_sha,
+                "audit_calls_executed": 100, "verif_law_audit_calls_executed": 0,
+                "arms": {
+                    str(K): {
+                        "arm": arm, "K": K, "certified": True, "status_quo_loss": 0.9,
+                        "deployed_mc_obj": 0.9, "deployed_mc_viol_prob": 0.01,
+                        "safety_audit_class": "safe", "verif_law_viol_prob": None,
+                    }
+                    for arm, K, _ in B1A_ARMS
+                },
+            }
+            save_json(cell_path("b1a_audit", i), a_doc)
+        check_barrier("b1a_audit")
+
+        # Tamper 1: missing search_receipt_sha256 on 1 of 172 B1a verify cells fails barrier AND audit cache reuse.
+        v0_orig = read_json(cell_path("b1a_verify", 0))
+        v0_no_sha = copy.deepcopy(v0_orig)
+        del v0_no_sha["search_receipt_sha256"]
+        save_json(cell_path("b1a_verify", 0), v0_no_sha)
+        with np.testing.assert_raises_regex(ValueError, "search_receipt_sha256"):
+            check_barrier("b1a_verify")
+        with patch.object(module, "verify_v2_or_sealed_sha", return_value=SEALED_V2_OR_SHA256):
+            with np.testing.assert_raises_regex(ValueError, "search_receipt_sha256"):
+                run_worker_item(("b1a_audit", 0, b1a_streams[0]))
+        save_json(cell_path("b1a_verify", 0), v0_orig)
+        check_barrier("b1a_audit")
+
+        # Tamper 2: modifying B1a verify cell 0 without updating audit invalidates audit barrier & cache reuse.
+        v0_mut = copy.deepcopy(v0_orig)
+        v0_mut["arms"]["253"]["observed_violations"] = 7
+        v0_mut["arms"]["253"]["coupled_violation_positions260"] = [1, 2, 3, 4, 5, 6, 7]
+        v0_mut["arms"]["253"]["violation_positions"] = [1, 2, 3, 4, 5, 6, 7]
+        v0_mut["arms"]["253"]["certified"] = False
+        v0_mut["arms"]["253"]["deployed_policy"] = None
+        save_json(cell_path("b1a_verify", 0), v0_mut)
+        with np.testing.assert_raises_regex(ValueError, "verify_receipt_sha256"):
+            check_barrier("b1a_audit")
+        with patch.object(module, "verify_v2_or_sealed_sha", return_value=SEALED_V2_OR_SHA256):
+            with np.testing.assert_raises_regex(ValueError, "verify_receipt_sha256"):
+                run_worker_item(("b1a_audit", 0, b1a_streams[0]))
+
+        # B1b linkage check (all 344 cells): mutating search or verify invalidates verify/audit barrier & cache reuse.
+        for i, c in enumerate(b1b_cells):
+            s_doc = {
+                "stage": "b1b_search", "idx": i, "cell_id": c["cell_id"], "arm": c["arm"], "K": c["K"], "k_star": c["k_star"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": False,
+                "search_calls": 136, "verif_seed": c["verif_seed"], "shortlist": [["posterior_primary", pol0]],
+                "nom_diag": {
+                    "changed_vs_unthresh_codesigned": False, "high_pow_count": 1, "unthresh_policy": pol0,
+                    "n_unique_evaluated": 8, "nomination_branch": "high_pow_pos_saving", "j_ref": 1.0,
+                    "l2_vs_unthresh_codesigned": 0.0, "a0_unthresh_primary": 0.8, "a0_fair_primary": 0.8,
+                    "mf_unthresh_primary": 0.9, "mf_fair_primary": 0.9,
+                },
+            }
+            save_json(cell_path("b1b_search", i), s_doc)
+            s_sha = _file_sha256(cell_path("b1b_search", i))
+            v_doc = {
+                "stage": "b1b_verify", "idx": i, "cell_id": c["cell_id"], "arm": c["arm"], "K": c["K"], "k_star": c["k_star"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": False,
+                "search_receipt_sha256": s_sha, "verification_calls": c["K"], "observed_violations": 1,
+                "certified": True, "deployed_policy": pol0,
+            }
+            save_json(cell_path("b1b_verify", i), v_doc)
+            v_sha = _file_sha256(cell_path("b1b_verify", i))
+            a_doc = {
+                "stage": "b1b_audit", "idx": i, "cell_id": c["cell_id"], "arm": c["arm"],
+                "execution_code_sha256": SEALED_V2_OR_SHA256, "wall_seconds": 0.1, "truth_used": True,
+                "search_receipt_sha256": s_sha, "verify_receipt_sha256": v_sha,
+                "certified": True, "status_quo_loss": 0.9, "deployed_mc_obj": 0.9,
+                "deployed_mc_viol_prob": 0.01, "safety_audit_class": "safe", "verif_law_viol_prob": None,
+                "audit_calls": 100, "verif_law_audit_calls": 0,
+            }
+            save_json(cell_path("b1b_audit", i), a_doc)
+        check_barrier("b1b_audit")
+        s0_b = read_json(cell_path("b1b_search", 0))
+        s0_b_mut = copy.deepcopy(s0_b)
+        s0_b_mut["shortlist"] = [["posterior_primary", pol1]]
+        s0_b_mut["nom_diag"]["changed_vs_unthresh_codesigned"] = True
+        save_json(cell_path("b1b_search", 0), s0_b_mut)
+        with np.testing.assert_raises_regex(ValueError, "search_receipt_sha256"):
+            check_barrier("b1b_verify")
+        with patch.object(module, "verify_v2_or_sealed_sha", return_value=SEALED_V2_OR_SHA256):
+            with np.testing.assert_raises_regex(ValueError, "search_receipt_sha256"):
+                run_worker_item(("b1b_verify", 0, clean_cells[0]))
+        save_json(cell_path("b1b_search", 0), s0_b)
+        v0_b = read_json(cell_path("b1b_verify", 0))
+        v0_b_mut = copy.deepcopy(v0_b)
+        v0_b_mut["observed_violations"] = v0_b_mut["k_star"] + 1
+        v0_b_mut["certified"] = False
+        v0_b_mut["deployed_policy"] = None
+        save_json(cell_path("b1b_verify", 0), v0_b_mut)
+        with np.testing.assert_raises_regex(ValueError, "verify_receipt_sha256"):
+            check_barrier("b1b_audit")
+        with patch.object(module, "verify_v2_or_sealed_sha", return_value=SEALED_V2_OR_SHA256):
+            with np.testing.assert_raises_regex(ValueError, "verify_receipt_sha256"):
+                run_worker_item(("b1b_audit", 0, b1b_cells[0]))
+        _VALIDATED_STAGE_SEALS.clear()
+
     print(f"B1 selftest v2_or SHA-256 verified: {code_sha}")
     print(
         "Plan B Experiment B1 fair single-slot wiring selftest PASSED "
         "(172 B1a streams, 344 B1b cells, frozen-state and coupled-draw fixtures, five nomination branches, "
-        "B1b spy, summarize parity, path/SHA/barrier checks)!"
+        "B1b spy, summarize parity, zero-SE t-test, upstream SHA-256 receipt linkage, path/SHA/barrier checks)!"
     )
 
 
