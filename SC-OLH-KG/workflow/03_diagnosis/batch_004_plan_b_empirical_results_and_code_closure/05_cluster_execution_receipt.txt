@@ -1,0 +1,21 @@
+Plan B Cluster Confirmation Execution Receipt — Code Hub Round 4
+Date: 2026-12-02
+Frozen Pushed Code Commit Executed: b7366a074ddffc96f24aed8635de08f19ac1b34c
+Untouched Sealed SC-OLH-KG/v2_or SHA-256: fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b
+Remote Script SHA-256 Parity Verified Before Wave 1:
+- scripts/run_plan_b_fair_single_slot.py:    b212ec785e9708f8740e1de568868a24393057a6438e2c8075b469039648c9df
+- scripts/run_plan_b_facsize_diagnostics.py: c2f062bf24a59c276eda29469d6e1a641214bd60f8bd0da51d8690974a1c01c0
+
+Cluster Execution Pool & Barriers (scheduleurm, explicit node001-node006, vram=0, OMP/MKL/OpenBLAS/NUMEXPR=1):
+- Wave 1 (15 shards: t227946..t227960): 15 done, 0 failed, 0 cancelled -> SEALED (48/48 B2 stage1, 172/172 B1a search, 344/344 B1b search)
+- Wave 2 (15 shards: t227961..t227975): 15 done, 0 failed, 0 cancelled -> SEALED (48/48 B2 stage2, 172/172 B1a verify, 344/344 B1b verify)
+- Wave 3 (10 shards: t227977..t227981, t227983..t227987) + B2 reduce + B1 reduce: 10 done, 0 failed, 0 cancelled -> SEALED (172/172 B1a audit, 344/344 B1b audit)
+- Total shards: 40/40 done, 0 failed, 0 cancelled. Raw stages/ retained on NFS per AGENTS.md.
+
+Fetched Compact Output Files & SHA-256 Digests:
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_fair_single_slot_v1/summary.json:           126,131 B (a7e3bb0fa498...)
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_fair_single_slot_v1/b1a_paired_rows.csv:    222,511 B (b85fe54db89e...)
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_fair_single_slot_v1/b1b_paired_rows.csv:    233,469 B (a5f4660b464e...)
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_facsize_diagnostics_v1/summary.json:         32,750 B (d34b6f5bea5b...)
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_facsize_diagnostics_v1/per_run_ledger.csv:   84,702 B (e8d343b5f2ec...)
+- SC-OLH-KG/paper_artifacts/v2_or_plan_b_facsize_diagnostics_v1/step_telemetry_by_arm.csv: 90,309 B (207dce98886f...)

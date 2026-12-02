@@ -1,0 +1,3143 @@
+{
+  "experiment": "v2_or_plan_b_fair_single_slot_v1",
+  "sealed_v2_or_execution_sha256": "fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b",
+  "campaigns": [
+    "v2_or_eckg_sure_confirm_v1",
+    "v2_or_metaprior_opsd_confirm_v1"
+  ],
+  "alpha": 0.05,
+  "delta": 0.05,
+  "streams_per_arm": 172,
+  "tasks": 86,
+  "b1a_csv_sha256": "b85fe54db89e90429863f5005680d8dbf08ec2014d5a8dc62788fc9ddc4bb3ef",
+  "b1b_csv_sha256": "a5f4660b464e055efb3ce15624b3c847c911cacb7d6bbd5cc56b62697baec5bc",
+  "verification_draws": {
+    "b1a": {
+      "raw_executed_draws": 69866,
+      "raw_draws_per_coupled_execution": {
+        "initial": 112,
+        "extension": 274,
+        "total": 386
+      },
+      "retained_decision_prefix_draws_per_stream_by_K": {
+        "253": 253,
+        "260": 260
+      },
+      "retained_decision_prefix_draws_by_K": {
+        "253": 43516,
+        "260": 44720
+      }
+    },
+    "b1b": {
+      "raw_executed_draws": 88236,
+      "retained_decision_prefix_draws_by_K": {
+        "253": 43516,
+        "260": 44720
+      }
+    }
+  },
+  "fees": {
+    "new_source_fit_calls": 0,
+    "b1a_reconstruct_search_calls": 23392,
+    "b1a_reconstruct_112_verif_calls": 20272,
+    "b1a_coupled_ext_148_verif_calls": 26788,
+    "b1a_simulator_verification_calls_raw": 69866,
+    "b1a_retained_decision_prefix_draws_by_K": {
+      "253": 43516,
+      "260": 44720
+    },
+    "b1a_audit_calls": 434000,
+    "b1a_verif_law_audit_calls": 176000,
+    "b1b_search_calls": 46784,
+    "b1b_verification_calls": 88236,
+    "b1b_simulator_verification_calls_raw": 88236,
+    "b1b_retained_decision_prefix_draws_by_K": {
+      "253": 43516,
+      "260": 44720
+    },
+    "b1b_audit_calls": 810000,
+    "b1b_verif_law_audit_calls": 328000
+  },
+  "b1a_fair_frozen_replay": {
+    "anchor_sd_by_family": {
+      "Inventory_CrossHorizon": 0.16837938574552386,
+      "Queueing_CrossHorizon": 0.3080800167968739,
+      "OPSD_EuroGrid": 0.0190695927098267,
+      "Traffic_Ingolstadt": 0.072755063305107
+    },
+    "arms": {
+      "B1a-FairFrozen-K253": {
+        "K": 253,
+        "k_star": 6,
+        "fwer_at_alpha": 0.028712838948139616,
+        "total_calls": 389,
+        "pooled": {
+          "streams": 172,
+          "tasks": 86,
+          "df": 85,
+          "single_certified": 141,
+          "cascade_certified": 155,
+          "unguarded_certified": 155,
+          "prior_codesigned_certified": 139,
+          "frozen_casc_prim_certified": 140,
+          "single_only": 2,
+          "cascade_only": 16,
+          "single_audit_risk_gt_5pct": 4,
+          "single_audit_confidently_unsafe": 2,
+          "single_verif_law_gt_5pct": 0,
+          "certified_audit_risk_mean": 0.0058049645390070926,
+          "certified_audit_risk_p90": 0.0165,
+          "nominee_changed_streams": 18,
+          "nominee_changed_tasks": 17,
+          "mean_nominee_l2_shift": 0.10495989231395077,
+          "mean_a0_reference_primary": 0.8416158032019146,
+          "mean_a0_fair_primary": 0.8355854554771788,
+          "median_a0_reference_primary": 0.9978111224334344,
+          "median_a0_fair_primary": 0.9989754137677599,
+          "high_pow_nonempty_streams": 147,
+          "nomination_branches": {
+            "high_pow_pos_saving": 143,
+            "high_pow_min_obj": 4,
+            "low_pow_penalized_a0": 22,
+            "mid_pow_j_hi_util": 3
+          },
+          "mean_single_minus_cascade_sd": 0.11901945208857775,
+          "paired_task_t_interval_95": [
+            0.048100701968708026,
+            0.18993820220844748
+          ],
+          "two_sided_p": 0.0012585518624614565,
+          "wins_cascade": 39,
+          "losses_cascade": 19,
+          "ties": 28,
+          "contrasts": {
+            "vs_cascade_kg": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 141,
+              "comparator_certified": 155,
+              "arm_only_certified": 2,
+              "comparator_only_certified": 16,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.1162790697674,
+              "mean_arm_minus_comparator_sd": 0.11901945208857775,
+              "paired_task_t_interval_95": [
+                0.048100701968708026,
+                0.18993820220844748
+              ],
+              "two_sided_p": 0.0012585518624614565,
+              "wins_comparator": 39,
+              "losses_comparator": 19,
+              "ties": 28
+            },
+            "vs_unguarded_cascade_U": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 141,
+              "comparator_certified": 155,
+              "arm_only_certified": 2,
+              "comparator_only_certified": 16,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 304.27906976744185,
+              "mean_arm_minus_comparator_sd": 0.104509856060649,
+              "paired_task_t_interval_95": [
+                0.03273865736486223,
+                0.17628105475643577
+              ],
+              "two_sided_p": 0.004814606771774012,
+              "wins_comparator": 22,
+              "losses_comparator": 17,
+              "ties": 47
+            },
+            "vs_prior_unthresholded_codesigned": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 141,
+              "comparator_certified": 139,
+              "arm_only_certified": 20,
+              "comparator_only_certified": 18,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.0,
+              "mean_arm_minus_comparator_sd": -0.0822394225297543,
+              "paired_task_t_interval_95": [
+                -0.19718899148231067,
+                0.03271014642280205
+              ],
+              "two_sided_p": 0.15854510888536713,
+              "wins_comparator": 46,
+              "losses_comparator": 37,
+              "ties": 3
+            },
+            "vs_frozen_cascade_primary_replay": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 141,
+              "comparator_certified": 140,
+              "arm_only_certified": 2,
+              "comparator_only_certified": 1,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.0,
+              "mean_arm_minus_comparator_sd": -0.005053029551021197,
+              "paired_task_t_interval_95": [
+                -0.014396695549198747,
+                0.004290636447156353
+              ],
+              "two_sided_p": 0.28530552228157097,
+              "wins_comparator": 6,
+              "losses_comparator": 10,
+              "ties": 70
+            }
+          }
+        },
+        "families": {
+          "Inventory_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.16837938574552386,
+            "single_certified": 40,
+            "cascade_certified": 47,
+            "unguarded_certified": 47,
+            "prior_codesigned_certified": 45,
+            "frozen_casc_prim_certified": 39,
+            "single_only": 0,
+            "cascade_only": 7,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.006750000000000001,
+            "certified_audit_risk_p90": 0.0165,
+            "nominee_changed_streams": 8,
+            "nominee_changed_tasks": 8,
+            "mean_nominee_l2_shift": 0.16957892707458525,
+            "mean_a0_reference_primary": 0.9758633530744852,
+            "mean_a0_fair_primary": 0.9616667339576149,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 1.8183786735520482,
+            "cascade_mean_loss": 1.80647437267022,
+            "mean_single_minus_cascade_native": 0.011904300881828145,
+            "ci95_native": [
+              -0.0007841821470845247,
+              0.024592783910740816
+            ],
+            "mean_single_minus_cascade_sd": 0.07069927728456869,
+            "ci95_sd": [
+              -0.004657233684589396,
+              0.14605578825372678
+            ],
+            "two_sided_p": 0.06463459311292777,
+            "wins_cascade": 11,
+            "losses_cascade": 9,
+            "ties": 4,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 40,
+                "comparator_certified": 47,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 7,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8183786735520482,
+                "comparator_mean_loss": 1.80647437267022,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 390.8333333333333,
+                "mean_arm_minus_comparator_native": 0.011904300881828145,
+                "ci95_native": [
+                  -0.0007841821470845247,
+                  0.024592783910740816
+                ],
+                "mean_arm_minus_comparator_sd": 0.07069927728456869,
+                "ci95_sd": [
+                  -0.004657233684589396,
+                  0.14605578825372678
+                ],
+                "two_sided_p": 0.06463459311292777,
+                "wins_comparator": 11,
+                "losses_comparator": 9,
+                "ties": 4
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 40,
+                "comparator_certified": 47,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 7,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8183786735520482,
+                "comparator_mean_loss": 1.8077313670384374,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 308.1666666666667,
+                "mean_arm_minus_comparator_native": 0.010647306513610816,
+                "ci95_native": [
+                  -0.0019345508802879642,
+                  0.023229163907509596
+                ],
+                "mean_arm_minus_comparator_sd": 0.06323402634157584,
+                "ci95_sd": [
+                  -0.011489238256348691,
+                  0.13795729093950038
+                ],
+                "two_sided_p": 0.09334663895847935,
+                "wins_comparator": 7,
+                "losses_comparator": 9,
+                "ties": 8
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 40,
+                "comparator_certified": 45,
+                "arm_only_certified": 3,
+                "comparator_only_certified": 8,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8183786735520482,
+                "comparator_mean_loss": 1.8057113645244314,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.012667309027616777,
+                "ci95_native": [
+                  -0.0038071145299944775,
+                  0.02914173258522803
+                ],
+                "mean_arm_minus_comparator_sd": 0.07523075922584259,
+                "ci95_sd": [
+                  -0.022610336254274443,
+                  0.17307185470595962
+                ],
+                "two_sided_p": 0.12535067033014208,
+                "wins_comparator": 15,
+                "losses_comparator": 9,
+                "ties": 0
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 40,
+                "comparator_certified": 39,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8183786735520482,
+                "comparator_mean_loss": 1.821991639507492,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.003612965955443868,
+                "ci95_native": [
+                  -0.008986937503505571,
+                  0.001761005592617835
+                ],
+                "mean_arm_minus_comparator_sd": -0.021457293833487656,
+                "ci95_sd": [
+                  -0.053373145790469645,
+                  0.010458558123494333
+                ],
+                "two_sided_p": 0.17760407325797115,
+                "wins_comparator": 2,
+                "losses_comparator": 5,
+                "ties": 17
+              }
+            }
+          },
+          "Queueing_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.3080800167968739,
+            "single_certified": 46,
+            "cascade_certified": 48,
+            "unguarded_certified": 48,
+            "prior_codesigned_certified": 44,
+            "frozen_casc_prim_certified": 46,
+            "single_only": 0,
+            "cascade_only": 2,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0013804347826086958,
+            "certified_audit_risk_p90": 0.00625,
+            "nominee_changed_streams": 3,
+            "nominee_changed_tasks": 2,
+            "mean_nominee_l2_shift": 0.036498103063707175,
+            "mean_a0_reference_primary": 0.9958131647656492,
+            "mean_a0_fair_primary": 0.9973655441258739,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 2.600482294744291,
+            "cascade_mean_loss": 2.5649450787795494,
+            "mean_single_minus_cascade_native": 0.0355372159647418,
+            "ci95_native": [
+              -0.011564680700270544,
+              0.08263911262975414
+            ],
+            "mean_single_minus_cascade_sd": 0.11535060382761703,
+            "ci95_sd": [
+              -0.03753791245699478,
+              0.26823912011222883
+            ],
+            "two_sided_p": 0.13223789704450659,
+            "wins_cascade": 9,
+            "losses_cascade": 3,
+            "ties": 12,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.5649450787795494,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 365.8333333333333,
+                "mean_arm_minus_comparator_native": 0.0355372159647418,
+                "ci95_native": [
+                  -0.011564680700270544,
+                  0.08263911262975414
+                ],
+                "mean_arm_minus_comparator_sd": 0.11535060382761703,
+                "ci95_sd": [
+                  -0.03753791245699478,
+                  0.26823912011222883
+                ],
+                "two_sided_p": 0.13223789704450659,
+                "wins_comparator": 9,
+                "losses_comparator": 3,
+                "ties": 12
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.567806993906872,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 261.8333333333333,
+                "mean_arm_minus_comparator_native": 0.03267530083741932,
+                "ci95_native": [
+                  -0.014666558390793491,
+                  0.08001716006563213
+                ],
+                "mean_arm_minus_comparator_sd": 0.10606108496469958,
+                "ci95_sd": [
+                  -0.047606328197727796,
+                  0.25972849812712695
+                ],
+                "two_sided_p": 0.16679178225190908,
+                "wins_comparator": 2,
+                "losses_comparator": 1,
+                "ties": 21
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 44,
+                "arm_only_certified": 4,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.62764980052429,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.027167505779998786,
+                "ci95_native": [
+                  -0.11214842760374213,
+                  0.05781341604374457
+                ],
+                "mean_arm_minus_comparator_sd": -0.08818327804075365,
+                "ci95_sd": [
+                  -0.3640236999781939,
+                  0.18765714389668658
+                ],
+                "two_sided_p": 0.5149729290819716,
+                "wins_comparator": 9,
+                "losses_comparator": 15,
+                "ties": 0
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 46,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.5995442265581947,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.0009380681860963747,
+                "ci95_native": [
+                  -0.0018204782258857484,
+                  0.0036966145980784977
+                ],
+                "mean_arm_minus_comparator_sd": 0.0030448848836400516,
+                "ci95_sd": [
+                  -0.005909108434923396,
+                  0.011998878202203498
+                ],
+                "two_sided_p": 0.48882654880318543,
+                "wins_comparator": 1,
+                "losses_comparator": 1,
+                "ties": 22
+              }
+            }
+          },
+          "OPSD_EuroGrid": {
+            "streams": 28,
+            "tasks": 14,
+            "anchor_sd": 0.0190695927098267,
+            "single_certified": 21,
+            "cascade_certified": 25,
+            "unguarded_certified": 25,
+            "prior_codesigned_certified": 21,
+            "frozen_casc_prim_certified": 21,
+            "single_only": 0,
+            "cascade_only": 4,
+            "single_audit_risk_gt_5pct": 4,
+            "single_audit_confidently_unsafe": 2,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.011976190476190474,
+            "certified_audit_risk_p90": 0.05325,
+            "nominee_changed_streams": 4,
+            "nominee_changed_tasks": 4,
+            "mean_nominee_l2_shift": 0.23628205700028607,
+            "mean_a0_reference_primary": 0.9876617442864533,
+            "mean_a0_fair_primary": 0.9668772530114779,
+            "high_pow_nonempty_streams": 28,
+            "nomination_branches": {
+              "high_pow_pos_saving": 24,
+              "high_pow_min_obj": 4
+            },
+            "single_mean_loss": 0.05998669668792569,
+            "cascade_mean_loss": 0.05749550111342452,
+            "mean_single_minus_cascade_native": 0.0024911955745011657,
+            "ci95_native": [
+              -0.00034943860307942764,
+              0.0053318297520817595
+            ],
+            "mean_single_minus_cascade_sd": 0.1306370624904555,
+            "ci95_sd": [
+              -0.018324387332056602,
+              0.2795985123129676
+            ],
+            "two_sided_p": 0.08060324600828532,
+            "wins_cascade": 7,
+            "losses_cascade": 3,
+            "ties": 4,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05998669668792569,
+                "comparator_mean_loss": 0.05749550111342452,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 392.7142857142857,
+                "mean_arm_minus_comparator_native": 0.0024911955745011657,
+                "ci95_native": [
+                  -0.00034943860307942764,
+                  0.0053318297520817595
+                ],
+                "mean_arm_minus_comparator_sd": 0.1306370624904555,
+                "ci95_sd": [
+                  -0.018324387332056602,
+                  0.2795985123129676
+                ],
+                "two_sided_p": 0.08060324600828532,
+                "wins_comparator": 7,
+                "losses_comparator": 3,
+                "ties": 4
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05998669668792569,
+                "comparator_mean_loss": 0.05777344988393192,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 315.0,
+                "mean_arm_minus_comparator_native": 0.0022132468039937703,
+                "ci95_native": [
+                  -0.000653896548642798,
+                  0.005080390156630339
+                ],
+                "mean_arm_minus_comparator_sd": 0.1160615665825557,
+                "ci95_sd": [
+                  -0.03429001125471548,
+                  0.2664131444198269
+                ],
+                "two_sided_p": 0.11927712577133552,
+                "wins_comparator": 5,
+                "losses_comparator": 2,
+                "ties": 7
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 21,
+                "arm_only_certified": 3,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05998669668792569,
+                "comparator_mean_loss": 0.058798142591129296,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.0011885540967964032,
+                "ci95_native": [
+                  -0.0012604069799289112,
+                  0.003637515173521718
+                ],
+                "mean_arm_minus_comparator_sd": 0.062327188361182596,
+                "ci95_sd": [
+                  -0.06609511797697781,
+                  0.190749494699343
+                ],
+                "two_sided_p": 0.31351479994535797,
+                "wins_comparator": 10,
+                "losses_comparator": 3,
+                "ties": 1
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 21,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05998669668792569,
+                "comparator_mean_loss": 0.0599941295339065,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -7.432845980823761e-06,
+                "ci95_native": [
+                  -0.00022325737500505048,
+                  0.00020839168304340297
+                ],
+                "mean_arm_minus_comparator_sd": -0.00038977476309672666,
+                "ci95_sd": [
+                  -0.011707506206464723,
+                  0.010927956680271269
+                ],
+                "two_sided_p": 0.9418235323482068,
+                "wins_comparator": 2,
+                "losses_comparator": 2,
+                "ties": 10
+              }
+            }
+          },
+          "Traffic_Ingolstadt": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.072755063305107,
+            "single_certified": 34,
+            "cascade_certified": 35,
+            "unguarded_certified": 35,
+            "prior_codesigned_certified": 29,
+            "frozen_casc_prim_certified": 34,
+            "single_only": 2,
+            "cascade_only": 3,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.00686764705882353,
+            "certified_audit_risk_p90": 0.01735,
+            "nominee_changed_streams": 3,
+            "nominee_changed_tasks": 3,
+            "mean_nominee_l2_shift": 0.03219805073653098,
+            "mean_a0_reference_primary": 0.4679774261329626,
+            "mean_a0_fair_primary": 0.47113720645303925,
+            "high_pow_nonempty_streams": 23,
+            "nomination_branches": {
+              "high_pow_pos_saving": 23,
+              "low_pow_penalized_a0": 22,
+              "mid_pow_j_hi_util": 3
+            },
+            "single_mean_loss": 1.090938122608798,
+            "cascade_mean_loss": 1.0789894468284336,
+            "mean_single_minus_cascade_native": 0.011948675780364603,
+            "ci95_native": [
+              -0.0017604402766185148,
+              0.02565779183734772
+            ],
+            "mean_single_minus_cascade_sd": 0.1642315357524522,
+            "ci95_sd": [
+              -0.024196807708569995,
+              0.3526598792134744
+            ],
+            "two_sided_p": 0.08450472897654872,
+            "wins_cascade": 12,
+            "losses_cascade": 4,
+            "ties": 8,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 34,
+                "comparator_certified": 35,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.090938122608798,
+                "comparator_mean_loss": 1.0789894468284336,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 408.5833333333333,
+                "mean_arm_minus_comparator_native": 0.011948675780364603,
+                "ci95_native": [
+                  -0.0017604402766185148,
+                  0.02565779183734772
+                ],
+                "mean_arm_minus_comparator_sd": 0.1642315357524522,
+                "ci95_sd": [
+                  -0.024196807708569995,
+                  0.3526598792134744
+                ],
+                "two_sided_p": 0.08450472897654872,
+                "wins_comparator": 12,
+                "losses_comparator": 4,
+                "ties": 8
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 34,
+                "comparator_certified": 35,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.090938122608798,
+                "comparator_mean_loss": 1.0809345954023746,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 336.5833333333333,
+                "mean_arm_minus_comparator_native": 0.010003527206423451,
+                "ci95_native": [
+                  -0.004043463691018091,
+                  0.024050518103864993
+                ],
+                "mean_arm_minus_comparator_sd": 0.13749595907122603,
+                "ci95_sd": [
+                  -0.05557638887703725,
+                  0.3305683070194893
+                ],
+                "two_sided_p": 0.15425484193506797,
+                "wins_comparator": 8,
+                "losses_comparator": 5,
+                "ties": 11
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 34,
+                "comparator_certified": 29,
+                "arm_only_certified": 10,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.090938122608798,
+                "comparator_mean_loss": 1.1140812370002937,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.023143114391495728,
+                "ci95_native": [
+                  -0.043917498262768306,
+                  -0.0023687305202231453
+                ],
+                "mean_arm_minus_comparator_sd": -0.318096271794065,
+                "ci95_sd": [
+                  -0.6036349398610934,
+                  -0.032557603727036644
+                ],
+                "two_sided_p": 0.03056289046507585,
+                "wins_comparator": 12,
+                "losses_comparator": 10,
+                "ties": 2
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 34,
+                "comparator_certified": 34,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.090938122608798,
+                "comparator_mean_loss": 1.0908993377330807,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 3.878487571739216e-05,
+                "ci95_native": [
+                  -0.00044147023610346085,
+                  0.0005190399875382452
+                ],
+                "mean_arm_minus_comparator_sd": 0.0005330883371614036,
+                "ci95_sd": [
+                  -0.006067897078889243,
+                  0.007134073753212051
+                ],
+                "two_sided_p": 0.868780974172137,
+                "wins_comparator": 1,
+                "losses_comparator": 2,
+                "ties": 21
+              }
+            }
+          }
+        }
+      },
+      "B1a-FairFrozen-K260": {
+        "K": 260,
+        "k_star": 7,
+        "fwer_at_alpha": 0.049807930227918656,
+        "total_calls": 396,
+        "pooled": {
+          "streams": 172,
+          "tasks": 86,
+          "df": 85,
+          "single_certified": 143,
+          "cascade_certified": 155,
+          "unguarded_certified": 155,
+          "prior_codesigned_certified": 144,
+          "frozen_casc_prim_certified": 144,
+          "single_only": 2,
+          "cascade_only": 14,
+          "single_audit_risk_gt_5pct": 4,
+          "single_audit_confidently_unsafe": 2,
+          "single_verif_law_gt_5pct": 0,
+          "certified_audit_risk_mean": 0.006555944055944056,
+          "certified_audit_risk_p90": 0.019099999999999995,
+          "nominee_changed_streams": 18,
+          "nominee_changed_tasks": 17,
+          "mean_nominee_l2_shift": 0.13744521971202936,
+          "mean_a0_reference_primary": 0.8500619611521967,
+          "mean_a0_fair_primary": 0.8420312928086212,
+          "median_a0_reference_primary": 0.9992126474901089,
+          "median_a0_fair_primary": 0.9994027303320775,
+          "high_pow_nonempty_streams": 147,
+          "nomination_branches": {
+            "high_pow_pos_saving": 143,
+            "high_pow_min_obj": 4,
+            "low_pow_penalized_a0": 21,
+            "mid_pow_j_hi_util": 4
+          },
+          "mean_single_minus_cascade_sd": 0.08410050292174226,
+          "paired_task_t_interval_95": [
+            0.02322073062630567,
+            0.14498027521717885
+          ],
+          "two_sided_p": 0.00734868860827985,
+          "wins_cascade": 37,
+          "losses_cascade": 21,
+          "ties": 28,
+          "contrasts": {
+            "vs_cascade_kg": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 155,
+              "arm_only_certified": 2,
+              "comparator_only_certified": 14,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 389.1162790697674,
+              "mean_arm_minus_comparator_sd": 0.08410050292174226,
+              "paired_task_t_interval_95": [
+                0.02322073062630567,
+                0.14498027521717885
+              ],
+              "two_sided_p": 0.00734868860827985,
+              "wins_comparator": 37,
+              "losses_comparator": 21,
+              "ties": 28
+            },
+            "vs_unguarded_cascade_U": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 155,
+              "arm_only_certified": 2,
+              "comparator_only_certified": 14,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 304.27906976744185,
+              "mean_arm_minus_comparator_sd": 0.06959090689381353,
+              "paired_task_t_interval_95": [
+                0.00846539422746663,
+                0.13071641956016045
+              ],
+              "two_sided_p": 0.026144079907654286,
+              "wins_comparator": 20,
+              "losses_comparator": 19,
+              "ties": 47
+            },
+            "vs_prior_unthresholded_codesigned": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 144,
+              "arm_only_certified": 13,
+              "comparator_only_certified": 14,
+              "comparator_audit_risk_gt_5pct": 6,
+              "comparator_audit_confidently_unsafe": 3,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 396.0,
+              "mean_arm_minus_comparator_sd": -0.09408049547798499,
+              "paired_task_t_interval_95": [
+                -0.214089735945647,
+                0.02592874498967704
+              ],
+              "two_sided_p": 0.12278541624780465,
+              "wins_comparator": 38,
+              "losses_comparator": 45,
+              "ties": 3
+            },
+            "vs_frozen_cascade_primary_replay": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 144,
+              "arm_only_certified": 1,
+              "comparator_only_certified": 2,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 396.0,
+              "mean_arm_minus_comparator_sd": -0.003095905469637192,
+              "paired_task_t_interval_95": [
+                -0.010043023113578364,
+                0.0038512121743039794
+              ],
+              "two_sided_p": 0.378090823039567,
+              "wins_comparator": 6,
+              "losses_comparator": 11,
+              "ties": 69
+            }
+          }
+        },
+        "families": {
+          "Inventory_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.16837938574552386,
+            "single_certified": 41,
+            "cascade_certified": 47,
+            "unguarded_certified": 47,
+            "prior_codesigned_certified": 47,
+            "frozen_casc_prim_certified": 41,
+            "single_only": 0,
+            "cascade_only": 6,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.008329268292682927,
+            "certified_audit_risk_p90": 0.0245,
+            "nominee_changed_streams": 6,
+            "nominee_changed_tasks": 6,
+            "mean_nominee_l2_shift": 0.10951267013200533,
+            "mean_a0_reference_primary": 0.9862234750679867,
+            "mean_a0_fair_primary": 0.9701200589498051,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 1.8137411580546772,
+            "cascade_mean_loss": 1.80647437267022,
+            "mean_single_minus_cascade_native": 0.007266785384457121,
+            "ci95_native": [
+              -0.004588377214689889,
+              0.019121947983604132
+            ],
+            "mean_single_minus_cascade_sd": 0.043157215191648245,
+            "ci95_sd": [
+              -0.027250231341409102,
+              0.11356466172470558
+            ],
+            "two_sided_p": 0.2174798093454229,
+            "wins_cascade": 10,
+            "losses_cascade": 10,
+            "ties": 4,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 41,
+                "comparator_certified": 47,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 6,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8137411580546772,
+                "comparator_mean_loss": 1.80647437267022,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 390.8333333333333,
+                "mean_arm_minus_comparator_native": 0.007266785384457121,
+                "ci95_native": [
+                  -0.004588377214689889,
+                  0.019121947983604132
+                ],
+                "mean_arm_minus_comparator_sd": 0.043157215191648245,
+                "ci95_sd": [
+                  -0.027250231341409102,
+                  0.11356466172470558
+                ],
+                "two_sided_p": 0.2174798093454229,
+                "wins_comparator": 10,
+                "losses_comparator": 10,
+                "ties": 4
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 41,
+                "comparator_certified": 47,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 6,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8137411580546772,
+                "comparator_mean_loss": 1.8077313670384374,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 308.1666666666667,
+                "mean_arm_minus_comparator_native": 0.006009791016239792,
+                "ci95_native": [
+                  -0.0056384372459731364,
+                  0.01765801927845272
+                ],
+                "mean_arm_minus_comparator_sd": 0.03569196424865539,
+                "ci95_sd": [
+                  -0.03348650561354732,
+                  0.10487043411085809
+                ],
+                "two_sided_p": 0.29690993195299475,
+                "wins_comparator": 6,
+                "losses_comparator": 10,
+                "ties": 8
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 41,
+                "comparator_certified": 47,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 7,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8137411580546772,
+                "comparator_mean_loss": 1.8010957708661097,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.012645387188567411,
+                "ci95_native": [
+                  -0.003947065008931537,
+                  0.02923783938606636
+                ],
+                "mean_arm_minus_comparator_sd": 0.07510056609707981,
+                "ci95_sd": [
+                  -0.023441497849961482,
+                  0.17364263004412112
+                ],
+                "two_sided_p": 0.12855327320737017,
+                "wins_comparator": 12,
+                "losses_comparator": 12,
+                "ties": 0
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 41,
+                "comparator_certified": 41,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8137411580546772,
+                "comparator_mean_loss": 1.8151534119324817,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.0014122538778046552,
+                "ci95_native": [
+                  -0.00319349281923024,
+                  0.00036898506362092976
+                ],
+                "mean_arm_minus_comparator_sd": -0.008387332401479545,
+                "ci95_sd": [
+                  -0.018966055762055394,
+                  0.0021913909590963038
+                ],
+                "two_sided_p": 0.11458430860098112,
+                "wins_comparator": 1,
+                "losses_comparator": 5,
+                "ties": 18
+              }
+            }
+          },
+          "Queueing_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.3080800167968739,
+            "single_certified": 46,
+            "cascade_certified": 48,
+            "unguarded_certified": 48,
+            "prior_codesigned_certified": 44,
+            "frozen_casc_prim_certified": 46,
+            "single_only": 0,
+            "cascade_only": 2,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0013804347826086958,
+            "certified_audit_risk_p90": 0.00625,
+            "nominee_changed_streams": 3,
+            "nominee_changed_tasks": 2,
+            "mean_nominee_l2_shift": 0.036498103063707175,
+            "mean_a0_reference_primary": 0.9977412646462787,
+            "mean_a0_fair_primary": 0.9986241212055987,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 2.600482294744291,
+            "cascade_mean_loss": 2.5649450787795494,
+            "mean_single_minus_cascade_native": 0.0355372159647418,
+            "ci95_native": [
+              -0.011564680700270544,
+              0.08263911262975414
+            ],
+            "mean_single_minus_cascade_sd": 0.11535060382761703,
+            "ci95_sd": [
+              -0.03753791245699478,
+              0.26823912011222883
+            ],
+            "two_sided_p": 0.13223789704450659,
+            "wins_cascade": 9,
+            "losses_cascade": 3,
+            "ties": 12,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.5649450787795494,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 365.8333333333333,
+                "mean_arm_minus_comparator_native": 0.0355372159647418,
+                "ci95_native": [
+                  -0.011564680700270544,
+                  0.08263911262975414
+                ],
+                "mean_arm_minus_comparator_sd": 0.11535060382761703,
+                "ci95_sd": [
+                  -0.03753791245699478,
+                  0.26823912011222883
+                ],
+                "two_sided_p": 0.13223789704450659,
+                "wins_comparator": 9,
+                "losses_comparator": 3,
+                "ties": 12
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.567806993906872,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 261.8333333333333,
+                "mean_arm_minus_comparator_native": 0.03267530083741932,
+                "ci95_native": [
+                  -0.014666558390793491,
+                  0.08001716006563213
+                ],
+                "mean_arm_minus_comparator_sd": 0.10606108496469958,
+                "ci95_sd": [
+                  -0.047606328197727796,
+                  0.25972849812712695
+                ],
+                "two_sided_p": 0.16679178225190908,
+                "wins_comparator": 2,
+                "losses_comparator": 1,
+                "ties": 21
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 44,
+                "arm_only_certified": 4,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.6276158893332675,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.027133594588976406,
+                "ci95_native": [
+                  -0.08651154396623795,
+                  0.03224435478828513
+                ],
+                "mean_arm_minus_comparator_sd": -0.08807320536750805,
+                "ci95_sd": [
+                  -0.28080868361961137,
+                  0.10466227288459527
+                ],
+                "two_sided_p": 0.35433029818123607,
+                "wins_comparator": 12,
+                "losses_comparator": 12,
+                "ties": 0
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 46,
+                "comparator_certified": 46,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.600482294744291,
+                "comparator_mean_loss": 2.5995442265581947,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.0009380681860963747,
+                "ci95_native": [
+                  -0.0018204782258857484,
+                  0.0036966145980784977
+                ],
+                "mean_arm_minus_comparator_sd": 0.0030448848836400516,
+                "ci95_sd": [
+                  -0.005909108434923396,
+                  0.011998878202203498
+                ],
+                "two_sided_p": 0.48882654880318543,
+                "wins_comparator": 1,
+                "losses_comparator": 1,
+                "ties": 22
+              }
+            }
+          },
+          "OPSD_EuroGrid": {
+            "streams": 28,
+            "tasks": 14,
+            "anchor_sd": 0.0190695927098267,
+            "single_certified": 20,
+            "cascade_certified": 25,
+            "unguarded_certified": 25,
+            "prior_codesigned_certified": 21,
+            "frozen_casc_prim_certified": 21,
+            "single_only": 0,
+            "cascade_only": 5,
+            "single_audit_risk_gt_5pct": 4,
+            "single_audit_confidently_unsafe": 2,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.012199999999999999,
+            "certified_audit_risk_p90": 0.05378750000000001,
+            "nominee_changed_streams": 5,
+            "nominee_changed_tasks": 5,
+            "mean_nominee_l2_shift": 0.5210521997781455,
+            "mean_a0_reference_primary": 0.991935201242178,
+            "mean_a0_fair_primary": 0.9651886875499518,
+            "high_pow_nonempty_streams": 28,
+            "nomination_branches": {
+              "high_pow_pos_saving": 24,
+              "high_pow_min_obj": 4
+            },
+            "single_mean_loss": 0.05967787525983863,
+            "cascade_mean_loss": 0.05749550111342452,
+            "mean_single_minus_cascade_native": 0.002182374146414098,
+            "ci95_native": [
+              -0.0006737785963037471,
+              0.005038526889131943
+            ],
+            "mean_single_minus_cascade_sd": 0.11444261970469378,
+            "ci95_sd": [
+              -0.035332615990091035,
+              0.2642178553994786
+            ],
+            "two_sided_p": 0.12273216157347976,
+            "wins_cascade": 7,
+            "losses_cascade": 3,
+            "ties": 4,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05967787525983863,
+                "comparator_mean_loss": 0.05749550111342452,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 392.7142857142857,
+                "mean_arm_minus_comparator_native": 0.002182374146414098,
+                "ci95_native": [
+                  -0.0006737785963037471,
+                  0.005038526889131943
+                ],
+                "mean_arm_minus_comparator_sd": 0.11444261970469378,
+                "ci95_sd": [
+                  -0.035332615990091035,
+                  0.2642178553994786
+                ],
+                "two_sided_p": 0.12273216157347976,
+                "wins_comparator": 7,
+                "losses_comparator": 3,
+                "ties": 4
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05967787525983863,
+                "comparator_mean_loss": 0.05777344988393192,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 315.0,
+                "mean_arm_minus_comparator_native": 0.0019044253759067029,
+                "ci95_native": [
+                  -0.0011134024858967316,
+                  0.004922253237710138
+                ],
+                "mean_arm_minus_comparator_sd": 0.09986712379679397,
+                "ci95_sd": [
+                  -0.05838627509453767,
+                  0.2581205226881256
+                ],
+                "two_sided_p": 0.19592762490838328,
+                "wins_comparator": 5,
+                "losses_comparator": 3,
+                "ties": 6
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 21,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 6,
+                "comparator_audit_confidently_unsafe": 3,
+                "arm_mean_loss": 0.05967787525983863,
+                "comparator_mean_loss": 0.05875969772063642,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.0009181775392022014,
+                "ci95_native": [
+                  -0.0014523970176205366,
+                  0.0032887520960249396
+                ],
+                "mean_arm_minus_comparator_sd": 0.04814877554930985,
+                "ci95_sd": [
+                  -0.07616298049575575,
+                  0.17246053159437547
+                ],
+                "two_sided_p": 0.4178441783280422,
+                "wins_comparator": 7,
+                "losses_comparator": 6,
+                "ties": 1
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 21,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05967787525983863,
+                "comparator_mean_loss": 0.0599941295339065,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.00031625427406789135,
+                "ci95_native": [
+                  -0.0009802830286160065,
+                  0.0003477744804802237
+                ],
+                "mean_arm_minus_comparator_sd": -0.01658421754885846,
+                "ci95_sd": [
+                  -0.05140555666460875,
+                  0.01823712156689183
+                ],
+                "two_sided_p": 0.3222861804687701,
+                "wins_comparator": 2,
+                "losses_comparator": 3,
+                "ties": 9
+              }
+            }
+          },
+          "Traffic_Ingolstadt": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.072755063305107,
+            "single_certified": 36,
+            "cascade_certified": 35,
+            "unguarded_certified": 35,
+            "prior_codesigned_certified": 32,
+            "frozen_casc_prim_certified": 36,
+            "single_only": 2,
+            "cascade_only": 1,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.00801388888888889,
+            "certified_audit_risk_p90": 0.0195,
+            "nominee_changed_streams": 4,
+            "nominee_changed_tasks": 4,
+            "mean_nominee_l2_shift": 0.042554147568474504,
+            "mean_a0_reference_primary": 0.4834617536898354,
+            "mean_a0_fair_primary": 0.48550788467135036,
+            "high_pow_nonempty_streams": 23,
+            "nomination_branches": {
+              "high_pow_pos_saving": 23,
+              "low_pow_penalized_a0": 21,
+              "mid_pow_j_hi_util": 4
+            },
+            "single_mean_loss": 1.0845256794642302,
+            "cascade_mean_loss": 1.0789894468284336,
+            "mean_single_minus_cascade_native": 0.00553623263579682,
+            "ci95_native": [
+              -0.004064205923222175,
+              0.015136671194815815
+            ],
+            "mean_single_minus_cascade_sd": 0.07609412162257313,
+            "ci95_sd": [
+              -0.0558614856285458,
+              0.20804972887369205
+            ],
+            "two_sided_p": 0.24506150738480903,
+            "wins_cascade": 11,
+            "losses_cascade": 5,
+            "ties": 8,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 36,
+                "comparator_certified": 35,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.0845256794642302,
+                "comparator_mean_loss": 1.0789894468284336,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 408.5833333333333,
+                "mean_arm_minus_comparator_native": 0.00553623263579682,
+                "ci95_native": [
+                  -0.004064205923222175,
+                  0.015136671194815815
+                ],
+                "mean_arm_minus_comparator_sd": 0.07609412162257313,
+                "ci95_sd": [
+                  -0.0558614856285458,
+                  0.20804972887369205
+                ],
+                "two_sided_p": 0.24506150738480903,
+                "wins_comparator": 11,
+                "losses_comparator": 5,
+                "ties": 8
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 36,
+                "comparator_certified": 35,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.0845256794642302,
+                "comparator_mean_loss": 1.0809345954023746,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 336.5833333333333,
+                "mean_arm_minus_comparator_native": 0.0035910840618556678,
+                "ci95_native": [
+                  -0.005882138362983007,
+                  0.013064306486694342
+                ],
+                "mean_arm_minus_comparator_sd": 0.04935854494134698,
+                "ci95_sd": [
+                  -0.08084850862290588,
+                  0.17956559850559983
+                ],
+                "two_sided_p": 0.4409357665894851,
+                "wins_comparator": 7,
+                "losses_comparator": 5,
+                "ties": 12
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 36,
+                "comparator_certified": 32,
+                "arm_only_certified": 6,
+                "comparator_only_certified": 2,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.0845256794642302,
+                "comparator_mean_loss": 1.11015262626254,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.025626946798309763,
+                "ci95_native": [
+                  -0.05235915830153261,
+                  0.0011052647049130775
+                ],
+                "mean_arm_minus_comparator_sd": -0.35223592192944864,
+                "ci95_sd": [
+                  -0.7196634285363515,
+                  0.01519158467745424
+                ],
+                "two_sided_p": 0.059418294227876665,
+                "wins_comparator": 7,
+                "losses_comparator": 15,
+                "ties": 2
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 36,
+                "comparator_certified": 36,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.0845256794642302,
+                "comparator_mean_loss": 1.0842402676692877,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.00028541179494267116,
+                "ci95_native": [
+                  -0.00041271136671686316,
+                  0.0009835349566022055
+                ],
+                "mean_arm_minus_comparator_sd": 0.003922913155140322,
+                "ci95_sd": [
+                  -0.005672613670695455,
+                  0.013518439980976099
+                ],
+                "two_sided_p": 0.4064197704625788,
+                "wins_comparator": 2,
+                "losses_comparator": 2,
+                "ties": 20
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "b1b_fair_codesigned_closed_loop": {
+    "anchor_sd_by_family": {
+      "Inventory_CrossHorizon": 0.16837938574552386,
+      "Queueing_CrossHorizon": 0.3080800167968739,
+      "OPSD_EuroGrid": 0.0190695927098267,
+      "Traffic_Ingolstadt": 0.072755063305107
+    },
+    "arms": {
+      "B1b-FairCoDesigned-K253": {
+        "K": 253,
+        "k_star": 6,
+        "fwer_at_alpha": 0.028712838948139616,
+        "total_calls": 389,
+        "pooled": {
+          "streams": 172,
+          "tasks": 86,
+          "df": 85,
+          "single_certified": 139,
+          "cascade_certified": 155,
+          "unguarded_certified": 155,
+          "prior_codesigned_certified": 139,
+          "frozen_casc_prim_certified": 140,
+          "single_only": 6,
+          "cascade_only": 22,
+          "single_audit_risk_gt_5pct": 3,
+          "single_audit_confidently_unsafe": 2,
+          "single_verif_law_gt_5pct": 0,
+          "certified_audit_risk_mean": 0.005691546762589927,
+          "certified_audit_risk_p90": 0.015400000000000006,
+          "nominee_changed_streams": 12,
+          "nominee_changed_tasks": 10,
+          "mean_nominee_l2_shift": 0.17359272144027707,
+          "mean_a0_reference_primary": 0.8158908022486279,
+          "mean_a0_fair_primary": 0.8275633654662881,
+          "median_a0_reference_primary": 0.9957569477600667,
+          "median_a0_fair_primary": 0.9957569477600667,
+          "high_pow_nonempty_streams": 144,
+          "nomination_branches": {
+            "high_pow_pos_saving": 141,
+            "high_pow_min_obj": 3,
+            "mid_pow_j_hi_util": 11,
+            "low_pow_penalized_a0": 17
+          },
+          "mean_single_minus_cascade_sd": 0.201974018210292,
+          "paired_task_t_interval_95": [
+            0.08166231201234458,
+            0.32228572440823944
+          ],
+          "two_sided_p": 0.0012545404762288681,
+          "wins_cascade": 47,
+          "losses_cascade": 36,
+          "ties": 3,
+          "contrasts": {
+            "vs_cascade_kg": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 139,
+              "comparator_certified": 155,
+              "arm_only_certified": 6,
+              "comparator_only_certified": 22,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.1162790697674,
+              "mean_arm_minus_comparator_sd": 0.201974018210292,
+              "paired_task_t_interval_95": [
+                0.08166231201234458,
+                0.32228572440823944
+              ],
+              "two_sided_p": 0.0012545404762288681,
+              "wins_comparator": 47,
+              "losses_comparator": 36,
+              "ties": 3
+            },
+            "vs_unguarded_cascade_U": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 139,
+              "comparator_certified": 155,
+              "arm_only_certified": 6,
+              "comparator_only_certified": 22,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 304.27906976744185,
+              "mean_arm_minus_comparator_sd": 0.18746442218236334,
+              "paired_task_t_interval_95": [
+                0.06793695483278529,
+                0.3069918895319414
+              ],
+              "two_sided_p": 0.0024824202487472267,
+              "wins_comparator": 44,
+              "losses_comparator": 39,
+              "ties": 3
+            },
+            "vs_prior_unthresholded_codesigned": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 139,
+              "comparator_certified": 139,
+              "arm_only_certified": 0,
+              "comparator_only_certified": 0,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.0,
+              "mean_arm_minus_comparator_sd": 0.000715143591959963,
+              "paired_task_t_interval_95": [
+                -0.016755328346144585,
+                0.01818561553006451
+              ],
+              "two_sided_p": 0.9353242624330703,
+              "wins_comparator": 4,
+              "losses_comparator": 1,
+              "ties": 81
+            },
+            "vs_frozen_cascade_primary_replay": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 139,
+              "comparator_certified": 140,
+              "arm_only_certified": 19,
+              "comparator_only_certified": 20,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 389.0,
+              "comparator_mean_total_calls": 389.0,
+              "mean_arm_minus_comparator_sd": 0.07790153657069308,
+              "paired_task_t_interval_95": [
+                -0.03730721626255534,
+                0.1931102894039415
+              ],
+              "two_sided_p": 0.1823890945269921,
+              "wins_comparator": 38,
+              "losses_comparator": 45,
+              "ties": 3
+            }
+          }
+        },
+        "families": {
+          "Inventory_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.16837938574552386,
+            "single_certified": 45,
+            "cascade_certified": 47,
+            "unguarded_certified": 47,
+            "prior_codesigned_certified": 45,
+            "frozen_casc_prim_certified": 39,
+            "single_only": 1,
+            "cascade_only": 3,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.006577777777777778,
+            "certified_audit_risk_p90": 0.014600000000000002,
+            "nominee_changed_streams": 2,
+            "nominee_changed_tasks": 2,
+            "mean_nominee_l2_shift": 0.04791637215579055,
+            "mean_a0_reference_primary": 0.9361462099306518,
+            "mean_a0_fair_primary": 0.9617983362143678,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 46,
+              "high_pow_min_obj": 2
+            },
+            "single_mean_loss": 1.807238356606561,
+            "cascade_mean_loss": 1.80647437267022,
+            "mean_single_minus_cascade_native": 0.0007639839363409636,
+            "ci95_native": [
+              -0.00999899323249349,
+              0.011526961105175417
+            ],
+            "mean_single_minus_cascade_sd": 0.0045372771313917926,
+            "ci95_sd": [
+              -0.05938371367861639,
+              0.06845826794139998
+            ],
+            "two_sided_p": 0.8845388875477583,
+            "wins_cascade": 10,
+            "losses_cascade": 14,
+            "ties": 0,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 45,
+                "comparator_certified": 47,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.807238356606561,
+                "comparator_mean_loss": 1.80647437267022,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 390.8333333333333,
+                "mean_arm_minus_comparator_native": 0.0007639839363409636,
+                "ci95_native": [
+                  -0.00999899323249349,
+                  0.011526961105175417
+                ],
+                "mean_arm_minus_comparator_sd": 0.0045372771313917926,
+                "ci95_sd": [
+                  -0.05938371367861639,
+                  0.06845826794139998
+                ],
+                "two_sided_p": 0.8845388875477583,
+                "wins_comparator": 10,
+                "losses_comparator": 14,
+                "ties": 0
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 45,
+                "comparator_certified": 47,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.807238356606561,
+                "comparator_mean_loss": 1.8077313670384374,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 308.1666666666667,
+                "mean_arm_minus_comparator_native": -0.0004930104318763654,
+                "ci95_native": [
+                  -0.011192354806867616,
+                  0.010206333943114886
+                ],
+                "mean_arm_minus_comparator_sd": -0.0029279738116010554,
+                "ci95_sd": [
+                  -0.0664710514135199,
+                  0.060615103790317794
+                ],
+                "two_sided_p": 0.9248856763035574,
+                "wins_comparator": 10,
+                "losses_comparator": 14,
+                "ties": 0
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 45,
+                "comparator_certified": 45,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.807238356606561,
+                "comparator_mean_loss": 1.8057113645244314,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.001526992082129595,
+                "ci95_native": [
+                  -0.0008632520109611199,
+                  0.00391723617522031
+                ],
+                "mean_arm_minus_comparator_sd": 0.009068759072665687,
+                "ci95_sd": [
+                  -0.005126827177441871,
+                  0.023264345322773244
+                ],
+                "two_sided_p": 0.19931422290966752,
+                "wins_comparator": 2,
+                "losses_comparator": 0,
+                "ties": 22
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 45,
+                "comparator_certified": 39,
+                "arm_only_certified": 9,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.807238356606561,
+                "comparator_mean_loss": 1.821991639507492,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.01475328290093105,
+                "ci95_native": [
+                  -0.03138697122569778,
+                  0.0018804054238356783
+                ],
+                "mean_arm_minus_comparator_sd": -0.08761929398666453,
+                "ci95_sd": [
+                  -0.18640625802693994,
+                  0.011167670053610898
+                ],
+                "two_sided_p": 0.07950323235564977,
+                "wins_comparator": 9,
+                "losses_comparator": 15,
+                "ties": 0
+              }
+            }
+          },
+          "Queueing_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.3080800167968739,
+            "single_certified": 44,
+            "cascade_certified": 48,
+            "unguarded_certified": 48,
+            "prior_codesigned_certified": 44,
+            "frozen_casc_prim_certified": 46,
+            "single_only": 0,
+            "cascade_only": 4,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0016590909090909093,
+            "certified_audit_risk_p90": 0.0044000000000000055,
+            "nominee_changed_streams": 0,
+            "nominee_changed_tasks": 0,
+            "mean_nominee_l2_shift": 0.0,
+            "mean_a0_reference_primary": 0.9984053250541995,
+            "mean_a0_fair_primary": 0.9984053250541995,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 2.62764980052429,
+            "cascade_mean_loss": 2.5649450787795494,
+            "mean_single_minus_cascade_native": 0.06270472174474058,
+            "ci95_native": [
+              0.0032998231737755776,
+              0.12210962031570557
+            ],
+            "mean_single_minus_cascade_sd": 0.20353388186837065,
+            "ci95_sd": [
+              0.010710928959573707,
+              0.3963568347771676
+            ],
+            "two_sided_p": 0.03945261828014969,
+            "wins_cascade": 16,
+            "losses_cascade": 8,
+            "ties": 0,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.62764980052429,
+                "comparator_mean_loss": 2.5649450787795494,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 365.8333333333333,
+                "mean_arm_minus_comparator_native": 0.06270472174474058,
+                "ci95_native": [
+                  0.0032998231737755776,
+                  0.12210962031570557
+                ],
+                "mean_arm_minus_comparator_sd": 0.20353388186837065,
+                "ci95_sd": [
+                  0.010710928959573707,
+                  0.3963568347771676
+                ],
+                "two_sided_p": 0.03945261828014969,
+                "wins_comparator": 16,
+                "losses_comparator": 8,
+                "ties": 0
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.62764980052429,
+                "comparator_mean_loss": 2.567806993906872,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 261.8333333333333,
+                "mean_arm_minus_comparator_native": 0.05984280661741811,
+                "ci95_native": [
+                  -0.00013984739456424783,
+                  0.11982546062940047
+                ],
+                "mean_arm_minus_comparator_sd": 0.19424436300545322,
+                "ci95_sd": [
+                  -0.000453932053166739,
+                  0.3889426580640732
+                ],
+                "two_sided_p": 0.05049336872260879,
+                "wins_comparator": 15,
+                "losses_comparator": 9,
+                "ties": 0
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 44,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.62764980052429,
+                "comparator_mean_loss": 2.62764980052429,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.0,
+                "ci95_native": [
+                  0.0,
+                  0.0
+                ],
+                "mean_arm_minus_comparator_sd": 0.0,
+                "ci95_sd": [
+                  0.0,
+                  0.0
+                ],
+                "two_sided_p": 1.0,
+                "wins_comparator": 0,
+                "losses_comparator": 0,
+                "ties": 24
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 46,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.62764980052429,
+                "comparator_mean_loss": 2.5995442265581947,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.02810557396609516,
+                "ci95_native": [
+                  -0.05551733136322144,
+                  0.11172847929541176
+                ],
+                "mean_arm_minus_comparator_sd": 0.09122816292439367,
+                "ci95_sd": [
+                  -0.18020425972589327,
+                  0.3626605855746806
+                ],
+                "two_sided_p": 0.4938491081634725,
+                "wins_comparator": 15,
+                "losses_comparator": 9,
+                "ties": 0
+              }
+            }
+          },
+          "OPSD_EuroGrid": {
+            "streams": 28,
+            "tasks": 14,
+            "anchor_sd": 0.0190695927098267,
+            "single_certified": 21,
+            "cascade_certified": 25,
+            "unguarded_certified": 25,
+            "prior_codesigned_certified": 21,
+            "frozen_casc_prim_certified": 21,
+            "single_only": 1,
+            "cascade_only": 5,
+            "single_audit_risk_gt_5pct": 3,
+            "single_audit_confidently_unsafe": 2,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.011720238095238096,
+            "certified_audit_risk_p90": 0.05475,
+            "nominee_changed_streams": 1,
+            "nominee_changed_tasks": 1,
+            "mean_nominee_l2_shift": 0.15840369599729,
+            "mean_a0_reference_primary": 0.9373241367921,
+            "mean_a0_fair_primary": 0.9585598389815185,
+            "high_pow_nonempty_streams": 28,
+            "nomination_branches": {
+              "high_pow_pos_saving": 27,
+              "high_pow_min_obj": 1
+            },
+            "single_mean_loss": 0.05892905221091884,
+            "cascade_mean_loss": 0.05749550111342452,
+            "mean_single_minus_cascade_native": 0.001433551097494316,
+            "ci95_native": [
+              -0.0022265050115464935,
+              0.005093607206535126
+            ],
+            "mean_single_minus_cascade_sd": 0.07517470977529565,
+            "ci95_sd": [
+              -0.11675682042223993,
+              0.2671062399728312
+            ],
+            "two_sided_p": 0.412767623551495,
+            "wins_cascade": 7,
+            "losses_cascade": 6,
+            "ties": 1,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 25,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05892905221091884,
+                "comparator_mean_loss": 0.05749550111342452,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 392.7142857142857,
+                "mean_arm_minus_comparator_native": 0.001433551097494316,
+                "ci95_native": [
+                  -0.0022265050115464935,
+                  0.005093607206535126
+                ],
+                "mean_arm_minus_comparator_sd": 0.07517470977529565,
+                "ci95_sd": [
+                  -0.11675682042223993,
+                  0.2671062399728312
+                ],
+                "two_sided_p": 0.412767623551495,
+                "wins_comparator": 7,
+                "losses_comparator": 6,
+                "ties": 1
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 25,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05892905221091884,
+                "comparator_mean_loss": 0.05777344988393192,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 315.0,
+                "mean_arm_minus_comparator_native": 0.0011556023269869208,
+                "ci95_native": [
+                  -0.0026289315281571943,
+                  0.004940136182131035
+                ],
+                "mean_arm_minus_comparator_sd": 0.06059921386739583,
+                "ci95_sd": [
+                  -0.13785986770459377,
+                  0.2590582954393854
+                ],
+                "two_sided_p": 0.5209842391586899,
+                "wins_comparator": 6,
+                "losses_comparator": 7,
+                "ties": 1
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 21,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05892905221091884,
+                "comparator_mean_loss": 0.058798142591129296,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.0001309096197895535,
+                "ci95_native": [
+                  -0.00015190341963302616,
+                  0.00041372265921213317
+                ],
+                "mean_arm_minus_comparator_sd": 0.006864835646022729,
+                "ci95_sd": [
+                  -0.007965740115401063,
+                  0.02169541140744652
+                ],
+                "two_sided_p": 0.3355612778654228,
+                "wins_comparator": 1,
+                "losses_comparator": 0,
+                "ties": 13
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 21,
+                "comparator_certified": 21,
+                "arm_only_certified": 3,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.05892905221091884,
+                "comparator_mean_loss": 0.0599941295339065,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.0010650773229876735,
+                "ci95_native": [
+                  -0.003622099290432176,
+                  0.0014919446444568287
+                ],
+                "mean_arm_minus_comparator_sd": -0.055852127478256595,
+                "ci95_sd": [
+                  -0.18994109342281243,
+                  0.07823683846629922
+                ],
+                "two_sided_p": 0.3845613791592143,
+                "wins_comparator": 4,
+                "losses_comparator": 9,
+                "ties": 1
+              }
+            }
+          },
+          "Traffic_Ingolstadt": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.072755063305107,
+            "single_certified": 29,
+            "cascade_certified": 35,
+            "unguarded_certified": 35,
+            "prior_codesigned_certified": 29,
+            "frozen_casc_prim_certified": 34,
+            "single_only": 4,
+            "cascade_only": 10,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.006068965517241381,
+            "certified_audit_risk_p90": 0.014399999999999994,
+            "nominee_changed_streams": 9,
+            "nominee_changed_tasks": 7,
+            "mean_nominee_l2_shift": 0.4817220570067831,
+            "mean_a0_reference_primary": 0.4422847599440069,
+            "mean_a0_fair_primary": 0.4460718255797452,
+            "high_pow_nonempty_streams": 20,
+            "nomination_branches": {
+              "mid_pow_j_hi_util": 11,
+              "high_pow_pos_saving": 20,
+              "low_pow_penalized_a0": 17
+            },
+            "single_mean_loss": 1.1133165340915372,
+            "cascade_mean_loss": 1.0789894468284336,
+            "mean_single_minus_cascade_native": 0.03432708726310383,
+            "ci95_native": [
+              0.007838605757702868,
+              0.06081556876850479
+            ],
+            "mean_single_minus_cascade_sd": 0.4718171588848615,
+            "ci95_sd": [
+              0.10773965964170412,
+              0.8358946581280189
+            ],
+            "two_sided_p": 0.013346528507751147,
+            "wins_cascade": 14,
+            "losses_cascade": 8,
+            "ties": 2,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 29,
+                "comparator_certified": 35,
+                "arm_only_certified": 4,
+                "comparator_only_certified": 10,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1133165340915372,
+                "comparator_mean_loss": 1.0789894468284336,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 408.5833333333333,
+                "mean_arm_minus_comparator_native": 0.03432708726310383,
+                "ci95_native": [
+                  0.007838605757702868,
+                  0.06081556876850479
+                ],
+                "mean_arm_minus_comparator_sd": 0.4718171588848615,
+                "ci95_sd": [
+                  0.10773965964170412,
+                  0.8358946581280189
+                ],
+                "two_sided_p": 0.013346528507751147,
+                "wins_comparator": 14,
+                "losses_comparator": 8,
+                "ties": 2
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 29,
+                "comparator_certified": 35,
+                "arm_only_certified": 4,
+                "comparator_only_certified": 10,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1133165340915372,
+                "comparator_mean_loss": 1.0809345954023746,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 336.5833333333333,
+                "mean_arm_minus_comparator_native": 0.03238193868916268,
+                "ci95_native": [
+                  0.006139097291104432,
+                  0.058624780087220926
+                ],
+                "mean_arm_minus_comparator_sd": 0.4450815822036353,
+                "ci95_sd": [
+                  0.08438034429795488,
+                  0.8057828201093158
+                ],
+                "two_sided_p": 0.017796154640969192,
+                "wins_comparator": 13,
+                "losses_comparator": 9,
+                "ties": 2
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 29,
+                "comparator_certified": 29,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1133165340915372,
+                "comparator_mean_loss": 1.1140812370002937,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": -0.0007647029087565019,
+                "ci95_native": [
+                  -0.0054043630353040936,
+                  0.0038749572177910895
+                ],
+                "mean_arm_minus_comparator_sd": -0.010510648661655743,
+                "ci95_sd": [
+                  -0.07428160721461068,
+                  0.05326030989129919
+                ],
+                "two_sided_p": 0.7362335216082051,
+                "wins_comparator": 1,
+                "losses_comparator": 1,
+                "ties": 22
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 29,
+                "comparator_certified": 34,
+                "arm_only_certified": 5,
+                "comparator_only_certified": 10,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1133165340915372,
+                "comparator_mean_loss": 1.0908993377330807,
+                "arm_mean_total_calls": 389.0,
+                "comparator_mean_total_calls": 389.0,
+                "mean_arm_minus_comparator_native": 0.022417196358456615,
+                "ci95_native": [
+                  0.001271919529007487,
+                  0.043562473187905744
+                ],
+                "mean_arm_minus_comparator_sd": 0.3081187114695707,
+                "ci95_sd": [
+                  0.017482213212756614,
+                  0.5987552097263849
+                ],
+                "two_sided_p": 0.03867583502627677,
+                "wins_comparator": 10,
+                "losses_comparator": 12,
+                "ties": 2
+              }
+            }
+          }
+        }
+      },
+      "B1b-FairCoDesigned-K260": {
+        "K": 260,
+        "k_star": 7,
+        "fwer_at_alpha": 0.049807930227918656,
+        "total_calls": 396,
+        "pooled": {
+          "streams": 172,
+          "tasks": 86,
+          "df": 85,
+          "single_certified": 143,
+          "cascade_certified": 155,
+          "unguarded_certified": 155,
+          "prior_codesigned_certified": 144,
+          "frozen_casc_prim_certified": 144,
+          "single_only": 4,
+          "cascade_only": 16,
+          "single_audit_risk_gt_5pct": 6,
+          "single_audit_confidently_unsafe": 3,
+          "single_verif_law_gt_5pct": 0,
+          "certified_audit_risk_mean": 0.007889860139860141,
+          "certified_audit_risk_p90": 0.021,
+          "nominee_changed_streams": 10,
+          "nominee_changed_tasks": 9,
+          "mean_nominee_l2_shift": 0.14486697533645396,
+          "mean_a0_reference_primary": 0.8341244624704031,
+          "mean_a0_fair_primary": 0.8400091391756682,
+          "median_a0_reference_primary": 0.9968083105402883,
+          "median_a0_fair_primary": 0.9968083105402883,
+          "high_pow_nonempty_streams": 145,
+          "nomination_branches": {
+            "high_pow_pos_saving": 143,
+            "high_pow_min_obj": 2,
+            "low_pow_penalized_a0": 16,
+            "mid_pow_j_hi_util": 11
+          },
+          "mean_single_minus_cascade_sd": 0.16946733939461386,
+          "paired_task_t_interval_95": [
+            0.058365305201012865,
+            0.2805693735882149
+          ],
+          "two_sided_p": 0.003212842995121716,
+          "wins_cascade": 49,
+          "losses_cascade": 34,
+          "ties": 3,
+          "contrasts": {
+            "vs_cascade_kg": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 155,
+              "arm_only_certified": 4,
+              "comparator_only_certified": 16,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 389.1162790697674,
+              "mean_arm_minus_comparator_sd": 0.16946733939461386,
+              "paired_task_t_interval_95": [
+                0.058365305201012865,
+                0.2805693735882149
+              ],
+              "two_sided_p": 0.003212842995121716,
+              "wins_comparator": 49,
+              "losses_comparator": 34,
+              "ties": 3
+            },
+            "vs_unguarded_cascade_U": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 155,
+              "arm_only_certified": 4,
+              "comparator_only_certified": 16,
+              "comparator_audit_risk_gt_5pct": 4,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 304.27906976744185,
+              "mean_arm_minus_comparator_sd": 0.15495774336668514,
+              "paired_task_t_interval_95": [
+                0.0430928463868651,
+                0.26682264034650516
+              ],
+              "two_sided_p": 0.007194840760745822,
+              "wins_comparator": 44,
+              "losses_comparator": 39,
+              "ties": 3
+            },
+            "vs_prior_unthresholded_codesigned": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 144,
+              "arm_only_certified": 0,
+              "comparator_only_certified": 1,
+              "comparator_audit_risk_gt_5pct": 6,
+              "comparator_audit_confidently_unsafe": 3,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 396.0,
+              "mean_arm_minus_comparator_sd": -0.008713659005113322,
+              "paired_task_t_interval_95": [
+                -0.02084004891782669,
+                0.0034127309076000464
+              ],
+              "two_sided_p": 0.1567522888708876,
+              "wins_comparator": 1,
+              "losses_comparator": 3,
+              "ties": 82
+            },
+            "vs_frozen_cascade_primary_replay": {
+              "streams": 172,
+              "tasks": 86,
+              "df": 85,
+              "arm_certified": 143,
+              "comparator_certified": 144,
+              "arm_only_certified": 12,
+              "comparator_only_certified": 13,
+              "comparator_audit_risk_gt_5pct": 3,
+              "comparator_audit_confidently_unsafe": 2,
+              "arm_mean_total_calls": 396.0,
+              "comparator_mean_total_calls": 396.0,
+              "mean_arm_minus_comparator_sd": 0.08227093100323445,
+              "paired_task_t_interval_95": [
+                -0.03926312703018428,
+                0.20380498903665317
+              ],
+              "two_sided_p": 0.1819031595323872,
+              "wins_comparator": 44,
+              "losses_comparator": 39,
+              "ties": 3
+            }
+          }
+        },
+        "families": {
+          "Inventory_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.16837938574552386,
+            "single_certified": 47,
+            "cascade_certified": 47,
+            "unguarded_certified": 47,
+            "prior_codesigned_certified": 47,
+            "frozen_casc_prim_certified": 41,
+            "single_only": 1,
+            "cascade_only": 1,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.008585106382978724,
+            "certified_audit_risk_p90": 0.0201,
+            "nominee_changed_streams": 1,
+            "nominee_changed_tasks": 1,
+            "mean_nominee_l2_shift": 0.029489765744953392,
+            "mean_a0_reference_primary": 0.9420517234932171,
+            "mean_a0_fair_primary": 0.953346203112284,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 47,
+              "high_pow_min_obj": 1
+            },
+            "single_mean_loss": 1.8019040204349421,
+            "cascade_mean_loss": 1.80647437267022,
+            "mean_single_minus_cascade_native": -0.0045703522352779176,
+            "ci95_native": [
+              -0.016438997887792448,
+              0.0072982934172366115
+            ],
+            "mean_single_minus_cascade_sd": -0.02714318154233684,
+            "ci95_sd": [
+              -0.09763070351519831,
+              0.043344340430524625
+            ],
+            "two_sided_p": 0.4338329642412695,
+            "wins_cascade": 9,
+            "losses_cascade": 15,
+            "ties": 0,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 47,
+                "comparator_certified": 47,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8019040204349421,
+                "comparator_mean_loss": 1.80647437267022,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 390.8333333333333,
+                "mean_arm_minus_comparator_native": -0.0045703522352779176,
+                "ci95_native": [
+                  -0.016438997887792448,
+                  0.0072982934172366115
+                ],
+                "mean_arm_minus_comparator_sd": -0.02714318154233684,
+                "ci95_sd": [
+                  -0.09763070351519831,
+                  0.043344340430524625
+                ],
+                "two_sided_p": 0.4338329642412695,
+                "wins_comparator": 9,
+                "losses_comparator": 15,
+                "ties": 0
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 47,
+                "comparator_certified": 47,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8019040204349421,
+                "comparator_mean_loss": 1.8077313670384374,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 308.1666666666667,
+                "mean_arm_minus_comparator_native": -0.005827346603495247,
+                "ci95_native": [
+                  -0.017892364813408494,
+                  0.006237671606418
+                ],
+                "mean_arm_minus_comparator_sd": -0.034608432485329695,
+                "ci95_sd": [
+                  -0.10626220504480097,
+                  0.037045340074141585
+                ],
+                "two_sided_p": 0.32811768242955386,
+                "wins_comparator": 9,
+                "losses_comparator": 15,
+                "ties": 0
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 47,
+                "comparator_certified": 47,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8019040204349421,
+                "comparator_mean_loss": 1.8010957708661097,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.0008082495688323718,
+                "ci95_native": [
+                  -0.0008637420528506222,
+                  0.002480241190515366
+                ],
+                "mean_arm_minus_comparator_sd": 0.004800169363094722,
+                "ci95_sd": [
+                  -0.005129737521171493,
+                  0.014730076247360935
+                ],
+                "two_sided_p": 0.3277158061428588,
+                "wins_comparator": 1,
+                "losses_comparator": 0,
+                "ties": 23
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 47,
+                "comparator_certified": 41,
+                "arm_only_certified": 7,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.8019040204349421,
+                "comparator_mean_loss": 1.8151534119324817,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.013249391497539694,
+                "ci95_native": [
+                  -0.030323034722336037,
+                  0.0038242517272566497
+                ],
+                "mean_arm_minus_comparator_sd": -0.07868772913546462,
+                "ci95_sd": [
+                  -0.1800875718133574,
+                  0.022712113542428164
+                ],
+                "two_sided_p": 0.12207030797121436,
+                "wins_comparator": 11,
+                "losses_comparator": 13,
+                "ties": 0
+              }
+            }
+          },
+          "Queueing_CrossHorizon": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.3080800167968739,
+            "single_certified": 44,
+            "cascade_certified": 48,
+            "unguarded_certified": 48,
+            "prior_codesigned_certified": 44,
+            "frozen_casc_prim_certified": 46,
+            "single_only": 0,
+            "cascade_only": 4,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0013068181818181818,
+            "certified_audit_risk_p90": 0.0015,
+            "nominee_changed_streams": 0,
+            "nominee_changed_tasks": 0,
+            "mean_nominee_l2_shift": 0.0,
+            "mean_a0_reference_primary": 0.9986811728458623,
+            "mean_a0_fair_primary": 0.9986811728458623,
+            "high_pow_nonempty_streams": 48,
+            "nomination_branches": {
+              "high_pow_pos_saving": 48
+            },
+            "single_mean_loss": 2.6276158893332675,
+            "cascade_mean_loss": 2.5649450787795494,
+            "mean_single_minus_cascade_native": 0.0626708105537182,
+            "ci95_native": [
+              0.013080457635219554,
+              0.11226116347221685
+            ],
+            "mean_single_minus_cascade_sd": 0.20342380919512504,
+            "ci95_sd": [
+              0.042457987931894536,
+              0.36438963045835554
+            ],
+            "two_sided_p": 0.015504725249722094,
+            "wins_cascade": 17,
+            "losses_cascade": 7,
+            "ties": 0,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.6276158893332675,
+                "comparator_mean_loss": 2.5649450787795494,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 365.8333333333333,
+                "mean_arm_minus_comparator_native": 0.0626708105537182,
+                "ci95_native": [
+                  0.013080457635219554,
+                  0.11226116347221685
+                ],
+                "mean_arm_minus_comparator_sd": 0.20342380919512504,
+                "ci95_sd": [
+                  0.042457987931894536,
+                  0.36438963045835554
+                ],
+                "two_sided_p": 0.015504725249722094,
+                "wins_comparator": 17,
+                "losses_comparator": 7,
+                "ties": 0
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 48,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 4,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.6276158893332675,
+                "comparator_mean_loss": 2.567806993906872,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 261.8333333333333,
+                "mean_arm_minus_comparator_native": 0.059808895426395725,
+                "ci95_native": [
+                  0.009985084360649703,
+                  0.10963270649214174
+                ],
+                "mean_arm_minus_comparator_sd": 0.19413429033220764,
+                "ci95_sd": [
+                  0.032410684939793266,
+                  0.355857895724622
+                ],
+                "two_sided_p": 0.02074640815953887,
+                "wins_comparator": 13,
+                "losses_comparator": 11,
+                "ties": 0
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 44,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.6276158893332675,
+                "comparator_mean_loss": 2.6276158893332675,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.0,
+                "ci95_native": [
+                  0.0,
+                  0.0
+                ],
+                "mean_arm_minus_comparator_sd": 0.0,
+                "ci95_sd": [
+                  0.0,
+                  0.0
+                ],
+                "two_sided_p": 1.0,
+                "wins_comparator": 0,
+                "losses_comparator": 0,
+                "ties": 24
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 44,
+                "comparator_certified": 46,
+                "arm_only_certified": 1,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 2.6276158893332675,
+                "comparator_mean_loss": 2.5995442265581947,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.02807166277507278,
+                "ci95_native": [
+                  -0.03084318988692867,
+                  0.08698651543707422
+                ],
+                "mean_arm_minus_comparator_sd": 0.0911180902511481,
+                "ci95_sd": [
+                  -0.10011421775293035,
+                  0.28235039825522656
+                ],
+                "two_sided_p": 0.3345508137878338,
+                "wins_comparator": 13,
+                "losses_comparator": 11,
+                "ties": 0
+              }
+            }
+          },
+          "OPSD_EuroGrid": {
+            "streams": 28,
+            "tasks": 14,
+            "anchor_sd": 0.0190695927098267,
+            "single_certified": 20,
+            "cascade_certified": 25,
+            "unguarded_certified": 25,
+            "prior_codesigned_certified": 21,
+            "frozen_casc_prim_certified": 21,
+            "single_only": 0,
+            "cascade_only": 5,
+            "single_audit_risk_gt_5pct": 6,
+            "single_audit_confidently_unsafe": 3,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0212625,
+            "certified_audit_risk_p90": 0.05737500000000003,
+            "nominee_changed_streams": 1,
+            "nominee_changed_tasks": 1,
+            "mean_nominee_l2_shift": 0.03957906151777345,
+            "mean_a0_reference_primary": 0.9516405717135703,
+            "mean_a0_fair_primary": 0.9684448116056382,
+            "high_pow_nonempty_streams": 28,
+            "nomination_branches": {
+              "high_pow_pos_saving": 27,
+              "high_pow_min_obj": 1
+            },
+            "single_mean_loss": 0.058498607043877805,
+            "cascade_mean_loss": 0.05749550111342452,
+            "mean_single_minus_cascade_native": 0.0010031059304532787,
+            "ci95_native": [
+              -0.0013653433693887774,
+              0.003371555230295335
+            ],
+            "mean_single_minus_cascade_sd": 0.05260237833692016,
+            "ci95_sd": [
+              -0.07159793028433195,
+              0.17680268695817225
+            ],
+            "two_sided_p": 0.376862860614386,
+            "wins_cascade": 6,
+            "losses_cascade": 7,
+            "ties": 1,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.058498607043877805,
+                "comparator_mean_loss": 0.05749550111342452,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 392.7142857142857,
+                "mean_arm_minus_comparator_native": 0.0010031059304532787,
+                "ci95_native": [
+                  -0.0013653433693887774,
+                  0.003371555230295335
+                ],
+                "mean_arm_minus_comparator_sd": 0.05260237833692016,
+                "ci95_sd": [
+                  -0.07159793028433195,
+                  0.17680268695817225
+                ],
+                "two_sided_p": 0.376862860614386,
+                "wins_comparator": 6,
+                "losses_comparator": 7,
+                "ties": 1
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 25,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 5,
+                "comparator_audit_risk_gt_5pct": 4,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.058498607043877805,
+                "comparator_mean_loss": 0.05777344988393192,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 315.0,
+                "mean_arm_minus_comparator_native": 0.0007251571599458835,
+                "ci95_native": [
+                  -0.001860713560023612,
+                  0.003311027879915379
+                ],
+                "mean_arm_minus_comparator_sd": 0.03802688242902034,
+                "ci95_sd": [
+                  -0.09757489781440237,
+                  0.17362866267244303
+                ],
+                "two_sided_p": 0.5550561225144572,
+                "wins_comparator": 7,
+                "losses_comparator": 6,
+                "ties": 1
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 21,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 1,
+                "comparator_audit_risk_gt_5pct": 6,
+                "comparator_audit_confidently_unsafe": 3,
+                "arm_mean_loss": 0.058498607043877805,
+                "comparator_mean_loss": 0.05875969772063642,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.0002610906767586179,
+                "ci95_native": [
+                  -0.0008251427913221298,
+                  0.000302961437804894
+                ],
+                "mean_arm_minus_comparator_sd": -0.013691465818463757,
+                "ci95_sd": [
+                  -0.043270079433680185,
+                  0.015887147796752668
+                ],
+                "two_sided_p": 0.3355612778654228,
+                "wins_comparator": 0,
+                "losses_comparator": 1,
+                "ties": 13
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 28,
+                "tasks": 14,
+                "arm_certified": 20,
+                "comparator_certified": 21,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 3,
+                "comparator_audit_risk_gt_5pct": 3,
+                "comparator_audit_confidently_unsafe": 2,
+                "arm_mean_loss": 0.058498607043877805,
+                "comparator_mean_loss": 0.0599941295339065,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.0014955224900287107,
+                "ci95_native": [
+                  -0.003985818940691147,
+                  0.0009947739606337258
+                ],
+                "mean_arm_minus_comparator_sd": -0.07842445891663208,
+                "ci95_sd": [
+                  -0.2090143717981573,
+                  0.05216545396489314
+                ],
+                "two_sided_p": 0.21704923864969988,
+                "wins_comparator": 5,
+                "losses_comparator": 8,
+                "ties": 1
+              }
+            }
+          },
+          "Traffic_Ingolstadt": {
+            "streams": 48,
+            "tasks": 24,
+            "anchor_sd": 0.072755063305107,
+            "single_certified": 32,
+            "cascade_certified": 35,
+            "unguarded_certified": 35,
+            "prior_codesigned_certified": 32,
+            "frozen_casc_prim_certified": 36,
+            "single_only": 3,
+            "cascade_only": 6,
+            "single_audit_risk_gt_5pct": 0,
+            "single_audit_confidently_unsafe": 0,
+            "single_verif_law_gt_5pct": 0,
+            "certified_audit_risk_mean": 0.0075625,
+            "certified_audit_risk_p90": 0.020950000000000003,
+            "nominee_changed_streams": 8,
+            "nominee_changed_tasks": 7,
+            "mean_nominee_l2_shift": 0.4665291099919721,
+            "mean_a0_reference_primary": 0.49308942734694844,
+            "mean_a0_fair_primary": 0.4930792326513756,
+            "high_pow_nonempty_streams": 21,
+            "nomination_branches": {
+              "high_pow_pos_saving": 21,
+              "low_pow_penalized_a0": 16,
+              "mid_pow_j_hi_util": 11
+            },
+            "single_mean_loss": 1.1081127615781095,
+            "cascade_mean_loss": 1.0789894468284336,
+            "mean_single_minus_cascade_native": 0.029123314749676096,
+            "ci95_native": [
+              0.0036480779281548095,
+              0.05459855157119738
+            ],
+            "mean_single_minus_cascade_sd": 0.40029261781470815,
+            "ci95_sd": [
+              0.050141911262672645,
+              0.7504433243667437
+            ],
+            "two_sided_p": 0.026849317763072846,
+            "wins_cascade": 17,
+            "losses_cascade": 5,
+            "ties": 2,
+            "contrasts": {
+              "vs_cascade_kg": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 32,
+                "comparator_certified": 35,
+                "arm_only_certified": 3,
+                "comparator_only_certified": 6,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1081127615781095,
+                "comparator_mean_loss": 1.0789894468284336,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 408.5833333333333,
+                "mean_arm_minus_comparator_native": 0.029123314749676096,
+                "ci95_native": [
+                  0.0036480779281548095,
+                  0.05459855157119738
+                ],
+                "mean_arm_minus_comparator_sd": 0.40029261781470815,
+                "ci95_sd": [
+                  0.050141911262672645,
+                  0.7504433243667437
+                ],
+                "two_sided_p": 0.026849317763072846,
+                "wins_comparator": 17,
+                "losses_comparator": 5,
+                "ties": 2
+              },
+              "vs_unguarded_cascade_U": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 32,
+                "comparator_certified": 35,
+                "arm_only_certified": 3,
+                "comparator_only_certified": 6,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1081127615781095,
+                "comparator_mean_loss": 1.0809345954023746,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 336.5833333333333,
+                "mean_arm_minus_comparator_native": 0.027178166175734944,
+                "ci95_native": [
+                  0.0014354306351174462,
+                  0.05292090171635244
+                ],
+                "mean_arm_minus_comparator_sd": 0.3735570411334819,
+                "ci95_sd": [
+                  0.01972963213704859,
+                  0.7273844501299153
+                ],
+                "two_sided_p": 0.03941643378511497,
+                "wins_comparator": 15,
+                "losses_comparator": 7,
+                "ties": 2
+              },
+              "vs_prior_unthresholded_codesigned": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 32,
+                "comparator_certified": 32,
+                "arm_only_certified": 0,
+                "comparator_only_certified": 0,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1081127615781095,
+                "comparator_mean_loss": 1.11015262626254,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": -0.002039864684430487,
+                "ci95_native": [
+                  -0.004972378684463522,
+                  0.0008926493156025481
+                ],
+                "mean_arm_minus_comparator_sd": -0.028037425737313593,
+                "ci95_sd": [
+                  -0.06834409123680177,
+                  0.012269239762174578
+                ],
+                "two_sided_p": 0.16363167849734198,
+                "wins_comparator": 0,
+                "losses_comparator": 2,
+                "ties": 22
+              },
+              "vs_frozen_cascade_primary_replay": {
+                "streams": 48,
+                "tasks": 24,
+                "arm_certified": 32,
+                "comparator_certified": 36,
+                "arm_only_certified": 2,
+                "comparator_only_certified": 6,
+                "comparator_audit_risk_gt_5pct": 0,
+                "comparator_audit_confidently_unsafe": 0,
+                "arm_mean_loss": 1.1081127615781095,
+                "comparator_mean_loss": 1.0842402676692877,
+                "arm_mean_total_calls": 396.0,
+                "comparator_mean_total_calls": 396.0,
+                "mean_arm_minus_comparator_native": 0.023872493908821946,
+                "ci95_native": [
+                  -0.0034323520992276917,
+                  0.05117733991687158
+                ],
+                "mean_arm_minus_comparator_sd": 0.32812140934727535,
+                "ci95_sd": [
+                  -0.04717681413915764,
+                  0.7034196328337083
+                ],
+                "two_sided_p": 0.08360373769079077,
+                "wins_comparator": 15,
+                "losses_comparator": 7,
+                "ties": 2
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
