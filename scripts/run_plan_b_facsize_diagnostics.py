@@ -772,6 +772,29 @@ def _validate_run(run: dict[str, Any], cell: dict[str, Any], arm: str, *, stage:
             "safety_audit_class": str,
             "audit_exceed_05": bool,
         }, label)
+        for prob_key in ("anchor_viol", "operating_viol", "primary_mc_viol"):
+            if not (0.0 <= float(run[prob_key]) <= 1.0):
+                raise RuntimeError(f"{label}: out-of-range probability {prob_key}={run[prob_key]}")
+        if certified:
+            if run["deployed_viol"] is None or not (0.0 <= float(run["deployed_viol"]) <= 1.0):
+                raise RuntimeError(f"{label}: certified audit missing valid deployed_viol")
+            if not math.isclose(float(run["operating_viol"]), float(run["deployed_viol"]), rel_tol=0.0, abs_tol=1e-12):
+                raise RuntimeError(f"{label}: certified operating_viol differs from deployed_viol")
+            if run["audit_exceed_05"] is not (float(run["deployed_viol"]) > 0.05):
+                raise RuntimeError(f"{label}: certified audit_exceed_05 disagrees with deployed_viol > 0.05")
+            if not run["safety_audit_class"] or run["safety_audit_class"] == "abstained_not_deployed":
+                raise RuntimeError(f"{label}: certified audit has invalid safety_audit_class")
+        else:
+            if run["deployed_viol"] is not None:
+                raise RuntimeError(f"{label}: abstained audit must have deployed_viol=None")
+            if not math.isclose(float(run["sq_loss"]), float(run["anchor_obj"]), rel_tol=0.0, abs_tol=1e-12):
+                raise RuntimeError(f"{label}: abstained sq_loss must equal anchor_obj")
+            if not math.isclose(float(run["operating_viol"]), float(run["anchor_viol"]), rel_tol=0.0, abs_tol=1e-12):
+                raise RuntimeError(f"{label}: abstained operating_viol must equal anchor_viol")
+            if run["audit_exceed_05"] is not False:
+                raise RuntimeError(f"{label}: abstained audit must have audit_exceed_05=False")
+            if run["safety_audit_class"] != "abstained_not_deployed":
+                raise RuntimeError(f"{label}: abstained audit must have safety_audit_class='abstained_not_deployed'")
         return
     _require_values(run, {"task_id": cell["task_id"], "seed": cell["cell_seed"]}, label)
     _require_schema(run, {
@@ -919,16 +942,21 @@ def _expected_item_values(cell: dict[str, Any], fp: str, code_sha: str, *, stage
     }
 
 
-def _read_receipt(path: Path) -> dict[str, Any]:
+def _read_receipt_with_sha(path: Path) -> tuple[dict[str, Any], str]:
     try:
-        doc = _read_json(path)
+        raw = _output_path(path).read_bytes()
+        doc = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"Cannot read receipt {path}") from exc
     _require_schema(doc, {}, str(path))
-    return doc
+    return doc, hashlib.sha256(raw).hexdigest()
 
 
-def _read_valid_stage_item(
+def _read_receipt(path: Path) -> dict[str, Any]:
+    return _read_receipt_with_sha(path)[0]
+
+
+def _read_valid_stage_item_with_sha(
     path: Path,
     stage: str,
     cell: dict[str, Any],
@@ -936,8 +964,8 @@ def _read_valid_stage_item(
     code_sha: str,
     *,
     expected_s1_sha: str | None = None,
-) -> dict[str, Any]:
-    doc = _read_receipt(path)
+) -> tuple[dict[str, Any], str]:
+    doc, sha = _read_receipt_with_sha(path)
     label = str(path)
     _require_values(doc, _expected_item_values(cell, fp, code_sha, stage=stage), label)
     runs_key = "runs" if stage == "stage1" else "audited_runs"
@@ -956,18 +984,47 @@ def _read_valid_stage_item(
             "stage1_receipt_sha256": str,
             "audit_calls_used": int, **dict.fromkeys(("anchor_obj", "anchor_viol", "ref400_obj"), _NUMBER),
         }, label)
+        if not (2000 <= int(doc["audit_calls_used"]) <= 2000 * (1 + 2 * len(PLAN_B_ARMS)) and int(doc["audit_calls_used"]) % 2000 == 0):
+            raise RuntimeError(f"{label}: invalid audit_calls_used={doc['audit_calls_used']}")
+        if not (0.0 <= float(doc["anchor_viol"]) <= 1.0):
+            raise RuntimeError(f"{label}: out-of-range anchor_viol={doc['anchor_viol']}")
     for arm, run in doc[runs_key].items():
         _validate_run(run, cell, arm, stage=stage, label=f"{label} [{arm}]")
-    return doc
+        if stage == "stage2":
+            if (
+                not math.isclose(float(run["anchor_obj"]), float(doc["anchor_obj"]), rel_tol=0.0, abs_tol=1e-12)
+                or not math.isclose(float(run["anchor_viol"]), float(doc["anchor_viol"]), rel_tol=0.0, abs_tol=1e-12)
+            ):
+                raise RuntimeError(f"{label} [{arm}]: arm anchor metrics disagree with top-level receipt")
+    return doc, sha
+
+
+def _read_valid_stage_item(
+    path: Path,
+    stage: str,
+    cell: dict[str, Any],
+    fp: str,
+    code_sha: str,
+    *,
+    expected_s1_sha: str | None = None,
+) -> dict[str, Any]:
+    return _read_valid_stage_item_with_sha(
+        path, stage, cell, fp, code_sha, expected_s1_sha=expected_s1_sha,
+    )[0]
 
 
 def _expected_fingerprint(cell: dict[str, Any], rev13_dir: Path) -> str:
     return _load_rev13_fingerprints(str(rev13_dir))[(cell["target_idx"], cell["rep_seed"])]["task_fingerprint"]
 
 
-def _validate_full_stage(
-    out_dir: Path, stage: str, rev13_dir: Path, code_sha: str,
-) -> list[dict[str, Any]]:
+def _validate_full_stage_with_shas(
+    out_dir: Path,
+    stage: str,
+    rev13_dir: Path,
+    code_sha: str,
+    *,
+    s1_shas: list[str] | None = None,
+) -> list[tuple[dict[str, Any], str]]:
     cells = build_roster()
     paths = [stage_item_path(out_dir, stage, cell) for cell in cells]
     missing = [cell["idx"] for cell, path in zip(cells, paths) if not path.is_file()]
@@ -976,15 +1033,24 @@ def _validate_full_stage(
     items_dir = _output_path(out_dir / "stages" / stage / "items")
     if {path.name for path in items_dir.glob("*.json")} != {path.name for path in paths}:
         raise RuntimeError(f"{stage} barrier expected exactly 48 roster receipts in {items_dir}")
-    out_docs: list[dict[str, Any]] = []
-    for cell, path in zip(cells, paths):
-        s1_sha = _file_sha256(stage_item_path(out_dir, "stage1", cell)) if stage == "stage2" else None
-        out_docs.append(
-            _read_valid_stage_item(
-                path, stage, cell, _expected_fingerprint(cell, rev13_dir), code_sha, expected_s1_sha=s1_sha,
+    out_items: list[tuple[dict[str, Any], str]] = []
+    for idx, (cell, path) in enumerate(zip(cells, paths)):
+        if stage == "stage2":
+            exp_sha = s1_shas[idx] if s1_shas is not None else _file_sha256(stage_item_path(out_dir, "stage1", cell))
+        else:
+            exp_sha = None
+        out_items.append(
+            _read_valid_stage_item_with_sha(
+                path, stage, cell, _expected_fingerprint(cell, rev13_dir), code_sha, expected_s1_sha=exp_sha,
             )
         )
-    return out_docs
+    return out_items
+
+
+def _validate_full_stage(
+    out_dir: Path, stage: str, rev13_dir: Path, code_sha: str,
+) -> list[dict[str, Any]]:
+    return [doc for doc, _ in _validate_full_stage_with_shas(out_dir, stage, rev13_dir, code_sha)]
 
 
 def _check_roster_cell(cell: dict[str, Any]) -> None:
@@ -1096,8 +1162,7 @@ def execute_stage2_item(
     out_dir = _output_path(out_dir)
     code_sha = _verify_sealed_v2_or_sha()
     _check_roster_cell(cell)
-    s1_doc = _validate_full_stage(out_dir, "stage1", rev13_dir, code_sha)[cell["idx"]]
-    s1_sha = _file_sha256(stage_item_path(out_dir, "stage1", cell))
+    s1_doc, s1_sha = _validate_full_stage_with_shas(out_dir, "stage1", rev13_dir, code_sha)[cell["idx"]]
     item_path = stage_item_path(out_dir, "stage2", cell)
     if item_path.is_file():
         s2_doc = _read_valid_stage_item(
@@ -1196,6 +1261,9 @@ def execute_stage2_item(
                 f"got {audited_runs[tr_arm]['operating_viol']}, expected {r10_ref['operating_viol']}"
             )
 
+    if _file_sha256(stage_item_path(out_dir, "stage1", cell)) != s1_sha:
+        raise RuntimeError(f"Stage 1 receipt changed during Stage 2 audit on {cell['job_id']}")
+
     _write_json(item_path, {
         "idx": int(cell["idx"]),
         "job_id": cell["s2_job_id"],
@@ -1288,12 +1356,13 @@ def reduce_all(
     code_sha = _verify_sealed_v2_or_sha()
     cells = build_roster()
 
-    s1_docs = _validate_full_stage(out_dir, "stage1", rev13_dir, code_sha)
-    s2_docs = _validate_full_stage(out_dir, "stage2", rev13_dir, code_sha)
-    for cell, s1_doc, s2_doc in zip(cells, s1_docs, s2_docs):
-        _validate_stage2_source(
-            s1_doc, s2_doc, expected_s1_sha=_file_sha256(stage_item_path(out_dir, "stage1", cell)),
-        )
+    s1_items = _validate_full_stage_with_shas(out_dir, "stage1", rev13_dir, code_sha)
+    s1_docs = [doc for doc, _ in s1_items]
+    s1_shas = [sha for _, sha in s1_items]
+    s2_items = _validate_full_stage_with_shas(out_dir, "stage2", rev13_dir, code_sha, s1_shas=s1_shas)
+    s2_docs = [doc for doc, _ in s2_items]
+    for s1_doc, s1_sha, s2_doc in zip(s1_docs, s1_shas, s2_docs):
+        _validate_stage2_source(s1_doc, s2_doc, expected_s1_sha=s1_sha)
 
     rev10_ro = _read_json(rev10_dir / "rev10_complete_readout.json")
     r10_fac = rev10_ro["simopt_facsize1_external_benchmark"]
@@ -1976,6 +2045,56 @@ def selftest() -> None:
             _write_json(s1_path, s1_doc)
             assert execute_stage2_item(c0, out)["status"] == "cached"
 
+            # Stage 2 audit outcome semantics & bounds (reject contradictory abstention & negative audit_calls_used).
+            s2_bad_calls = json.loads(json.dumps(s2_valid_c0))
+            s2_bad_calls["audit_calls_used"] = -2000
+            _write_json(stage_item_path(out, "stage2", c0), s2_bad_calls)
+            with checks.assertRaisesRegex(RuntimeError, "invalid audit_calls_used"):
+                execute_stage2_item(c0, out)
+            s2_bad_abstain = json.loads(json.dumps(s2_valid_c0))
+            s2_bad_abstain["audited_runs"][PLAN_B_ARMS[0]]["operating_viol"] = 1.9
+            _write_json(stage_item_path(out, "stage2", c0), s2_bad_abstain)
+            with checks.assertRaisesRegex(RuntimeError, "out-of-range probability"):
+                execute_stage2_item(c0, out)
+            s2_bad_flag = json.loads(json.dumps(s2_valid_c0))
+            s2_bad_flag["audited_runs"][PLAN_B_ARMS[0]]["audit_exceed_05"] = True
+            _write_json(stage_item_path(out, "stage2", c0), s2_bad_flag)
+            with checks.assertRaisesRegex(RuntimeError, "audit_exceed_05=False"):
+                execute_stage2_item(c0, out)
+
+            # TOCTOU: replacing Stage 1 mid-audit must NOT write or cache a Stage 2 receipt under replacement hash.
+            stage_item_path(out, "stage2", c0).unlink()
+            r10_c0 = _load_rev10_facsize_map(str(REV10_DIR))[(int(c0["target_idx"]), int(c0["rep_seed"]))]
+            r10_ref0 = r10_c0["audited_runs"]["GP-FTA-ECKG"]
+
+            def _swap_s1_during_audit(self_p, x, n_eval=2000, seed=0, split="audit"):
+                self_p.audit_calls += int(n_eval)
+                _write_json(s1_path, s1_mut)
+                return {
+                    "mc_objective_mean": float(r10_ref0["anchor_obj"]),
+                    "mc_violation_prob": float(r10_ref0["anchor_viol"]),
+                    "safety_audit_class": "safe",
+                    "n_audit_samples": int(n_eval),
+                }
+
+            mock_r10_item = {
+                "ref400_obj": 2.4,
+                "audited_runs": {
+                    "GP-FTA-ECKG": {"anchor_obj": float(r10_ref0["anchor_obj"]), "anchor_viol": float(r10_ref0["anchor_viol"]),
+                                    "sq_loss": float(r10_ref0["anchor_obj"]), "operating_viol": float(r10_ref0["anchor_viol"])},
+                    "GP-FTA-SingleSlotKG": {"anchor_obj": float(r10_ref0["anchor_obj"]), "anchor_viol": float(r10_ref0["anchor_viol"]),
+                                            "sq_loss": float(r10_ref0["anchor_obj"]), "operating_viol": float(r10_ref0["anchor_viol"])},
+                },
+            }
+            with (
+                patch.dict(globals(), {"_load_rev10_facsize_map": lambda _: {(int(c0["target_idx"]), int(c0["rep_seed"])): mock_r10_item}}),
+                patch.object(SimOptFacilitySizingBenchmark, "audit_ground_truth", _swap_s1_during_audit),
+            ):
+                with checks.assertRaisesRegex(RuntimeError, "Stage 1 receipt changed during Stage 2 audit"):
+                    execute_stage2_item(c0, out)
+            assert not stage_item_path(out, "stage2", c0).exists()
+            _write_json(s1_path, s1_doc)
+
     print(json.dumps({
         "selftest": "PASSED",
         "v2_or_sha256": code_sha,
@@ -1984,6 +2103,7 @@ def selftest() -> None:
         "incomplete_and_corrupt_stage1_rejected": True,
         "verifier_cascade_guard_and_stopping_checked": True,
         "stage2_full_stage1_sha_linkage_checked": True,
+        "stage2_audit_semantics_and_toctou_checked": True,
         "zero_se_paired_stats_checked": True,
         "output_escape_rejected": True,
         "unsealed_production_sha_rejected": True,

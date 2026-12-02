@@ -1,4 +1,4 @@
-NFS Sealed Execution Selftest Receipt — Code Hub Round 2 (batch_002_plan_b_receipt_linkage_and_gate_validation)
+NFS Sealed Execution Selftest Receipt — Code Hub Round 2 (batch_002_plan_b_receipt_linkage_and_gate_validation, post-Codex closure)
 Date: 2026-12-02
 Target Node: node002 (via scheduleurm.run_on)
 Remote Working Directory: /home/zhengliang01/scheduleurm_work/KG_op_v2_or_cluster
@@ -6,15 +6,19 @@ Remote Python: /home/zhengliang01/scheduleurm_work/conda_envs/scomp-mainline-py3
 Environment: PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 
 Uploaded Script SHA-256 Parity (Local == Remote NFS):
-- scripts/run_plan_b_fair_single_slot.py:    0fe9c6319bb7127feaf63d389f676d977c7f0f358538a99d21ffd8e4d70abf26 (143597 B)
-- scripts/run_plan_b_facsize_diagnostics.py: 46d319b67f7abc2a6f5edcf1952a6e43091664dae61c93c82eca5319b24dd5f6 (97766 B)
+- scripts/run_plan_b_fair_single_slot.py:    42bd867d7288b7c2074c9b34ec2ec0a38863b744966d4492e5cae654dff5f8e4 (151012 B)
+- scripts/run_plan_b_facsize_diagnostics.py: 43093922d5c28bbb38514d7bd3b358028dd0b345d781f2c8cbbb9914dce7dd65 (104935 B)
 
 Sealed SC-OLH-KG/v2_or Execution Snapshot Digest (UNTOUCHED):
 - fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b
 
+Live NFS Archive Provenance Verified Inside B1 selftest (172/172 real archived sv_*.json receipts):
+- v2_or_eckg_sure_confirm_v1 (144 sv_*.json): manifest_sha256 == 249842acb4e0a34a1c671123dc83d02e526c409e5f4bda3bd27d625a97a5037b
+- v2_or_metaprior_opsd_confirm_v1 (28 sv_*.json): manifest_sha256 == 5e08ec244f983164b822eeb0d879dfe22e92f8f52822f8e673f43c11abba3496
+
 Exact node002 stdout:
-0fe9c6319bb7127feaf63d389f676d977c7f0f358538a99d21ffd8e4d70abf26  scripts/run_plan_b_fair_single_slot.py
-46d319b67f7abc2a6f5edcf1952a6e43091664dae61c93c82eca5319b24dd5f6  scripts/run_plan_b_facsize_diagnostics.py
+42bd867d7288b7c2074c9b34ec2ec0a38863b744966d4492e5cae654dff5f8e4  scripts/run_plan_b_fair_single_slot.py
+43093922d5c28bbb38514d7bd3b358028dd0b345d781f2c8cbbb9914dce7dd65  scripts/run_plan_b_facsize_diagnostics.py
 B1 selftest v2_or SHA-256 verified: fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b
 Plan B Experiment B1 fair single-slot wiring selftest PASSED (172 B1a streams, 344 B1b cells, frozen-state and coupled-draw fixtures, five nomination branches, B1b spy, summarize parity, zero-SE t-test, upstream SHA-256 receipt linkage, path/SHA/barrier checks)!
-{"selftest": "PASSED", "v2_or_sha256": "fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b", "paired_fingerprints_verified": 48, "stage1_arms_resumed": 4, "incomplete_and_corrupt_stage1_rejected": true, "verifier_cascade_guard_and_stopping_checked": true, "stage2_full_stage1_sha_linkage_checked": true, "zero_se_paired_stats_checked": true, "output_escape_rejected": true, "unsealed_production_sha_rejected": true, "small_scores_fallbacks_and_innovation_checked": true}
+{"selftest": "PASSED", "v2_or_sha256": "fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b", "paired_fingerprints_verified": 48, "stage1_arms_resumed": 4, "incomplete_and_corrupt_stage1_rejected": true, "verifier_cascade_guard_and_stopping_checked": true, "stage2_full_stage1_sha_linkage_checked": true, "stage2_audit_semantics_and_toctou_checked": true, "zero_se_paired_stats_checked": true, "output_escape_rejected": true, "unsealed_production_sha_rejected": true, "small_scores_fallbacks_and_innovation_checked": true}
