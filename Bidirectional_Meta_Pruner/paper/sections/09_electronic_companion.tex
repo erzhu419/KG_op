@@ -50,7 +50,7 @@ In separable cluster $k$, opening $0$, $1$, or $2$ facilities costs $\pi_k\E[D_k
 \emph{Part (d).} Under $\cH_{\mathrm{trn}} \subseteq \cF_0$, $\Prob(E_{\mathrm{FC},j} \mid \cF_{j-1}) \le \delta_j$ a.s., and $\sum_{j \ge 1} \delta_j \le \delta_{\mathrm{verify}}$ a.s., the tower property and monotone convergence yield $\Prob(\bigcup_{j \ge 1} E_{\mathrm{FC},j} \mid \cH_{\mathrm{trn}}) \le \sum_{j \ge 1} \E[\Prob(E_{\mathrm{FC},j} \mid \cF_{j-1}) \mid \cH_{\mathrm{trn}}] \le \E[\sum_{j \ge 1} \delta_j \mid \cH_{\mathrm{trn}}] \le \delta_{\mathrm{verify}}$; a union bound with $\mathcal{E}_{\mathrm{ret}}^c$ gives combined risk at most $\delta_{\mathrm{cut}} + \delta_{\mathrm{verify}}$. \Halmos
 \end{proof}
 
-\subsection{Proofs of Theorem~\ref{thm:discovery_floor}, Proposition~\ref{prop:cost_ratio}, and Analytic Log-Odds Bound}
+\subsection{Proof of Theorem~\ref{thm:discovery_floor}, Analytic Log-Odds Bound, and Conditional-Verification Cost Ratio}
 
 \begin{proof}{Proof of Theorem~\ref{thm:discovery_floor}.}
 \emph{Part (a): Fixed-trajectory capped discovery floor.}
@@ -68,10 +68,6 @@ Condition on $\cH_{\mathrm{trn}}$ and let $n = n_{\mathrm{cal}}$. Fix any calibr
 Let $r = \lfloor (n+1)\alpha \rfloor$. If $r = 0$, then $\kappa_{\mathrm{cons}} = 0$ disables statistical stopping and only exact deterministic global-gap stopping ($U(s) \le (1+\epsilon)L(s) \le (1+\epsilon)z^\star$) can fire, yielding false-stop probability $0 \le \alpha$. For $r \ge 1$, coordinate-wise monotonicity of order statistics gives $\kappa_{\mathrm{cons}} = Z_{(r)}^{\mathrm{cons}} \le Z_{(r)}^B$. Online on $C_{n+1}$, a false statistical stop at some eligible tick $\hat{\tau} \le B$ with $g_{n+1}(\hat{\tau}) > \epsilon$ requires $\kappa_{\mathrm{cons}} > 0$ and $\hat{g}_{n+1}(\hat{\tau}) < \kappa_{\mathrm{cons}}$, which implies $Z_{n+1}^B \le \hat{g}_{n+1}(\hat{\tau}) < \kappa_{\mathrm{cons}} \le Z_{(r)}^B$. By conditional exchangeability of $(Z_1^B, \dots, Z_n^B, Z_{n+1}^B)$ given $\cH_{\mathrm{trn}}$, the strict inequality $Z_{n+1}^B < Z_{(r)}^B$ holds with probability at most $r/(n+1) \le \alpha$ even when ties or zero-score atoms occur. \Halmos
 \end{proof}
 
-\begin{proof}{Proof of Proposition~\ref{prop:cost_ratio}.}
-Under jointly i.i.d.\ unconstrained trials with $p = \Prob(H_i = 1) > 0$ and $\E[C_i] = c_G + \overline{c}_V < \infty$, $\{N \ge i\}$ is independent of trial $i$, so Tonelli's theorem gives $\E[T_{\mathrm{gen}}] = \sum_{i \ge 1}\Prob(N \ge i)\E[C_i] = (c_G + \overline{c}_V)/p$. Under conditional trials inside $R$, $p_R = (\kappa/\rho)p$ gives $\E[T_{\mathrm{cond}}] = \frac{\rho}{\kappa p}(c_R + \overline{c}_{V\mid R})$. Taking the ratio cancels $p$; substituting $c_R = c_G/\rho$ and $\overline{c}_{V\mid R} = \overline{c}_V = c_V$ gives $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = [(1-\kappa)c_G + (\rho-\kappa)c_V]/(\kappa p)$, proving the trichotomy. \Halmos
-\end{proof}
-
 \begin{proposition}[Single-Row Log-Odds Localization and Selected-$\lambda$ Chernoff Bound]\label{prop:ec_logodds}
 Let $\hat{p}(C) \in [\eta, 1-\eta]^{d_b}$ ($\eta = 10^{-3}$ frozen identically across scoring, calibration, and export), $\hat{y}_j = \mathbb{I}\{\hat{p}_j \ge 1/2\}$, and $w_j = |\log(\hat{p}_j/(1-\hat{p}_j))|$ ($w_j = 0$ at $\hat{p}_j = 1/2$). Define the product-Bernoulli log-likelihood-ratio score $S_{\mathrm{LR}}(C, y) = \sum_{j=1}^{d_b} w_j |y_j - \hat{y}_j|$ and padded sublevel set $R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}}) = \{y \in \{0,1\}^{d_b} : \sum_j w_j |y_j - \hat{y}_j| \le \tau_{\mathrm{eff}}\}$ ($\tau_{\mathrm{eff}} = \tau + \varepsilon_{\mathrm{fp}} \ge 0$). Then:
 \begin{enumerate}
@@ -83,6 +79,14 @@ Let $\hat{p}(C) \in [\eta, 1-\eta]^{d_b}$ ($\eta = 10^{-3}$ frozen identically a
 
 \begin{proof}{Proof of Proposition~\ref{prop:ec_logodds}.}
 Part~(a) holds because $|y_j - \hat{y}_j| = y_j$ when $\hat{y}_j = 0$ and $1 - y_j$ when $\hat{y}_j = 1$, and $S_{\mathrm{LR}}(C, \hat{y}) = 0 \le \tau_{\mathrm{eff}}$. Part~(b) follows because $w_j \ge 0$ implies $w_j |y_j - \hat{y}_j| \le S_{\mathrm{LR}}(C, y) \le \tau_{\mathrm{eff}}$, forcing $y_j = \hat{y}_j$ whenever $w_j > \tau_{\mathrm{eff}}$. For Part~(c), for any $\lambda \ge 0$, every $y \in R_{\mathrm{LR}}(C; \tau_{\mathrm{eff}})$ satisfies $1 \le \exp(\lambda(\tau_{\mathrm{eff}} - \sum_j w_j |y_j - \hat{y}_j|))$, and summing over all $y \in \{0,1\}^{d_b}$ factors as $e^{\lambda \tau_{\mathrm{eff}}} \prod_{j=1}^{d_b} (1 + e^{-\lambda w_j})$. \Halmos
+\end{proof}
+
+\begin{proposition}[Stationary First-Hit Conditional-Verification Cost Ratio]\label{prop:cost_ratio}
+Consider a stationary rejection-sampling model with frozen $(R, Q)$ on a fixed instance $C$, where unconstrained trials $(X_i, H_i, C_i)$ are jointly i.i.d.\ until first hit with hit rate $p = \Prob(H_i = 1) > 0$, region mass $\rho = \Prob(X_i \in R) > 0$, good-mass retention $\kappa = \Prob(X_i \in R \mid H_i = 1) \in (0, 1]$, and finite positive mean generation and verification costs $c_G, c_R, \overline{c}_V, \overline{c}_{V\mid R}$. Then exact conditional sampling $Q(\cdot \mid R)$ ($p_R = (\kappa/\rho)p > 0$) obeys $\E[T_{\mathrm{cond}}]/\E[T_{\mathrm{gen}}] = \rho(c_R + \overline{c}_{V\mid R}) / [\kappa(c_G + \overline{c}_V)]$. Under ideal rejection sampling ($c_R = c_G/\rho$, $\overline{c}_{V\mid R} = \overline{c}_V = c_V$), $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = [(1-\kappa)c_G + (\rho-\kappa)c_V]/(\kappa p)$, so conditional filtering reduces expected cost if and only if $\kappa > \rho$ and $c_V/c_G > (1-\kappa)/(\kappa-\rho)$ (strictly increasing cost whenever $\kappa \le \rho$ and $\kappa < 1$).
+\end{proposition}
+
+\begin{proof}{Proof of Proposition~\ref{prop:cost_ratio}.}
+Under jointly i.i.d.\ unconstrained trials with $p = \Prob(H_i = 1) > 0$ and $\E[C_i] = c_G + \overline{c}_V < \infty$, $\{N \ge i\}$ is independent of trial $i$, so Tonelli's theorem gives $\E[T_{\mathrm{gen}}] = \sum_{i \ge 1}\Prob(N \ge i)\E[C_i] = (c_G + \overline{c}_V)/p$. Under conditional trials inside $R$, $p_R = (\kappa/\rho)p$ gives $\E[T_{\mathrm{cond}}] = \frac{\rho}{\kappa p}(c_R + \overline{c}_{V\mid R})$. Taking the ratio cancels $p$; substituting $c_R = c_G/\rho$ and $\overline{c}_{V\mid R} = \overline{c}_V = c_V$ gives $\E[T_{\mathrm{cond}}] - \E[T_{\mathrm{gen}}] = [(1-\kappa)c_G + (\rho-\kappa)c_V]/(\kappa p)$, proving the trichotomy. \Halmos
 \end{proof}
 
 \begin{table}[htbp]
@@ -100,7 +104,7 @@ Theorem 2(c) (Log-Odds Row) & Proposition~\ref{prop:ec_logodds} (EC) & Single-ro
 Study~1 Theorem 2(a)--(c) & Theorem~\ref{thm:substitutable} \& Corollary~\ref{cor:econ_margin} & Aggregate enumeration, idealized $4^m$-to-$2^m$ separation, LP cuts \\
 Theorem 3 & Theorem~\ref{thm:service_recovery} & Scoped certification, historical envelopes, realized-$B_0$ floor \\
 Theorem 4 & Theorem~\ref{thm:discovery_floor} & Fixed-trajectory capped discovery floor \& tie-safe CS adaptation \\
-Proposition 1 & Proposition~\ref{prop:cost_ratio} & Stationary first-hit conditional-verification cost ratio \\
+Proposition 1 & Proposition~\ref{prop:cost_ratio} (EC) & Stationary first-hit conditional-verification cost ratio \\
 \bottomrule
 \end{tabular}
 \end{table}

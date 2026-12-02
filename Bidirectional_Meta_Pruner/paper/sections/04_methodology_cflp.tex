@@ -15,7 +15,7 @@ Using strictly pre-decision permutation-equivariant facility features $\phi_{\ma
 
 \subsection{Study~2 Model Class: Loose-LP Fixed-Charge Multicommodity Network Design}
 
-To examine genuine dual-bound bottlenecks where continuous LP relaxations sit well above the $2\%$ certification target, Study~2 considers strong-forcing fixed-charge multicommodity capacitated network design on directed graphs $G = (V, E)$ with commodities $K$ (origin $o_k$, destination $d_k$, demand $q_k > 0$), binary arc installations $y_e \in \{0,1\}$ (fixed cost $F_e$, capacity $u_e$), commodity flows $x_e^k \ge 0$ (variable cost $c_e^k$), and complete-recourse outsourcing slacks $s_k \ge 0$ (penalty $M_k$):
+To examine genuine dual-bound bottlenecks where continuous LP relaxations sit well above the $2\%$ certification target, Study~2 considers strong-forcing fixed-charge multicommodity capacitated network design \citep{magnanti1984,chouman2017} on directed graphs $G = (V, E)$ with commodities $K$ (origin $o_k$, destination $d_k$, demand $q_k > 0$), binary arc installations $y_e \in \{0,1\}$ (fixed cost $F_e$, capacity $u_e$), commodity flows $x_e^k \ge 0$ (variable cost $c_e^k$), and complete-recourse outsourcing slacks $s_k \ge 0$ (penalty $M_k$):
 \begin{align}
 \min_{y, x, s} \quad & \sum_{e \in E} F_e y_e + \sum_{k \in K} \left( \sum_{e \in E} c_e^k x_e^k + M_k s_k \right) \label{eq:mcnf_obj} \\
 \text{s.t.} \quad & \sum_{e \in \delta^+(v)} x_e^k - \sum_{e \in \delta^-(v)} x_e^k = b_v^k (q_k - s_k), && \forall v \in V,\; \forall k \in K, \label{eq:mcnf_flow} \\
