@@ -1,0 +1,690 @@
+{
+  "schema_version": 4,
+  "loop_id": "loop_61d69560a6",
+  "state_version": 32,
+  "project_name": "Paper3_Research_Program",
+  "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
+  "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
+  "status": "running",
+  "current_round": 7,
+  "rounds_since_human_ack": 1,
+  "open_issues": [],
+  "rounds": [
+    {
+      "round": 1,
+      "batch": "03_diagnosis/batch_001_c2_qual_probe_build",
+      "verdict": "NEEDS_FIX",
+      "p0_count": 4,
+      "p1_count": 4,
+      "ledger_p0_count": 4,
+      "ledger_p1_count": 4,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "C2-P0-1",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Enforce frozen qualification contract in aggregator; reject duplicate seeds and custom cohorts from qualification verdicts",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-2",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Reject nonfinite/null/bool arrays in receipts and re-evaluate simulator Y/f/g_exp/g_cheap to <1e-12",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-3",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Reject var_obs<=0 in student_t_log_predictive_density; enforce (M,3) shapes, n_train==step_idx, and cached slack parity",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-4",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Stage cluster snapshots via git archive of committed tree and hash all .py files under candidate2_causal_blanket",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-1",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Fix cd; grouping under set -e, trap claim_dir, retryable download, nonzero exit on INVALID_COHORT",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-2",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Remove unsafe os.replace fallback in _write_json_exclusive and remove --use-total-cores",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-3",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Align Theorem B slack tolerance to -1e-10 and fix 60/60 Safe-CB-FNSCBO scope in docs",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-4",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Tighten Theorem 2(2) hybrid advantage and Theorem 2(3)(a) clean-node insulation wording in docs",
+          "status": "open",
+          "opened_round": 1
+        }
+      ],
+      "new_issues_count": 8,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "099d7835467ba15db8a29c2c6d9f9e2a6cdc788b",
+      "tests_verified": true,
+      "tier1_verdict": "NEEDS_FIX",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_001_c2_qual_probe_build/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 10261,
+          "sha256": "7bbeeea199e35b25e80a85f2008c83a5e376f0f26b6294712b82c57686f64671",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T20:05:28+0800",
+      "fixer": "carbon",
+      "local_test_seconds": 19.2,
+      "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 2,
+      "batch": "03_diagnosis/batch_002_c2_tier1_hardening",
+      "verdict": "PASS",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "C2-P0-1",
+        "C2-P0-2",
+        "C2-P0-3",
+        "C2-P0-4",
+        "C2-P1-1",
+        "C2-P1-2",
+        "C2-P1-3",
+        "C2-P1-4"
+      ],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "01772f31f603fffae5135ac28bc81693121b6078",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_002_c2_tier1_hardening/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 4005,
+          "sha256": "0742fbc439419bc834e032853c76a73e49cdcf421cf4a830ece5d0cb0f6a5ec8",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_002_c2_tier1_hardening/02b_codex_final_confirm.md",
+          "name": "02b_codex_final_confirm.md",
+          "size_bytes": 845,
+          "sha256": "442463e1eb4161d4d1fc85533388b340d68886936c1f25785baca72c191e90d0",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T20:32:09+0800",
+      "fixer": "neon",
+      "local_test_seconds": 16.85,
+      "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 3,
+      "batch": "03_diagnosis/batch_003_c2_qual_probe_cluster_run",
+      "verdict": "KILL_C2_ADVANCE_C1",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "1f7c9dc6a3522550e123e115e75528db14db1dbd",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": "KILL_C2_ADVANCE_C1",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_003_c2_qual_probe_cluster_run/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 27392,
+          "sha256": "94af16bf269797f80b43e2d3b0f44402c5fa52fa6b6eca159b26ab0c2efb0bad",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_003_c2_qual_probe_cluster_run/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 3599,
+          "sha256": "ccd5dd1a244c415353c2e5b3be5102da8ffe3e9b9be68aa832957d0f56ba01fc",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/candidate2_causal_blanket/experiments/c2_qual_probe_summary.json",
+          "name": "c2_qual_probe_summary.json",
+          "size_bytes": 36068,
+          "sha256": "b4e48ff7573ce4962ecdf390eb1af0214adae627a3c767eb27c6e126c42a8c02",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Candidate 2 (Safe-CB-FNSCBO) archived as dual-verified negative qualification result (midpoint artifact + zero shield value over Naive + R3 failure); advancing sequentially 2->1->3 to Candidate 1 (ECPF-SCBO).",
+      "recorded_at": "2026-12-05T20:51:36+0800",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 4,
+      "batch": "03_diagnosis/batch_004_c1_ecpf_qual_probe_build",
+      "verdict": "NEEDS_FIX",
+      "p0_count": 4,
+      "p1_count": 7,
+      "ledger_p0_count": 4,
+      "ledger_p1_count": 7,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "C1-P0-1",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Make crn_diff_bounds clip-safe ([min(lo,0), max(hi,0)] clamped to [-span,span]) and fix ServiceNet quotient bound",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-2",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Require same-stream CRN paired mean > 0 on all ECPF certified promotion fallbacks and align docs",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-3",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Replay full arm decisions, incumbent pairings, Cert A/B/C, promotions, verify schedule, alphas, and incumbent_events in aggregator",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-4",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Enforce strict ROADMAP Gates 1-4 predicates (strict AUC LCB>0, trajectory false-cert<=alpha + uncertified failure, all 4 cells on Gate 4)",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-1",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Unify certified analytical acquisition margin reference delta and shared batch-size schedule across arms and document TR/audit parity",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-2",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Align docs and ROADMAP explicitly with variance floor 1e-10, standardized obs_var cap 25, and MAX_GP_TRAIN_POINTS=256",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-3",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Set f_infeas_floor = L_F - 1.0 (-66.0 < -65.0) and clarify contract-capped operational payoff in docs and ROADMAP",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-4",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Validate all cached checkpoint numeric/bool fields strictly inside receipt verification so malformed checkpoints exit 2",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-5",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Run collect_c1 aggregation via scheduleurm node001-node006 CPU pool, avoid 80M Sobol recomputation, and make collection crash-retryable",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-6",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Remove non-atomic EPERM/EXDEV fallback in _write_json_exclusive, use atomic exclusive remote ln, and enforce realpath 4-root disjointness",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-7",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Use balanced seed-block paired bootstrap across Regime A and Regime B for pooled domain contrasts",
+          "status": "open",
+          "opened_round": 4
+        }
+      ],
+      "new_issues_count": 11,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "b475eb9253553e8adc92137d21694c3aadc29452",
+      "tests_verified": true,
+      "tier1_verdict": "NEEDS_FIX",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_004_c1_ecpf_qual_probe_build/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 9965,
+          "sha256": "a6d7956ccbb8d3ada2b57901fa412421892a7bf4464acc8b032ceef1a4cb6af3",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_004_c1_ecpf_qual_probe_build/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 7916,
+          "sha256": "3c750f37b1648f2a29655151abc114f83c1f87d8449e5ec32e7aeb46c3aa2860",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T23:05:39+0800",
+      "fixer": "carbon",
+      "local_test_seconds": 39.03,
+      "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 5,
+      "batch": "03_diagnosis/batch_005_c1_tier1_hardening",
+      "verdict": "PASS",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "C1-P0-1",
+        "C1-P0-2",
+        "C1-P0-3",
+        "C1-P0-4",
+        "C1-P1-1",
+        "C1-P1-2",
+        "C1-P1-3",
+        "C1-P1-4",
+        "C1-P1-5",
+        "C1-P1-6",
+        "C1-P1-7"
+      ],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "41e73a86123175f40b37b13702806df77d541ec1",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 5681,
+          "sha256": "3f035f4d9e9e8a49743d39b8250de4a825623093138315107f288723e9ed4ac2",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02b_codex_final_confirm.md",
+          "name": "02b_codex_final_confirm.md",
+          "size_bytes": 1296,
+          "sha256": "8b5a2a2cb5a72009e366f2b879a1dc5d8e3dea3537c87d9343caff37ccd9f4d1",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02c_codex_pass.md",
+          "name": "02c_codex_pass.md",
+          "size_bytes": 752,
+          "sha256": "c9ae68c55cef1a1a9818a7480f2f1092525f7d210a64011ee3ad4139c7ea58a1",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T23:32:22+0800",
+      "fixer": "neon",
+      "local_test_seconds": 32.19,
+      "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 6,
+      "batch": "03_diagnosis/batch_006_c1_qual_probe_cluster_run",
+      "verdict": "KILL_C1_ADVANCE_C3",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "c0976fffcf5a24461d98ef17868008afd33b312e",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": "KILL_C1_ADVANCE_C3",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_006_c1_qual_probe_cluster_run/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 23211,
+          "sha256": "4a4f9de82ed09c4b1fc4bac01abe84f6537c5dc942af3eda2afe5fe22b4b776d",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_006_c1_qual_probe_cluster_run/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 4396,
+          "sha256": "156dfe852fe08e31b590dba9a505154dd77e4634aef82fe5fb80c0c3b12b0a1e",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/candidate1_progressive_fidelity/experiments/c1_qual_probe_summary.json",
+          "name": "c1_qual_probe_summary.json",
+          "size_bytes": 52180,
+          "sha256": "c5681d43e82803cb89e29378988c544b059f3cb31785f6fce9d3f88d1a9f51cb",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Candidate 1 (ECPF-SCBO) archived as dual-verified negative qualification result (ServiceNet/RegA population-feasible midpoint on 1M/10M check, seed-0 649-cand outlier, 85.93% analytical w*eta>tau prunes, Cert-B range/cap info barrier, flat terminal gain); advancing sequentially 2->1->3 to Candidate 3 (SR-SWO).",
+      "recorded_at": "2026-12-06T00:06:37+0800",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    }
+  ],
+  "loop_type": "code",
+  "steps": {
+    "triage_and_plan": {
+      "channel": "antigravity",
+      "model": "Neon",
+      "effort": "xhigh",
+      "enabled": true
+    },
+    "implement_and_run": {
+      "channel": "antigravity",
+      "model": "Carbon",
+      "effort": "high",
+      "enabled": true
+    },
+    "codex_audit": {
+      "channel": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "ultra",
+      "sandbox": "read-only",
+      "allow_scoped_numeric_write": false,
+      "enabled": true,
+      "account_routing": {
+        "enabled": true,
+        "mode": "auto",
+        "pinned_alias": null,
+        "voucher_mode": "manual_with_backup_auto_redeem",
+        "backup_auto_redeem": {
+          "enabled": true,
+          "min_all_natural_reset_hours": 24.0,
+          "min_candidate_natural_reset_hours": 36.0,
+          "min_expected_demand_windows": 0.25,
+          "min_used_pct_for_redeem": 100.0,
+          "rescue_imminent_voucher_hours": 120.0,
+          "cooldown_hours": 6.0,
+          "last_chance_voucher_minutes": 30.0,
+          "last_chance_min_used_pct": 50.0,
+          "last_chance_min_natural_reset_hours": 12.0
+        }
+      }
+    },
+    "handoff_and_push": {
+      "channel": "antigravity",
+      "model": "Neon",
+      "effort": "xhigh",
+      "auto_push": true,
+      "enabled": true
+    },
+    "web_audit": {
+      "channel": "web_relay",
+      "relay_mode": "auto_relay",
+      "provider": "chatgpt_web",
+      "alias": "KG_op-paper3-c3-gpt",
+      "expected_model": "6 Pro",
+      "expected_effort": "max",
+      "download_attachments": true,
+      "auto_rollover": true,
+      "enabled": true
+    }
+  },
+  "termination": {
+    "max_rounds": 12,
+    "min_rounds_for_completion": 1,
+    "remind_after_rounds": 4,
+    "require_zero_p0_and_prev_resolved": true,
+    "require_zero_p1": true,
+    "require_no_new_direction": true,
+    "require_zero_disagreement": true,
+    "require_goal_achieved": true,
+    "require_evidence_for_completion": true,
+    "require_dual_verdicts_for_completion": true,
+    "stop_on_verdicts": [
+      "ready_for_paper",
+      "milestone_passed",
+      "code_stage_complete",
+      "pass"
+    ],
+    "pause_on_ping_pong": true,
+    "pause_on_strategic_fork": true,
+    "pause_before_large_experiment": true,
+    "pause_each_round": false,
+    "carbon_p0_escalation_attempts": 2,
+    "astra_p0_escalation_attempts": 2,
+    "escalation_codex_model": "gpt-6.2-astra",
+    "escalation_codex_effort": "ultra",
+    "perf_detour_threshold_seconds": 1200.0,
+    "perf_warning_seconds": 600.0,
+    "perf_bloat_ratio": 3.0,
+    "max_perf_detour_attempts": 2
+  },
+  "principles": {
+    "pi_final_authority": true,
+    "roadmap_anchor": "workflow/ROADMAP.md",
+    "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
+  },
+  "updated_at": "2026-12-06T00:06:40+0800",
+  "active_batch": "03_diagnosis/batch_007_c3_streaming_recert_build",
+  "codex_routing_last": {
+    "selected": {
+      "alias": "erzhu419-gmail",
+      "email": "erzhu419@gmail.com",
+      "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
+      "tier": 1,
+      "tier_label": "OPTIMAL_FREE",
+      "used_pct": 12.0,
+      "reserved_pct": 15.0,
+      "remaining_pct": 73.0,
+      "is_cold": false,
+      "bucket_type": "NATURAL_EXPIRY",
+      "effective_deadline": 1797066011.0,
+      "effective_deadline_str": "12-12 17:00",
+      "resets_at": 1797066011,
+      "resets_at_str": "12-12 17:00",
+      "wave_index": 3,
+      "rho_natural_per_day": 0.1089,
+      "rho_voucher_chain_per_day": 0.1006,
+      "score": 41.0889,
+      "available_vouchers": 2,
+      "credits_balance": 36083.636399,
+      "alerts": [],
+      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=10.9%/d (rem 73%) [reserved=15%]",
+      "error": null
+    },
+    "ranked_summary": [
+      {
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 12.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 73.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "NATURAL_EXPIRY",
+        "effective_deadline_str": "12-12 17:00"
+      },
+      {
+        "alias": "zl701465",
+        "email": "zl701465@gmail.com",
+        "used_pct": 27.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 73.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "NATURAL_EXPIRY",
+        "effective_deadline_str": "12-10 17:00"
+      },
+      {
+        "alias": "erzhu419-me",
+        "email": "erzhu419@me.com",
+        "used_pct": 100.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 0.0,
+        "tier_label": "CREDITS_FALLBACK",
+        "bucket_type": "CREDITS_ONLY",
+        "effective_deadline_str": "12-13 06:43"
+      }
+    ],
+    "expected_demand_windows": 1.35,
+    "auth_epoch": 401,
+    "backup_auto_redeem_policy": {
+      "enabled": true,
+      "min_all_natural_reset_hours": 24.0,
+      "min_candidate_natural_reset_hours": 36.0,
+      "min_expected_demand_windows": 0.25,
+      "min_used_pct_for_redeem": 100.0,
+      "rescue_imminent_voucher_hours": 120.0,
+      "cooldown_hours": 6.0,
+      "last_chance_voucher_minutes": 30.0,
+      "last_chance_min_used_pct": 50.0,
+      "last_chance_min_natural_reset_hours": 12.0
+    },
+    "backup_auto_redeem_event": null,
+    "advisory_alerts": [
+      {
+        "alias": "erzhu419-me",
+        "alert": "REDEEM_NOW_FULL: 100% used, voucher expires 12-13 06:43 (7d06h)"
+      },
+      {
+        "alias": "erzhu419-me",
+        "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
+      }
+    ],
+    "resolved_at": "2026-12-06T00:06:40+0800"
+  }
+}
