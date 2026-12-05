@@ -74,16 +74,28 @@ class _SCBOTrustRegion:
     def __post_init__(self) -> None:
         self.fail_tol = max(4, int(math.ceil(self.dim / 8.0)))
 
+    def initialize_from_batch(self, f_init: np.ndarray, G_init: np.ndarray) -> None:
+        """Seed TR incumbents from the initial design WITHOUT advancing adaptation counters (P0-4 FIX)."""
+        feas = np.all(G_init <= 0.0, axis=1)
+        if np.any(feas):
+            self.best_feas_val = float(np.min(f_init[feas]))
+        viols = np.sum(np.maximum(G_init, 0.0), axis=1)
+        self.best_min_viol = float(np.min(viols))
+
     def update(self, f_new: float, g_new: np.ndarray) -> None:
         viol = float(np.sum(np.maximum(g_new, 0.0)))
         is_feas = bool(np.max(g_new) <= 0.0)
         improved = False
         if is_feas:
-            if self.best_feas_val is None or f_new < self.best_feas_val - 1e-4 * abs(self.best_feas_val):
+            if self.best_feas_val is None or f_new < self.best_feas_val - 1e-4 * max(
+                1.0, abs(self.best_feas_val)
+            ):
                 self.best_feas_val = f_new
                 improved = True
         elif self.best_feas_val is None:
-            if viol < self.best_min_viol - 1e-4 * max(1.0, self.best_min_viol):
+            if math.isinf(self.best_min_viol) or viol < self.best_min_viol - 1e-4 * max(
+                1.0, self.best_min_viol
+            ):
                 self.best_min_viol = viol
                 improved = True
 
@@ -101,7 +113,6 @@ class _SCBOTrustRegion:
             self.length = max(0.5 * self.length, self.length_min)
             self.fail_count = 0
             if self.length <= self.length_min + 1e-12:
-                # Standard TuRBO/SCBO restart of TR length
                 self.length = 0.8
 
 
@@ -149,23 +160,19 @@ def _generate_tr_candidates(
 def _select_scbo_ts_index(
     f_draw: np.ndarray,
     G_draws: np.ndarray,
-    p_feas_prod: Optional[np.ndarray] = None,
 ) -> int:
     """Faithful Eriksson & Poloczek (2021) Constrained Thompson Sampling selection rule.
 
     1. Among candidates predicted feasible under the joint posterior sample (all G_draws <= 0),
        select argmin f_draw (MINIMIZATION).
     2. If NO candidate is feasible under the joint draw, select the candidate minimizing total
-       sampled constraint violation sum_j max(G_draws_j, 0) (tie-breaking by max P(feas)).
+       sampled constraint violation sum_j max(G_draws_j, 0).
     """
     feas = np.all(G_draws <= 0.0, axis=1)
     if np.any(feas):
         idx_feas = np.where(feas)[0]
         return int(idx_feas[int(np.argmin(f_draw[idx_feas]))])
     viol = np.sum(np.maximum(G_draws, 0.0), axis=1)
-    if p_feas_prod is not None and float(np.max(p_feas_prod)) > 1e-6:
-        # Prefer candidates with strictly higher marginal feasibility when draw has zero feasible
-        return int(np.argmax(p_feas_prod))
     return int(np.argmin(viol))
 
 
@@ -302,8 +309,7 @@ def run_arm(
     X_hi = X_init.copy()
 
     tr = _SCBOTrustRegion(dim=d)
-    for i in range(n_init):
-        tr.update(float(f_hi[i]), G_hi[i])
+    tr.initialize_from_batch(f_hi, G_hi)
 
     # 2. Low-fidelity Stalactite phase (dual-channel arms ONLY; billed strictly via OracleMeter!)
     X_low: Optional[np.ndarray] = None
@@ -346,8 +352,10 @@ def run_arm(
     rho_history: List[List[float]] = []
 
     for st in range(n_iters):
-        # Shared per-step global Sobol candidate pool across arms
-        sob_pool = _sobol_sample(d, n_cand // 2, seed * 1000 + st + 30)
+        # Shared per-step global Sobol candidate pool across arms (exact n_cand cardinality!)
+        n_global = n_cand // 2
+        n_local_total = n_cand - n_global
+        sob_pool = _sobol_sample(d, n_global, seed * 1000 + st + 30)
         feas_mask = np.all(G_hi <= 0.0, axis=1)
         has_feas = bool(np.any(feas_mask))
         gate_non_null_mean: Optional[float] = None
@@ -359,9 +367,8 @@ def run_arm(
             gp_gs = [gp_cls(max_iter=65).fit(X_hi, G_hi[:, j]) for j in range(m)]
 
             anchor = _best_anchor_from_highfi(X_hi, f_hi, G_hi)
-            # Combine objective & constraint lengthscales for anisotropic TR
             ls_ref = gp_f.lengthscales if has_feas else np.mean([g.lengthscales for g in gp_gs], axis=0)
-            tr_cands = _generate_tr_candidates(anchor, tr.length, ls_ref, n_cand // 2, opt_rng)
+            tr_cands = _generate_tr_candidates(anchor, tr.length, ls_ref, n_local_total, opt_rng)
             X_cand = np.vstack([tr_cands, sob_pool])
 
             mu_f, sd_f = gp_f.predict(X_cand, return_cov=False)
@@ -376,7 +383,7 @@ def run_arm(
             G_draws = np.column_stack(
                 [gp_gs[j].sample_joint(X_sub, opt_rng, n_samples=1)[0] for j in range(m)]
             )
-            pick = sub[_select_scbo_ts_index(f_draw, G_draws, p_feas[sub])]
+            pick = sub[_select_scbo_ts_index(f_draw, G_draws)]
             x_next = X_cand[pick : pick + 1]
 
         # --- ARM 3: MF-Joint-L15 (Standard Ungated Multi-Fidelity Co-Kriging on BOTH f_low and g_low!) ---
@@ -387,7 +394,6 @@ def run_arm(
             Zg_hi = l15_enc.project(X_hi)
             hg_low_hi = l15_enc.predict(X_hi)
 
-            # Ungated co-kriging on BOTH objective (decoy f_low!) and constraints (g_low!)
             uk_f = UniversalKrigingGP(ard=True, nonneg_rho=False, max_iter=60).fit(
                 Zf_hi, f_hi, h_low=hf_low_hi
             )
@@ -408,7 +414,7 @@ def run_arm(
                 )
                 anchor = sob_pool[int(np.argmin(np.sum(np.maximum(pred_g_sob, 0.0), axis=1)))].copy()
 
-            tr_cands = _generate_tr_candidates(anchor, tr.length, None, n_cand // 2, opt_rng)
+            tr_cands = _generate_tr_candidates(anchor, tr.length, None, n_local_total, opt_rng)
             X_cand = np.vstack([tr_cands, sob_pool])
             Zf_cand = l15_f_enc.project(X_cand)
             hf_cand = l15_f_enc.predict(X_cand)[:, 0]
@@ -431,7 +437,7 @@ def run_arm(
                     for j in range(m)
                 ]
             )
-            pick = sub[_select_scbo_ts_index(f_draw, G_draws, p_feas[sub])]
+            pick = sub[_select_scbo_ts_index(f_draw, G_draws)]
             x_next = X_cand[pick : pick + 1]
 
         # --- ARM 4: Layer0-Gated-CK (Same LOO-LPD gate & decoy-immune SCBO, RAW Layer-0 surrogate!) ---
@@ -468,7 +474,7 @@ def run_arm(
                     else sob_pool[int(np.argmin(viol_sob))].copy()
                 )
 
-            tr_cands = _generate_tr_candidates(anchor, tr.length, gp_f.lengthscales, n_cand // 2, opt_rng)
+            tr_cands = _generate_tr_candidates(anchor, tr.length, gp_f.lengthscales, n_local_total, opt_rng)
             X_cand = np.vstack([tr_cands, sob_pool])
             hg_cand = l0_g_surr.predict(X_cand)
 
@@ -491,7 +497,7 @@ def run_arm(
                     for j in range(m)
                 ]
             )
-            pick = sub[_select_scbo_ts_index(f_draw, G_draws, p_feas[sub])]
+            pick = sub[_select_scbo_ts_index(f_draw, G_draws)]
             x_next = X_cand[pick : pick + 1]
 
         # --- ARM 5: HardFilter-L15 (Same trained Layer-1.5 encoder, HARD filter, NO calibration!) ---
@@ -499,10 +505,10 @@ def run_arm(
             assert l15_enc is not None and X_low is not None
             gp_f = ExactMatern52GP(ard=True, max_iter=65).fit(X_hi, f_hi)
 
-            # Generate zero-oracle-cost corridor proposals from the trained L15 neural surrogate
             gl_sob = l15_enc.predict(sob_pool)
-            top_seeds = sob_pool[np.argsort(np.sum(np.maximum(gl_sob, 0.0), axis=1))[:16]]
-            corridor_pts = _propose_l15_corridor_points(l15_enc, top_seeds, n_starts=16, n_steps=30)
+            n_cor_starts = min(16, max(1, n_local_total - 1), len(sob_pool))
+            top_seeds = sob_pool[np.argsort(np.sum(np.maximum(gl_sob, 0.0), axis=1))[:n_cor_starts]]
+            corridor_pts = _propose_l15_corridor_points(l15_enc, top_seeds, n_starts=n_cor_starts, n_steps=30)
 
             if has_feas:
                 anchor = _best_anchor_from_highfi(X_hi, f_hi, G_hi)
@@ -511,7 +517,7 @@ def run_arm(
                 anchor = corridor_pts[int(np.argmin(np.sum(np.maximum(gl_cor, 0.0), axis=1)))].copy()
 
             tr_cands = _generate_tr_candidates(
-                anchor, tr.length, gp_f.lengthscales, n_cand // 2 - len(corridor_pts), opt_rng
+                anchor, tr.length, gp_f.lengthscales, n_local_total - len(corridor_pts), opt_rng
             )
             X_cand = np.vstack([corridor_pts, tr_cands, sob_pool])
             gl_cand = l15_enc.predict(X_cand)
@@ -520,7 +526,6 @@ def run_arm(
             if np.any(ok):
                 ok_idx = np.where(ok)[0]
                 mu_f, sd_f = gp_f.predict(X_cand[ok_idx], return_cov=False)
-                # Keep up to 320 feasible-filtered points for exact joint TS on f_hi
                 if len(ok_idx) > 320:
                     top_ok = np.argsort(mu_f - 1.5 * sd_f)[:320]
                     ok_idx = ok_idx[top_ok]
@@ -553,11 +558,13 @@ def run_arm(
             gate_weights_history.append([gm.weights.tolist() for gm in gated_gs])
             rho_history.append([gm.rho_hat for gm in gated_gs])
 
-            gate_open = max(non_null_w) > 0.25
+            # `proposal_gate_open` controls ONLY corridor refinement & pre-feasibility anchor;
+            # P0-2 FIX: ALWAYS supply Z_cand & gl_cand whenever ANY constraint carries non-null weight!
+            proposal_gate_open = max(non_null_w) > 0.25
+            any_non_null = max(non_null_w) > 0.0
             corridor_pts = np.empty((0, d), dtype=np.float64)
 
-            if gate_open:
-                # Calibrated corridor proposals using high-fi GLS (rho, bias) when gate is open!
+            if proposal_gate_open:
                 rho_vec = np.array(
                     [
                         gm.m2_cokrig.rho_orig if (gm.m2_cokrig is not None and gm.weights[2] > 0.1) else 0.0
@@ -575,18 +582,18 @@ def run_arm(
                 if float(np.max(rho_vec)) > 0.05:
                     gl_sob = l15_enc.predict(sob_pool)
                     cal_sob = gl_sob * rho_vec[None, :] + bias_vec[None, :]
-                    top_seeds = sob_pool[np.argsort(np.sum(np.maximum(cal_sob, 0.0), axis=1))[:16]]
+                    n_cor_starts = min(16, max(1, n_local_total - 1), len(sob_pool))
+                    top_seeds = sob_pool[np.argsort(np.sum(np.maximum(cal_sob, 0.0), axis=1))[:n_cor_starts]]
                     corridor_pts = _propose_l15_corridor_points(
                         l15_enc,
                         top_seeds,
-                        n_starts=16,
+                        n_starts=n_cor_starts,
                         n_steps=30,
                         bias_shift=bias_vec,
                         rho_scale=rho_vec,
                     )
 
-            # Anchor selection: strictly identical to SCBO when gate is closed!
-            if has_feas or not gate_open:
+            if has_feas or not proposal_gate_open:
                 anchor = _best_anchor_from_highfi(X_hi, f_hi, G_hi)
             else:
                 eval_anchor_pool = (
@@ -608,15 +615,16 @@ def run_arm(
                     else eval_anchor_pool[int(np.argmin(viol_ap))].copy()
                 )
 
-            n_tr = n_cand // 2 - len(corridor_pts)
+            n_tr = n_local_total - len(corridor_pts)
             tr_cands = _generate_tr_candidates(anchor, tr.length, gp_f.lengthscales, n_tr, opt_rng)
             X_cand = (
                 np.vstack([corridor_pts, tr_cands, sob_pool])
                 if len(corridor_pts) > 0
                 else np.vstack([tr_cands, sob_pool])
             )
-            Z_cand = l15_enc.project(X_cand) if gate_open else None
-            gl_cand = l15_enc.predict(X_cand) if gate_open else None
+            assert len(X_cand) == n_cand, f"Candidate cardinality mismatch: {len(X_cand)} != {n_cand}"
+            Z_cand = l15_enc.project(X_cand) if any_non_null else None
+            gl_cand = l15_enc.predict(X_cand) if any_non_null else None
 
             mu_f, sd_f = gp_f.predict(X_cand, return_cov=False)
             p_feas = np.ones(len(X_cand), dtype=np.float64)
@@ -643,7 +651,7 @@ def run_arm(
                     for j in range(m)
                 ]
             )
-            pick = sub[_select_scbo_ts_index(f_draw, G_draws, p_feas[sub])]
+            pick = sub[_select_scbo_ts_index(f_draw, G_draws)]
             x_next = X_cand[pick : pick + 1]
 
         nf, nG = meter.eval_highfi(x_next, gate_non_null_mean=gate_non_null_mean)

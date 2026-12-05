@@ -73,9 +73,11 @@ class DualChannelBenchmark(ABC):
         if X_arr.shape[1] != self.dim:
             raise ValueError(f"Expected dim={self.dim}, got shape {X_arr.shape}")
         f, G = self._eval_highfi_impl(X_arr)
-        return np.asarray(f, dtype=np.float64).ravel(), np.asarray(G, dtype=np.float64).reshape(
-            len(X_arr), self.n_con
-        )
+        f_out = np.asarray(f, dtype=np.float64).ravel()
+        G_out = np.asarray(G, dtype=np.float64).reshape(len(X_arr), self.n_con)
+        if not (np.all(np.isfinite(f_out)) and np.all(np.isfinite(G_out))):
+            raise RuntimeError(f"Non-finite high-fi oracle output in {self.name}/{self.regime}")
+        return f_out, G_out
 
     def eval_lowfi_raw(
         self, X: np.ndarray, rng: np.random.Generator
@@ -84,9 +86,11 @@ class DualChannelBenchmark(ABC):
         if X_arr.shape[1] != self.dim:
             raise ValueError(f"Expected dim={self.dim}, got shape {X_arr.shape}")
         f, G = self._eval_lowfi_impl(X_arr, rng)
-        return np.asarray(f, dtype=np.float64).ravel(), np.asarray(G, dtype=np.float64).reshape(
-            len(X_arr), self.n_con
-        )
+        f_out = np.asarray(f, dtype=np.float64).ravel()
+        G_out = np.asarray(G, dtype=np.float64).reshape(len(X_arr), self.n_con)
+        if not (np.all(np.isfinite(f_out)) and np.all(np.isfinite(G_out))):
+            raise RuntimeError(f"Non-finite low-fi oracle output in {self.name}/{self.regime}")
+        return f_out, G_out
 
 
 @dataclass
@@ -126,6 +130,11 @@ class OracleMeter:
             sum_pos = float(np.sum(np.maximum(gi, 0.0)))
             is_feas = bool(max_g <= 0.0)
             if is_feas:
+                if fi > ceil_v:
+                    raise RuntimeError(
+                        f"Feasible objective {fi:.4f} exceeded f_infeas_ceiling={ceil_v:.4f} "
+                        f"on {self.benchmark.name}/{self.benchmark.regime}!"
+                    )
                 if self.best_feas_obj is None or fi < self.best_feas_obj:
                     self.best_feas_obj = fi
             else:
@@ -185,7 +194,7 @@ class OracleMeter:
             ceil_v = float(self.benchmark.f_infeas_ceiling)
             return {
                 "hi_used": 0,
-                "low_used": self.n_lowfi_calls,
+                "low_used": 0,
                 "found_any": 0.0,
                 "best_feas_obj": None,
                 "penalized_best_obj": ceil_v + 10.0,

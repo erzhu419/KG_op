@@ -101,6 +101,10 @@ class NonPoly50DBenchmark(DualChannelBenchmark):
             self.bias_sub /= np.linalg.norm(self.bias_sub)
 
         self.decoy_x = np.clip(1.0 - self.opt_x, 0.10, 0.90)
+        # Fixed instance-level constraint dispersion (row-independent outlier scaling!)
+        X_ref_scale = rng.uniform(0.0, 1.0, size=(512, self.dim))
+        _, G_ref_scale = self._eval_highfi_impl(X_ref_scale)
+        self._fixed_con_sd = np.maximum(np.std(G_ref_scale, axis=0), 0.15)
 
     def _trig_raw_single(self, dc: np.ndarray, j: int) -> np.ndarray:
         r2 = np.sum(dc ** 2, axis=1)
@@ -169,16 +173,15 @@ class NonPoly50DBenchmark(DualChannelBenchmark):
                 z = (X - self.center) @ self.U_sub
                 s_proj = z @ self.bias_sub
                 u_proj = z @ self.u_opt_unit
-            # Nonlinear + optimistic spatial shift: traps HardFilter in infeasible pocket!
-            G_low[:, 0] = G_t[:, 0] + 0.55 * s_proj + 0.18 * np.sin(2.5 * s_proj) - 0.22
-            G_low[:, 1] = G_t[:, 1] - 0.45 * s_proj - 0.18
-            G_low[:, 2] = G_t[:, 2] + 0.35 * u_proj - 0.20
-            G_low[:, 3] = G_t[:, 3] + 0.25 * (s_proj ** 2) - 0.14
+            # Nonlinear + optimistic spatial shift preserving Gaussian measurement noise
+            G_low[:, 0] += 0.55 * s_proj + 0.18 * np.sin(2.5 * s_proj) - 0.22
+            G_low[:, 1] += -0.45 * s_proj - 0.18
+            G_low[:, 2] += 0.35 * u_proj - 0.20
+            G_low[:, 3] += 0.25 * (s_proj ** 2) - 0.14
 
-        # 10% gross heavy-tailed outliers scaled proportionally to constraint dispersion
+        # 10% gross heavy-tailed outliers scaled by fixed per-instance dispersion (row-independent!)
         out = rng.random((n, self.n_con)) < 0.10
         if np.any(out):
-            col_sd = np.maximum(np.std(G_t, axis=0), 0.15)
             for j in range(self.n_con):
                 mj = out[:, j]
                 if np.any(mj):
@@ -186,7 +189,7 @@ class NonPoly50DBenchmark(DualChannelBenchmark):
                     G_low[mj, j] += (
                         rng.choice([-1.0, 1.0], size=cnt)
                         * rng.uniform(2.5, 4.5, size=cnt)
-                        * float(col_sd[j])
+                        * float(self._fixed_con_sd[j])
                     )
 
         return f_low, G_low

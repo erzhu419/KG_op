@@ -1,14 +1,14 @@
 """Exact Single-Threaded Analytical-Gradient GP, Universal Kriging, and SAAS-GP Models.
 
 Provides:
-  - `ExactMatern52GP`: Matérn-5/2 ARD GP with exact analytical gradients, exact Dubrule
-    constant-mean Leave-One-Out (LOO) mean/variance, and exact joint Cholesky sampling.
-  - `SAASMatern52GP`: Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021) with
-    hierarchical Half-Cauchy shrinkage prior on inverse squared lengthscales.
+  - `ExactMatern52GP`: Matérn-5/2 ARD GP with analytical gradients, exact Dubrule
+    constant-mean Leave-One-Out (LOO) mean/variance, and exact lower-triangular joint Cholesky sampling.
+  - `SAASMatern52GP`: Two-start MAP Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021)
+    with hierarchical Half-Cauchy shrinkage prior on inverse squared lengthscales.
   - `UniversalKrigingGP`: Autoregressive Universal Kriging `y(x) = rho * h(x) + b + delta(z)`
     with non-negative GLS `rho >= 0`, exact profiled marginal likelihood, exact Universal
-    Kriging posterior covariance (accounting for uncertainty in `(b, rho)`), and exact
-    Dubrule (1983) / Bachoc (2013) closed-form LOO predictive mean and variance.
+    Kriging posterior covariance (accounting for `(b, rho)` uncertainty), and exact per-fold
+    active-set constrained LOO (at fixed kernel hyperparameters) via rank-1 Dubrule updates.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ def _matern52_ard_kernel(
     inv_ls = 1.0 / np.maximum(lengthscales, 1e-6)
     A = X1 * inv_ls[None, :]
     B = X2 * inv_ls[None, :]
-    # Squared Euclidean distance via stable expansion
     sq = (
         np.sum(A ** 2, axis=1, keepdims=True)
         + np.sum(B ** 2, axis=1, keepdims=True).T
@@ -47,20 +46,23 @@ def _matern52_ard_kernel(
 
 
 def _safe_cholesky(K: np.ndarray, base_jitter: float = 1e-7) -> Tuple[np.ndarray, bool]:
-    """Cholesky factorization with escalating diagonal jitter."""
+    """Cholesky factorization returning strictly lower-triangular factor `(L_lower, True)`."""
     n = K.shape[0]
+    K_sym = 0.5 * (K + K.T)
     jitter = base_jitter
     for _ in range(8):
         try:
-            K_jit = K + jitter * np.eye(n, dtype=np.float64)
-            return cho_factor(K_jit, lower=True, check_finite=False)
+            K_jit = K_sym + jitter * np.eye(n, dtype=np.float64)
+            c, lower = cho_factor(K_jit, lower=True, check_finite=False)
+            # P0-1 FIX: zero out unused upper triangle left untouched by SciPy LAPACK potrf!
+            return np.tril(c), lower
         except np.linalg.LinAlgError:
             jitter *= 10.0
-    # Final eigendecomposition fallback
-    vals, vecs = np.linalg.eigh(0.5 * (K + K.T))
+    vals, vecs = np.linalg.eigh(K_sym)
     vals = np.maximum(vals, 1e-5)
     K_psd = (vecs * vals[None, :]) @ vecs.T
-    return cho_factor(K_psd, lower=True, check_finite=False)
+    c, lower = cho_factor(K_psd, lower=True, check_finite=False)
+    return np.tril(c), lower
 
 
 def _dubrule_loo(
@@ -70,12 +72,7 @@ def _dubrule_loo(
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Exact Dubrule (1983) Universal Kriging GLS estimate & closed-form LOO.
 
-    Given noise-inclusive covariance K (and K_inv = K^{-1}), design matrix H (n, p),
-    and standardized observations y (n,):
-      beta_gls = (H^T K^{-1} H)^{-1} H^T K^{-1} y
-      Q = K^{-1} - K^{-1} H (H^T K^{-1} H)^{-1} H^T K^{-1}
-      mu_{-i} = y_i - (Q y)_i / Q_{ii},   v_{-i} = 1 / Q_{ii}
-    Returns (beta_gls, A_inv, loo_mean, loo_var).
+    Returns (beta_gls, A_inv, loo_mean, loo_var) for unconstrained GLS on design matrix H.
     """
     n, p = H.shape
     KiH = K_inv @ H  # (n, p)
@@ -86,39 +83,116 @@ def _dubrule_loo(
     Q = K_inv - KiH @ (A_inv @ KiH.T)
     Qy = Q @ y
     q_diag = np.diag(Q)
-    # Guard against numerical singularity on degenerate design rows
     safe_q = np.maximum(q_diag, 1e-10)
     loo_mean = y - Qy / safe_q
     loo_var = 1.0 / safe_q
     return beta, A_inv, loo_mean, loo_var
 
 
-def _exact_universal_loo_with_nonneg_rho(
+def _fit_gls_nonneg_rho(
     K_inv: np.ndarray,
     h_vec: Optional[np.ndarray],
     y: np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, bool]:
-    """Compute GLS beta and exact Dubrule LOO enforcing rho >= 0 when h_vec is given.
+) -> Tuple[np.ndarray, np.ndarray, bool]:
+    """Exact GLS estimate under the smooth non-negativity constraint rho >= 0.
 
-    Returns (beta, A_inv, loo_mean, loo_var, active_rho).
-    If h_vec is None or unconstrained GLS gives rho <= 0 or h_vec is nearly constant,
-    falls back cleanly to constant-mean Universal Kriging H = [1].
+    Returns (beta_2, A_inv_active, active_rho) where beta_2 = [b, rho].
+    No discontinuous upper-bound reset: smooth KKT boundary at rho = 0 only.
     """
     n = len(y)
     ones = np.ones((n, 1), dtype=np.float64)
     if h_vec is None or float(np.std(h_vec)) < 1e-8 or n <= 4:
-        beta1, A1_inv, lm, lv = _dubrule_loo(K_inv, ones, y)
-        return np.array([beta1[0], 0.0], dtype=np.float64), A1_inv, lm, lv, False
+        Ki1 = K_inv @ ones
+        a11 = float((ones.T @ Ki1)[0, 0]) + 1e-10
+        b0 = float((Ki1.T @ y)[0]) / a11
+        return np.array([b0, 0.0], dtype=np.float64), np.array([[1.0 / a11]], dtype=np.float64), False
 
-    H2 = np.column_stack([ones[:, 0], h_vec])  # (n, 2)
-    beta2, A2_inv, lm2, lv2 = _dubrule_loo(K_inv, H2, y)
-    if float(beta2[1]) > 0.0:
-        # Cap extreme unstable slopes only at very high upper bound (5.0 in standardized units)
-        if float(beta2[1]) <= 5.0:
-            return beta2, A2_inv, lm2, lv2, True
-    # Boundary active: rho = 0 -> constant-mean UK
-    beta1, A1_inv, lm1, lv1 = _dubrule_loo(K_inv, ones, y)
-    return np.array([beta1[0], 0.0], dtype=np.float64), A1_inv, lm1, lv1, False
+    H2 = np.column_stack([ones[:, 0], h_vec])
+    KiH = K_inv @ H2
+    A = H2.T @ KiH
+    # Check well-conditioned rank before inverting 2x2 Gram matrix
+    det = float(A[0, 0] * A[1, 1] - A[0, 1] * A[1, 0])
+    if det > 1e-10 * max(1.0, float(A[0, 0] * A[1, 1])):
+        A_inv = np.linalg.inv(A)
+        beta2 = A_inv @ (KiH.T @ y)
+        if float(beta2[1]) > 0.0:
+            return beta2, A_inv, True
+
+    # Boundary active: rho = 0 -> exact constant-mean GLS
+    Ki1 = K_inv @ ones
+    a11 = float((ones.T @ Ki1)[0, 0]) + 1e-10
+    b0 = float((Ki1.T @ y)[0]) / a11
+    return np.array([b0, 0.0], dtype=np.float64), np.array([[1.0 / a11]], dtype=np.float64), False
+
+
+def _exact_per_fold_constrained_loo(
+    K: np.ndarray,
+    K_inv: np.ndarray,
+    h_vec: Optional[np.ndarray],
+    y: np.ndarray,
+    nonneg_rho: bool,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Exact per-fold active-set LOO predictive mean and variance at fixed kernel K (P0-3 FIX).
+
+    For each deletion fold i = 0..n-1:
+      - Obtains K_{-i}^{-1} in O(n^2) via exact Schur complement downdate from K_inv:
+          K_{-i}^{-1} = K_inv_{-i,-i} - (K_inv_{-i,i} K_inv_{i,-i}) / K_inv_{ii}
+      - Solves the exact fold-i GLS active set (rho_{-i} >= 0 if nonneg_rho else unconstrained),
+        explicitly falling back to constant-mean H=[1] if fold-i h_{-i} is rank-deficient!
+      - Evaluates exact fold-i Universal Kriging noisy-observation predictive mean & variance.
+    """
+    n = len(y)
+    ones = np.ones((n, 1), dtype=np.float64)
+    if h_vec is None or n <= 4:
+        _, _, lm1, lv1 = _dubrule_loo(K_inv, ones, y)
+        return lm1, lv1
+
+    # Unconstrained constant-mean LOO as exact fallback when fold i has rho_{-i} <= 0 or rank drop
+    _, _, lm_const, lv_const = _dubrule_loo(K_inv, ones, y)
+    loo_mean = np.empty(n, dtype=np.float64)
+    loo_var = np.empty(n, dtype=np.float64)
+
+    for i in range(n):
+        idx = np.arange(n) != i
+        k_ii_inv = float(K_inv[i, i])
+        if k_ii_inv <= 1e-12:
+            loo_mean[i] = lm_const[i]
+            loo_var[i] = lv_const[i]
+            continue
+
+        # Exact Schur downdate for K_{-i}^{-1}
+        col_i = K_inv[idx, i]  # (n-1,)
+        K_mm_inv = K_inv[np.ix_(idx, idx)] - np.outer(col_i, col_i) / k_ii_inv
+
+        hm = h_vec[idx]
+        ym = y[idx]
+        k_s = K[i, idx]  # (n-1,)
+
+        use_slope = False
+        if float(np.std(hm)) > 1e-8 and len(ym) > 4:
+            Hm = np.column_stack([np.ones(n - 1, dtype=np.float64), hm])
+            KiH = K_mm_inv @ Hm
+            A = Hm.T @ KiH
+            det = float(A[0, 0] * A[1, 1] - A[0, 1] * A[1, 0])
+            if det > 1e-10 * max(1.0, float(A[0, 0] * A[1, 1])):
+                A_inv = np.linalg.inv(A)
+                beta_fold = A_inv @ (KiH.T @ ym)
+                if (not nonneg_rho) or float(beta_fold[1]) > 0.0:
+                    use_slope = True
+                    hi_row = np.array([1.0, float(h_vec[i])], dtype=np.float64)
+                    resid = ym - Hm @ beta_fold
+                    v_vec = K_mm_inv @ k_s  # (n-1,)
+                    u_vec = hi_row - Hm.T @ v_vec  # (2,)
+                    loo_mean[i] = float(hi_row @ beta_fold + k_s @ (K_mm_inv @ resid))
+                    # Noise-inclusive observation predictive variance (matches K[i, i] = sf2 + sn2 + jit)
+                    var_i = float(K[i, i] - k_s @ v_vec + u_vec @ (A_inv @ u_vec))
+                    loo_var[i] = max(var_i, 1e-10)
+
+        if not use_slope:
+            loo_mean[i] = lm_const[i]
+            loo_var[i] = lv_const[i]
+
+    return loo_mean, loo_var
 
 
 class ExactMatern52GP:
@@ -174,10 +248,8 @@ class ExactMatern52GP:
         sf2 = math.exp(log_sf2)
         sn2 = math.exp(log_sn2)
 
-        inv_ls2 = 1.0 / (ls ** 2)  # (d,)
-        # scaled_sq: (n, n)
-        scaled_sq = np.einsum("ijk,k->ij", diff_sq, inv_ls2)
-        scaled_sq = np.maximum(scaled_sq, 0.0)
+        inv_ls2 = 1.0 / (ls ** 2)
+        scaled_sq = np.maximum(np.einsum("ijk,k->ij", diff_sq, inv_ls2), 0.0)
         r = np.sqrt(scaled_sq)
         sr = SQRT5 * r
         exp_sr = np.exp(-sr)
@@ -194,16 +266,13 @@ class ExactMatern52GP:
         nll = 0.5 * float(y @ alpha) + 0.5 * log_det + 0.5 * n * LOG_2PI
 
         K_inv = cho_solve(L, np.eye(n, dtype=np.float64), check_finite=False)
-        W = np.outer(alpha, alpha) - K_inv  # d(log p)/dK = 0.5 * W -> d(nll)/dK = -0.5 * W
+        W = np.outer(alpha, alpha) - K_inv
 
-        # dK/d(log_sf2) = K_f
         g_sf2 = -0.5 * float(np.sum(W * K_f))
-        # dK/d(log_sn2) = sn2 * I
         g_sn2 = -0.5 * sn2 * float(np.trace(W))
 
-        # dK/d(log_ls_k) = sf2 * (5/3)*(1 + sr)*exp(-sr) * (diff_sq_k / ls_k^2)
         common = sf2 * (5.0 / 3.0) * (1.0 + sr) * exp_sr
-        WC = W * common  # (n, n)
+        WC = W * common
         if self.ard:
             g_ls = -0.5 * np.einsum("ij,ijk->k", WC, diff_sq) * inv_ls2
             grad = np.concatenate([g_ls, [g_sf2, g_sn2]])
@@ -290,9 +359,9 @@ class ExactMatern52GP:
         mu_norm = self.beta0 + k_s @ self.alpha
         mu = self.y_mean + self.y_std * mu_norm
 
-        V = cho_solve(self.L_cho, k_s.T, check_finite=False)  # (n, N_t)
+        V = cho_solve(self.L_cho, k_s.T, check_finite=False)
         ones_t = np.ones((1, len(Xt)), dtype=np.float64)
-        u = ones_t - np.sum(V, axis=0, keepdims=True)  # (1, N_t)
+        u = ones_t - np.sum(V, axis=0, keepdims=True)
         a_inv = float(self.A_inv[0, 0])
 
         if return_cov:
@@ -308,21 +377,20 @@ class ExactMatern52GP:
     def sample_joint(
         self, X_test: np.ndarray, rng: np.random.Generator, n_samples: int = 1
     ) -> np.ndarray:
-        """Exact joint posterior samples of shape (n_samples, len(X_test))."""
+        """Exact joint posterior samples of shape (n_samples, len(X_test)) using lower-tri Cholesky."""
         mu, cov = self.predict(X_test, return_cov=True)
         n_t = len(mu)
-        L = _safe_cholesky(cov, base_jitter=1e-7)
+        L_lower, _ = _safe_cholesky(cov, base_jitter=1e-7)
         Z = rng.normal(0.0, 1.0, size=(n_t, n_samples))
-        samples = mu[:, None] + L[0] @ Z
+        samples = mu[:, None] + L_lower @ Z
         return samples.T
 
 
 class SAASMatern52GP(ExactMatern52GP):
-    """Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021, UAI).
+    """Two-start MAP Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021, UAI).
 
     Places a hierarchical Half-Cauchy sparsity prior on inverse squared lengthscales:
       tau ~ HalfCauchy(alpha_saas),   eta_k = ls_k^{-2} | tau ~ HalfCauchy(tau).
-    Optimizes exact analytical-gradient log-posterior from multiple sparsity scales tau_0.
     """
 
     def __init__(
@@ -345,7 +413,7 @@ class SAASMatern52GP(ExactMatern52GP):
     ) -> Tuple[float, np.ndarray]:
         d = X.shape[1]
         log_tau = float(phi[0])
-        theta = phi[1:]  # [log_ls (d), log_sf2, log_sn2]
+        theta = phi[1:]
         nll, g_theta = self._neg_log_mll_and_grad(theta, X, y, diff_sq)
 
         tau = math.exp(log_tau)
@@ -357,20 +425,14 @@ class SAASMatern52GP(ExactMatern52GP):
         eta = np.exp(log_eta)
         eta2 = eta * eta
 
-        # -log p(log_tau) = -log_tau + log(alpha^2 + tau^2)
         nlp_tau = -log_tau + math.log(alpha2 + tau2)
         g_log_tau_prior = -1.0 + 2.0 * tau2 / (alpha2 + tau2)
 
-        # -sum_k log p(log_eta_k | log_tau) = sum_k [-log_eta_k - log_tau + log(tau^2 + eta_k^2)]
         denom = tau2 + eta2
         nlp_eta = float(np.sum(-log_eta - log_tau + np.log(denom)))
-        # d(nlp_eta)/d(log_tau) = sum_k [-1 + 2*tau^2/(tau^2 + eta_k^2)]
         g_log_tau_eta = float(np.sum(-1.0 + 2.0 * tau2 / denom))
-        # d(nlp_eta)/d(log_eta_k) = -1 + 2*eta_k^2/(tau^2 + eta_k^2)
-        # Since log_eta_k = -2 * log_ls_k, d/d(log_ls_k) = -2 * d/d(log_eta_k)
         g_log_ls_prior = -2.0 * (-1.0 + 2.0 * eta2 / denom)
 
-        # Light log-normal prior on signal variance to avoid runaway scales
         log_sf2 = float(theta[d])
         nlp_sf = 0.25 * (log_sf2 ** 2)
         g_sf_prior = 0.5 * log_sf2
@@ -457,10 +519,10 @@ class UniversalKrigingGP:
     """Universal Kriging Co-Kriging GP: y(x) = b + rho * h(x) + delta(z).
 
     Supports:
-      - `nonneg_rho=True` (enforces rho >= 0 via KKT active-set boundary fallback)
-      - Exact profiled Restricted/Profiled MLL optimization over kernel hyperparameters
-      - Exact Dubrule (1983) closed-form LOO predictive mean and variance
-      - Exact Universal Kriging predictive covariance (incorporating `(b, rho)` uncertainty)
+      - `nonneg_rho=True` (smooth KKT boundary at rho >= 0, zero upper-bound discontinuity)
+      - Exact profiled MLL optimization (consistent `n > 4` guard in profiling and final fit)
+      - Exact per-fold active-set constrained LOO at fixed kernel hyperparameters (P0-3 FIX)
+      - Exact lower-triangular Cholesky joint posterior sampling (P0-1 FIX)
     """
 
     def __init__(
@@ -504,21 +566,17 @@ class UniversalKrigingGP:
         n, r = Z.shape
         diff_sq = (Z[:, None, :] - Z[None, :, :]) ** 2
 
-        # Initial OLS residual estimate for fast well-conditioned hyperparameter fit
-        if h_norm is not None and float(np.std(h_norm)) > 1e-8:
+        can_use_h = h_norm is not None and float(np.std(h_norm)) > 1e-8 and n > 4
+        if can_use_h:
+            assert h_norm is not None
             rho0 = float(np.dot(h_norm, y_norm) / max(float(np.dot(h_norm, h_norm)), 1e-8))
             if self.nonneg_rho:
-                rho0 = max(0.0, min(5.0, rho0))
+                rho0 = max(0.0, rho0)
             res0 = y_norm - rho0 * h_norm
+            H_full = np.column_stack([np.ones(n, dtype=np.float64), h_norm])
         else:
             res0 = y_norm.copy()
-
-        # Fit kernel hyperparameters on profiled marginal log-likelihood
-        H_full = (
-            np.column_stack([np.ones(n, dtype=np.float64), h_norm])
-            if (h_norm is not None and float(np.std(h_norm)) > 1e-8)
-            else np.ones((n, 1), dtype=np.float64)
-        )
+            H_full = np.ones((n, 1), dtype=np.float64)
 
         def _profiled_nll_and_grad(theta: np.ndarray) -> Tuple[float, np.ndarray]:
             if self.ard:
@@ -544,10 +602,8 @@ class UniversalKrigingGP:
                 return 1e8, np.zeros_like(theta)
 
             K_inv = cho_solve(L, np.eye(n, dtype=np.float64), check_finite=False)
-            if self.nonneg_rho and H_full.shape[1] == 2:
-                beta_all, _, _, _, act = _exact_universal_loo_with_nonneg_rho(
-                    K_inv, h_norm, y_norm
-                )
+            if self.nonneg_rho and can_use_h:
+                beta_all, _, act = _fit_gls_nonneg_rho(K_inv, h_norm, y_norm)
                 resid = y_norm - (beta_all[0] + (beta_all[1] * h_norm if act else 0.0))
             else:
                 beta_u, _, _, _ = _dubrule_loo(K_inv, H_full, y_norm)
@@ -557,7 +613,6 @@ class UniversalKrigingGP:
             log_det = 2.0 * float(np.sum(np.log(np.diag(L[0]))))
             nll = 0.5 * float(resid @ alpha) + 0.5 * log_det + 0.5 * n * LOG_2PI
 
-            # Envelope theorem: d(nll)/dK at GLS beta is identical to -0.5*(alpha alpha^T - K_inv)
             W = np.outer(alpha, alpha) - K_inv
             g_sf2 = -0.5 * float(np.sum(W * K_f))
             g_sn2 = -0.5 * sn2 * float(np.trace(W))
@@ -617,7 +672,9 @@ class UniversalKrigingGP:
             self.h_mean = float(np.mean(h_arr))
             h_std = float(np.std(h_arr))
             self.h_std = h_std if h_std > 1e-8 else 1.0
-            h_norm: Optional[np.ndarray] = (h_arr - self.h_mean) / self.h_std if h_std > 1e-8 else None
+            h_norm: Optional[np.ndarray] = (
+                (h_arr - self.h_mean) / self.h_std if (h_std > 1e-8 and n > 4) else None
+            )
         else:
             self.h_mean = 0.0
             self.h_std = 1.0
@@ -632,9 +689,7 @@ class UniversalKrigingGP:
         K_inv = cho_solve(self.L_cho, np.eye(n, dtype=np.float64), check_finite=False)
 
         if self.nonneg_rho:
-            beta_all, A_inv, loo_m, loo_v, act = _exact_universal_loo_with_nonneg_rho(
-                K_inv, h_norm, self.y_norm
-            )
+            beta_all, A_inv, act = _fit_gls_nonneg_rho(K_inv, h_norm, self.y_norm)
             self.active_rho = act
             if act:
                 assert h_norm is not None
@@ -651,9 +706,14 @@ class UniversalKrigingGP:
             else:
                 self.H_train = np.ones((n, 1), dtype=np.float64)
                 self.active_rho = False
-            beta_u, A_inv, loo_m, loo_v = _dubrule_loo(K_inv, self.H_train, self.y_norm)
+            beta_u, A_inv, _, _ = _dubrule_loo(K_inv, self.H_train, self.y_norm)
             self.beta_norm = beta_u.copy()
             self.A_inv = A_inv
+
+        # Exact per-fold active-set LOO (P0-3 FIX: fold-specific rho_{-i} active set & rank check!)
+        loo_m, loo_v = _exact_per_fold_constrained_loo(
+            K=K, K_inv=K_inv, h_vec=h_norm, y=self.y_norm, nonneg_rho=self.nonneg_rho
+        )
 
         resid = self.y_norm - self.H_train @ self.beta_norm
         self.alpha = cho_solve(self.L_cho, resid, check_finite=False)
@@ -694,7 +754,7 @@ class UniversalKrigingGP:
             if h_test is None:
                 raise ValueError("h_test required when active_rho=True")
             ht_norm = (np.asarray(h_test, dtype=np.float64).ravel() - self.h_mean) / self.h_std
-            H_t = np.column_stack([np.ones(n_t, dtype=np.float64), ht_norm])  # (n_t, 2)
+            H_t = np.column_stack([np.ones(n_t, dtype=np.float64), ht_norm])
         else:
             H_t = np.ones((n_t, 1), dtype=np.float64)
 
@@ -702,8 +762,8 @@ class UniversalKrigingGP:
         mu_norm = H_t @ self.beta_norm + k_s @ self.alpha
         mu = self.y_mean + self.y_std * mu_norm
 
-        V = cho_solve(self.L_cho, k_s.T, check_finite=False)  # (n, n_t)
-        u = H_t.T - self.H_train.T @ V  # (p, n_t)
+        V = cho_solve(self.L_cho, k_s.T, check_finite=False)
+        u = H_t.T - self.H_train.T @ V
 
         if return_cov:
             K_ss = _matern52_ard_kernel(Zt, Zt, self.lengthscales, self.signal_var)
@@ -723,8 +783,9 @@ class UniversalKrigingGP:
         rng: np.random.Generator,
         n_samples: int = 1,
     ) -> np.ndarray:
+        """Exact joint posterior samples using strictly lower-triangular Cholesky factor."""
         mu, cov = self.predict(Z_test, h_test=h_test, return_cov=True)
         n_t = len(mu)
-        L = _safe_cholesky(cov, base_jitter=1e-7)
+        L_lower, _ = _safe_cholesky(cov, base_jitter=1e-7)
         Z = rng.normal(0.0, 1.0, size=(n_t, n_samples))
-        return (mu[:, None] + L[0] @ Z).T
+        return (mu[:, None] + L_lower @ Z).T

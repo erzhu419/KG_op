@@ -447,7 +447,7 @@ class LOOGatedConstraintModel:
         Z_test: Optional[np.ndarray],
         h_test: Optional[np.ndarray],
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return (mixture_mean, mixture_sd, exact_mixture_prob_feas)."""
+        """Return (mixture_mean, mixture_sd, exact_mixture_prob_feas) with fail-closed input checks."""
         assert self.m0_ambient is not None
         n_t = len(X_test)
         mean_acc = np.zeros(n_t, dtype=np.float64)
@@ -460,13 +460,19 @@ class LOOGatedConstraintModel:
             mean_acc += w0 * mu0
             m2_acc += w0 * (sd0 ** 2 + mu0 ** 2)
             pfeas_acc += w0 * norm.cdf(-mu0 / np.maximum(sd0, 1e-6))
-        if w1 > 0.0 and self.m1_latent is not None and Z_test is not None:
+        if w1 > 0.0:
+            if self.m1_latent is None or Z_test is None:
+                raise ValueError("Z_test and fitted m1_latent are required when weights[1] > 0")
             mu1, sd1 = self.m1_latent.predict(Z_test, h_test=None, return_cov=False)
             mean_acc += w1 * mu1
             m2_acc += w1 * (sd1 ** 2 + mu1 ** 2)
             pfeas_acc += w1 * norm.cdf(-mu1 / np.maximum(sd1, 1e-6))
-        if w2 > 0.0 and self.m2_cokrig is not None:
-            feat_2 = Z_test if (self.use_latent_subspace and Z_test is not None) else X_test
+        if w2 > 0.0:
+            if self.m2_cokrig is None:
+                raise ValueError("fitted m2_cokrig is required when weights[2] > 0")
+            if self.use_latent_subspace and Z_test is None:
+                raise ValueError("Z_test is required for latent m2_cokrig when weights[2] > 0")
+            feat_2 = Z_test if self.use_latent_subspace else X_test
             mu2, sd2 = self.m2_cokrig.predict(feat_2, h_test=h_test, return_cov=False)
             mean_acc += w2 * mu2
             m2_acc += w2 * (sd2 ** 2 + mu2 ** 2)
@@ -482,16 +488,18 @@ class LOOGatedConstraintModel:
         h_test: Optional[np.ndarray],
         rng: np.random.Generator,
     ) -> np.ndarray:
-        """Exact Bayesian Model Averaged joint posterior draw (shape (len(X_test),))."""
+        """Exact Bayesian Model Averaged joint posterior draw (fail-closed on missing inputs)."""
         comp = int(rng.choice(3, p=self.weights))
-        if comp == 0 or (comp == 1 and (self.m1_latent is None or Z_test is None)) or (
-            comp == 2 and self.m2_cokrig is None
-        ):
+        if comp == 0:
             assert self.m0_ambient is not None
             return self.m0_ambient.sample_joint(X_test, rng, n_samples=1)[0]
         if comp == 1:
-            assert self.m1_latent is not None and Z_test is not None
+            if self.m1_latent is None or Z_test is None:
+                raise ValueError("Z_test and fitted m1_latent required when sampling component 1")
             return self.m1_latent.sample_joint(Z_test, h_test=None, rng=rng, n_samples=1)[0]
-        assert self.m2_cokrig is not None
-        feat_2 = Z_test if (self.use_latent_subspace and Z_test is not None) else X_test
+        if self.m2_cokrig is None:
+            raise ValueError("fitted m2_cokrig required when sampling component 2")
+        if self.use_latent_subspace and Z_test is None:
+            raise ValueError("Z_test required when sampling latent component 2")
+        feat_2 = Z_test if self.use_latent_subspace else X_test
         return self.m2_cokrig.sample_joint(feat_2, h_test=h_test, rng=rng, n_samples=1)[0]

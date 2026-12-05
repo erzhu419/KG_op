@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "loop_id": "loop_7cf8578e36",
-  "state_version": 3,
+  "state_version": 4,
   "project_name": "Latent_Stalactite_BO",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/ROADMAP.md",
@@ -104,7 +104,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T12:20:41+0800",
+  "updated_at": "2026-12-05T12:32:42+0800",
   "active_batch": "03_diagnosis/batch_001_phase0_kill_gate_build_and_audit",
   "codex_routing_last": {
     "selected": {
@@ -114,8 +114,8 @@
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
       "used_pct": 17.0,
-      "reserved_pct": 0.0,
-      "remaining_pct": 83.0,
+      "reserved_pct": 2.0,
+      "remaining_pct": 81.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1796893225.0,
@@ -123,13 +123,13 @@
       "resets_at": 1796893225,
       "resets_at_str": "12-10 17:00",
       "wave_index": 0,
-      "rho_natural_per_day": 0.1598,
-      "rho_voucher_chain_per_day": 0.1071,
-      "score": 101.5979,
+      "rho_natural_per_day": 0.1562,
+      "rho_voucher_chain_per_day": 0.1047,
+      "score": 101.5619,
       "available_vouchers": 2,
       "credits_balance": 9967.271457,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 0 NATURAL_EXPIRY (12-10 17:00), burn_rate=16.0%/d (rem 83%)",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 0 NATURAL_EXPIRY (12-10 17:00), burn_rate=15.6%/d (rem 81%) [reserved=2%]",
       "error": null
     },
     "ranked_summary": [
@@ -137,8 +137,8 @@
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
         "used_pct": 17.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 83.0,
+        "reserved_pct": 2.0,
+        "remaining_pct": 81.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 17:00"
@@ -146,9 +146,9 @@
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 52.0,
+        "used_pct": 53.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 48.0,
+        "remaining_pct": 47.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 15:41"
@@ -157,15 +157,15 @@
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
         "used_pct": 2.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 98.0,
+        "reserved_pct": 2.0,
+        "remaining_pct": 96.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 11:52"
       }
     ],
     "expected_demand_windows": 1.8,
-    "auth_epoch": 312,
+    "auth_epoch": 315,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -180,6 +180,6 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-05T12:20:41+0800"
+    "resolved_at": "2026-12-05T12:32:42+0800"
   }
 }

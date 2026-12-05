@@ -120,7 +120,7 @@ class Rover56DMFBiasBenchmark(DualChannelBenchmark):
         self.dim = FREE_DECISION_DIM
         self.n_con = 3
         self.seed = int(seed)
-        self.f_infeas_ceiling = 28.0
+        self.f_infeas_ceiling = 38.0
         self.natural_cost_ratio = 100.0
 
         rng = make_rng(self.seed * 8831 + 29)
@@ -352,8 +352,8 @@ class Rover56DMFBiasBenchmark(DualChannelBenchmark):
                 )
             return f_low, G_low
 
-        # R3_WrongMap: smooth, deterministic, internally consistent WRONG simulator
-        # (unrelated smooth physics -> R^2~0.99 internally, ~0 corr with hi!)
+        # R3_WrongMap: smooth, internally coherent WRONG nonlinear surrogate physics
+        # on random orthogonal projections (R^2~0.99 internally, ~0 corr with true Rover constraints!)
         X_wrong = X[:, self.r3_perm].copy()
         X_wrong[:, self.r3_flip] = 1.0 - X_wrong[:, self.r3_flip]
         f_low, _ = self._eval_physics(

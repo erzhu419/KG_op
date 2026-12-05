@@ -25,9 +25,9 @@ An exploratory diagnostic (`Probe 3D`) in an external concept study suggested th
 For each constraint $j = 1, \dots, m$, fits three GP models on high-fi data $(X_{\mathrm{hi}}, g_{\mathrm{hi}, j})$:
 - $\mathcal{M}_0$ (**Null Ambient**): Matérn-5/2 ARD GP on raw $X_{\mathrm{hi}} \in [0, 1]^d$ (identical to `SCBO`).
 - $\mathcal{M}_1$ (**Latent Subspace**): Matérn-5/2 ARD GP on $Z_{\mathrm{hi}} = \hat{U}^\top X_{\mathrm{hi}} \in \mathbb{R}^{r_{\mathrm{eff}}}$ ($\rho_j = 0$).
-- $\mathcal{M}_2$ (**Latent Co-Kriging**): Universal Kriging $g_{\mathrm{hi}, j}(x) = \rho_j \hat{g}_{\mathrm{low}, j}(x) + b_j + \delta_j(\hat{U}^\top x)$ with non-negative GLS $\rho_j \ge 0$, exact Universal Kriging predictive covariance (incorporating $(\hat{b}_j, \hat{\rho}_j)$ uncertainty), and **exact Dubrule (1983) closed-form LOO** predictive mean & variance (verified against brute-force refit to $10^{-6}$).
+- $\mathcal{M}_2$ (**Latent Co-Kriging**): Universal Kriging $g_{\mathrm{hi}, j}(x) = \rho_j \hat{g}_{\mathrm{low}, j}(x) + b_j + \delta_j(\hat{U}^\top x)$ with smooth non-negative GLS $\rho_j \ge 0$, exact Universal Kriging predictive covariance (incorporating $(\hat{b}_j, \hat{\rho}_j)$ uncertainty), and **exact per-fold active-set constrained LOO** (via exact Schur downdate at fixed kernel hyperparameters, verified against brute-force refit even on slope sign-flip folds to $10^{-10}$).
 
-Solves strictly concave **Leave-One-Out Log-Predictive-Density (LOO-LPD) Bayesian Stacking** (Yao et al. 2018) on the 3-simplex $\Delta_2$ with conservative null prior $\kappa_{\mathrm{cons}} = 1.5$ favoring $\mathcal{M}_0$. Acquisition uses exact **BMA joint Cholesky Constrained Thompson Sampling** inside a faithful `SCBO` anisotropic trust region, while modeling $f_{\mathrm{hi}}(x)$ **strictly from high-fi data only** (exact decoy-objective invariance).
+Solves strictly concave **fixed-hyperparameter Leave-One-Out Log-Predictive-Density (LOO-LPD) Bayesian Stacking** (Yao et al. 2018) on the 3-simplex $\Delta_2$ with conservative null prior $\kappa_{\mathrm{cons}} = 1.5$ favoring $\mathcal{M}_0$. Acquisition uses exact lower-triangular Cholesky **BMA joint Constrained Thompson Sampling** inside a faithful `SCBO` anisotropic trust region, while modeling $f_{\mathrm{hi}}(x)$ **strictly from high-fi data only** (exact decoy-objective invariance).
 
 ---
 
@@ -38,10 +38,10 @@ All arms share identical `X_init` (`N_init = 10`), identical `n_cand = 800`, and
 | Arm | High-Fi Budget | Low-Fi Budget | Causal Role |
 |---|---:|---:|---|
 | `SCBO` | 80 | 0 | Pure high-fi SOTA baseline (faithful Eriksson & Poloczek 2021) |
-| `SAAS-SCBO` | 80 | 0 | Pure high-fi sparse SOTA baseline (Half-Cauchy ARD, Eriksson & Jankowiak 2021) |
-| `Layer0-Gated-CK` | 40 | 600 | **− Layer 1.5** (raw Layer-0 Huber-KRR, same LOO gate & decoy-immune $f_{\mathrm{hi}}$) |
-| `HardFilter-L15` | 40 | 600 | **− Stalagmite Calibration** (identical trained L15 encoder, hard filter, no co-kriging) |
-| `MF-Joint-L15` | 40 | 600 | **− Decoy Immunity & Gate** (ungated co-kriging on BOTH $f_{\mathrm{low}}$ and $g_{\mathrm{low}}$) |
+| `SAAS-SCBO` | 80 | 0 | Pure high-fi sparse SOTA baseline (two-start MAP Half-Cauchy ARD, Eriksson & Jankowiak 2021) |
+| `Layer0-Gated-CK` | 40 | 600 | **Whole-policy contrast without Layer 1.5** (raw Layer-0 Huber-KRR, same LOO gate & decoy-immune $f_{\mathrm{hi}}$) |
+| `HardFilter-L15` | 40 | 600 | **Whole-policy contrast without Stalagmite calibration** (identical trained L15 encoder, hard filter, no co-kriging) |
+| `MF-Joint-L15` | 40 | 600 | **Whole-policy standard MF-BO contrast** (ungated co-kriging on BOTH $f_{\mathrm{low}}$ and $g_{\mathrm{low}}$) |
 | `L15-Stalactite-SCBO` | 40 | 600 | **Full Proposed Method** (Layer-1.5 + LOO-LPD Gated Latent Co-Kriging + Decoy-Immune $f_{\mathrm{hi}}$) |
 
 Running pure high-fi arms to $N_{\mathrm{hi}} = 80$ yields exact equal-total-cost snapshots at $c_{\mathrm{hi}}/c_{\mathrm{low}} \in \{500, 100, 50, 30, 15\}$ (vs $40 + 600/r$ high-fi equivalents: `41.2, 46, 52, 60, 80`) plus `equal_nhi_40`.
@@ -61,9 +61,10 @@ Running pure high-fi arms to $N_{\mathrm{hi}} = 80$ yields exact equal-total-cos
 
 ---
 
-## 5. Pre-Registered Phase 0 Kill-Gate Rules (`K1–K5`)
-- **K1 (Equal-Cost Win at $c_{\mathrm{hi}}/c_{\mathrm{low}} = 100$)**: `L15-Stalactite-SCBO` beats `max(SCBO, SAAS-SCBO)` (paired 95% bootstrap CI on `penalized_best_obj` reduction $> 0$) on $\ge 2$ domains in `R1` AND $\ge 2$ domains in `R2`, including $\ge 1$ non-synthetic domain (`Rover56D_MF` or `StochNet60D_MF`).
-- **K2 (Layer-1.5 Lift)**: Beats `Layer0-Gated-CK` in `R1/R2`.
+## 5. Pre-Registered Phase 0 Kill-Gate Rules (`K1–K5`, Fail-Closed Complete 120-Shard Cohort)
+- **Cohort Gate**: Requires complete 120/120 unique shards (12 cells × seeds 0..9) under identical `code_sha256` and `budget_contract` before `"GO"` can be issued.
+- **K1 (Equal-Cost IUT Win at $c_{\mathrm{hi}}/c_{\mathrm{low}} = 100$)**: Using a post-selection-free **Intersection-Union Test** (BOTH `vs_SCBO` AND `vs_SAAS_SCBO` paired 95% bootstrap CIs strictly $> 0$), `L15-Stalactite-SCBO` wins on $\ge 2$ of the 3 distinct **domain families** (`NonPoly50D`, `Rover56D_MF`, `StochNet60D_MF`) in `R1` AND $\ge 2$ families in `R2`, including $\ge 1$ non-synthetic domain (`Rover56D_MF` or `StochNet60D_MF`).
+- **K2 (Layer-1.5 Lift)**: Beats `Layer0-Gated-CK` (95% CI $> 0$) on $\ge 1$ `NonPoly50D` cell AND $\ge 1$ non-synthetic cell.
 - **K3 (Stalagmite Calibration)**: Beats `HardFilter-L15` (95% CI $> 0$) on $\ge 2$ domains under `R2`.
-- **K4 (Decoy Immunity)**: Beats `MF-Joint-L15` (95% CI $> 0$) under decoy $f_{\mathrm{low}}$.
-- **K5 (Zero Negative Transfer)**: Under `R3` (both pure noise AND smooth wrong physics!), final non-null gate weight $1 - \bar{w}_0 \le 0.15$ and zero significant degradation vs `SCBO` at `equal_nhi_40`.
+- **K4 (Decoy Immunity)**: Beats `MF-Joint-L15` (95% CI $> 0$) on $\ge 2$ `R1/R2` cells under decoy $f_{\mathrm{low}}$.
+- **K5 (Empirical Zero Negative Transfer)**: Across ALL 4 `R3` cells (pure noise AND smooth orthogonal wrong-physics constraints), unrounded final non-null gate weight $1 - \bar{w}_0 \le 0.15$ and zero significant degradation vs `SCBO` at `equal_nhi_40` (with explicit non-inferiority margin also reported).

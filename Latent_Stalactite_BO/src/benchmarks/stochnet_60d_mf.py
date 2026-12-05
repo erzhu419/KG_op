@@ -58,7 +58,7 @@ class StochNet60DMFBenchmark(DualChannelBenchmark):
         self.dim = DIM_STOCHNET
         self.n_con = 4
         self.seed = int(seed)
-        self.f_infeas_ceiling = 95.0
+        self.f_infeas_ceiling = 120.0
         self.natural_cost_ratio = float(R_HIGHFI) / float(R_LOWFI)  # 50.0x natural
 
         rng = make_rng(self.seed * 104729 + 41)
@@ -116,9 +116,8 @@ class StochNet60DMFBenchmark(DualChannelBenchmark):
         self.cvar_target = 12.6
         self.wc_budget = 36.2
 
-        # Scrambled & sign-flipped wrong network for R3_MismatchedDist
+        # Smooth mismatched nonlinear constraint surrogate for R3_MismatchedDist
         rng_r3 = make_rng(self.seed * 7717 + 909)
-        self.r3_perm_nodes = rng_r3.permutation(N_NODES)
         self.r3_W = rng_r3.normal(0.0, 1.0, size=(DIM_STOCHNET, 4))
         self.r3_W /= np.linalg.norm(self.r3_W, axis=0, keepdims=True)
 
@@ -211,30 +210,31 @@ class StochNet60DMFBenchmark(DualChannelBenchmark):
     def _eval_lowfi_impl(
         self, X: np.ndarray, rng: np.random.Generator
     ) -> Tuple[np.ndarray, np.ndarray]:
-        # Deterministic mean-demand cost proxy (decoy objective: favors dangerously low stock!)
+        # Deterministic holding/capacity cost proxy (decoy objective: favors under-stocked policies!)
+        n = len(X)
         stock = X[:, :N_NODES] * self.stock_scale[None, :]
         cap = X[:, N_NODES:] * self.trans_scale[None, :]
-        # Linear holding/capacity cost + inverted penalty encouraging low stock
         f_low = 1.4 * (stock @ self.hold_cost + cap @ self.cap_cost) + rng.normal(
-            0.0, 0.25, size=len(X)
+            0.0, 0.25, size=n
         )
 
-        if self.regime == "R1_LowRep4":
-            dem_low = self._sample_demands(rng, R_LOWFI, mean_scale=1.0, surge_prob=0.14)
-            _, G_low = self._simulate_batch(X, dem_low)
+        if self.regime in ("R1_LowRep4", "R2_BiasedDemand"):
+            m_scale = 1.0 if self.regime == "R1_LowRep4" else 0.80
+            s_prob = 0.14 if self.regime == "R1_LowRep4" else 0.04
+            # Per-point independent R_LOWFI=4 Monte Carlo draws (row-independent stochastic noise!)
+            G_low = np.empty((n, self.n_con), dtype=np.float64)
+            # Chunk in small batches for fast vectorized simulation without shared-CRN collapse
+            for i in range(n):
+                dem_i = self._sample_demands(rng, R_LOWFI, mean_scale=m_scale, surge_prob=s_prob)
+                _, g_i = self._simulate_batch(X[i : i + 1], dem_i)
+                G_low[i] = g_i[0]
+            if self.regime == "R2_BiasedDemand":
+                G_low[:, 3] -= 0.15
             return f_low, G_low
 
-        if self.regime == "R2_BiasedDemand":
-            # Optimistically underestimated forecast (-20% mean, lower surge risk) ->
-            # makes infeasible under-stocked policies look feasible to HardFilter!
-            dem_low = self._sample_demands(rng, R_LOWFI, mean_scale=0.80, surge_prob=0.04)
-            _, G_low = self._simulate_batch(X, dem_low)
-            G_low[:, 3] -= 0.15  # underestimated working capital multiplier
-            return f_low, G_low
-
-        # R3_MismatchedDist: smooth, structured, internally coherent WRONG surrogate simulator
-        # (non-trivial nonlinear demand physics on wrong orthogonal directions -> R^2~0.95 internally, ~0 corr with hi!)
-        proj = (X - 0.5) @ self.r3_W  # (N, 4)
+        # R3_MismatchedDist: smooth, structured, internally coherent WRONG nonlinear constraint model
+        # on random orthogonal projections (R^2~0.95 internally, ~0 corr with true network constraints!)
+        proj = (X - 0.5) @ self.r3_W
         G_low = np.column_stack(
             [
                 0.22 * np.sin(2.4 * proj[:, 0]) + 0.12 * (proj[:, 1] ** 2) - 0.04,
@@ -242,5 +242,5 @@ class StochNet60DMFBenchmark(DualChannelBenchmark):
                 0.60 * np.sin(2.0 * proj[:, 2]) + 0.30 * proj[:, 3],
                 0.45 * np.cos(2.2 * proj[:, 3]) - 0.25 * proj[:, 0],
             ]
-        ) + rng.normal(0.0, 0.04, size=(len(X), self.n_con))
+        ) + rng.normal(0.0, 0.04, size=(n, self.n_con))
         return f_low, G_low
