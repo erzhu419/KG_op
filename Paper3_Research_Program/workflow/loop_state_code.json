@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 37,
+  "state_version": 38,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
@@ -781,7 +781,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-06T01:18:59+0800",
+  "updated_at": "2026-12-06T01:26:54+0800",
   "active_batch": "03_diagnosis/batch_008_c3_tier1_hardening",
   "codex_routing_last": {
     "selected": {
@@ -790,9 +790,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 14.0,
-      "reserved_pct": 0.0,
-      "remaining_pct": 86.0,
+      "used_pct": 16.0,
+      "reserved_pct": 15.0,
+      "remaining_pct": 69.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797066011.0,
@@ -800,22 +800,22 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 3,
-      "rho_natural_per_day": 0.1293,
-      "rho_voucher_chain_per_day": 0.1193,
-      "score": 41.2925,
+      "rho_natural_per_day": 0.1038,
+      "rho_voucher_chain_per_day": 0.0958,
+      "score": 41.0379,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=12.9%/d (rem 86%)",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=10.4%/d (rem 69%) [reserved=15%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 14.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 86.0,
+        "used_pct": 16.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 69.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 17:00"
@@ -842,7 +842,7 @@
       }
     ],
     "expected_demand_windows": 1.125,
-    "auth_epoch": 411,
+    "auth_epoch": 413,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -866,7 +866,7 @@
         "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
       }
     ],
-    "resolved_at": "2026-12-06T01:18:59+0800"
+    "resolved_at": "2026-12-06T01:26:54+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {

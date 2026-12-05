@@ -385,12 +385,19 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
     sched = _load_scheduler()
     _verify_remote_root_disjointness(sched, paths["run_dir"])
     pre_stat = _frozen_roots_stat(sched)
+    primary_exc: BaseException | None = None
     try:
         pulled, loc_sha = _fetch_c3_summary(sched, paths)
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
         post_stat = _frozen_roots_stat(sched)
         if pre_stat != post_stat:
-            raise RuntimeError(f"Isolation violation on frozen remote roots!\nPRE={pre_stat}\nPOST={post_stat}")
+            msg = f"Isolation violation on frozen remote roots!\nPRE={pre_stat}\nPOST={post_stat}"
+            if primary_exc is not None:
+                raise RuntimeError(f"{msg}\nPrimary collection error:\n{primary_exc}") from primary_exc
+            raise RuntimeError(msg)
 
     _write_json_exclusive(local_p, pulled.decode("utf-8"))
     print(f"[PULLED C3 SUMMARY] {paths['summary_json']} -> {local_p} (sha256={loc_sha[:16]})", flush=True)
