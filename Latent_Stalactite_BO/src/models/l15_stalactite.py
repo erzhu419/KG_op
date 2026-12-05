@@ -338,10 +338,15 @@ def solve_loo_stacking_weights(
         g_z = w * (g_w - dot_wg)
         return -ll, -g_z
 
-    # Multi-start from null-biased and uniform initializations
+    def _eval_obj(w_vec: np.ndarray) -> float:
+        mix = np.maximum(P @ w_vec, 1e-30)
+        return float(np.sum(np.log(mix))) + conservative_null_prior * math.log(max(float(w_vec[0]), 1e-12))
+
+    # Multi-start from null-biased and uniform initializations + explicit null-vertex check
     best_w = np.zeros(K, dtype=np.float64)
     best_w[0] = 1.0
-    best_val = float("inf")
+    best_obj = _eval_obj(best_w)
+
     inits = [np.zeros(K, dtype=np.float64)]
     null_init = np.full(K, -1.5, dtype=np.float64)
     null_init[0] = 1.5
@@ -349,16 +354,22 @@ def solve_loo_stacking_weights(
 
     for z0 in inits:
         res = minimize(_neg_obj_and_grad, z0, method="BFGS", jac=True, options={"maxiter": 80})
-        if res.fun < best_val:
-            best_val = float(res.fun)
-            z = res.x - np.max(res.x)
-            ez = np.exp(z)
-            best_w = ez / np.sum(ez)
+        z = res.x - np.max(res.x)
+        ez = np.exp(z)
+        cand_w = ez / np.sum(ez)
+        cand_obj = _eval_obj(cand_w)
+        if cand_obj > best_obj + 1e-9:
+            best_obj = cand_obj
+            best_w = cand_w
 
-    # Snap negligible dust (< 1e-3) cleanly for exact zero-negative-transfer sparsity
-    best_w = np.where(best_w < 1e-3, 0.0, best_w)
-    best_w /= np.sum(best_w)
-    return best_w
+    # Snap negligible dust (< 1e-3) cleanly, then verify snapped weights do not degrade vs null vertex
+    snapped = np.where(best_w < 1e-3, 0.0, best_w)
+    snapped /= np.sum(snapped)
+    null_v = np.zeros(K, dtype=np.float64)
+    null_v[0] = 1.0
+    if _eval_obj(null_v) >= _eval_obj(snapped) - 1e-9:
+        return null_v
+    return snapped
 
 
 class LOOGatedConstraintModel:
@@ -487,19 +498,33 @@ class LOOGatedConstraintModel:
         Z_test: Optional[np.ndarray],
         h_test: Optional[np.ndarray],
         rng: np.random.Generator,
+        mix_rng: Optional[np.random.Generator] = None,
     ) -> np.ndarray:
-        """Exact Bayesian Model Averaged joint posterior draw (fail-closed on missing inputs)."""
-        comp = int(rng.choice(3, p=self.weights))
+        """Exact BMA joint posterior draw with upfront fail-closed validation of ALL weighted components."""
+        w0, w1, w2 = float(self.weights[0]), float(self.weights[1]), float(self.weights[2])
+        if w1 > 0.0 and (self.m1_latent is None or Z_test is None):
+            raise ValueError("Z_test and fitted m1_latent required whenever weights[1] > 0")
+        if w2 > 0.0:
+            if self.m2_cokrig is None:
+                raise ValueError("fitted m2_cokrig required whenever weights[2] > 0")
+            if self.use_latent_subspace and Z_test is None:
+                raise ValueError("Z_test required whenever latent m2_cokrig has weights[2] > 0")
+            if self.m2_cokrig.active_rho and h_test is None:
+                raise ValueError("h_test required whenever active-slope m2_cokrig has weights[2] > 0")
+
+        # Bypass degenerate categorical draw when w0 == 1.0 (preserves exact pathwise RNG parity!)
+        if w1 == 0.0 and w2 == 0.0:
+            assert self.m0_ambient is not None
+            return self.m0_ambient.sample_joint(X_test, rng, n_samples=1)[0]
+
+        sel_rng = mix_rng if mix_rng is not None else rng
+        comp = int(sel_rng.choice(3, p=self.weights))
         if comp == 0:
             assert self.m0_ambient is not None
             return self.m0_ambient.sample_joint(X_test, rng, n_samples=1)[0]
         if comp == 1:
-            if self.m1_latent is None or Z_test is None:
-                raise ValueError("Z_test and fitted m1_latent required when sampling component 1")
+            assert self.m1_latent is not None and Z_test is not None
             return self.m1_latent.sample_joint(Z_test, h_test=None, rng=rng, n_samples=1)[0]
-        if self.m2_cokrig is None:
-            raise ValueError("fitted m2_cokrig required when sampling component 2")
-        if self.use_latent_subspace and Z_test is None:
-            raise ValueError("Z_test required when sampling latent component 2")
+        assert self.m2_cokrig is not None
         feat_2 = Z_test if self.use_latent_subspace else X_test
         return self.m2_cokrig.sample_joint(feat_2, h_test=h_test, rng=rng, n_samples=1)[0]

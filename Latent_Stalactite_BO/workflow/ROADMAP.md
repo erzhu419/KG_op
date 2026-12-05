@@ -38,10 +38,15 @@ Minimize expensive high-fidelity black-box objective $f_{\mathrm{hi}}(x)$ over $
    - High-fi objective $f_{\mathrm{hi}}(x)$ is modeled **strictly from high-fi data only** (exact invariance to arbitrary corruption of $f_{\mathrm{low}}$).
    - Identical lengthscale-anisotropic trust-region Thompson Sampling (`SCBO`) backbone across ablations so Phase 0 cleanly isolates the causal value of Layer 1.5 + LOO-Gated Co-Kriging.
 
-### Target Theoretical Contributions (Post Kill-Gate)
-1. **Theorem 1 (Active-Subspace / Group-Sparse Sample-Complexity Separation & Cost Break-Even $c^*$)**: Quantifies when $c_{\mathrm{hi}} N_{\mathrm{hi}} + c_{\mathrm{low}} N_{\mathrm{low}}$ strictly dominates equal-cost pure high-fi search in the regime $N_{\mathrm{hi}} < s \log(d/s) \ll N_{\mathrm{low}}$.
-2. **Theorem 2 (Finite-Sample Zero-Negative-Transfer Risk Bound via Proper-Scoring LOO Stacking)**: Proves that under arbitrary adversarial/uninformative $g_{\mathrm{low}}$, excess predictive risk over pure high-fi $\mathcal{M}_0$ is bounded by $O(\log(1/\delta)/N_{\mathrm{hi}})$.
-3. **Proposition 3 (Decoy-Objective Invariance)**: Exact invariance of the acquisition distribution to arbitrary adversarial $f_{\mathrm{low}}$ perturbations, contrasting with joint multi-fidelity BO.
+### Target Publishable Thesis & Positioning (Positioned Explicitly vs. AERO-BO)
+> **When can cheap, unreliable constraint observations reveal reusable feasibility geometry, and how should sequential evidence and evaluation cost determine whether that geometry is trusted and purchased?**
+> Unlike learned-latent single-fidelity constrained BO (e.g., AERO-BO), Paper 3 studies **asymmetric unreliable-source constraint transfer** with explicit decoy-objective immunity, sequential predictive protection, and economic source-purchase stopping.
+
+### Target Four-Pillar Theoretical Blueprint (Phase 1 — Conditional on Phase 0 Kill-Gate)
+1. **Proposition A (Exact Decoy-Objective Invariance)**: By induction over steps, conditional on unchanged low constraint outputs, high oracle, costs, and exogenous random streams, replacing finite $f_{\mathrm{low}}$ values leaves the trajectory distribution identically unchanged.
+2. **Theorem B (Prequential Predictive Log-Loss Protection)**: Replacing retrospective LOO in Phase 1 with prequential expert weighting $\pi_{k,t} \propto \pi_{k,0} \prod_{s<t} p_{k,s}(Y_s)$ yields the exact adaptive pathwise cumulative log-loss bound $\sum_{t=1}^T -\log p_t(Y_t) \le \sum_{t=1}^T -\log p_{0,t}(Y_t) + \log(1/\pi_{0,0})$ against the ambient expert on the realized trajectory.
+3. **Theorem C (Active-Subspace Recovery, Boundary-Margin Preservation & Economic Break-Even)**: Under $g_{\mathrm{hi}, j}(x) = h_j(U_\star^\top x) + r_j(x)$ ($\|r_j\|_\infty \le \varepsilon_{\mathrm{miss}}$), separately controls source-gradient error, Jacobian covariance concentration, eigengap, source–target subspace mismatch, feasible-boundary margin preservation, and break-even price condition $c_{\mathrm{hi}}/c_{\mathrm{low}} > N_L / (N_0 - N_1)$.
+4. **Theorem D (Probe-Then-Commit Policy Safeguard)**: Explicit bounded source-screening budget + reserved baseline stream yielding transparent pathwise protection with explicit budget-slowdown accounting.
 
 ---
 
@@ -67,7 +72,8 @@ All 4 `Probe 3D` red flags are eliminated before any Phase 1 investment:
 
 ## 4. Campaign Milestones
 
-- [ ] **Round 1 (Phase 0 Build & Post-Build Dual Audit)**: Build modular `Latent_Stalactite_BO` Phase 0 Kill-Gate codebase + deterministic unit/anti-leakage tests -> push to `paper3/latent-stalactite-bo` -> run `Codex read-only` forensic audit + `ChatGPT Web 6 Pro Max` review -> pass `loop_controller.py check-pre-experiment`.
-- [ ] **Round 2 (Phase 0 Cluster Execution on `node001–node006`)**: Sync cleanly to `/home/zhengliang01/scheduleurm_work/L15_Stalactite_BO_paper3_cluster`, execute 10-seed Phase 0 Kill-Gate matrix via `scheduleurm` (`submit-cpu-batch`, `vram=0`), audit full ledger & Kill-Gate verdict (`GO` / `PIVOT` / `KILL`) with `ChatGPT 6 Pro Max`.
-- [ ] **Phase 1 (Conditional on Kill-Gate PASS)**: Add Constrained KG / Certification-Aligned KG bridge to Paper 1, add Mopta08 (124D, 68 constraints) / adaptive two-stage low-fi budget stopping (`Probe-Then-Commit`), formalize Theorems 1–3 + Lean/formal verification, and execute frozen confirmation cohort.
-- [ ] **Phase 2 (Conditional on `code_stage_complete`)**: Hand off to `paper-writing-relay` for *Operations Research* / *NeurIPS/ICML* submission.
+- [x] **Round 1 (Phase 0 Build & Dual Audit — `HOLD` with 5 Concrete P0s)**: Built initial 6-arm Phase 0 harness; Codex caught 6 initial P0s (fixed in `4e24daab`), and ChatGPT Web `6 Pro` Max (`KG_op-paper3-code-gpt`) identified 5 launch blockers (`P3-R1-01..05`).
+- [ ] **Round 2 (P0 Closure & Pre-Launch Re-Clearance)**: Close `P3-R1-01..05` (strict NI K5 + full-precision endpoint gate, exact forced-null policy equivalence, full-pool translation-invariant TS + 4-grid LOO MAP-SAAS + `L15-NoCorridorGrad` + `MF-Joint-Matched`, manifest-bound aggregation + raw receipts + atomic remote snapshot, and honest Phase 0 spec closure) -> verify expanded regression suite + dry-run receipt -> pass dual re-clearance & `loop_controller.py check-pre-experiment`.
+- [ ] **Round 3 (Phase 0 Cluster Execution on `node001–node006`)**: Execute 120-shard Phase 0 Kill-Gate via `scheduleurm` (`submit-cpu-batch`, `vram=0`), audit manifest-verified ledger & Kill-Gate verdict (`GO` / `INCONCLUSIVE_K5` / `DIAGNOSE_OR_PIVOT`) with `ChatGPT 6 Pro Max`.
+- [ ] **Phase 1 (Conditional on Kill-Gate PASS)**: Upgrade to prequential predictive gate (Theorem B) + probe-then-commit source acquisition (Theorem D) + public external suite (official Edinburgh DataShare MOPTA08 124D 68-constraint with honest source amortization + public SimOpt stochastic OR with independent post-selection validation + genuine physics hierarchy) + Constrained KG bridge + formal verification.
+- [ ] **Phase 2 (Conditional on `code_stage_complete`)**: Hand off to `paper-writing-relay` for *Operations Research* / *NeurIPS* submission.

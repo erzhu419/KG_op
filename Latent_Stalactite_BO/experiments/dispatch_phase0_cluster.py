@@ -1,14 +1,13 @@
-"""Immutable Snapshot Sync & scheduleurm `submit-cpu-batch` Dispatcher for Paper 3 Phase 0.
+"""Immutable Snapshot Sync & scheduleurm `submit-cpu-batch` Dispatcher for Paper 3 Phase 0 (Round 2).
 
-Strict isolation & provenance contracts (P0-6 hardened):
-  - `run_id` strictly validated (`^[A-Za-z0-9_.-]+$`) to prevent path traversal or overwrite.
-  - Each `run_id` stages an IMMUTABLE run-scoped code snapshot & manifest under
-    `/home/zhengliang01/scheduleurm_work/L15_Stalactite_BO_paper3_cluster/<run_id>/repo_snapshot`
-    so retries or subsequent edits NEVER mix source revisions!
-  - `--dry-run` is 100% READ-ONLY (zero remote mkdir/sync/jobs overwrite!).
-  - Uses `scheduleurm/skill/transport_exec.py` + `scheduler.py submit-cpu-batch` on explicit
-    `node001..node006`, `vram=0`, single-threaded `OMP/MKL/OpenBLAS/NUMEXPR=1`, `--env-spec none`.
-  - Verifies Paper 1 and Paper 2 remote NFS directories remain untouched without masking `stat` errors.
+Closes P3-R1-04 & Codex P0-6:
+  - `validate_run_id` uses `re.fullmatch` (rejects trailing newlines and traversal).
+  - Atomic POSIX `mkdir` ownership claim on `<run_dir>` prevents concurrent revision races.
+  - Computes local `code_sha256` & `spec_sha256` BEFORE rsync, writes immutable
+    `approved_manifest.json` + `jobs.jsonl`, and re-verifies remote snapshot hashes on `node001`
+    BEFORE submitting to `scheduleurm`!
+  - `--dry-run` is strictly read-only (zero remote staging or manifest writes).
+  - Non-masked Paper 1 & Paper 2 `stat` isolation check (`set -e`).
 """
 
 from __future__ import annotations
@@ -26,7 +25,8 @@ import tempfile
 from typing import List
 
 P3_ROOT = Path(__file__).resolve().parents[1]
-SCHEDULEURM_SKILL = P3_ROOT.parent.parent / "scheduleurm" / "skill"
+KG_OP_ROOT = P3_ROOT.parent
+SCHEDULEURM_SKILL = KG_OP_ROOT.parent / "scheduleurm" / "skill"
 SCHEDULER_PY = SCHEDULEURM_SKILL / "scheduler.py"
 TRANSPORT_PY = SCHEDULEURM_SKILL / "transport_exec.py"
 
@@ -39,14 +39,20 @@ EXPLICIT_NODES = "node001,node002,node003,node004,node005,node006"
 PAPER1_REMOTE = "/home/zhengliang01/scheduleurm_work/KG_op_mainline_cluster"
 PAPER2_REMOTE = "/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster"
 
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,63}$")
+RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{1,63}")
 
-from experiments.run_phase0_kill_gate import PHASE0_MATRIX, compute_code_provenance_sha256
+from experiments.run_phase0_kill_gate import (
+    DEFAULT_BUDGET_CONTRACT,
+    PHASE0_MATRIX,
+    build_approved_manifest,
+    compute_code_provenance_sha256,
+    compute_spec_sha256,
+)
 
 
 def validate_run_id(run_id: str) -> str:
-    if not RUN_ID_RE.match(run_id) or ".." in run_id:
-        raise ValueError(f"Invalid run_id={run_id!r}; must match {RUN_ID_RE.pattern} without '..'")
+    if not isinstance(run_id, str) or RUN_ID_RE.fullmatch(run_id) is None or ".." in run_id:
+        raise ValueError(f"Invalid run_id={run_id!r}; must strictly match {RUN_ID_RE.pattern}")
     return run_id
 
 
@@ -59,7 +65,7 @@ def resolve_run_paths(run_id: str) -> dict:
         "repo_snapshot": f"{run_dir}/repo_snapshot",
         "shards_dir": f"{run_dir}/shards",
         "jobs_file": f"{run_dir}/jobs.jsonl",
-        "provenance_file": f"{run_dir}/provenance.json",
+        "manifest_file": f"{run_dir}/approved_manifest.json",
         "summary_json": f"{run_dir}/phase0_kill_gate_summary.json",
     }
 
@@ -72,36 +78,58 @@ def _load_scheduler():
     return scheduler
 
 
+def _get_paper3_branch_sha() -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(KG_OP_ROOT), "rev-parse", "paper3/latent-stalactite-bo"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return "UNCOMMITTED_WORKTREE"
+
+
 def _paper12_stat(sched_mod) -> str:
     cmd = (
+        "set -euo pipefail; "
         f"for p in {shlex.quote(PAPER1_REMOTE)} {shlex.quote(PAPER2_REMOTE)}; do "
-        "if [ -e \"$p\" ]; then stat -c '%Y %n' \"$p\"; else echo \"ABSENT $p\"; fi; done"
+        'if [ -e "$p" ]; then stat -c \'%Y %n\' "$p"; else echo "ABSENT $p"; fi; done'
     )
     _, out, _ = sched_mod.run_on("node001", cmd, timeout=20, check=True)
     return out.strip()
 
 
 def stage_immutable_run_snapshot(run_id: str, n_seeds: int = 10) -> dict:
-    """Create a fresh immutable run-scoped snapshot & jobs manifest (fails if snapshot exists)."""
+    """Atomically claim run_dir, stage immutable snapshot + manifest, and verify remote hashes."""
     paths = resolve_run_paths(run_id)
     sched = _load_scheduler()
     pre = _paper12_stat(sched)
 
-    # Fail closed if run_id snapshot already exists to prevent revision mixing!
-    check_cmd = f"if [ -e {shlex.quote(paths['repo_snapshot'])} ]; then echo EXISTS; else echo CLEAN; fi"
-    _, chk_out, _ = sched.run_on("node001", check_cmd, timeout=20, check=True)
-    if chk_out.strip() == "EXISTS":
-        raise RuntimeError(
-            f"Run snapshot already exists at {paths['repo_snapshot']}. "
-            "Use a new run_id to avoid mixing source revisions!"
-        )
-
-    sched.run_on(
-        "node001",
-        f"mkdir -p {shlex.quote(paths['repo_snapshot'])} {shlex.quote(paths['shards_dir'])}",
-        timeout=20,
-        check=True,
+    # Compute local provenance digests BEFORE copying (P3-R1-04 FIX)
+    local_code_sha = compute_code_provenance_sha256(P3_ROOT)
+    local_spec_sha = compute_spec_sha256(P3_ROOT)
+    git_sha = _get_paper3_branch_sha()
+    manifest = build_approved_manifest(
+        run_id=paths["run_id"],
+        git_commit=git_sha,
+        n_seeds=n_seeds,
+        budget_contract=DEFAULT_BUDGET_CONTRACT,
+        root_dir=P3_ROOT,
     )
+    manifest["staged_utc"] = datetime.now(timezone.utc).isoformat()
+
+    # Atomic POSIX mkdir ownership claim on run_dir (prevents concurrent same-ID races!)
+    claim_cmd = (
+        f"set -euo pipefail; mkdir -p {shlex.quote(REMOTE_P3_ROOT)} && "
+        f"mkdir {shlex.quote(paths['run_dir'])} && "
+        f"mkdir {shlex.quote(paths['repo_snapshot'])} {shlex.quote(paths['shards_dir'])}"
+    )
+    rc, _, err = sched.run_on("node001", claim_cmd, timeout=20, check=False)
+    if rc != 0:
+        raise RuntimeError(
+            f"Atomic claim of {paths['run_dir']} failed (run_id may already exist!): rc={rc} err={err}"
+        )
 
     transport = [sys.executable, str(TRANSPORT_PY)]
     rsync_cmd = [
@@ -117,7 +145,9 @@ def stage_immutable_run_snapshot(run_id: str, n_seeds: int = 10) -> dict:
         "--exclude",
         ".pytest_cache",
         "--exclude",
-        "workflow/",
+        "workflow/03_diagnosis/",
+        "--exclude",
+        "workflow/04_revise/",
         "--exclude",
         "reviews/",
         "--exclude",
@@ -127,39 +157,47 @@ def stage_immutable_run_snapshot(run_id: str, n_seeds: int = 10) -> dict:
     ]
     subprocess.run(rsync_cmd, check=True)
 
-    # Write immutable jobs.jsonl and provenance.json
     items: List[dict] = [
         {"domain": dom, "regime": reg, "seed": s}
         for dom, reg in PHASE0_MATRIX
         for s in range(n_seeds)
     ]
     jobs_payload = "\n".join(json.dumps(it) for it in items) + "\n"
-    prov_payload = {
-        "run_id": paths["run_id"],
-        "staged_utc": datetime.now(timezone.utc).isoformat(),
-        "code_sha256": compute_code_provenance_sha256(),
-        "n_seeds": int(n_seeds),
-        "n_items": len(items),
-        "jobs_sha256": hashlib.sha256(jobs_payload.encode("utf-8")).hexdigest()[:16],
-    }
+    manifest["jobs_sha256"] = hashlib.sha256(jobs_payload.encode("utf-8")).hexdigest()
 
     with tempfile.TemporaryDirectory() as td:
         jf = Path(td) / "jobs.jsonl"
-        pf = Path(td) / "provenance.json"
+        mf = Path(td) / "approved_manifest.json"
         jf.write_text(jobs_payload, encoding="utf-8")
-        pf.write_text(json.dumps(prov_payload, indent=2) + "\n", encoding="utf-8")
-        for local_f, rem_p in ((jf, paths["jobs_file"]), (pf, paths["provenance_file"])):
+        mf.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        for local_f, rem_p in ((jf, paths["jobs_file"]), (mf, paths["manifest_file"])):
             subprocess.run(
                 [*transport, "--", "rsync", "-az", "-e", shlex.join(SSH_CMD), str(local_f), f"{REMOTE_HOST}:{rem_p}"],
                 check=True,
             )
 
+    # Re-verify remote snapshot code_sha256 & spec_sha256 + lock snapshot read-only (chmod a-w)!
+    verify_cmd = (
+        f"set -euo pipefail; cd {shlex.quote(paths['repo_snapshot'])} && "
+        f"PYTHONPATH={shlex.quote(paths['repo_snapshot'])} {REMOTE_PYTHON} -c "
+        "'import json; from pathlib import Path; "
+        "from experiments.run_phase0_kill_gate import compute_code_provenance_sha256, compute_spec_sha256; "
+        "print(json.dumps({\"code_sha256\": compute_code_provenance_sha256(), \"spec_sha256\": compute_spec_sha256()}))' && "
+        f"chmod -R a-w {shlex.quote(paths['repo_snapshot'])} {shlex.quote(paths['jobs_file'])} {shlex.quote(paths['manifest_file'])}"
+    )
+    _, ver_out, _ = sched.run_on("node001", verify_cmd, timeout=30, check=True)
+    rem_hashes = json.loads(ver_out.strip().splitlines()[-1])
+    if rem_hashes["code_sha256"] != local_code_sha or rem_hashes["spec_sha256"] != local_spec_sha:
+        raise RuntimeError(
+            f"Remote hash mismatch! local=({local_code_sha},{local_spec_sha}) remote={rem_hashes}"
+        )
+
     post = _paper12_stat(sched)
     if pre != post:
         raise RuntimeError(f"Isolation violation! Remote stat changed:\nPRE={pre}\nPOST={post}")
     print(
-        f"[STAGED-IMMUTABLE] {paths['repo_snapshot']} code_sha={prov_payload['code_sha256']} "
-        f"items={len(items)} (Paper 1/2 stat unchanged)",
+        f"[STAGED-IMMUTABLE-VERIFIED] {paths['repo_snapshot']} code_sha={local_code_sha[:16]} "
+        f"spec_sha={local_spec_sha[:16]} items={len(items)} (chmod a-w, Paper 1/2 stat unchanged)",
         flush=True,
     )
     return paths
@@ -170,8 +208,9 @@ def submit_phase0_batch(
     n_seeds: int = 10,
     ram_mb: int = 16384,
     dry_run: bool = False,
+    use_total_cores: bool = False,
 ) -> None:
-    """Submit Phase 0 Kill-Gate via `scheduler.py submit-cpu-batch` (strictly read-only on dry-run!)."""
+    """Submit Phase 0 Kill-Gate via `scheduler.py submit-cpu-batch` (strictly read-only on dry-run)."""
     paths = resolve_run_paths(run_id)
     n_items = len(PHASE0_MATRIX) * int(n_seeds)
 
@@ -215,26 +254,44 @@ def submit_phase0_batch(
         "--cpu-training-justification",
         "Single-threaded CPU BO benchmark shards with small 64-unit PyTorch MLP on node001-node006",
     ]
+    if use_total_cores:
+        submit_cmd.append("--use-total-cores")
     if dry_run:
         submit_cmd.append("--dry-run")
 
-    subprocess.run(submit_cmd, check=True)
+    proc = subprocess.run(submit_cmd, check=True, capture_output=True, text=True)
+    if proc.stdout:
+        print(proc.stdout, end="", flush=True)
+    if proc.stderr:
+        print(proc.stderr, end="", file=sys.stderr, flush=True)
     if not dry_run:
-        subprocess.run(["python3", str(SCHEDULER_PY), "dispatch"], check=True)
-        print(f"[DISPATCHED] signature glob: P3_Phase0/{paths['run_id']}/*", flush=True)
+        task_ids = re.findall(r"(?m)^submitted\s+(t\d+)\b", proc.stdout or "")
+        if not task_ids:
+            raise RuntimeError(
+                f"submit-cpu-batch succeeded but no task IDs were parsed from output:\n{proc.stdout}"
+            )
+        disp_cmd = ["python3", str(SCHEDULER_PY), "dispatch"]
+        for tid in task_ids:
+            disp_cmd.extend(["--task-id", tid])
+        subprocess.run(disp_cmd, check=True)
+        print(
+            f"[DISPATCHED-SCOPED] task_ids={task_ids} signature glob: P3_Phase0/{paths['run_id']}/*",
+            flush=True,
+        )
 
 
-def collect_and_aggregate(run_id: str, local_out_json: str, n_seeds: int = 10) -> None:
-    """Aggregate shards remotely inside the run's immutable snapshot and pull ONLY summary JSON."""
+def collect_and_aggregate(run_id: str, local_out_json: str) -> None:
+    """Aggregate shards remotely against the immutable approved_manifest.json and pull summary JSON."""
     paths = resolve_run_paths(run_id)
     sched = _load_scheduler()
     agg_cmd = (
-        f"cd {shlex.quote(paths['repo_snapshot'])} && "
+        f"set -euo pipefail; cd {shlex.quote(paths['repo_snapshot'])} && "
         f"env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 "
         f"PYTHONPATH={shlex.quote(paths['repo_snapshot'])} {REMOTE_PYTHON} "
         f"-m experiments.run_phase0_kill_gate aggregate "
         f"--shards-dir {shlex.quote(paths['shards_dir'])} "
-        f"--out-json {shlex.quote(paths['summary_json'])} --n-seeds {int(n_seeds)}"
+        f"--manifest-json {shlex.quote(paths['manifest_file'])} "
+        f"--out-json {shlex.quote(paths['summary_json'])}"
     )
     rc, out, err = sched.run_on("node001", agg_cmd)
     print(out, flush=True)
@@ -269,10 +326,14 @@ def main() -> None:
     p_sub.add_argument("--n-seeds", type=int, default=10)
     p_sub.add_argument("--ram-mb", type=int, default=16384)
     p_sub.add_argument("--dry-run", action="store_true")
+    p_sub.add_argument(
+        "--use-total-cores",
+        action="store_true",
+        help="Plan floating shards from physical cores (for queueing when live free_cpu==0).",
+    )
 
     p_col = sub.add_parser("collect")
     p_col.add_argument("--run-id", default="phase0_kill_gate_v1")
-    p_col.add_argument("--n-seeds", type=int, default=10)
     p_col.add_argument(
         "--out-json", default=str(P3_ROOT / "experiments" / "phase0_kill_gate_summary.json")
     )
@@ -280,10 +341,14 @@ def main() -> None:
     args = parser.parse_args()
     if args.cmd == "submit":
         submit_phase0_batch(
-            args.run_id, n_seeds=args.n_seeds, ram_mb=args.ram_mb, dry_run=args.dry_run
+            args.run_id,
+            n_seeds=args.n_seeds,
+            ram_mb=args.ram_mb,
+            dry_run=args.dry_run,
+            use_total_cores=args.use_total_cores,
         )
     else:
-        collect_and_aggregate(args.run_id, args.out_json, n_seeds=args.n_seeds)
+        collect_and_aggregate(args.run_id, args.out_json)
 
 
 if __name__ == "__main__":

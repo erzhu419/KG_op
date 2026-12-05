@@ -387,62 +387,56 @@ class ExactMatern52GP:
 
 
 class SAASMatern52GP(ExactMatern52GP):
-    """Two-start MAP Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021, UAI).
+    """Documented 4-Grid LOO-Selected MAP-SAAS GP (Eriksson & Jankowiak 2021, UAI Supplement).
 
-    Places a hierarchical Half-Cauchy sparsity prior on inverse squared lengthscales:
-      tau ~ HalfCauchy(alpha_saas),   eta_k = ls_k^{-2} | tau ~ HalfCauchy(tau).
+    Fits penalized MAP lengthscales under eta_k = ls_k^{-2} ~ HalfCauchy(tau) across the
+    documented 4-point sparsity grid tau in {1e-3, 1e-2, 1e-1, 1.0} and selects the winning
+    shrinkage scale tau* by exact Dubrule Leave-One-Out Log-Predictive Density (LOO-LPD).
     """
+
+    TAU_GRID: Tuple[float, ...] = (1e-3, 1e-2, 1e-1, 1.0)
 
     def __init__(
         self,
-        alpha_saas: float = 0.1,
+        tau_grid: Tuple[float, ...] = TAU_GRID,
         ls_bounds: Tuple[float, float] = (0.05, 50.0),
         noise_bounds: Tuple[float, float] = (1e-5, 0.5),
-        max_iter: int = 80,
+        max_iter: int = 75,
     ) -> None:
         super().__init__(ard=True, ls_bounds=ls_bounds, noise_bounds=noise_bounds, max_iter=max_iter)
-        self.alpha_saas = float(alpha_saas)
+        self.tau_grid = tuple(float(t) for t in tau_grid)
         self.tau_hat: float = 0.1
 
-    def _neg_log_post_and_grad(
+    def _neg_log_post_fixed_tau_and_grad(
         self,
-        phi: np.ndarray,
+        theta: np.ndarray,
+        tau: float,
         X: np.ndarray,
         y: np.ndarray,
         diff_sq: np.ndarray,
     ) -> Tuple[float, np.ndarray]:
         d = X.shape[1]
-        log_tau = float(phi[0])
-        theta = phi[1:]
         nll, g_theta = self._neg_log_mll_and_grad(theta, X, y, diff_sq)
 
-        tau = math.exp(log_tau)
         tau2 = tau * tau
-        alpha2 = self.alpha_saas * self.alpha_saas
-
         log_ls = theta[:d]
         log_eta = -2.0 * log_ls
         eta = np.exp(log_eta)
         eta2 = eta * eta
 
-        nlp_tau = -log_tau + math.log(alpha2 + tau2)
-        g_log_tau_prior = -1.0 + 2.0 * tau2 / (alpha2 + tau2)
-
+        # -sum_k log p(log_eta_k | tau) = sum_k [-log_eta_k + log(tau^2 + eta_k^2)] + const
         denom = tau2 + eta2
-        nlp_eta = float(np.sum(-log_eta - log_tau + np.log(denom)))
-        g_log_tau_eta = float(np.sum(-1.0 + 2.0 * tau2 / denom))
+        nlp_eta = float(np.sum(-log_eta + np.log(denom)))
         g_log_ls_prior = -2.0 * (-1.0 + 2.0 * eta2 / denom)
 
         log_sf2 = float(theta[d])
         nlp_sf = 0.25 * (log_sf2 ** 2)
         g_sf_prior = 0.5 * log_sf2
 
-        total_obj = nll + nlp_tau + nlp_eta + nlp_sf
-        grad = np.empty_like(phi)
-        grad[0] = g_log_tau_prior + g_log_tau_eta
-        grad[1 : d + 1] = g_theta[:d] + g_log_ls_prior
-        grad[d + 1] = g_theta[d] + g_sf_prior
-        grad[d + 2] = g_theta[d + 1]
+        total_obj = nll + nlp_eta + nlp_sf
+        grad = g_theta.copy()
+        grad[:d] += g_log_ls_prior
+        grad[d] += g_sf_prior
         return total_obj, grad
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> "SAASMatern52GP":
@@ -462,56 +456,62 @@ class SAASMatern52GP(ExactMatern52GP):
         log_ls_lo, log_ls_hi = math.log(self.ls_bounds[0]), math.log(self.ls_bounds[1])
         log_sf_lo, log_sf_hi = math.log(0.05), math.log(10.0)
         log_sn_lo, log_sn_hi = math.log(self.noise_bounds[0]), math.log(self.noise_bounds[1])
-        bounds = (
-            [(math.log(1e-3), math.log(5.0))]
-            + [(log_ls_lo, log_ls_hi)] * d
-            + [(log_sf_lo, log_sf_hi), (log_sn_lo, log_sn_hi)]
-        )
+        bounds = [(log_ls_lo, log_ls_hi)] * d + [(log_sf_lo, log_sf_hi), (log_sn_lo, log_sn_hi)]
 
-        best_res = None
-        for tau_init, ls_init in ((0.08, 2.5), (0.6, 1.0)):
-            phi0 = np.concatenate(
-                [[math.log(tau_init)], np.full(d, math.log(ls_init)), [0.0, math.log(1e-2)]]
-            )
+        ones = np.ones((n, 1), dtype=np.float64)
+        best_lpd = -1e18
+        best_bundle = None
+
+        for tau in self.tau_grid:
+            ls_init = min(15.0, max(0.5, 1.0 / math.sqrt(max(tau, 1e-3))))
+            theta0 = np.concatenate([np.full(d, math.log(ls_init)), [0.0, math.log(1e-2)]])
             res = minimize(
-                self._neg_log_post_and_grad,
-                phi0,
-                args=(X_arr, self.y_norm, diff_sq),
+                self._neg_log_post_fixed_tau_and_grad,
+                theta0,
+                args=(tau, X_arr, self.y_norm, diff_sq),
                 method="L-BFGS-B",
                 jac=True,
                 bounds=bounds,
                 options={"maxiter": self.max_iter, "ftol": 1e-6},
             )
-            if best_res is None or res.fun < best_res.fun:
-                best_res = res
+            th = res.x
+            ls = np.exp(th[:d])
+            sf2 = float(math.exp(th[d]))
+            sn2 = float(math.exp(th[d + 1]))
 
-        assert best_res is not None
-        self.tau_hat = float(math.exp(best_res.x[0]))
-        theta = best_res.x[1:]
-        self.lengthscales = np.exp(theta[:d])
-        self.signal_var = float(math.exp(theta[d]))
-        self.noise_var = float(math.exp(theta[d + 1]))
-
-        K_f = _matern52_ard_kernel(X_arr, X_arr, self.lengthscales, self.signal_var)
-        K = K_f + (self.noise_var + 1e-7) * np.eye(n, dtype=np.float64)
-        self.L_cho = _safe_cholesky(K, base_jitter=1e-8)
-        self.K_inv = cho_solve(self.L_cho, np.eye(n, dtype=np.float64), check_finite=False)
-
-        ones = np.ones((n, 1), dtype=np.float64)
-        beta, A_inv, loo_m, loo_v = _dubrule_loo(self.K_inv, ones, self.y_norm)
-        self.beta0 = float(beta[0])
-        self.A_inv = A_inv
-        self.alpha = cho_solve(self.L_cho, self.y_norm - self.beta0, check_finite=False)
-
-        self.loo_mean_orig = self.y_mean + self.y_std * loo_m
-        self.loo_var_orig = np.maximum((self.y_std ** 2) * loo_v, 1e-8)
-        self.loo_lpd = float(
-            np.mean(
-                -0.5 * LOG_2PI
-                - 0.5 * np.log(self.loo_var_orig)
-                - 0.5 * ((y_arr - self.loo_mean_orig) ** 2) / self.loo_var_orig
+            K_f = _matern52_ard_kernel(X_arr, X_arr, ls, sf2)
+            K = K_f + (sn2 + 1e-7) * np.eye(n, dtype=np.float64)
+            L_cho = _safe_cholesky(K, base_jitter=1e-8)
+            K_inv = cho_solve(L_cho, np.eye(n, dtype=np.float64), check_finite=False)
+            beta, A_inv, loo_m, loo_v = _dubrule_loo(K_inv, ones, self.y_norm)
+            loo_m_orig = self.y_mean + self.y_std * loo_m
+            loo_v_orig = np.maximum((self.y_std ** 2) * loo_v, 1e-8)
+            lpd = float(
+                np.mean(
+                    -0.5 * LOG_2PI
+                    - 0.5 * np.log(loo_v_orig)
+                    - 0.5 * ((y_arr - loo_m_orig) ** 2) / loo_v_orig
+                )
             )
-        )
+            if lpd > best_lpd:
+                best_lpd = lpd
+                best_bundle = (tau, ls, sf2, sn2, L_cho, K_inv, float(beta[0]), A_inv, loo_m_orig, loo_v_orig)
+
+        assert best_bundle is not None
+        (
+            self.tau_hat,
+            self.lengthscales,
+            self.signal_var,
+            self.noise_var,
+            self.L_cho,
+            self.K_inv,
+            self.beta0,
+            self.A_inv,
+            self.loo_mean_orig,
+            self.loo_var_orig,
+        ) = best_bundle
+        self.alpha = cho_solve(self.L_cho, self.y_norm - self.beta0, check_finite=False)
+        self.loo_lpd = best_lpd
         return self
 
 
@@ -686,6 +686,7 @@ class UniversalKrigingGP:
         K_f = _matern52_ard_kernel(Z_arr, Z_arr, self.lengthscales, self.signal_var)
         K = K_f + (self.noise_var + 1e-7) * np.eye(n, dtype=np.float64)
         self.L_cho = _safe_cholesky(K, base_jitter=1e-8)
+        K_used = self.L_cho[0] @ self.L_cho[0].T
         K_inv = cho_solve(self.L_cho, np.eye(n, dtype=np.float64), check_finite=False)
 
         if self.nonneg_rho:
@@ -710,9 +711,9 @@ class UniversalKrigingGP:
             self.beta_norm = beta_u.copy()
             self.A_inv = A_inv
 
-        # Exact per-fold active-set LOO (P0-3 FIX: fold-specific rho_{-i} active set & rank check!)
+        # Exact per-fold active-set LOO using the exact factorized matrix K_used (0 jitter mismatch!)
         loo_m, loo_v = _exact_per_fold_constrained_loo(
-            K=K, K_inv=K_inv, h_vec=h_norm, y=self.y_norm, nonneg_rho=self.nonneg_rho
+            K=K_used, K_inv=K_inv, h_vec=h_norm, y=self.y_norm, nonneg_rho=self.nonneg_rho
         )
 
         resid = self.y_norm - self.H_train @ self.beta_norm

@@ -1,0 +1,74 @@
+{
+  "job_id": "c2ed05598d324f97",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622384813,
+  "thread_url": "https://chatgpt.com/c/6b1397f8-dc2c-83ec-a860-e3d135823565",
+  "client_id": "prof-mx01rity-zmtl6osa",
+  "expected_model": "6 Pro",
+  "model_label": "6 Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-paper3-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622384813,
+    "thread_url": "https://chatgpt.com/",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_001_phase0_kill_gate_build_and_audit/01_handoff.md",
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/ROADMAP.md",
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/docs/01_kill_gate_spec.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper3_R1_PostBuild_Audit_4e24daab.md",
+      "path": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_001_phase0_kill_gate_build_and_audit/attachments/Paper3_R1_PostBuild_Audit_4e24daab.md",
+      "size_bytes": 48216,
+      "sha256": "c1c8c9f3e34756570a250bd1001e283d1d8ad7022be1fd3ac11af8367a8c631f",
+      "mime": "text/markdown"
+    }
+  ],
+  "output_md": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_001_phase0_kill_gate_build_and_audit/03_web_diagnosis.md",
+  "response_chars": 32926,
+  "duration_sec": 1023.7,
+  "captured_at": "2026-12-05T13:07:05+0800",
+  "thoughts_chars": 11,
+  "assistant_turns_count": 1,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 1,
+        "directCount": 0,
+        "hookedCount": 1,
+        "interceptedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/fc81b74a-0273-4668-bda4-324494e6b4a7",
+      "attempts": [
+        "tab(include):ok:48216B"
+      ]
+    }
+  ]
+}
