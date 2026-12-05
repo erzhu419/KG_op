@@ -1,0 +1,6 @@
+Focused Tier-1 read-only verification of Round 3 commit `d119b0918a531c7b2541ba08e9a18cc84e6c19cc` (diff from `26af1d2e4370e927b23f67713fba75b6e6f251ff`), closing the final two aggregator integrity blockers (`P3-R2-01` & `P3-R2-02`) and your two Round 2b fuzz findings (`hi_used=46.9` truncation & missing-arm tampered manifest):
+1. Verify `_validate_manifest_contract` enforces frozen 12-cell `PHASE0_MATRIX`, all 4 explicit `REQUIRED_R3_CELLS`, exact `ALL_ARMS`, exact strict-int `DEFAULT_BUDGET_CONTRACT`, unique `>= 10` int seeds, exact `FIXED_NI_MARGINS`, `gate_threshold==0.15`, hex digests + `verify_live_digests=True` in CLI, and fails closed immediately without `KeyError`/`ValueError` on any invalid manifest.
+2. Verify `_validate_and_reconstruct_shard` enforces exact 2D/3D rectangular shapes (`DOMAIN_SPECS`), strict integer counts (blocks `46.9` and `bool`), simplex-checked `endpoint_gate_weights` & `gate_weights_history`, raw-receipt snapshot reconstruction (`_reconstruct_snapshot_from_raw`) matching `OracleMeter`, and reconciles all cached values against reconstructed values (scoring strictly from reconstructed outputs).
+3. Verify real `run_single_shard` output passes `_validate_and_reconstruct_shard` cleanly and no new P0 was introduced.
+
+Reply concisely with `PASS` or `NEEDS_FIX` (cite file:line ONLY for genuine P0 blockers).

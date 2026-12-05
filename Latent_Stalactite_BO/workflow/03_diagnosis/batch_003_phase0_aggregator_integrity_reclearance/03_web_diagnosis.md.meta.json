@@ -1,0 +1,72 @@
+{
+  "job_id": "513dc12a8624476b",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622384813,
+  "thread_url": "https://chatgpt.com/c/6b1397f8-dc2c-83ec-a860-e3d135823565",
+  "client_id": "prof-mx01rity-zmtl6osa",
+  "expected_model": "6 Pro",
+  "model_label": "6 Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-paper3-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622384813,
+    "thread_url": "https://chatgpt.com/c/6b1397f8-dc2c-83ec-a860-e3d135823565",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_003_phase0_aggregator_integrity_reclearance/01_handoff.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper3_R3_Final_Launch_Clearance_d119b091.md",
+      "path": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_003_phase0_aggregator_integrity_reclearance/attachments/Paper3_R3_Final_Launch_Clearance_d119b091.md",
+      "size_bytes": 5448,
+      "sha256": "31b3e24a1a35e05cfa8942586f453bcbd770aaa66d6d6f9fcc61b96d54f1f9d9",
+      "mime": "text/markdown"
+    }
+  ],
+  "output_md": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_003_phase0_aggregator_integrity_reclearance/03_web_diagnosis.md",
+  "response_chars": 3241,
+  "duration_sec": 518.0,
+  "captured_at": "2026-12-05T14:10:40+0800",
+  "thoughts_chars": 10,
+  "assistant_turns_count": 2,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 1,
+        "directCount": 0,
+        "hookedCount": 1,
+        "interceptedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/4e876a40-0427-40ea-b363-3a7cd0d0d81c",
+      "attempts": [
+        "tab(include):ok:5448B"
+      ]
+    }
+  ]
+}
