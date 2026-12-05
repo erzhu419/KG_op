@@ -175,7 +175,7 @@ class MixtureSRBettingEDetector:
             }
 
         epoch_max = 0.0
-        triggered_this_epoch = False
+        crossed_this_epoch = False
         alarm_offset: Optional[int] = None
         R_work = self.R_mat
 
@@ -197,15 +197,18 @@ class MixtureSRBettingEDetector:
                 epoch_max = bar_R
             if bar_R > self.max_sr_stat:
                 self.max_sr_stat = bar_R
-            if not triggered_this_epoch and bar_R >= self.arl_threshold:
-                triggered_this_epoch = True
-                alarm_offset = i + 1
+            if bar_R >= self.arl_threshold:
+                if not crossed_this_epoch:
+                    alarm_offset = i + 1
+                crossed_this_epoch = True
+                R_work.fill(0.0)
+                self.n_obs_since_reset = 0
+                self.max_sr_stat = 0.0
 
         self.sr_stat = float(np.mean(R_work))
-        if triggered_this_epoch:
-            self.alarmed = True
+        self.alarmed = crossed_this_epoch
         return {
-            "triggered": bool(self.alarmed),
+            "triggered": crossed_this_epoch,
             "sr_stat_end": float(self.sr_stat),
             "sr_stat_epoch_max": float(epoch_max),
             "alarm_scen_offset": alarm_offset,

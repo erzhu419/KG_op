@@ -486,10 +486,10 @@ def score_campaign_on_ground_truth(
     """Score strictly causal 24-epoch deployed trajectory `(x^{(1)}, ..., x^{(K)})` on `R_test = 20,000`.
 
     Causal Delay Convention (`first_breach_detection_delay_epochs`):
-      `delay = 0` means the detector triggers at the end of the onset epoch `k = k_onset`
-      (`k_onset = 13` in `DriftA`, `k_onset = 6` in `DriftB`) so the certified repair deploys
-      at the start of `k_onset + 1` (the earliest causally possible recovery epoch). If an arm
-      never triggers across `k_onset .. K - 1`, `delay = K - k_onset`.
+      Measure from scheduled breach onset to the first trigger that runs a recertification
+      episode. A delay of zero means the episode ran at the end of the onset epoch. Its
+      switching decision takes effect in the next epoch. If no such episode runs in
+      `k_onset .. K - 1`, the delay is `K - k_onset + 1`.
     """
     K = benchmark.n_epochs
     if deployed_policies.shape != (K, benchmark.dim) or len(epoch_records) != K:
@@ -575,7 +575,7 @@ def score_campaign_on_ground_truth(
             if sw_next:
                 irrel_shift_switches += 1
 
-        if k >= first_breach_onset and first_breach_delay is None and trig:
+        if first_breach_delay is None and first_breach_onset <= k < K and trig and ep_ran:
             first_breach_delay = int(k - first_breach_onset)
 
         epoch_gt_list.append(
@@ -595,7 +595,7 @@ def score_campaign_on_ground_truth(
         )
 
     if first_breach_delay is None:
-        first_breach_delay = int(K - first_breach_onset)
+        first_breach_delay = int(K - first_breach_onset + 1)
 
     n_cert_cands = 0
     n_false_cert_cands = 0
@@ -769,6 +769,9 @@ def run_c3_arm(
         "arm": arm_name,
         "B_sim": int(B_sim),
         "R_eval": int(benchmark.R_eval),
+        "R_test": int(benchmark.R_test),
+        "n_epochs": int(benchmark.n_epochs),
+        "n_obs_live": int(benchmark.n_obs_live),
         "c_sw": float(c_sw),
         "alpha_cert": float(alpha_cert),
         "arl_threshold": float(arl_threshold),
@@ -797,8 +800,9 @@ def replay_c3_arm(
     c_sw: float = DEFAULT_C_SW,
     alpha_cert: float = DEFAULT_ALPHA_CERT,
     arl_threshold: float = DEFAULT_ARL_THRESHOLD,
+    n_cand: int = DEFAULT_N_CAND_EP,
 ) -> Dict[str, Any]:
-    """Fail-closed causal state-machine replay from `X_sim_obs` proposals alone."""
+    """Regenerate each causal episode and verify the recorded optimizer proposals."""
     if arm_name not in C3_ARMS:
         raise ValueError(f"Unknown arm_name={arm_name!r}")
     X_arr = np.asarray(X_sim_obs, dtype=np.float64)
@@ -813,13 +817,13 @@ def replay_c3_arm(
     x_cur = benchmark.x_init_deployed().copy()
     rem_budget = int(B_sim)
     sim_slot_idx = 0
-    cursor = 0
     r_eval = benchmark.R_eval
     detector = _make_arm_detector(arm_name, benchmark, x_cur, arl_threshold)
 
     deployed_list: List[np.ndarray] = []
     epoch_records: List[Dict[str, Any]] = []
     slot_records: List[Dict[str, Any]] = []
+    proposal_chunks: List[np.ndarray] = []
 
     for k in range(1, K + 1):
         x_deployed_k = x_cur.copy()
@@ -855,69 +859,31 @@ def replay_c3_arm(
         n_slots = ep_budget // r_eval
 
         if triggered and n_slots >= 1:
-            if cursor + n_slots > len(X_arr):
-                raise ValueError(
-                    f"Replay ran out of X_sim_obs rows at epoch {k}: need {cursor + n_slots}, have {len(X_arr)}"
-                )
-            X_ep = X_arr[cursor : cursor + n_slots]
-            cursor += n_slots
-            if not np.allclose(X_ep[0], x_deployed_k, atol=0.0, rtol=0.0):
-                raise ValueError(f"Epoch {k} slot 0 does not match operating policy x^{{({k})}}")
-
             slot_start = sim_slot_idx + 1
-            f_ep_list: List[float] = []
-            g_ep_list: List[List[float]] = []
-            cert_ep_list: List[bool] = []
-
-            for m_i in range(n_slots):
-                sim_slot_idx += 1
-                xv = X_ep[m_i]
-                F_s, G_s, gc_s = benchmark.evaluate_sim_slot(
-                    xv,
-                    seed=int(seed),
-                    arm_name=arm_name,
-                    epoch_k=k,
-                    sim_slot_idx=sim_slot_idx,
-                    n_reps=r_eval,
+            expected_end = sim_slot_idx + n_slots
+            if expected_end > len(X_arr):
+                raise ValueError(
+                    f"Replay ran out of X_sim_obs rows at epoch {k}: need {expected_end}, have {len(X_arr)}"
                 )
-                if gc_s > 1e-12:
-                    raise ValueError(f"Epoch {k} evaluated cheap-infeasible point: g_cheap={gc_s}")
-                fm, fv = sample_mean_and_mean_var(F_s)
-                gm0, gv0 = sample_mean_and_mean_var(G_s[:, 0])
-                gm1, gv1 = sample_mean_and_mean_var(G_s[:, 1])
-                delta_s = hurwitz_alpha_spending_delta(sim_slot_idx, alpha_cert)
-                c_pass, max_logs = berger_iut_cert_c(G_s, benchmark.tight_G_bounds(xv), gc_s, delta_s)
-
-                role = "incumbent_audit" if m_i == 0 else (
-                    "episode_init" if m_i <= min(n_slots - 1, max(3, n_slots // 3)) else "saas_scbo_step"
-                )
-                f_ep_list.append(fm)
-                g_ep_list.append([gm0, gm1])
-                cert_ep_list.append(bool(c_pass))
-                slot_records.append(
-                    {
-                        "sim_slot_idx": int(sim_slot_idx),
-                        "epoch_k": int(k),
-                        "role": role,
-                        "n_reps": int(r_eval),
-                        "delta_slot": float(delta_s),
-                        "f_hat": float(fm),
-                        "f_var_hat": float(fv),
-                        "g_hat": [float(gm0), float(gm1)],
-                        "g_var_hat": [float(gv0), float(gv1)],
-                        "g_cheap": float(gc_s),
-                        "cert_c_pass": bool(c_pass),
-                        "cert_c_max_log_M": [float(max_logs[0]), float(max_logs[1])],
-                    }
-                )
-
-            x_next, switched_for_next, reason, _ = _switching_gate_decision(
-                X_ep,
-                np.asarray(f_ep_list, dtype=np.float64),
-                np.asarray(g_ep_list, dtype=np.float64),
-                cert_ep_list,
-                c_sw,
+            recorded = X_arr[sim_slot_idx:expected_end]
+            x_next, switched_for_next, reason, sim_slot_idx, ep_slots, X_ep = _run_certified_saas_scbo_episode(
+                benchmark,
+                arm_name=arm_name,
+                seed=int(seed),
+                epoch_k=k,
+                x_cur=x_deployed_k,
+                n_slots=n_slots,
+                start_sim_slot_idx=sim_slot_idx,
+                alpha_cert=alpha_cert,
+                c_sw=c_sw,
+                n_cand=n_cand,
             )
+            matches = np.all(np.isclose(recorded, X_ep, atol=1e-11, rtol=0.0), axis=1)
+            if not np.all(matches):
+                bad_slot = slot_start + int(np.flatnonzero(~matches)[0])
+                raise ValueError(f"X_sim_obs proposal mismatch at epoch {k}, sim slot {bad_slot}")
+            slot_records.extend(ep_slots)
+            proposal_chunks.append(X_ep)
             rem_budget -= n_slots * r_eval
             _post_episode_detector_update(arm_name, detector, benchmark, x_next, switched_for_next)
             x_cur = x_next.copy()
@@ -955,13 +921,14 @@ def replay_c3_arm(
                 }
             )
 
-    if cursor != len(X_arr):
-        raise ValueError(f"Unconsumed X_sim_obs rows in replay: consumed {cursor} != {len(X_arr)}")
+    if sim_slot_idx != len(X_arr):
+        raise ValueError(f"Unconsumed X_sim_obs rows in replay: consumed {sim_slot_idx} != {len(X_arr)}")
 
     deployed_arr = np.vstack(deployed_list)
+    proposals = np.vstack(proposal_chunks) if proposal_chunks else np.empty((0, benchmark.dim))
     total_reps_used = int(B_sim) - int(rem_budget)
     gt_summary = score_campaign_on_ground_truth(
-        benchmark, deployed_arr, epoch_records, slot_records, X_arr, c_sw=c_sw
+        benchmark, deployed_arr, epoch_records, slot_records, proposals, c_sw=c_sw
     )
     return {
         "deployed_policies": deployed_arr,

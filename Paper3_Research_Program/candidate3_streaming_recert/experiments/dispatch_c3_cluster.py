@@ -32,9 +32,13 @@ from typing import Dict
 from experiments.run_c3_qual_probe import (
     C3_CELLS,
     C3_CODE_FILES,
+    C3_QUAL_FAIL_VERDICT,
+    C3_QUAL_PASS_VERDICT,
     C3_QUAL_SEEDS,
     C3_QUAL_SPEC_CONTRACT,
     C3_ROOT,
+    C3_SCHEMA_VERSION,
+    _load_strict_json_object,
     _update_code_digest,
     _write_json_exclusive,
     build_c3_jobs_payload,
@@ -44,6 +48,10 @@ from experiments.run_c3_qual_probe import (
     compute_spec_sha256,
     is_c3_code_path,
     validate_run_id,
+)
+from src.benchmarks.nonstationary_ops_benchmarks import (
+    DEFAULT_R_POP,
+    verify_c3_population_regime_separation,
 )
 
 P3_PROGRAM_ROOT = C3_ROOT.parent
@@ -197,6 +205,9 @@ def stage_and_submit_c3(
     expected_manifest_sha = hashlib.sha256(manifest_payload.encode("utf-8")).hexdigest()
 
     if not dry_run:
+        population = verify_c3_population_regime_separation(R_pop=DEFAULT_R_POP)
+        if population.get("all_gates_pass") is not True:
+            raise RuntimeError(f"Pre-optimization Gate 4 failed: {population.get('failures')}")
         git_sha = _verify_committed_branch_digests(expected_code_sha, expected_spec_sha)
         with tempfile.TemporaryDirectory() as td:
             archive = Path(td) / "snapshot.tar"
@@ -371,8 +382,30 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
     if local_p.exists():
         raise FileExistsError(f"Refusing repeat collection over existing file: {local_p}")
 
-    expected_n = len(C3_CELLS) * len(C3_QUAL_SEEDS)
     sched = _load_scheduler()
+    _verify_remote_root_disjointness(sched, paths["run_dir"])
+    pre_stat = _frozen_roots_stat(sched)
+    try:
+        pulled, loc_sha = _fetch_c3_summary(sched, paths)
+    finally:
+        post_stat = _frozen_roots_stat(sched)
+        if pre_stat != post_stat:
+            raise RuntimeError(f"Isolation violation on frozen remote roots!\nPRE={pre_stat}\nPOST={post_stat}")
+
+    _write_json_exclusive(local_p, pulled.decode("utf-8"))
+    print(f"[PULLED C3 SUMMARY] {paths['summary_json']} -> {local_p} (sha256={loc_sha[:16]})", flush=True)
+
+
+def _collection_task_error(tid: str, reason: str) -> RuntimeError:
+    log = subprocess.run(
+        ["python3", str(SCHEDULER_PY), "task-log", tid, "-n", "120"],
+        capture_output=True, text=True, check=False,
+    )
+    return RuntimeError(f"C3 collection task {tid}: {reason}\nScheduler task log:\n{log.stdout}{log.stderr}")
+
+
+def _fetch_c3_summary(sched, paths: Dict[str, str]) -> tuple[bytes, str]:
+    expected_n = len(C3_CELLS) * len(C3_QUAL_SEEDS)
     rem_summary = paths["summary_json"]
     snap_dir = shlex.quote(paths["snap_dir"])
     shards_dir = shlex.quote(paths["shards_dir"])
@@ -397,6 +430,7 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
     if rc != 0:
         raise RuntimeError(f"C3 collection precheck failed (rc={rc}): {err.strip()}")
 
+    tid = None
     if out.strip() == "READY_TO_COLLECT":
         collect_cmd = dedent(f"""\
             set -euo pipefail
@@ -408,7 +442,11 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
                 trap 'rm -f "$pending"' EXIT
                 env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \\
                     PYTHONPATH={snap_dir} {shlex.quote(REMOTE_PYTHON)} -B -m experiments.run_c3_qual_probe aggregate \\
-                    --shards-dir {shards_dir} --manifest {shlex.quote(paths['manifest_file'])} --out-json "$pending"
+                    --shards-dir {shards_dir} --manifest {shlex.quote(paths['manifest_file'])} --out-json "$pending" || {{
+                    rc=$?
+                    if [ -s "$pending" ]; then cat -- "$pending" >&2; fi
+                    exit "$rc"
+                }}
                 chmod a-w "$pending"
                 if ! ln "$pending" "$rem_summary"; then
                     [ -f "$rem_summary" ] || exit 1
@@ -454,10 +492,13 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
             raise RuntimeError(f"Expected one collection task ID from scheduler submit:\n{submitted.stdout}")
         tid = task_ids[0]
         subprocess.run([*scheduler_cli, "dispatch", "--task-id", tid], check=True)
-        subprocess.run(
+        waited = subprocess.run(
             [*scheduler_cli, "wait-for", "--task-id", tid, "--poll", "5", "--timeout", "1800"],
-            check=True,
+            capture_output=True, text=True, check=False,
         )
+        # wait-for returns zero for any terminal state, including a failed task.
+        if waited.returncode or re.search(r"\b[1-9]\d* (?:failed|cancelled)\b", waited.stdout):
+            raise _collection_task_error(tid, f"wait-for rc={waited.returncode}\n{waited.stdout}{waited.stderr}")
     elif out.strip() != "SUMMARY_EXISTS":
         raise RuntimeError(f"Unexpected C3 collection precheck response: {out!r}")
 
@@ -469,7 +510,10 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
     )
     rc, out, err = sched.run_on("node001", digest_cmd, timeout=20, check=False)
     if rc != 0:
-        raise RuntimeError(f"C3 aggregation did not produce a verifiable published summary (rc={rc}): {err.strip()}")
+        reason = f"C3 aggregation did not produce a verifiable published summary (rc={rc}): {err.strip()}"
+        if tid is not None:
+            raise _collection_task_error(tid, reason)
+        raise RuntimeError(reason)
 
     lines = (out or "").splitlines()
     m_sha = re.fullmatch(r"([0-9a-f]{64}) [ *]" + re.escape(rem_summary), lines[-1]) if lines else None
@@ -477,29 +521,35 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
         raise RuntimeError("Remote aggregation did not emit valid SHA-256 digest")
     rem_sha = m_sha.group(1)
 
-    local_p.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         tmp_local = Path(td) / "c3_qual_probe_summary.json"
-        subprocess.run(
-            [
-                sys.executable,
-                str(TRANSPORT_PY),
-                "--",
-                "rsync",
-                "-az",
-                "-e",
-                shlex.join(SSH_CMD),
-                f"{REMOTE_HOST}:{rem_summary}",
-                str(tmp_local),
-            ],
-            check=True,
-        )
+        tmp_manifest = Path(td) / "approved_c3_manifest.json"
+        transport = [sys.executable, str(TRANSPORT_PY), "--", "rsync", "-az", "-e", shlex.join(SSH_CMD)]
+        for remote, local in ((rem_summary, tmp_local), (paths["manifest_file"], tmp_manifest)):
+            subprocess.run([*transport, f"{REMOTE_HOST}:{remote}", str(local)], check=True)
         pulled = tmp_local.read_bytes()
         loc_sha = hashlib.sha256(pulled).hexdigest()
         if loc_sha != rem_sha:
-            raise RuntimeError(f"Pulled summary SHA mismatch: {loc_sha} != {rem_sha}")
-        _write_json_exclusive(local_p, pulled.decode("utf-8"))
-    print(f"[PULLED C3 SUMMARY] {rem_summary} -> {local_p} (sha256={loc_sha[:16]})", flush=True)
+            raise ValueError(f"Pulled summary SHA mismatch: {loc_sha} != {rem_sha}")
+        summary = _load_strict_json_object(pulled)
+        manifest = _load_strict_json_object(tmp_manifest)
+
+    expected = {"schema_version": C3_SCHEMA_VERSION, "run_id": paths["run_id"], "expected_total_shards": expected_n}
+    for key, val in expected.items():
+        if type(manifest.get(key)) is not type(val) or manifest[key] != val:
+            raise ValueError(f"Invalid approved manifest {key}")
+    for key in ("code_sha256", "spec_sha256", "jobs_sha256"):
+        val = manifest.get(key)
+        if not isinstance(val, str) or not re.fullmatch(r"[0-9a-f]{64}", val):
+            raise ValueError(f"Invalid approved manifest {key}")
+        expected[key] = val
+    expected.update(cohort_complete=True, n_shards_loaded=expected_n)
+    for key, val in expected.items():
+        if type(summary.get(key)) is not type(val) or summary[key] != val:
+            raise ValueError(f"Invalid C3 summary {key}")
+    if summary.get("verdict") not in (C3_QUAL_PASS_VERDICT, C3_QUAL_FAIL_VERDICT):
+        raise ValueError("Invalid C3 summary verdict")
+    return pulled, loc_sha
 
 
 def main() -> None:

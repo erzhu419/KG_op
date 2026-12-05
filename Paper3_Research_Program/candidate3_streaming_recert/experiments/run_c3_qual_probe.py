@@ -6,7 +6,7 @@ Qualification matrix:
   (`DriftA_IrrelevantShift_Then_AbruptBreach`, `DriftB_TwoStage_MultiRegime_Shocks`)
   = 60 shards (300 arm runs across 5 fair paired arms), `K = 24` epochs, `n_obs = 48`
   live scenarios/epoch, `B_sim = 36,864` (`36 * 1,024`), `c_sw = 18.0`, `R_test = 20,000`,
-  and `R_pop = 200,000` 99.9% exact Hoeffding regime-separation sanity verification.
+  and `R_pop = 200,000` simultaneous familywise 99.9% Hoeffding regime-separation verification.
 """
 
 from __future__ import annotations
@@ -65,6 +65,8 @@ from src.optimizers.sr_swo_arms import (
 
 C3_ROOT = Path(__file__).resolve().parents[1]
 C3_SCHEMA_VERSION: int = 1
+C3_QUAL_PASS_VERDICT = "C3_QUAL_PASS_PROMOTE_FULL_PAPER"
+C3_QUAL_FAIL_VERDICT = "C3_QUAL_FAIL_EXHAUSTED_CANDIDATES"
 C3_QUAL_SEEDS: Tuple[int, ...] = tuple(range(15))
 BOOTSTRAP_N_RESAMPLES: int = 100_000
 BOOTSTRAP_SEED: int = 20261206
@@ -169,7 +171,7 @@ def _find_nonfinite_recursive(obj: Any, path: str = "$") -> List[str]:
     return bad
 
 
-def _load_strict_json_object(path: Path) -> Dict[str, Any]:
+def _load_strict_json_object(source: Path | bytes) -> Dict[str, Any]:
     def _no_dup(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
         for k, v in pairs:
@@ -181,14 +183,13 @@ def _load_strict_json_object(path: Path) -> Dict[str, Any]:
     def _reject_const(c: str) -> Any:
         raise ValueError(f"Non-finite JSON constant: {c!r}")
 
-    obj = json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_no_dup, parse_constant=_reject_const
-    )
+    payload = source.decode("utf-8") if isinstance(source, bytes) else source.read_text(encoding="utf-8")
+    obj = json.loads(payload, object_pairs_hook=_no_dup, parse_constant=_reject_const)
     if not isinstance(obj, dict):
-        raise ValueError(f"Expected JSON object in {path}, got {type(obj).__name__}")
+        raise ValueError(f"Expected JSON object, got {type(obj).__name__}")
     bad = _find_nonfinite_recursive(obj)
     if bad:
-        raise ValueError(f"Non-finite values in {path}: {bad[:3]}")
+        raise ValueError(f"Non-finite values: {bad[:3]}")
     return obj
 
 
@@ -421,6 +422,7 @@ def _verify_arm_receipt(
     alpha_cert: float,
     arl_threshold: float,
     expected_x_sha: str,
+    n_cand: int = DEFAULT_N_CAND_EP,
 ) -> Dict[str, Any]:
     """Deterministically replay every epoch, detector, slot, Cert C, switch, and `R_test` score."""
     if not isinstance(a_obj, dict):
@@ -431,7 +433,8 @@ def _verify_arm_receipt(
         raise ValueError("arm x_init_sha256 mismatch")
 
     _require_replay_match(a_obj.get("B_sim"), int(B_sim), "arm.B_sim")
-    _require_replay_match(a_obj.get("R_eval"), int(bench.R_eval), "arm.R_eval")
+    for field in ("R_eval", "R_test", "n_epochs", "n_obs_live"):
+        _require_replay_match(a_obj.get(field), int(getattr(bench, field)), f"arm.{field}")
     _require_replay_match(a_obj.get("c_sw"), float(c_sw), "arm.c_sw", atol=1e-12)
     _require_replay_match(a_obj.get("alpha_cert"), float(alpha_cert), "arm.alpha_cert", atol=1e-15)
     _require_replay_match(a_obj.get("arl_threshold"), float(arl_threshold), "arm.arl_threshold", atol=1e-12)
@@ -456,6 +459,7 @@ def _verify_arm_receipt(
         int(seed),
         X_sim_obs,
         B_sim=B_sim,
+        n_cand=n_cand,
         c_sw=c_sw,
         alpha_cert=alpha_cert,
         arl_threshold=arl_threshold,
@@ -557,6 +561,8 @@ def _reconstruct_and_verify_shard(
         R_test=int(manifest["R_test"]),
         n_obs_live=int(manifest["n_obs_live"]),
     )
+    if manifest["n_epochs"] != bench.n_epochs:
+        errs.append(f"Manifest n_epochs={manifest['n_epochs']} != benchmark {bench.n_epochs}")
     expected_x_sha = compute_array_sha256(bench.x_init_deployed())
     if shard_obj.get("x_init_sha256") != expected_x_sha:
         errs.append("Shard x_init_sha256 mismatch")
@@ -580,6 +586,7 @@ def _reconstruct_and_verify_shard(
                 alpha_cert=float(manifest["alpha_cert"]),
                 arl_threshold=float(manifest["arl_threshold"]),
                 expected_x_sha=expected_x_sha,
+                n_cand=int(manifest["n_cand"]),
             )
         except ValueError as exc:
             errs.append(f"{arm_name}: {exc}")
@@ -685,6 +692,11 @@ def aggregate_c3_qual_probe(
         violations.append("Manifest cells must match canonical C3_CELLS")
     if manifest.get("arms") != list(C3_ARMS):
         violations.append("Manifest arms must match canonical C3_ARMS")
+    if not allow_custom_cohort and (not _is_strict_int(R_pop) or R_pop != DEFAULT_R_POP):
+        violations.append(f"R_pop={R_pop!r} must equal frozen {DEFAULT_R_POP}")
+    for field, expected in (("bootstrap_seed", BOOTSTRAP_SEED), ("bootstrap_n_resamples", BOOTSTRAP_N_RESAMPLES)):
+        if not _is_strict_int(manifest.get(field)) or manifest[field] != expected:
+            violations.append(f"Manifest {field}={manifest.get(field)!r} must equal {expected}")
 
     seeds_expected = manifest.get("seeds")
     if not isinstance(seeds_expected, list) or not seeds_expected or not all(
@@ -712,7 +724,7 @@ def aggregate_c3_qual_probe(
         val = manifest.get(field)
         if not _is_strict_int(val) or val <= 0:
             violations.append(f"Manifest {field}={val!r} must be positive int")
-        elif not allow_custom_cohort and val != default:
+        elif (not allow_custom_cohort or field == "n_epochs") and val != default:
             violations.append(f"Manifest {field}={val} != frozen {default}")
 
     for f_num, def_num in (
@@ -911,14 +923,17 @@ def aggregate_c3_qual_probe(
             )
 
         drift_a = (dom, "DriftA_IrrelevantShift_Then_AbruptBreach")
-        fa_sw_reductions: Dict[str, Any] = {}
-        for ctrl in ("Covariate-Drift-Certified-Reopt", "Naive-PValue-Certified-Reopt"):
-            fa_sw_reductions[f"{ctrl}_minus_{prim}"] = _paired_bootstrap_ci(
-                cell_arrays[drift_a][ctrl]["pre_breach_false_alarm_switches"]
-                - cell_arrays[drift_a][prim]["pre_breach_false_alarm_switches"],
-                boot_idx,
-                seeds_expected,
-            )
+        fa_reductions = {
+            event: {
+                f"{ctrl}_minus_{prim}": _paired_bootstrap_ci(
+                    cell_arrays[drift_a][ctrl][event] - cell_arrays[drift_a][prim][event],
+                    boot_idx,
+                    seeds_expected,
+                )
+                for ctrl in ("Covariate-Drift-Certified-Reopt", "Naive-PValue-Certified-Reopt")
+            }
+            for event in ("pre_breach_false_alarm_triggers", "pre_breach_false_alarm_switches")
+        }
         delay_reduction_vs_periodic = _paired_bootstrap_ci(
             cell_arrays[drift_a]["Periodic-Certified-Reopt"]["first_breach_detection_delay_epochs"]
             - cell_arrays[drift_a][prim]["first_breach_detection_delay_epochs"],
@@ -946,7 +961,8 @@ def aggregate_c3_qual_probe(
         domains_summary[dom] = {
             "balanced_contrasts_cum_safe_net_utility": dom_u_contrasts,
             "balanced_contrasts_epoch_feasibility_rate": dom_feas_contrasts,
-            "driftA_false_alarm_switch_reductions": fa_sw_reductions,
+            "driftA_false_alarm_switch_reductions": fa_reductions["pre_breach_false_alarm_switches"],
+            "driftA_false_alarm_trigger_reductions": fa_reductions["pre_breach_false_alarm_triggers"],
             "driftA_delay_reduction_periodic_minus_sr_swo": delay_reduction_vs_periodic,
             "sr_swo_post_repair_false_certification_rate": fc_rate_dom,
             "sr_swo_candidate_false_certification_rate": cand_fc_rate_dom,
@@ -959,6 +975,9 @@ def aggregate_c3_qual_probe(
                 [cell_arrays[c][prim]["post_repair_false_cert"] for c in C3_CELLS]
             )
         )
+    )
+    overall_cand_fc_rate = float(
+        np.mean(np.concatenate([cell_arrays[c][prim]["candidate_false_cert"] for c in C3_CELLS]))
     )
     overall_u_contrasts: Dict[str, Any] = {}
     for ctrl in baselines:
@@ -973,14 +992,14 @@ def aggregate_c3_qual_probe(
             all_cells_mat.mean(axis=0), boot_idx, seeds_expected
         )
 
-    # Mandatory R_pop = 200,000 99.9% exact Hoeffding population gate
+    # Repeat the pre-optimization familywise Hoeffding check on the independent population stream.
     pop_gate = verify_c3_population_regime_separation(R_pop=int(R_pop), conf_level=0.999)
 
     alpha_cert_val = float(manifest["alpha_cert"])
     arl_val = float(manifest["arl_threshold"])
     nominal_drift_a_fa_bound = (12.0 * float(manifest["n_obs_live"])) / arl_val  # N / A from Theorem 1(a)
 
-    # Gate 1: Beat ALL 4 baselines on Cum Safe Net Utility (95% LCB > 0 on BOTH domains + mean > 0 & median > 0 on all 4 cells)
+    # Gate 1 requires positive domain LCBs and medians, and positive cell means and medians.
     gate1_dom = all(
         domains_summary[dom]["balanced_contrasts_cum_safe_net_utility"][f"{prim}_minus_{ctrl}"]["ci95_low"] > 0.0
         and domains_summary[dom]["balanced_contrasts_cum_safe_net_utility"][f"{prim}_minus_{ctrl}"]["median"] > 0.0
@@ -995,12 +1014,14 @@ def aggregate_c3_qual_probe(
     )
     gate1_pass = bool(gate1_dom and gate1_cells)
 
-    # Gate 2: Post-repair false-certification rate <= alpha_cert AND higher feasibility rate than Static & Periodic
+    # Gate 2 bounds both campaign false-certification rates and requires positive feasibility LCBs.
     gate2_cert = bool(
         overall_fc_rate <= alpha_cert_val + 1e-12
+        and overall_cand_fc_rate <= alpha_cert_val + 1e-12
         and all(
-            domains_summary[dom]["sr_swo_post_repair_false_certification_rate"] <= alpha_cert_val + 1e-12
+            domains_summary[dom][rate] <= alpha_cert_val + 1e-12
             for dom in ALL_DOMAINS
+            for rate in ("sr_swo_post_repair_false_certification_rate", "sr_swo_candidate_false_certification_rate")
         )
     )
     gate2_feas = all(
@@ -1010,12 +1031,15 @@ def aggregate_c3_qual_probe(
     )
     gate2_pass = bool(gate2_cert and gate2_feas)
 
-    # Gate 3: Fewer false-alarm switches on DriftA epochs 1..12 vs Covariate-Drift & Naive-PValue + faster Epoch 13 detection vs Periodic
-    gate3_fa = all(
-        domains_summary[dom]["driftA_false_alarm_switch_reductions"][f"{ctrl}_minus_{prim}"]["ci95_low"] > 0.0
-        for dom in ALL_DOMAINS
-        for ctrl in ("Covariate-Drift-Certified-Reopt", "Naive-PValue-Certified-Reopt")
-    )
+    # Gate 3 requires positive reduction LCBs for both false-alarm counts and actionable delay.
+    fa_reductions_pass = {
+        event: all(
+            contrast["ci95_low"] > 0.0
+            for dom in ALL_DOMAINS
+            for contrast in domains_summary[dom][f"driftA_false_alarm_{event}_reductions"].values()
+        )
+        for event in ("trigger", "switch")
+    }
     gate3_arl = all(
         domains_summary[dom]["driftA_sr_swo_false_alarm_any_rate"] <= nominal_drift_a_fa_bound + 1e-12
         for dom in ALL_DOMAINS
@@ -1024,7 +1048,7 @@ def aggregate_c3_qual_probe(
         domains_summary[dom]["driftA_delay_reduction_periodic_minus_sr_swo"]["ci95_low"] > 0.0
         for dom in ALL_DOMAINS
     )
-    gate3_pass = bool(gate3_fa and gate3_arl and gate3_delay)
+    gate3_pass = bool(all(fa_reductions_pass.values()) and gate3_arl and gate3_delay)
 
     # Gate 4: R_pop Hoeffding sanity gate + no static ref feasible all epochs + SR-SWO beats EVERY static ref on ALL 4 cells with 95% LCB > 0
     no_static_all_feas = all(
@@ -1040,7 +1064,7 @@ def aggregate_c3_qual_probe(
     gate4_pass = bool(pop_gate["all_gates_pass"] and no_static_all_feas and beats_all_static_per_cell)
 
     all_pass = bool(gate1_pass and gate2_pass and gate3_pass and gate4_pass)
-    verdict = "PASS_QUALIFICATION_C3" if all_pass else "FAIL_QUALIFICATION_C3"
+    verdict = C3_QUAL_PASS_VERDICT if all_pass else C3_QUAL_FAIL_VERDICT
 
     return {
         "schema_version": C3_SCHEMA_VERSION,
@@ -1049,6 +1073,8 @@ def aggregate_c3_qual_probe(
         "verdict": verdict,
         "cohort_complete": True,
         "n_shards_verified": len(seen_keys),
+        "n_shards_loaded": len(seen_keys),
+        "expected_total_shards": len(expected_keys),
         "code_sha256": manifest["code_sha256"],
         "spec_sha256": manifest["spec_sha256"],
         "jobs_sha256": manifest["jobs_sha256"],
@@ -1063,11 +1089,13 @@ def aggregate_c3_qual_probe(
                 "post_repair_cert_soundness_pass": gate2_cert,
                 "feasibility_lift_vs_static_and_periodic_pass": gate2_feas,
                 "overall_post_repair_false_certification_rate": overall_fc_rate,
+                "overall_candidate_false_certification_rate": overall_cand_fc_rate,
                 "alpha_cert_limit": alpha_cert_val,
             },
             "gate3_false_alarm_and_delay_discipline": {
                 "pass": gate3_pass,
-                "false_alarm_switch_95lcb_pass": gate3_fa,
+                "false_alarm_switch_95lcb_pass": fa_reductions_pass["switch"],
+                "false_alarm_trigger_95lcb_pass": fa_reductions_pass["trigger"],
                 "sr_swo_within_nominal_arl_bound_pass": gate3_arl,
                 "nominal_driftA_12epoch_bound": nominal_drift_a_fa_bound,
                 "faster_detection_than_periodic_95lcb_pass": gate3_delay,

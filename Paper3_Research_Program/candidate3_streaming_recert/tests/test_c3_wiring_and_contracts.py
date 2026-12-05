@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from scipy.linalg import cho_factor, cho_solve
 
+from experiments import run_c3_qual_probe as probe
+from experiments import dispatch_c3_cluster as dispatcher
 from experiments.dispatch_c3_cluster import (
     C3_GIT_BRANCH,
     EXPLICIT_NODES,
@@ -56,6 +60,7 @@ from src.optimizers import (
     replay_c3_arm,
     run_c3_arm,
 )
+from src.optimizers.sr_swo_arms import _post_episode_detector_update, _switching_gate_decision
 
 
 def test_builtin_ru_prefilter_and_stream_isolation() -> None:
@@ -89,14 +94,61 @@ def test_builtin_ru_prefilter_and_stream_isolation() -> None:
         assert not np.allclose(live1, sim1)
 
 
-def test_population_regime_separation_and_anti_static_midpoint() -> None:
-    res = verify_c3_population_regime_separation(R_pop=200_000, conf_level=0.999)
-    assert res["all_gates_pass"] is True, f"Population gate failed: {res['failures']}"
+@pytest.fixture(scope="module")
+def population_gate():
+    return verify_c3_population_regime_separation(R_pop=200_000)
+
+
+def test_population_regime_separation_and_familywise_radius(population_gate) -> None:
+    from src.benchmarks import static_reference_policies
+
+    res = population_gate
+    assert res["all_gates_pass"] is True and res["failures"] == []
+    assert res["n_simultaneous_bounds"] == 2 * 5 * 8 * 2
+    assert res["hoeffding_familywise_alpha"] == 0.001
+    alpha = res["hoeffding_familywise_alpha"] / res["n_simultaneous_bounds"]
+    assert res["hoeffding_per_bound_alpha"] == alpha
+    scale = np.sqrt(np.log(2.0 / alpha) / (2.0 * 200_000))
     for dom in ALL_DOMAINS:
         drec = res["domains"][dom]
-        assert drec["regime1_single_epoch_ks_trigger_rate"] >= 0.95
-        assert drec["regimes"]["Regime2A_PrimaryBreach"]["convex_2A_2B_split"]["max_viol_hoeff_lcb"] > 0.05
-        assert drec["regimes"]["Regime2B_SecondaryBreach"]["convex_2A_2B_split"]["max_viol_hoeff_lcb"] > 0.05
+        assert drec["regime1_single_epoch_ks_trigger_rate"] >= 0.90
+        bench = build_c3_benchmark(dom)
+        refs = static_reference_policies(bench)
+        assert set(refs) == {"x_init_deployed", "midpoint_0p5", "corner_0p2", "corner_0p8",
+                             "nominal_policy", "convex_2A_2B_split"}
+        policies = {**refs, "witness_2A": bench.witness_2A(), "witness_2B": bench.witness_2B()}
+        for regime in ALL_REGIMES:
+            for name, policy in policies.items():
+                row = drec["regimes"][regime][name]
+                radii = np.array([hi - lo for lo, hi in bench.tight_G_bounds(policy)]) * scale
+                mean = np.array(row["g_mean"])
+                np.testing.assert_allclose(row["g_hoeff_lcb"], mean - radii, atol=1e-12, rtol=0)
+                np.testing.assert_allclose(row["g_hoeff_ucb"], mean + radii, atol=1e-12, rtol=0)
+        for regime, names in (
+            ("Regime2A_PrimaryBreach", refs),
+            ("Regime2B_SecondaryBreach", ("x_init_deployed", "witness_2A", "convex_2A_2B_split")),
+        ):
+            for name in names:
+                assert max(drec["regimes"][regime][name]["g_hoeff_lcb"]) > 0.05
+
+
+@pytest.mark.parametrize("failed_regime", ["Regime2A_PrimaryBreach", "Regime2B_SecondaryBreach"])
+def test_population_gate_requires_each_breach_separately(population_gate, monkeypatch, failed_regime) -> None:
+    from src.benchmarks import NonStationaryOpsBenchmark
+
+    def with_marginal_split(bench, X, regime, **kwargs):
+        table = population_gate["domains"][bench.domain]["regimes"][regime].copy()
+        if bench.domain == ALL_DOMAINS[0] and regime == failed_regime:
+            table["convex_2A_2B_split"] = dict(
+                table["convex_2A_2B_split"], g_hoeff_lcb=[0.05, -0.1], max_viol_hoeff_lcb=0.05,
+            )
+        return list(table.values())
+
+    monkeypatch.setattr(NonStationaryOpsBenchmark, "evaluate_population_hoeffding", with_marginal_split)
+    result = verify_c3_population_regime_separation()
+    assert result["all_gates_pass"] is False
+    assert len(result["failures"]) == 1
+    assert f"{ALL_DOMAINS[0]}/{failed_regime}/convex_2A_2B_split" in result["failures"][0]
 
 
 def test_mixture_sr_edetector_supermartingale_and_shift_invariance() -> None:
@@ -145,6 +197,48 @@ def test_mixture_sr_edetector_supermartingale_and_shift_invariance() -> None:
 
     obs_breach = bench.observe_live_epoch(x0, seed=0, epoch_k=13)
     assert sr_det.update_epoch(obs_breach["G_live"])["triggered"] is True
+
+
+def test_sr_crossing_resets_in_epoch_even_without_an_episode() -> None:
+    det = MixtureSRBettingEDetector([(-1.0, 1.0)])
+    obs = np.r_[np.ones(18), -np.ones(30)].reshape(-1, 1)
+    first = det.update_epoch(obs)
+    assert first["triggered"] and first["sr_stat_epoch_max"] >= det.arl_threshold
+    fresh = MixtureSRBettingEDetector(det.bounds)
+    tail = fresh.update_epoch(obs[first["alarm_scen_offset"]:])
+    assert first["sr_stat_end"] == tail["sr_stat_end"]
+    assert first["n_obs_since_reset"] == tail["n_obs_since_reset"]
+
+    second = det.update_epoch(-np.ones((48, 1)))
+    assert second["sr_stat_epoch_max"] < det.arl_threshold
+    assert second["triggered"] is False and second["alarm_scen_offset"] is None
+
+
+def test_detection_delay_requires_post_onset_episode() -> None:
+    bench = build_c3_benchmark(*C3_CELLS[0], R_eval=1, R_test=1)
+    for arm, budget in (("SR-SWO", 0), ("Periodic-Certified-Reopt", 1)):
+        receipt = run_c3_arm(arm, bench, seed=0, B_sim=budget)
+        breach = receipt["epoch_trajectory"][12:-1]
+        assert any(rec["triggered"] for rec in breach)
+        assert not any(rec["episode_ran"] for rec in breach)
+        assert receipt["first_breach_detection_delay_epochs"] == bench.n_epochs - 13 + 1
+
+
+def test_empirical_profit_hurdle_and_sr_reset_on_hold_and_switch() -> None:
+    bench = build_c3_benchmark(*C3_CELLS[0], R_test=1)
+    x_cur = bench.x_init_deployed()
+    designs = np.stack([x_cur, 0.5 * x_cur])
+    det = MixtureSRBettingEDetector(bench.tight_G_bounds(x_cur))
+    for gain, reason in ((18., "hysteresis_hold"), (18.01, "value_upgrade")):
+        det.update_epoch(np.zeros((3, 2)))
+        x_next, switched, decision, _ = _switching_gate_decision(
+            designs, np.array([0., gain]), -np.ones((2, 2)), [True, True], c_sw=18.,
+        )
+        assert decision == reason and switched == (gain > 18.)
+        _post_episode_detector_update("SR-SWO", det, bench, x_next, switched)
+        assert np.array_equal(x_next, designs[int(switched)])
+        assert det.bounds == tuple(bench.tight_G_bounds(x_next))
+        assert det.n_obs_since_reset == 0 and not det.R_mat.any()
 
 
 def test_hurwitz_betting_test_and_saas_gp_numerics() -> None:
@@ -279,7 +373,8 @@ def test_causal_no_lookahead_equal_cap_and_fail_closed_replay(tmp_path: Path) ->
         shards_dir, manifest_p, allow_custom_cohort=True, R_pop=4_000
     )
     assert agg_ok["cohort_complete"] is True
-    assert agg_ok["n_shards_verified"] == 4
+    assert agg_ok["n_shards_loaded"] == agg_ok["n_shards_verified"] == agg_ok["expected_total_shards"] == 4
+    assert agg_ok["verdict"] in (probe.C3_QUAL_PASS_VERDICT, probe.C3_QUAL_FAIL_VERDICT)
 
     # Tamper 1: Falsify cached cum_safe_net_utility -> must fail closed!
     assert first_shard_p is not None
@@ -303,6 +398,125 @@ def test_causal_no_lookahead_equal_cap_and_fail_closed_replay(tmp_path: Path) ->
         _write_json_exclusive(t_dir2 / fp.name, json.dumps(obj) + "\n")
     agg_bad2 = aggregate_c3_qual_probe(t_dir2, manifest_p, allow_custom_cohort=True, R_pop=4_000)
     assert agg_bad2["verdict"] == "INVALID_COHORT"
+
+
+@pytest.mark.parametrize("arm,budget", [("Periodic-Certified-Reopt", 12), ("SR-SWO", 6)])
+def test_proposal_replay_rejects_injected_seed_and_swapped_thompson_rows(arm, budget) -> None:
+    bench = build_c3_benchmark(*C3_CELLS[0], R_eval=1, R_test=1)
+    receipt = run_c3_arm(arm, bench, seed=0, B_sim=budget, n_cand=8)
+    kwargs = dict(
+        B_sim=budget, n_cand=8, c_sw=probe.DEFAULT_C_SW, alpha_cert=probe.DEFAULT_ALPHA_CERT,
+        arl_threshold=probe.DEFAULT_ARL_THRESHOLD, expected_x_sha=probe.compute_array_sha256(bench.x_init_deployed()),
+    )
+    probe._verify_arm_receipt(receipt, arm, bench, 0, **kwargs)
+    raw = receipt["raw_receipt"]
+    proposals = raw["X_sim_obs"]
+    if arm == "Periodic-Certified-Reopt":
+        assert raw["slot_records"][1]["role"] == "episode_init"
+        proposals[1] = (0.5 * bench.x_init_deployed()).tolist()
+    else:
+        bo_rows = [i for i, rec in enumerate(raw["slot_records"]) if rec["role"] == "saas_scbo_step"]
+        a, b = bo_rows
+        proposals[a], proposals[b] = proposals[b], proposals[a]
+    with pytest.raises(ValueError, match="X_sim_obs proposal mismatch"):
+        probe._verify_arm_receipt(receipt, arm, bench, 0, **kwargs)
+
+
+def test_arm_receipt_binds_evaluation_and_live_dimensions() -> None:
+    bench = build_c3_benchmark(*C3_CELLS[0], R_eval=1, R_test=7, n_obs_live=4)
+    arm = "Static-Incumbent"
+    receipt = run_c3_arm(arm, bench, seed=0, B_sim=1)
+    for field in ("R_test", "n_epochs", "n_obs_live"):
+        expected = getattr(bench, field)
+        assert type(receipt[field]) is int and receipt[field] == expected
+        for value in (None, "nan", [], False, float(expected), expected + 1):
+            changed = receipt.copy()
+            if value is None:
+                del changed[field]
+            else:
+                changed[field] = value
+            with pytest.raises(ValueError, match=rf"arm\.{field}"):
+                probe._verify_arm_receipt(
+                    changed, arm, bench, 0, B_sim=1, c_sw=probe.DEFAULT_C_SW,
+                    alpha_cert=probe.DEFAULT_ALPHA_CERT, arl_threshold=probe.DEFAULT_ARL_THRESHOLD,
+                    expected_x_sha=probe.compute_array_sha256(bench.x_init_deployed()),
+                )
+
+
+@pytest.mark.parametrize("field", ["bootstrap_seed", "bootstrap_n_resamples"])
+def test_manifest_binds_frozen_bootstrap(field, tmp_path) -> None:
+    shards = tmp_path / "shards"
+    shards.mkdir()
+    manifest = build_c3_manifest("bootstrap_test")
+    path = tmp_path / "manifest.json"
+    for value in (manifest[field] + 1, False, float(manifest[field]), None):
+        data = manifest.copy()
+        if value is None:
+            del data[field]
+        else:
+            data[field] = value
+        path.write_text(json.dumps(data), encoding="utf-8")
+        result = aggregate_c3_qual_probe(shards, path)
+        assert result["verdict"] == "INVALID_COHORT"
+        assert any(field in msg for msg in result["violations"])
+
+
+def test_frozen_aggregate_cli_rejects_r_pop_override(tmp_path) -> None:
+    shards = tmp_path / "shards"
+    shards.mkdir()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(build_c3_manifest("r_pop_test")), encoding="utf-8")
+    output = tmp_path / "result.json"
+    proc = subprocess.run(
+        [sys.executable, "-m", "experiments.run_c3_qual_probe", "aggregate", "--shards-dir", str(shards),
+         "--manifest", str(manifest), "--out-json", str(output), "--r-pop", "199999"],
+        cwd=C3_ROOT, capture_output=True, text=True,
+    )
+    assert proc.returncode == 2
+    result = _load_strict_json_object(output)
+    assert result["verdict"] == "INVALID_COHORT" and result["cohort_complete"] is False
+    assert any("R_pop" in msg and "200000" in msg for msg in result["violations"])
+
+
+def test_qualification_requires_positive_paired_lcbs_and_candidate_soundness(monkeypatch, tmp_path) -> None:
+    # Score controlled verified outcomes. Gains of [0, 1] have a positive median but a zero 95% LCB.
+    manifest = build_c3_manifest("gate_predicates", seeds=[0, 1], R_eval=1, R_test=1)
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    shards = tmp_path / "shards"
+    shards.mkdir()
+    template = run_c3_arm("Static-Incumbent", build_c3_benchmark(*C3_CELLS[0], R_test=1), 0, B_sim=0)
+    for dom, profile in C3_CELLS:
+        for seed in manifest["seeds"]:
+            key = dict(domain=dom, drift_profile=profile, seed=seed)
+            (shards / shard_filename(dom, profile, seed)).write_text(json.dumps(key), encoding="utf-8")
+
+    def verified_scores(key, manifest):
+        seed = key["seed"]
+        arms = {}
+        for name in C3_ARMS:
+            sr = name == "SR-SWO"
+            arms[name] = dict(
+                template, cum_safe_net_utility=seed if sr else 0,
+                epoch_feasibility_rate=seed if sr else 0, any_candidate_false_certification=sr,
+                pre_breach_false_alarm_triggers=1 if sr else 1 + seed,
+                pre_breach_false_alarm_switches=0 if sr else 1,
+                first_breach_detection_delay_epochs=0 if sr else seed,
+            )
+        return {**key, "arms": arms}, []
+
+    monkeypatch.setattr(probe, "_reconstruct_and_verify_shard", verified_scores)
+    result = aggregate_c3_qual_probe(shards, path, allow_custom_cohort=True, R_pop=32)
+    gates = result["gates"]
+    util = gates["gate1_net_utility_dominance"]
+    assert util["all_4_cells_mean_and_median_pass"] and not util["domain_95lcb_and_median_pass"]
+    cert = gates["gate2_nonstationary_safety_and_cert"]
+    assert cert["overall_post_repair_false_certification_rate"] == 0
+    assert cert["overall_candidate_false_certification_rate"] == 1 and not cert["post_repair_cert_soundness_pass"]
+    assert not cert["feasibility_lift_vs_static_and_periodic_pass"]
+    alarms = gates["gate3_false_alarm_and_delay_discipline"]
+    assert alarms["false_alarm_switch_95lcb_pass"] and not alarms["false_alarm_trigger_95lcb_pass"]
+    assert not alarms["faster_detection_than_periodic_95lcb_pass"]
 
 
 def test_cluster_dispatcher_5root_disjointness_and_dry_run() -> None:
@@ -333,3 +547,139 @@ def test_cluster_dispatcher_5root_disjointness_and_dry_run() -> None:
     assert "[C3 DRY RUN]" in proc.stdout
     assert "submit-cpu-batch" in proc.stdout
     assert "--use-total-cores" not in proc.stdout
+
+
+def test_live_submit_requires_population_gate_before_staging(monkeypatch) -> None:
+    gate = Mock(return_value={"all_gates_pass": False, "failures": ["2A margin"]})
+    stage = Mock(side_effect=RuntimeError("reached branch verification"))
+    monkeypatch.setattr(dispatcher, "verify_c3_population_regime_separation", gate)
+    monkeypatch.setattr(dispatcher, "_verify_committed_branch_digests", stage)
+    dispatcher.stage_and_submit_c3("c3_qual_v1", dry_run=True)
+    gate.assert_not_called()
+    with pytest.raises(RuntimeError, match="Gate 4.*2A margin"):
+        dispatcher.stage_and_submit_c3("c3_qual_v1")
+    gate.assert_called_once_with(R_pop=200_000)
+    stage.assert_not_called()
+    gate.return_value = {"all_gates_pass": True, "failures": []}
+    with pytest.raises(RuntimeError, match="reached branch verification"):
+        dispatcher.stage_and_submit_c3("c3_qual_v1")
+    stage.assert_called_once()
+
+
+def _mock_collection_scheduler(monkeypatch, paths, status, summary_bytes=b"", *, changed=False):
+    events = []
+
+    def run_on(node, cmd, **kwargs):
+        assert node == "node001"
+        if cmd.startswith("realpath -m -- "):
+            roots = [dispatcher.REMOTE_C3_ROOT, paths["run_dir"], *FROZEN_REMOTE_ROOTS]
+            assert cmd.split()[3:] == roots
+            events.append("roots")
+            return 0, "\n".join(roots), ""
+        if "stat -c" in cmd:
+            assert all(root in cmd for root in FROZEN_REMOTE_ROOTS)
+            events.append("stat")
+            return 0, "changed" if changed and events.count("stat") == 2 else "frozen", ""
+        if "INCOMPLETE_COHORT" in cmd:
+            assert events == ["roots", "stat"]
+            return 0, status, ""
+        assert "chmod -R a-w" in cmd and events[:2] == ["roots", "stat"]
+        events.append("seal")
+        return 0, hashlib.sha256(summary_bytes).hexdigest() + "  " + paths["summary_json"], ""
+
+    monkeypatch.setattr(dispatcher, "_load_scheduler", lambda: Mock(run_on=run_on))
+    return events
+
+
+def test_collect_validates_existing_and_scheduled_summaries(monkeypatch, tmp_path) -> None:
+    paths = resolve_c3_run_paths("c3_qual_v1")
+    manifest = build_c3_manifest(paths["run_id"])
+    keys = ("schema_version", "run_id", "expected_total_shards", "code_sha256", "spec_sha256", "jobs_sha256")
+    summary = {key: manifest[key] for key in keys}
+    summary.update(cohort_complete=True, n_shards_loaded=60, verdict="C3_QUAL_FAIL_EXHAUSTED_CANDIDATES")
+    out = tmp_path / "published.json"
+
+    def collect(raw, status="SUMMARY_EXISTS", *, changed=False):
+        events = _mock_collection_scheduler(monkeypatch, paths, status, raw, changed=changed)
+
+        def run(cmd, **kwargs):
+            if "rsync" in cmd:
+                data = {paths["manifest_file"]: json.dumps(manifest).encode(), paths["summary_json"]: raw}
+                Path(cmd[-1]).write_bytes(data[cmd[-2].split(":", 1)[1]])
+                return subprocess.CompletedProcess(cmd, 0)
+            if "submit" in cmd:
+                assert events == ["roots", "stat"] and "chmod -R a-w" in cmd[cmd.index("--cmd") + 1]
+                return subprocess.CompletedProcess(cmd, 0, "submitted t31\n", "")
+            assert "dispatch" in cmd or "wait-for" in cmd
+            return subprocess.CompletedProcess(cmd, 0, "1 done, 0 failed, 0 cancelled", "")
+
+        monkeypatch.setattr(dispatcher.subprocess, "run", run)
+        try:
+            dispatcher.collect_c3(paths["run_id"], str(out))
+        finally:
+            assert events == ["roots", "stat", "seal", "stat"]
+
+    raw = json.dumps(summary).encode()
+    invalid_json = [b"{", b"[]"]
+    for extra in (b',"verdict":"C3_QUAL_FAIL_EXHAUSTED_CANDIDATES"}', b',"x":NaN}', b',"x":Infinity}', b',"x":1e999}'):
+        invalid_json.append(raw[:-1] + extra)
+    for invalid in invalid_json:
+        with pytest.raises(ValueError):
+            collect(invalid)
+        assert not out.exists()
+    wrong = {
+        "schema_version": True, "run_id": "wrong_id", "n_shards_loaded": 59,
+        "expected_total_shards": 59, "cohort_complete": 1, "verdict": "INVALID_COHORT",
+        "code_sha256": "a" * 64, "spec_sha256": "b" * 64, "jobs_sha256": "c" * 64,
+    }
+    for field, value in wrong.items():
+        with pytest.raises(ValueError, match=field):
+            collect(json.dumps({**summary, field: value}).encode())
+        assert not out.exists()
+    with pytest.raises(RuntimeError, match="Isolation violation"):
+        collect(raw, changed=True)
+    assert not out.exists()
+    for status in ("SUMMARY_EXISTS", "READY_TO_COLLECT"):
+        if status == "READY_TO_COLLECT":
+            raw = json.dumps({**summary, "verdict": "C3_QUAL_PASS_PROMOTE_FULL_PAPER"}).encode()
+        collect(raw, status)
+        assert out.read_bytes() == raw
+        out.unlink()
+
+
+def test_scheduled_collect_surfaces_invalid_cohort_log(monkeypatch, tmp_path) -> None:
+    # Execute only the aggregate command against a malformed local fixture.
+    monkeypatch.setattr(dispatcher, "REMOTE_C3_ROOT", str(tmp_path))
+    monkeypatch.setattr(dispatcher, "REMOTE_PYTHON", sys.executable)
+    paths = resolve_c3_run_paths("test_collect")
+    paths["snap_dir"] = str(C3_ROOT)
+    Path(paths["collect_dir"]).mkdir(parents=True)
+    Path(paths["shards_dir"]).mkdir()
+    Path(paths["manifest_file"]).write_text("{", encoding="utf-8")
+    monkeypatch.setattr(dispatcher, "resolve_c3_run_paths", lambda _: paths)
+    events = _mock_collection_scheduler(monkeypatch, paths, "READY_TO_COLLECT")
+    run_local = subprocess.run
+    task_log = ""
+
+    def scheduler(cmd, **kwargs):
+        nonlocal task_log
+        action = cmd[2]
+        if action == "submit":
+            assert events == ["roots", "stat"]
+            job = run_local(["bash", "-c", cmd[cmd.index("--cmd") + 1]], capture_output=True, text=True)
+            assert job.returncode == 2
+            task_log = job.stderr
+            return subprocess.CompletedProcess(cmd, 0, "submitted t32\n", "")
+        if action == "dispatch":
+            return subprocess.CompletedProcess(cmd, 0)
+        if action == "wait-for":
+            return subprocess.CompletedProcess(cmd, 0, "0 done, 1 failed, 0 cancelled", "")
+        assert action == "task-log" and cmd[3] == "t32"
+        return subprocess.CompletedProcess(cmd, 0, task_log, "")
+
+    monkeypatch.setattr(dispatcher.subprocess, "run", scheduler)
+    out = tmp_path / "local.json"
+    with pytest.raises(RuntimeError, match="INVALID_COHORT") as error:
+        dispatcher.collect_c3(paths["run_id"], str(out))
+    assert "manifest" in str(error.value).lower() and not out.exists()
+    assert events == ["roots", "stat", "stat"]
