@@ -408,8 +408,7 @@ def _verify_arm_receipt(
     if a_obj.get("x_init_sha256") != expected_x_sha:
         raise ValueError("arm x_init_sha256 mismatch")
     for k_a, exp_a in (("alpha_feas", alpha_feas), ("alpha_prune", alpha_prune)):
-        if k_a in a_obj:
-            _require_replay_match(a_obj.get(k_a), exp_a, f"arm.{k_a}", atol=1e-15)
+        _require_replay_match(a_obj.get(k_a), exp_a, f"arm.{k_a}", atol=1e-15)
     raw = a_obj.get("raw_receipt")
     if not isinstance(raw, dict):
         raise ValueError("missing raw_receipt")

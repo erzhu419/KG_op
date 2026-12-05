@@ -433,7 +433,13 @@ def test_frozen_cli_rejects_12_rep_stub(tmp_path, monkeypatch, capsys):
     }
     shard = dict(manifest, domain=dom, regime=reg, seed=0, x_init_sha256=x_sha)
     shard["arms"] = {
-        name: {"x_init_sha256": x_sha, "raw_receipt": raw, "total_replications_used": 12}
+        name: {
+            "x_init_sha256": x_sha,
+            "alpha_feas": manifest["alpha_feas"],
+            "alpha_prune": manifest["alpha_prune"],
+            "raw_receipt": raw,
+            "total_replications_used": 12,
+        }
         for name in C1_ARMS
     }
     shards_dir = tmp_path / "shards"
@@ -460,9 +466,17 @@ def test_frozen_cli_rejects_12_rep_stub(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("key,bad", [("alpha_feas", 0.05 + 2e-15), ("alpha_prune", "0.05")])
 def test_shard_alpha_bound_to_manifest(compact_cohort, key, bad):
     _, manifest_p, sample_shard, _ = compact_cohort
+    manifest_obj = json.loads(manifest_p.read_text())
     shard = dict(sample_shard, **{key: bad})
-    verified, errors = qual._reconstruct_and_verify_shard(shard, json.loads(manifest_p.read_text()))
+    verified, errors = qual._reconstruct_and_verify_shard(shard, manifest_obj)
     assert verified is None
+    assert any(f"Shard {key}" in e for e in errors)
+
+    # Deleting or mismatching per-arm alpha labels must also fail closed.
+    shard_arm = copy.deepcopy(sample_shard)
+    del shard_arm["arms"]["ECPF-SCBO"][key]
+    verified2, errors2 = qual._reconstruct_and_verify_shard(shard_arm, manifest_obj)
+    assert verified2 is None and any(f"arm.{key}" in e for e in errors2)
     assert len(errors) == 1 and f"Shard {key}" in errors[0]
 
 
