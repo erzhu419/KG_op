@@ -1,0 +1,4 @@
+**NEEDS_FIX** at `26af1d2`. Closures 1, 2, 4, and 5 passed read-only verification. Closure 3 still has two P0 blockers in `experiments/run_phase0_kill_gate.py`.
+
+- **False `GO` at line 374.** The snapshot check truncates counts with `int()`. A 120-shard fixture with `ratio_100.hi_used=46.9` instead of `46` still returned `GO`. A nonnumeric count raised `ValueError`.
+- **Invalid manifest reaches scoring at lines 397–414.** Removing `MF-Joint-Matched` from both the manifest and its shards triggered the arm-mismatch check, but scoring continued and raised `KeyError` instead of returning `INCOMPLETE_OR_INVALID_COHORT`.

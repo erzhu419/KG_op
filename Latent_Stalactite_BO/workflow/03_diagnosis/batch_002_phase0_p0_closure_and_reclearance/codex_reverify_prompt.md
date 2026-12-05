@@ -1,0 +1,8 @@
+Fast, targeted read-only verification of Round 2b commit `26af1d2e4370e927b23f67713fba75b6e6f251ff` (diff from `d0893dee32fcd3b4d91d63732307e9a76450b22e`) closing EVERY concrete defect you reported in `02_codex_audit.md`:
+1. `src/optimizers/arms.py`: translation-invariant `tr.f_scale = max(1.0, float(np.std(f_init)))` in `_SCBOTrustRegion` + removed `arm_salt` so all 7 arms share CRN per seed (and naturally all-null L15 matches `SCBO-q1` bit-for-bit even with `force_null_gate=False`).
+2. `src/models/l15_stalactite.py`: upfront row-count validation (`Z_test`, `h_test`) for all positive-weight components in `sample_bma_joint`.
+3. `experiments/run_phase0_kill_gate.py`: `_validate_manifest_contract` (64-hex hashes, `ALL_ARMS`, `FIXED_NI_MARGINS`, `gate_threshold==0.15`), `_validate_shard_against_manifest` (finite `X_hi`, finite `[0,1]` gate values, exact per-snapshot `(hi_used, low_used)` via `_expected_snapshot_usage`), invalid shards excluded from numeric scoring + equal-seed guard in K1 pooling (no `KeyError`/`ValueError`), and exact K5 straddling classification (`ci_hi > -delta_ni` -> `INCONCLUSIVE`, `ci_hi <= -delta_ni` -> `FAIL_HARMFUL`).
+4. `experiments/dispatch_phase0_cluster.py`: `_compute_branch_tree_digests` verifying local worktree matches committed `paper3/latent-stalactite-bo` SHA before staging, plus explicit `timeout=180` on remote `collect_and_aggregate`.
+5. `docs/01_kill_gate_spec.md` & `workflow/ROADMAP.md`: aligned 7-arm table, `HardFilter-L15` subset-sampling wording, StochNet R3 noisy-MC `R^2 ~ 0.73` ceiling, and K5 NI wording.
+
+Verify all 5 closures against `26af1d2e4370e927b23f67713fba75b6e6f251ff` and reply concisely with `PASS` or `NEEDS_FIX` (flag ONLY genuine P0 blockers if any remain).

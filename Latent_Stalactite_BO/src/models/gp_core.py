@@ -3,7 +3,7 @@
 Provides:
   - `ExactMatern52GP`: Matérn-5/2 ARD GP with analytical gradients, exact Dubrule
     constant-mean Leave-One-Out (LOO) mean/variance, and exact lower-triangular joint Cholesky sampling.
-  - `SAASMatern52GP`: Two-start MAP Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021)
+  - `SAASMatern52GP`: 4-grid fixed-tau LOO-LPD MAP Sparse Axis-Aligned Subspace GP (Eriksson & Jankowiak 2021 Supplement §A.2 adaptation)
     with hierarchical Half-Cauchy shrinkage prior on inverse squared lengthscales.
   - `UniversalKrigingGP`: Autoregressive Universal Kriging `y(x) = rho * h(x) + b + delta(z)`
     with non-negative GLS `rho >= 0`, exact profiled marginal likelihood, exact Universal

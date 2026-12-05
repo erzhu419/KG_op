@@ -17,15 +17,15 @@ Components:
   2. `Layer0LowFiSurrogate` (Ablation Baseline — Raw Layer 0):
        - Huber-cleaned isotropic Matérn/RBF Kernel Ridge Regression in raw d-dim space
          (no Layer-1.5 bottleneck or active-subspace projection).
-  3. `LOOGatedLatentCoKriging` (Stalagmite Calibration & Provable Zero Negative Transfer):
+  3. `LOOGatedLatentCoKriging` (Stalagmite Calibration & LOO-LPD Transfer Gate):
        - For each constraint j, fits 3 candidate GP models on high-fi data (X_hi, g_hi,j):
            * M_0 (Null Ambient): ExactMatern52GP on raw X_hi in [0,1]^d (identical to SCBO)
            * M_1 (Latent Subspace): UniversalKrigingGP (rho=0) on Z_hi = U_hat^T X_hi in R^{r_eff}
            * M_2 (Latent Co-Kriging): UniversalKrigingGP (rho >= 0) with mean rho*g_low_hat + b
              and latent residual GP delta(U_hat^T x) in R^{r_eff}
        - Computes EXACT closed-form Leave-One-Out Log-Predictive Density (LOO-LPD) for each
-         model and solves the strictly concave Bayesian Stacking optimization (Yao et al. 2018)
-         with a conservative finite-sample prior favoring M_0 when evidence is tied.
+         model and solves the concave Bayesian Stacking optimization (Yao et al. 2018)
+         with a Dirichlet(1 + kappa, 1, 1) regularizer favoring M_0 when evidence is tied.
        - Produces exact mixture feasibility probabilities and exact BMA joint Thompson samples!
 """
 
@@ -306,12 +306,12 @@ def solve_loo_stacking_weights(
     log_p_matrix: np.ndarray,
     conservative_null_prior: float = 1.5,
 ) -> np.ndarray:
-    """Solve strictly concave Bayesian Stacking on exact LOO predictive densities (Yao et al. 2018).
+    """Solve concave Bayesian Stacking on exact LOO predictive densities (Yao et al. 2018).
 
     Args:
         log_p_matrix: shape (n, K), entry (i, k) = log p_k(y_i | y_{-i}), with k=0 the ambient null M_0.
-        conservative_null_prior: Dirichlet-like conservative prior weight favoring null M_0 when
-            LOO evidence is tied/noisy (principled Bayes-factor safety margin against negative transfer).
+        conservative_null_prior: Dirichlet(1 + kappa, 1, ..., 1) regularizer weight favoring null M_0
+            when LOO evidence is tied/noisy (requires positive predictive evidence to open transfer).
     Returns:
         weights w in simplex Delta_{K-1} of shape (K,).
     """

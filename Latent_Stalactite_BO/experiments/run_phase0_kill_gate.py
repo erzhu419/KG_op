@@ -271,6 +271,37 @@ def _paired_bootstrap_diff(
 
 
 SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+GIT_HEX_RE = re.compile(r"[0-9a-f]{7,40}")
+
+# Frozen Phase 0 benchmark contracts: (dim, n_con, f_infeas_ceiling)
+DOMAIN_SPECS: Dict[str, Tuple[int, int, float]] = {
+    "CoupledTrig50D": (50, 4, 6.0),
+    "RotatedRing50D": (50, 4, 6.0),
+    "Rover56D_MF": (56, 3, 38.0),
+    "StochNet60D_MF": (60, 4, 120.0),
+}
+
+REQUIRED_R3_CELLS: Tuple[Tuple[str, str], ...] = (
+    ("CoupledTrig50D", "R3_Garbage"),
+    ("RotatedRing50D", "R3_Garbage"),
+    ("Rover56D_MF", "R3_WrongMap"),
+    ("StochNet60D_MF", "R3_MismatchedDist"),
+)
+
+GATED_ARMS: Tuple[str, ...] = (
+    "L15-Stalactite-SCBO",
+    "L15-NoCorridorGrad",
+    "Layer0-Gated-CK",
+    "MF-Joint-Matched",
+)
+
+
+def _is_strict_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_strict_finite_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
 
 
 def _expected_snapshot_usage(
@@ -289,32 +320,180 @@ def _expected_snapshot_usage(
     return n_hi_dual, n_low
 
 
-def _validate_manifest_contract(manifest: Dict[str, Any]) -> List[str]:
-    """Fail-closed validation of the manifest itself (rejects unpinned hashes or tampered NI margins)."""
+def _reconstruct_snapshot_from_raw(
+    f_arr: np.ndarray, G_arr: np.ndarray, k: int, exp_lo: int, ceil_v: float
+) -> Dict[str, Any]:
+    """Recompute exact OracleMeter cost-prefix snapshot directly from raw `(f_hi, G_hi)`."""
+    if k <= 0:
+        return {
+            "hi_used": 0,
+            "low_used": 0,
+            "found_any": 0.0,
+            "best_feas_obj": None,
+            "penalized_best_obj": float(ceil_v + 10.0),
+            "feasible_utility": 0.0,
+            "feas_rate": 0.0,
+        }
+    fp = f_arr[:k]
+    gp = G_arr[:k]
+    is_feas = np.max(gp, axis=1) <= 0.0
+    n_feas = int(np.sum(is_feas))
+    if n_feas > 0:
+        best_feas: Optional[float] = float(np.min(fp[is_feas]))
+        pen_obj = float(best_feas)
+        feas_util = max(0.0, float(ceil_v) - float(best_feas))
+        found_any = 1.0
+    else:
+        best_feas = None
+        min_viol = float(np.min(np.sum(np.maximum(gp, 0.0), axis=1)))
+        pen_obj = float(ceil_v) + min_viol
+        feas_util = 0.0
+        found_any = 0.0
+    return {
+        "hi_used": int(k),
+        "low_used": int(exp_lo),
+        "found_any": found_any,
+        "best_feas_obj": best_feas,
+        "penalized_best_obj": pen_obj,
+        "feasible_utility": feas_util,
+        "feas_rate": float(n_feas) / float(k),
+    }
+
+
+def _parse_strict_float_array(
+    raw: Any, expected_shape: Tuple[int, ...], label: str
+) -> Tuple[Optional[np.ndarray], Optional[str]]:
+    """Parse nested list into exact float64 ndarray rejecting empty-width, ragged, bool, or non-finite values."""
+    if not isinstance(raw, list):
+        return None, f"not_a_list:{label}"
+    if len(raw) != expected_shape[0]:
+        return None, f"shape0_mismatch:{label}:{len(raw)}!={expected_shape[0]}"
+    if len(expected_shape) == 1:
+        if not all(_is_strict_finite_num(v) for v in raw):
+            return None, f"nonfinite_or_badtype:{label}"
+        arr = np.asarray(raw, dtype=np.float64)
+    elif len(expected_shape) == 2:
+        c = expected_shape[1]
+        for row in raw:
+            if not isinstance(row, list) or len(row) != c or not all(_is_strict_finite_num(v) for v in row):
+                return None, f"shape2d_or_nonfinite:{label}"
+        arr = np.asarray(raw, dtype=np.float64)
+    elif len(expected_shape) == 3:
+        d1, d2 = expected_shape[1], expected_shape[2]
+        for mat in raw:
+            if not isinstance(mat, list) or len(mat) != d1:
+                return None, f"shape3d_mismatch:{label}"
+            for row in mat:
+                if not isinstance(row, list) or len(row) != d2 or not all(_is_strict_finite_num(v) for v in row):
+                    return None, f"shape3d_or_nonfinite:{label}"
+        arr = np.asarray(raw, dtype=np.float64)
+    else:
+        return None, f"unsupported_ndim:{label}"
+    if arr.shape != expected_shape or not np.all(np.isfinite(arr)):
+        return None, f"final_shape_or_nonfinite:{label}"
+    return arr, None
+
+
+def _validate_manifest_contract(
+    manifest: Any,
+    *,
+    verify_live_digests: bool = False,
+    root_dir: Path = ROOT_DIR,
+) -> List[str]:
+    """Fail-closed validation of frozen Phase 0 manifest scope, budgets, R3 cells, and digests (P3-R2-02)."""
+    if not isinstance(manifest, dict):
+        return ["manifest_not_a_dict"]
     errs: List[str] = []
-    if SHA256_HEX_RE.fullmatch(str(manifest.get("code_sha256", ""))) is None:
-        errs.append(f"invalid_manifest_code_sha256:{manifest.get('code_sha256')!r}")
-    if SHA256_HEX_RE.fullmatch(str(manifest.get("spec_sha256", ""))) is None:
-        errs.append(f"invalid_manifest_spec_sha256:{manifest.get('spec_sha256')!r}")
-    if list(manifest.get("expected_arms", [])) != list(ALL_ARMS):
+    if not _is_strict_int(manifest.get("schema_version")) or manifest.get("schema_version") != 2:
+        errs.append(f"invalid_manifest_schema_version:{manifest.get('schema_version')!r}")
+    run_id = manifest.get("run_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        errs.append("invalid_manifest_run_id")
+    git_commit = manifest.get("git_commit")
+    if not isinstance(git_commit, str) or GIT_HEX_RE.fullmatch(git_commit) is None:
+        errs.append(f"invalid_manifest_git_commit:{git_commit!r}")
+
+    code_sha = manifest.get("code_sha256")
+    spec_sha = manifest.get("spec_sha256")
+    if not isinstance(code_sha, str) or SHA256_HEX_RE.fullmatch(code_sha) is None:
+        errs.append(f"invalid_manifest_code_sha256:{code_sha!r}")
+    elif verify_live_digests and code_sha != compute_code_provenance_sha256(root_dir):
+        errs.append("manifest_code_sha256_differs_from_live_snapshot")
+
+    if not isinstance(spec_sha, str) or SHA256_HEX_RE.fullmatch(spec_sha) is None:
+        errs.append(f"invalid_manifest_spec_sha256:{spec_sha!r}")
+    elif verify_live_digests and spec_sha != compute_spec_sha256(root_dir):
+        errs.append("manifest_spec_sha256_differs_from_live_snapshot")
+
+    raw_mat = manifest.get("expected_matrix")
+    parsed_mat: List[Tuple[str, str]] = []
+    if isinstance(raw_mat, list) and all(
+        isinstance(p, (list, tuple)) and len(p) == 2 and isinstance(p[0], str) and isinstance(p[1], str)
+        for p in raw_mat
+    ):
+        parsed_mat = [(p[0], p[1]) for p in raw_mat]
+    if parsed_mat != list(PHASE0_MATRIX):
+        errs.append(f"manifest_expected_matrix_mismatch:len={len(parsed_mat)}")
+    for r3_cell in REQUIRED_R3_CELLS:
+        if r3_cell not in parsed_mat:
+            errs.append(f"manifest_missing_required_r3_cell:{r3_cell[0]}/{r3_cell[1]}")
+
+    raw_arms = manifest.get("expected_arms")
+    if not isinstance(raw_arms, list) or raw_arms != list(ALL_ARMS):
         errs.append("manifest_expected_arms_mismatch")
+
+    bc = manifest.get("budget_contract")
+    if (
+        not isinstance(bc, dict)
+        or set(bc.keys()) != set(DEFAULT_BUDGET_CONTRACT.keys())
+        or not all(_is_strict_int(bc[k]) and bc[k] == DEFAULT_BUDGET_CONTRACT[k] for k in DEFAULT_BUDGET_CONTRACT)
+    ):
+        errs.append("manifest_budget_contract_mismatch")
+
+    seeds = manifest.get("expected_seeds")
+    if (
+        not isinstance(seeds, list)
+        or not all(_is_strict_int(s) and s >= 0 for s in seeds)
+        or len(set(seeds)) != len(seeds)
+        or len(seeds) < 10
+    ):
+        errs.append("manifest_invalid_expected_seeds")
+
     ni = manifest.get("noninferiority_margins")
-    if not isinstance(ni, dict) or {k: float(v) for k, v in ni.items()} != FIXED_NI_MARGINS:
+    if (
+        not isinstance(ni, dict)
+        or set(ni.keys()) != set(FIXED_NI_MARGINS.keys())
+        or not all(_is_strict_finite_num(ni[k]) and float(ni[k]) == FIXED_NI_MARGINS[k] for k in FIXED_NI_MARGINS)
+    ):
         errs.append("manifest_noninferiority_margins_tampered")
-    if float(manifest.get("gate_threshold", -1.0)) != 0.15:
+
+    gthr = manifest.get("gate_threshold")
+    if not _is_strict_finite_num(gthr) or float(gthr) != 0.15:
         errs.append("manifest_gate_threshold_tampered")
     return errs
 
 
-def _validate_shard_against_manifest(
-    fp: Path, obj: Dict[str, Any], manifest: Dict[str, Any]
-) -> List[str]:
-    """Fail-closed validation of one shard's provenance, identity, budgets, and receipts (P3-R1-04)."""
+def _validate_and_reconstruct_shard(
+    fp: Path, obj: Any, manifest: Dict[str, Any]
+) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """Fail-closed validation + raw-receipt snapshot & gate reconstruction for one shard (P3-R2-01)."""
+    if not isinstance(obj, dict):
+        return [f"shard_not_dict:{fp.name}"], None
     errs: List[str] = []
+    if not _is_strict_int(obj.get("schema_version")) or obj.get("schema_version") != 3:
+        errs.append(f"invalid_shard_schema_version:{fp.name}")
+
     dom = obj.get("domain")
     reg = obj.get("regime")
     seed = obj.get("seed")
-    expected_fname = f"shard__{dom}__{reg}__s{int(seed):02d}.json" if isinstance(seed, int) else ""
+    if not isinstance(dom, str) or not isinstance(reg, str) or (dom, reg) not in PHASE0_MATRIX:
+        errs.append(f"invalid_domain_regime:{fp.name}:{dom}/{reg}")
+        return errs, None
+    if not _is_strict_int(seed) or seed not in manifest["expected_seeds"]:
+        errs.append(f"invalid_seed:{fp.name}:{seed!r}")
+        return errs, None
+
+    expected_fname = f"shard__{dom}__{reg}__s{seed:02d}.json"
     if fp.name != expected_fname:
         errs.append(f"filename_identity_mismatch:{fp.name}!=expected:{expected_fname}")
 
@@ -323,95 +502,246 @@ def _validate_shard_against_manifest(
 
     exp_bc = manifest["budget_contract"]
     got_bc = obj.get("budget_contract")
-    if not isinstance(got_bc, dict) or got_bc != exp_bc:
+    if (
+        not isinstance(got_bc, dict)
+        or set(got_bc.keys()) != set(exp_bc.keys())
+        or not all(_is_strict_int(got_bc[k]) and got_bc[k] == exp_bc[k] for k in exp_bc)
+    ):
         errs.append(f"budget_contract_mismatch:{fp.name}")
-        return errs
+        return errs, None
+
+    for top_num in ("emp_feas_vol", "shared_l15_subspace_dim"):
+        if not _is_strict_finite_num(obj.get(top_num)):
+            errs.append(f"nonfinite_meta:{fp.name}:{top_num}")
+    val_r2_arr, r2_err = _parse_strict_float_array(
+        obj.get("shared_l15_val_r2"), (DOMAIN_SPECS[dom][1],), f"{fp.name}:shared_l15_val_r2"
+    )
+    if r2_err is not None:
+        errs.append(r2_err)
 
     arms = obj.get("arms")
     exp_arms = manifest["expected_arms"]
     if not isinstance(arms, dict) or set(arms.keys()) != set(exp_arms):
         errs.append(f"arms_set_mismatch:{fp.name}")
-        return errs
+        return errs, None
+
+    exp_dim, exp_ncon, ceil_v = DOMAIN_SPECS[dom]
+    n_init = int(exp_bc["n_init"])
+    n_dual_steps = int(exp_bc["n_hi_dual"]) - n_init
+    ref_x_init: Optional[np.ndarray] = None
+    verified_arms: Dict[str, Dict[str, Any]] = {}
 
     for arm in exp_arms:
         ar = arms[arm]
+        if not isinstance(ar, dict):
+            errs.append(f"arm_not_dict:{fp.name}:{arm}")
+            continue
         is_pure = arm in PURE_HI_ARMS
         exp_hi = int(exp_bc["n_hi_pure"] if is_pure else exp_bc["n_hi_dual"])
         exp_lo = 0 if is_pure else int(exp_bc["n_low"])
-        if ar.get("n_highfi_calls") != exp_hi or ar.get("n_lowfi_calls") != exp_lo:
+        if (
+            not _is_strict_int(ar.get("n_highfi_calls"))
+            or ar.get("n_highfi_calls") != exp_hi
+            or not _is_strict_int(ar.get("n_lowfi_calls"))
+            or ar.get("n_lowfi_calls") != exp_lo
+        ):
             errs.append(f"oracle_call_count_mismatch:{fp.name}:{arm}")
 
-        # Validate gate diagnostics for gated arms (blocks -Inf / NaN / out-of-[0,1] gates!)
-        if arm in ("L15-Stalactite-SCBO", "L15-NoCorridorGrad", "Layer0-Gated-CK", "MF-Joint-Matched"):
-            for gfield in ("mean_gate_non_null", "gate_at_last_decision_non_null", "gate_endpoint_refit_non_null"):
-                gv = ar.get(gfield)
-                if gv is None or not math.isfinite(float(gv)) or not (0.0 <= float(gv) <= 1.0):
-                    errs.append(f"invalid_gate_value:{fp.name}:{arm}:{gfield}={gv!r}")
+        wall_tot = ar.get("wall_sec_total_incl_encoder")
+        if not _is_strict_finite_num(wall_tot) or float(wall_tot) < 0.0:
+            errs.append(f"invalid_wall_sec:{fp.name}:{arm}")
 
         receipt = ar.get("raw_receipt")
         if not isinstance(receipt, dict):
             errs.append(f"missing_raw_receipt:{fp.name}:{arm}")
-        else:
-            x_hi = receipt.get("X_hi", [])
-            f_hi = receipt.get("f_hi", [])
-            g_hi = receipt.get("G_hi", [])
-            if len(x_hi) != exp_hi or len(f_hi) != exp_hi or len(g_hi) != exp_hi:
-                errs.append(f"receipt_length_mismatch:{fp.name}:{arm}")
-            elif not (
-                np.all(np.isfinite(np.asarray(x_hi, dtype=np.float64)))
-                and np.all(np.isfinite(np.asarray(f_hi, dtype=np.float64)))
-                and np.all(np.isfinite(np.asarray(g_hi, dtype=np.float64)))
-            ):
-                errs.append(f"nonfinite_receipt:{fp.name}:{arm}")
+            continue
 
-        snaps = ar.get("cost_snapshots", {})
+        x_arr, x_err = _parse_strict_float_array(receipt.get("X_hi"), (exp_hi, exp_dim), f"{fp.name}:{arm}:X_hi")
+        f_arr, f_err = _parse_strict_float_array(receipt.get("f_hi"), (exp_hi,), f"{fp.name}:{arm}:f_hi")
+        g_arr, g_err = _parse_strict_float_array(receipt.get("G_hi"), (exp_hi, exp_ncon), f"{fp.name}:{arm}:G_hi")
+        if x_err or f_err or g_err or x_arr is None or f_arr is None or g_arr is None:
+            for e in (x_err, f_err, g_err):
+                if e:
+                    errs.append(e)
+            continue
+
+        # Verify shared initial design across all 7 arms within the shard
+        if ref_x_init is None:
+            ref_x_init = x_arr[:n_init]
+        elif not np.allclose(x_arr[:n_init], ref_x_init, atol=1e-12, rtol=0.0):
+            errs.append(f"shared_x_init_mismatch:{fp.name}:{arm}")
+
+        # Verify no feasible observation exceeds the domain ceiling
+        feas_mask = np.max(g_arr, axis=1) <= 0.0
+        if np.any(feas_mask) and float(np.max(f_arr[feas_mask])) > ceil_v + 1e-12:
+            errs.append(f"feasible_obj_exceeds_ceiling:{fp.name}:{arm}")
+
+        # Recompute & reconcile gate summaries directly from validated weight vectors (P3-R2-01)
+        rec_mean_g: Optional[float] = None
+        rec_ld_g: Optional[float] = None
+        rec_ep_g: Optional[float] = None
+        if arm in GATED_ARMS:
+            ep_w, ep_err = _parse_strict_float_array(
+                ar.get("endpoint_gate_weights"), (exp_ncon, 3), f"{fp.name}:{arm}:endpoint_gate_weights"
+            )
+            hist_w, hist_err = _parse_strict_float_array(
+                ar.get("gate_weights_history"), (n_dual_steps, exp_ncon, 3), f"{fp.name}:{arm}:gate_weights_history"
+            )
+            if ep_err or hist_err or ep_w is None or hist_w is None:
+                for e in (ep_err, hist_err):
+                    if e:
+                        errs.append(e)
+            else:
+                if (
+                    np.any(ep_w < -1e-12)
+                    or np.any(ep_w > 1.0 + 1e-12)
+                    or not np.allclose(np.sum(ep_w, axis=1), 1.0, atol=1e-5, rtol=0.0)
+                    or np.any(hist_w < -1e-12)
+                    or np.any(hist_w > 1.0 + 1e-12)
+                    or not np.allclose(np.sum(hist_w, axis=2), 1.0, atol=1e-5, rtol=0.0)
+                ):
+                    errs.append(f"invalid_gate_simplex_weights:{fp.name}:{arm}")
+                else:
+                    rec_ep_g = float(np.mean(1.0 - ep_w[:, 0]))
+                    rec_ld_g = float(np.mean(1.0 - hist_w[-1, :, 0]))
+                    rec_mean_g = float(np.mean(1.0 - hist_w[:, :, 0]))
+                    for gfield, rec_val in (
+                        ("gate_endpoint_refit_non_null", rec_ep_g),
+                        ("gate_at_last_decision_non_null", rec_ld_g),
+                        ("mean_gate_non_null", rec_mean_g),
+                    ):
+                        gv = ar.get(gfield)
+                        if not _is_strict_finite_num(gv) or abs(float(gv) - rec_val) > 1e-9:
+                            errs.append(
+                                f"gate_summary_mismatch:{fp.name}:{arm}:{gfield}:cached={gv!r}!=recomputed={rec_val:.12g}"
+                            )
+
+        # Recompute & reconcile ALL cost-prefix snapshots directly from raw (f_hi, G_hi) (P3-R2-01)
+        snaps = ar.get("cost_snapshots")
+        if not isinstance(snaps, dict):
+            errs.append(f"missing_cost_snapshots:{fp.name}:{arm}")
+            continue
+        reconstructed_snaps: Dict[str, Dict[str, Any]] = {}
         for rkey in COST_RATIO_KEYS:
             sn = snaps.get(rkey)
             if not isinstance(sn, dict):
                 errs.append(f"missing_snapshot:{fp.name}:{arm}:{rkey}")
                 continue
             exp_snap_hi, exp_snap_lo = _expected_snapshot_usage(rkey, is_pure, exp_bc)
-            if int(sn.get("hi_used", -1)) != exp_snap_hi or int(sn.get("low_used", -1)) != exp_snap_lo:
+            got_hi = sn.get("hi_used")
+            got_lo = sn.get("low_used")
+            if (
+                not _is_strict_int(got_hi)
+                or got_hi != exp_snap_hi
+                or not _is_strict_int(got_lo)
+                or got_lo != exp_snap_lo
+            ):
                 errs.append(
                     f"snapshot_budget_mismatch:{fp.name}:{arm}:{rkey}:"
-                    f"got=({sn.get('hi_used')},{sn.get('low_used')})!=exp=({exp_snap_hi},{exp_snap_lo})"
+                    f"got=({got_hi!r},{got_lo!r})!=exp=({exp_snap_hi},{exp_snap_lo})"
                 )
-            if not math.isfinite(float(sn.get("penalized_best_obj", float("nan")))):
-                errs.append(f"nonfinite_snapshot:{fp.name}:{arm}:{rkey}")
-    return errs
+                continue
+            rec_sn = _reconstruct_snapshot_from_raw(f_arr, g_arr, exp_snap_hi, exp_snap_lo, ceil_v)
+            for sfield in ("found_any", "penalized_best_obj", "feasible_utility", "feas_rate"):
+                cv = sn.get(sfield)
+                if not _is_strict_finite_num(cv) or abs(float(cv) - float(rec_sn[sfield])) > 1e-9:
+                    errs.append(
+                        f"snapshot_value_mismatch:{fp.name}:{arm}:{rkey}:{sfield}:cached={cv!r}!=raw={rec_sn[sfield]:.12g}"
+                    )
+            c_bfo = sn.get("best_feas_obj")
+            r_bfo = rec_sn["best_feas_obj"]
+            if r_bfo is None:
+                if c_bfo is not None:
+                    errs.append(f"snapshot_best_feas_mismatch:{fp.name}:{arm}:{rkey}:cached={c_bfo!r}!=None")
+            elif not _is_strict_finite_num(c_bfo) or abs(float(c_bfo) - float(r_bfo)) > 1e-9:
+                errs.append(f"snapshot_best_feas_mismatch:{fp.name}:{arm}:{rkey}:cached={c_bfo!r}!=raw={r_bfo:.12g}")
+            reconstructed_snaps[rkey] = rec_sn
+
+        ff_idx = np.where(feas_mask)[0]
+        rec_ff_step = int(ff_idx[0] + 1) if len(ff_idx) > 0 else None
+        verified_arms[arm] = {
+            "wall_sec_total_incl_encoder": float(wall_tot) if _is_strict_finite_num(wall_tot) else 0.0,
+            "first_feas_step": rec_ff_step,
+            "mean_gate_non_null": rec_mean_g,
+            "gate_at_last_decision_non_null": rec_ld_g,
+            "gate_endpoint_refit_non_null": rec_ep_g,
+            "cost_snapshots": reconstructed_snaps,
+        }
+
+    if errs:
+        return errs, None
+
+    return [], {
+        "domain": dom,
+        "regime": reg,
+        "seed": seed,
+        "emp_feas_vol": float(obj["emp_feas_vol"]),
+        "shared_l15_subspace_dim": float(obj["shared_l15_subspace_dim"]),
+        "shared_l15_val_r2": val_r2_arr.tolist() if val_r2_arr is not None else [],
+        "arms": verified_arms,
+    }
 
 
 def aggregate_shards(
     shards_dir: Path,
     manifest: Dict[str, Any],
+    *,
+    verify_live_digests: bool = False,
+    root_dir: Path = ROOT_DIR,
 ) -> Dict[str, Any]:
-    """Fail-closed manifest-bound aggregation and K1-K5 Kill-Gate evaluation (P3-R1-01/04/05)."""
+    """Fail-closed manifest-bound aggregation and K1-K5 Kill-Gate evaluation (P3-R1-01/04/05, P3-R2-01/02)."""
+    manifest_errs = _validate_manifest_contract(
+        manifest, verify_live_digests=verify_live_digests, root_dir=root_dir
+    )
+    if manifest_errs:
+        return {
+            "n_shards_loaded": 0,
+            "expected_total_shards": len(PHASE0_MATRIX) * 10,
+            "kill_gate_verdict": {
+                "COHORT_COMPLETE": False,
+                "cohort_issues": manifest_errs,
+                "approved_run_id": manifest.get("run_id") if isinstance(manifest, dict) else None,
+                "approved_git_commit": manifest.get("git_commit") if isinstance(manifest, dict) else None,
+                "approved_code_sha256": manifest.get("code_sha256") if isinstance(manifest, dict) else None,
+                "approved_spec_sha256": manifest.get("spec_sha256") if isinstance(manifest, dict) else None,
+                "K1_PASS": False,
+                "K2_PASS": False,
+                "K3_PASS": False,
+                "K4_PASS": False,
+                "K5_PASS": False,
+                "OVERALL_VERDICT": "INCOMPLETE_OR_INVALID_COHORT",
+            },
+            "cells": {},
+        }
+
     expected_matrix = [(str(d), str(r)) for d, r in manifest["expected_matrix"]]
     expected_seeds = sorted(int(s) for s in manifest["expected_seeds"])
     expected_arms = list(manifest["expected_arms"])
     ni_margins: Dict[str, float] = {k: float(v) for k, v in manifest["noninferiority_margins"].items()}
-    gate_thr = float(manifest.get("gate_threshold", 0.15))
+    gate_thr = float(manifest["gate_threshold"])
 
     files = sorted(shards_dir.glob("shard__*.json"))
     grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-    cohort_issues: List[str] = _validate_manifest_contract(manifest)
+    cohort_issues: List[str] = []
     seen_keys: set[Tuple[str, str, int]] = set()
 
-    if len(expected_seeds) < 10:
-        cohort_issues.append(f"min_10_seeds_required_for_GO:got={len(expected_seeds)}")
-
     for fp in files:
-        obj = json.loads(fp.read_text(encoding="utf-8"))
-        shard_errs = _validate_shard_against_manifest(fp, obj, manifest)
-        cohort_issues.extend(shard_errs)
-        key = (str(obj.get("domain")), str(obj.get("regime")), int(obj.get("seed", -1)))
-        if key in seen_keys:
-            cohort_issues.append(f"duplicate_shard:{key}")
+        try:
+            obj = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception as exc:
+            cohort_issues.append(f"json_parse_error:{fp.name}:{type(exc).__name__}")
             continue
-        seen_keys.add(key)
-        # Only admit structurally valid shards into numeric scoring (prevents KeyError/NaN crashes!)
-        if not shard_errs:
-            grouped.setdefault((key[0], key[1]), []).append(obj)
+        shard_errs, verified = _validate_and_reconstruct_shard(fp, obj, manifest)
+        cohort_issues.extend(shard_errs)
+        if isinstance(obj, dict):
+            s_raw = obj.get("seed")
+            key = (str(obj.get("domain")), str(obj.get("regime")), s_raw if _is_strict_int(s_raw) else -1)
+            if key in seen_keys:
+                cohort_issues.append(f"duplicate_shard:{key}")
+                continue
+            seen_keys.add(key)
+            if verified is not None:
+                grouped.setdefault((key[0], key[1]), []).append(verified)
 
     for dom, reg in expected_matrix:
         items = grouped.get((dom, reg), [])
@@ -422,6 +752,7 @@ def aggregate_shards(
     cohort_complete = (
         len(cohort_issues) == 0
         and len(seen_keys) == len(expected_matrix) * len(expected_seeds)
+        and sum(len(v) for v in grouped.values()) == len(expected_matrix) * len(expected_seeds)
     )
 
     summary_cells: Dict[str, Dict[str, Any]] = {}
@@ -648,7 +979,7 @@ def aggregate_shards(
                     }
                 )
 
-    n_r3_expected = sum(1 for _, r in expected_matrix if r.startswith("R3"))
+    req_r3_labels = {f"{d}:{r}" for d, r in REQUIRED_R3_CELLS}
     k1_pass = (
         len(k1_r1_families) >= 2
         and len(k1_r2_families) >= 2
@@ -658,7 +989,8 @@ def aggregate_shards(
     k3_pass = len(k3_r2_families) >= 2
     k4_pass = len(k4_mf_matched_wins) >= 2
     k5_pass = (
-        len(k5_checks) == n_r3_expected
+        {x["cell"] for x in k5_checks} == req_r3_labels
+        and len(k5_checks) == len(REQUIRED_R3_CELLS)
         and all(x["status"] == "PASS_NONINFERIOR" for x in k5_checks)
     )
     k5_any_inconclusive = any(x["status"] == "INCONCLUSIVE" for x in k5_checks)
@@ -843,8 +1175,13 @@ def main() -> None:
                     done_cnt += 1
                     print(f"SCHEDULEURM_PROGRESS {done_cnt}/{total} {msg}", flush=True)
     else:
-        manifest = json.loads(Path(args.manifest_json).read_text(encoding="utf-8"))
-        agg = aggregate_shards(Path(args.shards_dir), manifest=manifest)
+        manifest_bytes = Path(args.manifest_json).read_bytes()
+        manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        agg = aggregate_shards(
+            Path(args.shards_dir), manifest=manifest, verify_live_digests=True
+        )
+        agg["kill_gate_verdict"]["manifest_file_sha256"] = manifest_sha
         out_p = Path(args.out_json)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(agg, indent=2)
@@ -852,7 +1189,8 @@ def main() -> None:
         sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
         print(
             f"[AGGREGATED] shards={agg['n_shards_loaded']}/{agg['expected_total_shards']} "
-            f"verdict={agg['kill_gate_verdict']['OVERALL_VERDICT']} sha256={sha} -> {out_p}",
+            f"verdict={agg['kill_gate_verdict']['OVERALL_VERDICT']} "
+            f"manifest_sha={manifest_sha[:16]} summary_sha={sha} -> {out_p}",
             flush=True,
         )
 
