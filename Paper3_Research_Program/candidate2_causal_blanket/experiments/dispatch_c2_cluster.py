@@ -21,6 +21,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 from textwrap import dedent
 from typing import Dict
@@ -31,9 +32,14 @@ from experiments.run_c2_qual_probe import (
     C2_QUAL_SEEDS,
     C2_QUAL_SPEC_CONTRACT,
     C2_ROOT,
+    _update_code_digest,
+    _write_json_exclusive,
     build_c2_jobs_payload,
     build_c2_manifest,
+    compute_code_sha256,
     compute_jobs_sha256,
+    compute_spec_sha256,
+    is_c2_code_path,
     validate_run_id,
 )
 
@@ -51,6 +57,7 @@ REMOTE_C2_ROOT = (
 REMOTE_PYTHON = "/home/zhengliang01/scheduleurm_work/conda_envs/mcwm-cpu-py310-v1/bin/python"
 EXPLICIT_NODES = "node001,node002,node003,node004,node005,node006"
 C2_GIT_BRANCH = "paper3/causal-blanket-fnbo"
+C2_GIT_PREFIX = "Paper3_Research_Program/candidate2_causal_blanket"
 
 FROZEN_REMOTE_ROOTS = (
     "/home/zhengliang01/scheduleurm_work/KG_op_mainline_cluster",
@@ -106,42 +113,38 @@ def _verify_committed_branch_digests(expected_code_sha: str, expected_spec_sha: 
         raise RuntimeError(f"Dedicated branch {C2_GIT_BRANCH!r} must be committed before staging!")
     git_sha = proc.stdout.strip()
 
-    code_h = hashlib.sha256()
-    rel_prefix = "Paper3_Research_Program/candidate2_causal_blanket"
-    for rel in sorted(C2_CODE_FILES):
-        blob = subprocess.run(
-            ["git", "-C", str(KG_OP_ROOT), "show", f"{git_sha}:{rel_prefix}/{rel}"],
+    tree = subprocess.run(
+        ["git", "-C", str(KG_OP_ROOT), "ls-tree", "-r", "--name-only", "-z", git_sha, "--", C2_GIT_PREFIX],
+        capture_output=True,
+        check=True,
+    ).stdout
+    rel_paths = sorted(os.fsdecode(p).removeprefix(f"{C2_GIT_PREFIX}/") for p in tree.split(b"\0") if p)
+    code_paths = [rel for rel in rel_paths if is_c2_code_path(rel)]
+    missing = sorted(set(C2_CODE_FILES) - set(code_paths))
+    if missing:
+        raise RuntimeError(f"Missing required Candidate 2 files in committed tree: {missing}")
+
+    def committed_blob(rel: str) -> bytes:
+        return subprocess.run(
+            ["git", "-C", str(KG_OP_ROOT), "show", f"{git_sha}:{C2_GIT_PREFIX}/{rel}"],
             capture_output=True,
             check=True,
         ).stdout
-        code_h.update(rel.encode("utf-8"))
-        code_h.update(b"\0")
-        code_h.update(blob)
-        code_h.update(b"\0")
+
+    code_h = hashlib.sha256()
+    for rel in code_paths:
+        _update_code_digest(code_h, rel, committed_blob(rel))
 
     spec_h = hashlib.sha256()
     canonical = json.dumps(C2_QUAL_SPEC_CONTRACT, sort_keys=True, separators=(",", ":"), allow_nan=False)
     spec_h.update(b"C2_QUAL_SPEC_CONTRACT\0")
     spec_h.update(canonical.encode("utf-8"))
     spec_h.update(b"\0")
-    ls_docs = subprocess.run(
-        ["git", "-C", str(KG_OP_ROOT), "ls-tree", "-r", "--name-only", git_sha, f"{rel_prefix}/docs"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if ls_docs.returncode == 0 and ls_docs.stdout.strip():
-        md_paths = sorted(p for p in ls_docs.stdout.splitlines() if p.endswith(".md"))
-        for gp in md_paths:
-            short_rel = gp.removeprefix(f"{rel_prefix}/")
-            b_md = subprocess.run(
-                ["git", "-C", str(KG_OP_ROOT), "show", f"{git_sha}:{gp}"],
-                capture_output=True,
-                check=True,
-            ).stdout
-            spec_h.update(short_rel.encode("utf-8"))
+    for rel in rel_paths:
+        if Path(rel).parent == Path("docs") and rel.endswith(".md"):
+            spec_h.update(rel.encode("utf-8"))
             spec_h.update(b"\0")
-            spec_h.update(b_md)
+            spec_h.update(committed_blob(rel))
             spec_h.update(b"\0")
 
     if code_h.hexdigest() != expected_code_sha or spec_h.hexdigest() != expected_spec_sha:
@@ -155,7 +158,6 @@ def stage_and_submit_c2(
     run_id: str,
     ram_mb: int = 8192,
     dry_run: bool = False,
-    use_total_cores: bool = False,
 ) -> None:
     paths = resolve_c2_run_paths(run_id)
     clean = paths["run_id"]
@@ -172,41 +174,57 @@ def stage_and_submit_c2(
 
     if not dry_run:
         git_sha = _verify_committed_branch_digests(expected_code_sha, expected_spec_sha)
-        sched = _load_scheduler()
-        pre_stat = _frozen_roots_stat(sched)
-
-        claim_cmd = (
-            f"set -euo pipefail; mkdir -p {shlex.quote(REMOTE_C2_ROOT)} && "
-            f"mkdir {shlex.quote(paths['run_dir'])} && "
-            f"mkdir {shlex.quote(paths['stage_snap_dir'])} {shlex.quote(paths['shards_dir'])} {shlex.quote(paths['collect_dir'])}"
-        )
-        rc, _, err = sched.run_on("node001", claim_cmd, timeout=20, check=False)
-        if rc != 0:
-            raise RuntimeError(f"Atomic claim failed for {paths['run_dir']}: rc={rc} err={err}")
-
-        transport = [sys.executable, str(TRANSPORT_PY)]
-        subprocess.run(
-            [
-                *transport,
-                "--bulk",
-                "--",
-                "rsync",
-                "-az",
-                "-e",
-                shlex.join(SSH_CMD),
-                "--exclude",
-                "__pycache__",
-                "--exclude",
-                ".pytest_cache",
-                "--exclude",
-                "results/",
-                f"{C2_ROOT}/",
-                f"{REMOTE_HOST}:{paths['stage_snap_dir']}/",
-            ],
-            check=True,
-        )
-
         with tempfile.TemporaryDirectory() as td:
+            archive = Path(td) / "snapshot.tar"
+            with archive.open("wb") as fh:
+                subprocess.run(
+                    ["git", "-C", str(KG_OP_ROOT), "archive", "--format=tar", git_sha, C2_GIT_PREFIX],
+                    stdout=fh,
+                    check=True,
+                )
+            with tarfile.open(archive, "r:") as tf:
+                for member in tf.getmembers():
+                    if not (member.isdir() or member.isfile()):
+                        raise RuntimeError(f"Non-regular path in committed Candidate 2 archive: {member.name}")
+                tf.extractall(td, filter="data")
+            extracted_snap = Path(td) / C2_GIT_PREFIX
+            if (compute_code_sha256(extracted_snap), compute_spec_sha256(extracted_snap)) != (
+                expected_code_sha, expected_spec_sha
+            ):
+                raise RuntimeError("Git archive does not match the verified committed Candidate 2 digests")
+
+            sched = _load_scheduler()
+            pre_stat = _frozen_roots_stat(sched)
+            claim_cmd = (
+                f"set -euo pipefail; mkdir -p {shlex.quote(REMOTE_C2_ROOT)} && "
+                f"mkdir {shlex.quote(paths['run_dir'])} && "
+                f"mkdir {shlex.quote(paths['stage_snap_dir'])} {shlex.quote(paths['shards_dir'])} {shlex.quote(paths['collect_dir'])}"
+            )
+            rc, _, err = sched.run_on("node001", claim_cmd, timeout=20, check=False)
+            if rc != 0:
+                raise RuntimeError(f"Atomic claim failed for {paths['run_dir']}: rc={rc} err={err}")
+
+            transport = [sys.executable, str(TRANSPORT_PY)]
+            subprocess.run(
+                [
+                    *transport,
+                    "--bulk",
+                    "--",
+                    "rsync",
+                    "-az",
+                    "-e",
+                    shlex.join(SSH_CMD),
+                    "--exclude",
+                    "__pycache__/",
+                    "--exclude",
+                    ".pytest_cache/",
+                    "--exclude",
+                    "results/",
+                    f"{extracted_snap}/",
+                    f"{REMOTE_HOST}:{paths['stage_snap_dir']}/",
+                ],
+                check=True,
+            )
             jf = Path(td) / "jobs.jsonl"
             mf = Path(td) / "approved_c2_manifest.json"
             jf.write_text(jobs_payload, encoding="utf-8")
@@ -257,7 +275,7 @@ def stage_and_submit_c2(
         rc, out, err = sched.run_on(
             "node001",
             f"set -euo pipefail; cd {shlex.quote(paths['snap_dir'])} && "
-            f"PYTHONPATH={shlex.quote(paths['snap_dir'])} {REMOTE_PYTHON} -c {shlex.quote(verify_py)}",
+            f"PYTHONPATH={shlex.quote(paths['snap_dir'])} {REMOTE_PYTHON} -B -c {shlex.quote(verify_py)}",
             timeout=30,
             check=False,
         )
@@ -271,7 +289,7 @@ def stage_and_submit_c2(
     cmd_template = (
         f"env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 "
         f"MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 "
-        f"PYTHONPATH={paths['snap_dir']} {REMOTE_PYTHON} -m experiments.run_c2_qual_probe "
+        f"PYTHONPATH={paths['snap_dir']} {REMOTE_PYTHON} -B -m experiments.run_c2_qual_probe "
         f"run-range --jobs-file {paths['jobs_file']} --manifest {paths['manifest_file']} "
         f"--start {{start}} --end {{end}} --workers {{workers}} --out-dir {paths['shards_dir']}"
     )
@@ -302,8 +320,6 @@ def stage_and_submit_c2(
         "--allow-no-ckpt",
         "--allow-no-resume",
     ]
-    if use_total_cores:
-        submit_cmd.append("--use-total-cores")
     if dry_run:
         submit_cmd.append("--dry-run")
 
@@ -333,21 +349,35 @@ def collect_c2(run_id: str, local_out_json: str) -> None:
     sched = _load_scheduler()
     claim_dir = f"{paths['collect_dir']}/.collect_claimed"
     rem_summary = paths["summary_json"]
+    pending_summary = f"{claim_dir}/{Path(rem_summary).name}"
+    cleanup = (
+        f"rm -f {shlex.quote(pending_summary)}; "
+        f"rmdir {shlex.quote(claim_dir)} 2>/dev/null || true"
+    )
 
-    # CRITICAL FIX: `cd <snap_dir>` BEFORE `find <shards_dir>` so GNU `find` never fails restoring cwd!
+    # A failed cd must trigger errexit before find. Publish only after aggregate has
+    # succeeded and closed the private summary, so retries cannot read a partial write.
     collect_cmd = (
         f"set -euo pipefail; "
-        f"cd {shlex.quote(paths['snap_dir'])} && "
-        f"if [ -e {shlex.quote(rem_summary)} ]; then echo ALREADY_COLLECTED >&2; exit 21; fi; "
+        f"cd {shlex.quote(paths['snap_dir'])}; "
+        f"if [ ! -e {shlex.quote(rem_summary)} ]; then "
         f"n_sh=$(find {shlex.quote(paths['shards_dir'])} -maxdepth 1 -type f -name '*.json' | wc -l); "
         f"if [ \"$n_sh\" -ne {expected_n} ]; then echo \"INCOMPLETE_COHORT:$n_sh/{expected_n}\" >&2; exit 22; fi; "
-        f"mkdir {shlex.quote(claim_dir)} && "
+        f"mkdir {shlex.quote(claim_dir)}; "
+        f"trap {shlex.quote(cleanup)} EXIT; "
         f"env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 "
-        f"PYTHONPATH={shlex.quote(paths['snap_dir'])} {REMOTE_PYTHON} "
+        f"PYTHONPATH={shlex.quote(paths['snap_dir'])} {REMOTE_PYTHON} -B "
         f"-m experiments.run_c2_qual_probe aggregate "
         f"--shards-dir {shlex.quote(paths['shards_dir'])} --manifest {shlex.quote(paths['manifest_file'])} "
-        f"--out-json {shlex.quote(rem_summary)} && "
-        f"chmod -R a-w {shlex.quote(paths['shards_dir'])} {shlex.quote(rem_summary)} {shlex.quote(paths['collect_dir'])} && "
+        f"--out-json {shlex.quote(pending_summary)}; "
+        f"chmod -R a-w {shlex.quote(paths['shards_dir'])} {shlex.quote(pending_summary)}; "
+        f"mv -T {shlex.quote(pending_summary)} {shlex.quote(rem_summary)}; "
+        f"fi; "
+        # The existing-summary branch can finish sealing if a previous connection
+        # dropped just after publication. Otherwise it only emits the checksum.
+        f"if [ -w {shlex.quote(paths['collect_dir'])} ]; then "
+        f"chmod -R a-w {shlex.quote(paths['collect_dir'])}; fi; "
+        f"trap - EXIT; "
         f"sha256sum {shlex.quote(rem_summary)}"
     )
     rc, out, err = sched.run_on("node001", collect_cmd, timeout=300, check=False)
@@ -382,11 +412,7 @@ def collect_c2(run_id: str, local_out_json: str) -> None:
         loc_sha = hashlib.sha256(pulled).hexdigest()
         if loc_sha != rem_sha:
             raise RuntimeError(f"Pulled summary SHA mismatch: {loc_sha} != {rem_sha}")
-        fd = os.open(str(local_p), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pulled)
-            fh.flush()
-            os.fsync(fh.fileno())
+        _write_json_exclusive(local_p, pulled.decode("utf-8"))
     print(f"[PULLED C2 SUMMARY] {rem_summary} -> {local_p} (sha256={loc_sha[:16]})", flush=True)
 
 
@@ -398,7 +424,6 @@ def main() -> None:
     p_s.add_argument("--run-id", default="c2_qual_v1")
     p_s.add_argument("--ram-mb", type=int, default=8192)
     p_s.add_argument("--dry-run", action="store_true")
-    p_s.add_argument("--use-total-cores", action="store_true")
 
     p_c = sub.add_parser("collect")
     p_c.add_argument("--run-id", default="c2_qual_v1")
@@ -412,7 +437,6 @@ def main() -> None:
             args.run_id,
             ram_mb=args.ram_mb,
             dry_run=args.dry_run,
-            use_total_cores=args.use_total_cores,
         )
     else:
         collect_c2(args.run_id, args.out_json)

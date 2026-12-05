@@ -494,9 +494,15 @@ def student_t_log_predictive_density(
         raise ValueError("df must be strictly positive")
     y = np.asarray(y_true, dtype=np.float64).ravel()
     m = np.asarray(mu, dtype=np.float64).ravel()
-    v = np.maximum(np.asarray(var_obs, dtype=np.float64).ravel(), 1e-10)
+    v = np.asarray(var_obs, dtype=np.float64).ravel()
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(m)) and np.all(np.isfinite(v))):
+        raise ValueError("y_true, mu, and var_obs must be finite")
+    if not np.all(v > 0.0):
+        raise ValueError("var_obs must be strictly positive")
     sd = np.sqrt(v)
-    abs_z = np.abs(y - m) / sd
+    with np.errstate(over="ignore"):
+        abs_resid = np.abs(y - m)
+        abs_z = abs_resid / sd
     norm_const = math.lgamma(0.5 * (nu + 1.0)) - math.lgamma(0.5 * nu) - 0.5 * math.log(nu * math.pi)
     large = abs_z > 1e8
     log_term = np.empty_like(abs_z)
@@ -507,6 +513,18 @@ def student_t_log_predictive_density(
         z_b = abs_z[large]
         log_z = np.log(z_b)
         with np.errstate(over="ignore", under="ignore"):
+            overflowed = ~np.isfinite(z_b)
+            if np.any(overflowed):
+                # Recover the log-ratio when finite inputs overflow subtraction or division.
+                idx = np.zeros_like(large)
+                idx[large] = overflowed
+                y_b, m_b, sd_b, resid_b = np.broadcast_arrays(y, m, sd, abs_resid)
+                log_resid = np.log(resid_b[idx])
+                resid_overflowed = idx & ~np.isfinite(resid_b)
+                log_resid[~np.isfinite(log_resid)] = np.logaddexp(
+                    np.log(np.abs(y_b[resid_overflowed])), np.log(np.abs(m_b[resid_overflowed]))
+                )
+                log_z[overflowed] = log_resid - np.log(sd_b[idx])
             log_term[large] = 2.0 * log_z - math.log(nu) + np.log1p(np.exp(math.log(nu) - 2.0 * log_z))
     return norm_const - np.log(sd) - 0.5 * (nu + 1.0) * log_term
 
@@ -753,7 +771,7 @@ class PerNodeSafeBlanketBank:
     def summary(self) -> Dict[str, Any]:
         slacks = np.vstack([tr.theorem_b_slacks() for tr in self.trackers])
         min_slack = float(np.min(slacks))
-        hold_all = bool(min_slack >= -1e-9)
+        hold_all = bool(min_slack >= -1e-10)
         final_w = [tr.weights.tolist() for tr in self.trackers]
         return {
             "expert_names": list(BANK_EXPERT_NAMES),

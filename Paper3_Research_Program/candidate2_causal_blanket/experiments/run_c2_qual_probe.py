@@ -21,18 +21,20 @@ for _env_k in (
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import errno
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import uuid
 
 import numpy as np
 
-from src.benchmarks.network_benchmarks import C2_CELLS, build_c2_benchmark
+from src.benchmarks.network_benchmarks import C2_CELLS, NetworkSimulationBenchmark, build_c2_benchmark
 from src.models.causal_blanket_gp import (
     BANK_EXPERT_NAMES,
     BANK_PRIOR_WEIGHTS,
@@ -72,6 +74,7 @@ C2_CODE_FILES: Tuple[str, ...] = (
     "experiments/run_c2_qual_probe.py",
     "experiments/dispatch_c2_cluster.py",
 )
+C2_CODE_EXCLUDED_DIRS = frozenset({"__pycache__", ".pytest_cache", "results"})
 
 C2_QUAL_SPEC_CONTRACT: Dict[str, Any] = {
     "schema_version": C2_SCHEMA_VERSION,
@@ -109,7 +112,35 @@ def _is_strict_int(val: Any) -> bool:
 
 
 def _is_strict_finite_num(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except OverflowError:
+        return False
+
+
+def _strict_float_array(raw: Any, expected_shape: Tuple[int, ...], name: str) -> np.ndarray:
+    """Validate JSON structure and scalar types before NumPy can coerce them."""
+    def check(value: Any, shape: Tuple[int, ...], path: str) -> None:
+        if shape:
+            if not isinstance(value, list) or len(value) != shape[0]:
+                raise ValueError(f"{path}: expected an array of length {shape[0]}")
+            for idx, item in enumerate(value):
+                check(item, shape[1:], f"{path}[{idx}]")
+        elif not _is_strict_finite_num(value):
+            raise ValueError(f"{path}: expected a real finite JSON number")
+
+    check(raw, expected_shape, name)
+    arr = np.asarray(raw, dtype=np.float64)
+    if arr.shape != expected_shape or not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name}: expected a finite float array of shape {expected_shape}")
+    return arr
+
+
+def _matches_absolute(actual: np.ndarray, expected: np.ndarray, tol: float) -> bool:
+    with np.errstate(over="ignore", invalid="ignore"):
+        return bool(np.all(np.abs(actual - expected) < tol))
 
 
 def _find_nonfinite_recursive(obj: Any, path: str = "$") -> List[str]:
@@ -157,21 +188,28 @@ def _load_strict_json_object(path: Path) -> Dict[str, Any]:
 
 
 def _write_json_exclusive(out_p: Path, payload_text: str) -> None:
-    if out_p.exists():
-        raise FileExistsError(f"Refusing to overwrite existing file: {out_p}")
     out_p.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_p.parent / f".{out_p.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    fh = tmp.open("x", encoding="utf-8")
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with fh:
             fh.write(payload_text)
             fh.flush()
             os.fsync(fh.fileno())
         try:
             os.link(tmp, out_p)
-        except OSError:
-            if out_p.exists():
-                raise FileExistsError(f"Refusing to overwrite existing file: {out_p}")
-            os.replace(tmp, out_p)
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM):
+                raise
+            fd = os.open(out_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload_text)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except OSError:
+                out_p.unlink(missing_ok=True)
+                raise
     finally:
         if tmp.exists():
             try:
@@ -180,16 +218,35 @@ def _write_json_exclusive(out_p: Path, payload_text: str) -> None:
                 pass
 
 
+def is_c2_code_path(rel: str) -> bool:
+    path = Path(rel)
+    return rel.endswith(".py") and not C2_CODE_EXCLUDED_DIRS.intersection(path.parts[:-1])
+
+
+def _update_code_digest(h: Any, rel: str, content: bytes) -> None:
+    h.update(os.fsencode(rel))
+    h.update(b"\0")
+    h.update(content)
+    h.update(b"\0")
+
+
 def compute_code_sha256(repo_root: Path = C2_ROOT) -> str:
+    def fail_on_walk_error(exc: OSError) -> None:
+        raise exc
+
+    code_paths = set()
+    for root, dirs, files in os.walk(repo_root, onerror=fail_on_walk_error):
+        dirs[:] = [d for d in dirs if d not in C2_CODE_EXCLUDED_DIRS]
+        for name in files:
+            rel = (Path(root) / name).relative_to(repo_root).as_posix()
+            if is_c2_code_path(rel):
+                code_paths.add(rel)
+    missing = sorted(set(C2_CODE_FILES) - code_paths)
+    if missing:
+        raise FileNotFoundError(f"Missing Candidate 2 code files for digest: {missing}")
     h = hashlib.sha256()
-    for rel in sorted(C2_CODE_FILES):
-        fp = repo_root / rel
-        if not fp.exists():
-            raise FileNotFoundError(f"Missing Candidate 2 code file for digest: {fp}")
-        h.update(rel.encode("utf-8"))
-        h.update(b"\0")
-        h.update(fp.read_bytes())
-        h.update(b"\0")
+    for rel in sorted(code_paths):
+        _update_code_digest(h, rel, (repo_root / rel).read_bytes())
     return h.hexdigest()
 
 
@@ -314,13 +371,132 @@ def run_c2_shard(
     }
 
 
+def _verify_arm_receipt(
+    a_obj: Any,
+    arm_name: str,
+    bench: NetworkSimulationBenchmark,
+    B: int,
+    n0: int,
+    tw: int,
+    expected_X_init: np.ndarray,
+    expected_x_sha: str,
+) -> Tuple[Dict[str, Any], Tuple[np.ndarray, ...]]:
+    if not isinstance(a_obj, dict):
+        raise ValueError("receipt is not a JSON object")
+    if a_obj.get("x_init_sha256") != expected_x_sha:
+        raise ValueError("arm x_init_sha256 mismatch")
+    raw = a_obj.get("raw_receipt")
+    if not isinstance(raw, dict):
+        raise ValueError("missing raw_receipt")
+    X_obs = _strict_float_array(raw.get("X_obs"), (B, bench.dim), "X_obs")
+    f_obs = _strict_float_array(raw.get("f_obs"), (B,), "f_obs")
+    ge_obs = _strict_float_array(raw.get("g_exp_obs"), (B, 3), "g_exp_obs")
+    gc_obs = _strict_float_array(raw.get("g_cheap_obs"), (B, 1), "g_cheap_obs")
+    Y_obs = _strict_float_array(raw.get("Y_obs"), (B, bench.n_nodes), "Y_obs")
+
+    if np.any((X_obs < 0.0) | (X_obs > 1.0)):
+        raise ValueError("X_obs is outside [0, 1]")
+    if not np.array_equal(X_obs[:n0], expected_X_init):
+        raise ValueError(f"X_obs[:{n0}] failed exact paired X_init check")
+    f_sim, ge_sim, gc_sim, Y_sim = bench.evaluate_batch(X_obs)
+    for name, obs, sim in (
+        ("Y_obs", Y_obs, Y_sim),
+        ("f_obs", f_obs, f_sim),
+        ("g_exp_obs", ge_obs, ge_sim),
+        ("g_cheap_obs", gc_obs, gc_sim),
+    ):
+        if not _matches_absolute(obs, sim, 1e-12):
+            raise ValueError(f"{name} mismatch against deterministic simulator (requires error < 1e-12)")
+    if not np.all(gc_obs <= 1e-12):
+        raise ValueError("g_cheap_obs violates cheap feasibility")
+    f_phi, ge_phi = bench.eval_phi_batch(X_obs, Y_obs)
+    if not (_matches_absolute(f_obs, f_phi, 1e-12) and _matches_absolute(ge_obs, ge_phi, 1e-12)):
+        raise ValueError("raw trajectory violates Phi(X_obs, Y_obs) consistency (requires error < 1e-12)")
+
+    recon_m = compute_trajectory_metrics(
+        f_obs, ge_obs, gc_obs, f_ref_low=bench.f_ref_low, f_ref_high=bench.f_ref_high
+    )
+    for mk in ("A", "final_feas_utility", "feasible_rate"):
+        cached = a_obj.get(mk)
+        if not _is_strict_finite_num(cached) or not math.isclose(float(cached), float(recon_m[mk]), abs_tol=1e-9):
+            raise ValueError(f"cached {mk}={cached!r} != reconstructed {recon_m[mk]}")
+
+    thm_b_ok: Optional[bool] = None
+    final_w: Optional[List[List[float]]] = None
+    min_slack: Optional[float] = None
+    if arm_name == "Safe-CB-FNSCBO":
+        steps = raw.get("preq_step_receipts")
+        if not isinstance(steps, list) or len(steps) != (B - tw):
+            raise ValueError(f"expected {B - tw} preq_step_receipts")
+        shape = (bench.n_nodes, 3)
+        trackers = [PrequentialExpertWeights(BANK_EXPERT_NAMES, BANK_PRIOR_WEIGHTS) for _ in range(bench.n_nodes)]
+        for exp_step, st in enumerate(steps, start=tw):
+            if not isinstance(st, dict):
+                raise ValueError(f"preq step {exp_step}: expected a JSON object")
+            step_idx = st.get("step_idx")
+            n_train = st.get("n_train")
+            if (
+                not _is_strict_int(step_idx) or step_idx != exp_step
+                or not _is_strict_int(n_train) or n_train != step_idx
+            ):
+                raise ValueError(f"causal index mismatch at preq step {exp_step}: step_idx={step_idx!r}, n_train={n_train!r}")
+            mu_m, va_m, lp_m, wb_m, wa_m = (
+                _strict_float_array(st.get(name), shape, f"preq step {exp_step} {name}")
+                for name in ("mu", "var_obs", "lp_t5", "weights_before", "weights_after")
+            )
+            if not np.all(va_m > 0.0):
+                raise ValueError(f"var_obs must be strictly positive at preq step {exp_step}")
+            for v, tracker in enumerate(trackers):
+                if not _matches_absolute(wb_m[v], tracker.weights, 1e-10):
+                    raise ValueError(f"weights_before drift at step {exp_step} node {v}")
+                lp_re = student_t_log_predictive_density(
+                    np.full(3, Y_obs[exp_step, v], dtype=np.float64), mu_m[v], va_m[v], df=5.0
+                )
+                if not _matches_absolute(lp_re, lp_m[v], 1e-10):
+                    raise ValueError(f"lp_t5 mismatch at step {exp_step} node {v}")
+                wa_re, _ = tracker.update(lp_re)
+                if not _matches_absolute(wa_m[v], wa_re, 1e-10):
+                    raise ValueError(f"weights_after drift at step {exp_step} node {v}")
+        slacks = np.vstack([tracker.theorem_b_slacks() for tracker in trackers])
+        min_slack = float(np.min(slacks))
+        thm_b_ok = bool(min_slack >= -1e-10)
+        cached_slacks = _strict_float_array(a_obj.get("theorem_b_slack"), shape, "theorem_b_slack")
+        if not _matches_absolute(cached_slacks, slacks, 1e-10):
+            raise ValueError("cached theorem_b_slack mismatch")
+        if a_obj.get("theorem_b_hold_all_nodes") is not thm_b_ok:
+            raise ValueError(f"cached theorem_b_hold_all_nodes mismatch (min_slack={min_slack})")
+        if not thm_b_ok:
+            raise ValueError(f"Theorem B failed (min_slack={min_slack})")
+        final_w_arr = np.vstack([tracker.weights for tracker in trackers])
+        cached_w = _strict_float_array(a_obj.get("per_node_final_weights"), shape, "per_node_final_weights")
+        if not _matches_absolute(cached_w, final_w_arr, 1e-10):
+            raise ValueError("cached per_node_final_weights mismatch")
+        final_w = final_w_arr.tolist()
+
+    wall_sec = a_obj.get("wall_sec", 0.0)
+    if not _is_strict_finite_num(wall_sec):
+        raise ValueError("expected finite wall_sec")
+    verified = {
+        "A": float(recon_m["A"]),
+        "final_feas_utility": float(recon_m["final_feas_utility"]),
+        "feasible_rate": float(recon_m["feasible_rate"]),
+        "ever_feasible": bool(recon_m["ever_feasible"]),
+        "first_feas_eval_censored": int(recon_m["first_feas_eval_censored"]),
+        "wall_sec": float(wall_sec),
+        "theorem_b_ok": thm_b_ok,
+        "theorem_b_min_slack": min_slack,
+        "per_node_final_weights": final_w,
+    }
+    return verified, (f_obs[:n0], ge_obs[:n0], gc_obs[:n0], Y_obs[:n0])
+
+
 def _reconstruct_and_verify_shard(
     shard_obj: Dict[str, Any],
     manifest: Dict[str, Any],
 ) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     """Fail-closed verifier reconstructing utility, paired X_init, and Theorem B purely from raw arrays."""
     errs: List[str] = []
-    if shard_obj.get("schema_version") != C2_SCHEMA_VERSION:
+    if not _is_strict_int(shard_obj.get("schema_version")) or shard_obj["schema_version"] != C2_SCHEMA_VERSION:
         return None, [f"Invalid schema_version={shard_obj.get('schema_version')!r}"]
     if shard_obj.get("run_id") != manifest["run_id"]:
         errs.append(f"run_id mismatch: {shard_obj.get('run_id')!r} != {manifest['run_id']!r}")
@@ -354,117 +530,34 @@ def _reconstruct_and_verify_shard(
     if errs:
         return None, errs
 
-    f0_ref: Optional[np.ndarray] = None
-    ge0_ref: Optional[np.ndarray] = None
-    gc0_ref: Optional[np.ndarray] = None
-    Y0_ref: Optional[np.ndarray] = None
+    init_ref: Optional[Tuple[np.ndarray, ...]] = None
     verified_arms: Dict[str, Any] = {}
 
     for arm_name in C2_ARMS:
-        a_obj = arms_dict[arm_name]
-        if not isinstance(a_obj, dict):
-            errs.append(f"{arm_name}: receipt is not a JSON object")
+        try:
+            verified, init_obs = _verify_arm_receipt(
+                arms_dict[arm_name], arm_name, bench, B, n0, tw, expected_X_init, expected_x_sha
+            )
+        except ValueError as exc:
+            errs.append(f"{arm_name}: {exc}")
             continue
-        if a_obj.get("x_init_sha256") != expected_x_sha:
-            errs.append(f"{arm_name}: arm x_init_sha256 mismatch")
-        raw = a_obj.get("raw_receipt")
-        if not isinstance(raw, dict):
-            errs.append(f"{arm_name}: missing raw_receipt")
+        if init_ref is None:
+            init_ref = init_obs
+        elif not all(np.array_equal(actual, ref) for actual, ref in zip(init_obs, init_ref)):
+            errs.append(f"{arm_name}: initial observations diverged across paired arms")
             continue
-        X_obs = np.asarray(raw["X_obs"], dtype=np.float64)
-        f_obs = np.asarray(raw["f_obs"], dtype=np.float64)
-        ge_obs = np.asarray(raw["g_exp_obs"], dtype=np.float64)
-        gc_obs = np.asarray(raw["g_cheap_obs"], dtype=np.float64)
-        Y_obs = np.asarray(raw["Y_obs"], dtype=np.float64)
+        verified_arms[arm_name] = verified
 
-        if X_obs.shape != (B, bench.dim) or f_obs.shape != (B,) or ge_obs.shape != (B, 3) or gc_obs.shape != (B, 1) or Y_obs.shape != (B, bench.n_nodes):
-            errs.append(f"{arm_name}: invalid raw_receipt array shapes")
-            continue
-        if not np.array_equal(X_obs[:n0], expected_X_init):
-            errs.append(f"{arm_name}: X_obs[:{n0}] failed exact paired X_init check")
-            continue
-        if f0_ref is None:
-            f0_ref, ge0_ref, gc0_ref, Y0_ref = f_obs[:n0], ge_obs[:n0], gc_obs[:n0], Y_obs[:n0]
-        else:
-            if not (
-                np.array_equal(f_obs[:n0], f0_ref)
-                and np.array_equal(ge_obs[:n0], ge0_ref)
-                and np.array_equal(gc_obs[:n0], gc0_ref)
-                and np.array_equal(Y_obs[:n0], Y0_ref)
-            ):
-                errs.append(f"{arm_name}: initial observations diverged across paired arms")
-                continue
-
-        # Verify Phi algebraic consistency on all B points
-        f_phi, ge_phi = bench.eval_phi_batch(X_obs, Y_obs)
-        if float(np.max(np.abs(f_obs - f_phi))) > 1e-10 or float(np.max(np.abs(ge_obs - ge_phi))) > 1e-10:
-            errs.append(f"{arm_name}: raw trajectory violates Phi(X_obs, Y_obs) consistency")
-
-        recon_m = compute_trajectory_metrics(
-            f_obs, ge_obs, gc_obs, f_ref_low=bench.f_ref_low, f_ref_high=bench.f_ref_high
-        )
-        for mk in ("A", "final_feas_utility", "feasible_rate"):
-            if not _is_strict_finite_num(a_obj.get(mk)) or not math.isclose(float(a_obj[mk]), float(recon_m[mk]), abs_tol=1e-9):
-                errs.append(f"{arm_name}: cached {mk}={a_obj.get(mk)} != reconstructed {recon_m[mk]}")
-
-        thm_b_ok: Optional[bool] = None
-        final_w: Optional[List[List[float]]] = None
-        min_slack: Optional[float] = None
-        if arm_name == "Safe-CB-FNSCBO":
-            steps = raw.get("preq_step_receipts")
-            if not isinstance(steps, list) or len(steps) != (B - tw):
-                errs.append(f"{arm_name}: expected {B - tw} preq_step_receipts")
-                continue
-            trackers = [PrequentialExpertWeights(BANK_EXPERT_NAMES, BANK_PRIOR_WEIGHTS) for _ in range(bench.n_nodes)]
-            for idx_s, st in enumerate(steps):
-                exp_step = tw + idx_s
-                if st.get("step_idx") != exp_step or st.get("n_train") != exp_step:
-                    errs.append(f"{arm_name}: causal index mismatch at preq step {idx_s}")
-                    break
-                mu_m = np.asarray(st["mu"], dtype=np.float64)
-                va_m = np.asarray(st["var_obs"], dtype=np.float64)
-                lp_m = np.asarray(st["lp_t5"], dtype=np.float64)
-                wb_m = np.asarray(st["weights_before"], dtype=np.float64)
-                wa_m = np.asarray(st["weights_after"], dtype=np.float64)
-                for v in range(bench.n_nodes):
-                    if not np.allclose(wb_m[v], trackers[v].weights, atol=1e-9):
-                        errs.append(f"{arm_name}: weights_before drift at step {exp_step} node {v}")
-                    lp_re = student_t_log_predictive_density(
-                        np.full(3, float(Y_obs[exp_step, v]), dtype=np.float64), mu_m[v], va_m[v], df=5.0
-                    )
-                    if not np.allclose(lp_re, lp_m[v], atol=1e-10):
-                        errs.append(f"{arm_name}: lp_t5 mismatch at step {exp_step} node {v}")
-                    wa_re, _ = trackers[v].update(lp_re)
-                    if not np.allclose(wa_m[v], wa_re, atol=1e-9):
-                        errs.append(f"{arm_name}: weights_after drift at step {exp_step} node {v}")
-            slacks = np.vstack([tr_v.theorem_b_slacks() for tr_v in trackers])
-            min_slack = float(np.min(slacks))
-            thm_b_ok = bool(min_slack >= -1e-9)
-            if not thm_b_ok or a_obj.get("theorem_b_hold_all_nodes") is not True:
-                errs.append(f"{arm_name}: Theorem B failed (min_slack={min_slack})")
-            final_w = [tr_v.weights.tolist() for tr_v in trackers]
-            if not np.allclose(np.asarray(a_obj.get("per_node_final_weights"), dtype=np.float64), np.asarray(final_w), atol=1e-9):
-                errs.append(f"{arm_name}: cached per_node_final_weights mismatch")
-
-        verified_arms[arm_name] = {
-            "A": float(recon_m["A"]),
-            "final_feas_utility": float(recon_m["final_feas_utility"]),
-            "feasible_rate": float(recon_m["feasible_rate"]),
-            "ever_feasible": bool(recon_m["ever_feasible"]),
-            "first_feas_eval_censored": int(recon_m["first_feas_eval_censored"]),
-            "wall_sec": float(a_obj.get("wall_sec", 0.0)),
-            "theorem_b_ok": thm_b_ok,
-            "theorem_b_min_slack": min_slack,
-            "per_node_final_weights": final_w,
-        }
-
+    wall_sec = shard_obj.get("wall_sec_shard", 0.0)
+    if not _is_strict_finite_num(wall_sec):
+        errs.append("expected finite wall_sec_shard")
     if errs:
         return None, errs
     return {
         "domain": dom,
         "regime": reg,
         "seed": int(seed),
-        "wall_sec_shard": float(shard_obj.get("wall_sec_shard", 0.0)),
+        "wall_sec_shard": float(wall_sec),
         "arms": verified_arms,
     }, []
 
@@ -496,8 +589,9 @@ def aggregate_c2_qual_probe(
     *,
     repo_root: Path = C2_ROOT,
     verify_live_digests: bool = True,
+    allow_custom_cohort: bool = False,
 ) -> Dict[str, Any]:
-    """Fail-closed aggregator checking completeness, provenance, Theorem B, and ROADMAP pass bar."""
+    """Check the frozen qualification contract, or a non-qualifying test cohort if opted in."""
     if not manifest_path.exists():
         return {"verdict": "INVALID_COHORT", "cohort_complete": False, "violations": [f"Missing manifest: {manifest_path}"]}
     if not shards_dir.exists() or not shards_dir.is_dir():
@@ -509,17 +603,65 @@ def aggregate_c2_qual_probe(
         return {"verdict": "INVALID_COHORT", "cohort_complete": False, "violations": [f"Invalid manifest JSON: {exc}"]}
 
     violations: List[str] = []
-    if verify_live_digests:
-        live_code = compute_code_sha256(repo_root)
-        live_spec = compute_spec_sha256(repo_root)
-        if manifest.get("code_sha256") != live_code:
-            violations.append(f"Manifest code_sha256={manifest.get('code_sha256')} != live {live_code}")
-        if manifest.get("spec_sha256") != live_spec:
-            violations.append(f"Manifest spec_sha256={manifest.get('spec_sha256')} != live {live_spec}")
+    if not _is_strict_int(manifest.get("schema_version")) or manifest["schema_version"] != C2_SCHEMA_VERSION:
+        violations.append(f"Invalid manifest schema_version: {manifest.get('schema_version')!r}")
+    try:
+        validate_run_id(manifest.get("run_id"))
+    except ValueError as exc:
+        violations.append(str(exc))
+    if manifest.get("cells") != C2_QUAL_SPEC_CONTRACT["cells"]:
+        violations.append("Manifest cells must match the canonical C2_CELLS (no invalid or duplicate cells)")
+    if manifest.get("arms") != list(C2_ARMS):
+        violations.append("Manifest arms must match the canonical C2_ARMS")
 
-    seeds_expected = [int(s) for s in manifest.get("seeds", [])]
-    if not seeds_expected:
-        violations.append("Manifest seeds list is empty")
+    seeds_expected = manifest.get("seeds")
+    if not isinstance(seeds_expected, list) or not seeds_expected or not all(
+        _is_strict_int(seed) and seed >= 0 for seed in seeds_expected
+    ):
+        violations.append("Manifest seeds must be a nonempty list of nonnegative integers")
+        seeds_expected = []
+    else:
+        if len(set(seeds_expected)) != len(seeds_expected):
+            violations.append("Manifest contains duplicate seeds")
+        canonical_jobs_sha = compute_jobs_sha256(build_c2_jobs_payload(seeds_expected))
+        if manifest.get("jobs_sha256") != canonical_jobs_sha:
+            violations.append(f"Manifest jobs_sha256={manifest.get('jobs_sha256')!r} != canonical {canonical_jobs_sha}")
+    if not allow_custom_cohort and seeds_expected != list(C2_QUAL_SEEDS):
+        violations.append(f"Manifest seeds must match frozen qualification seeds {list(C2_QUAL_SEEDS)}")
+
+    for field, default in (
+        ("budget_B", DEFAULT_BUDGET_B), ("n_init", DEFAULT_N_INIT),
+        ("t_warm", DEFAULT_T_WARM), ("n_cand", DEFAULT_N_CAND),
+    ):
+        value = manifest.get(field)
+        if not _is_strict_int(value) or value <= 0:
+            violations.append(f"Manifest {field} must be a positive integer, got {value!r}")
+        elif not allow_custom_cohort and value != default:
+            violations.append(f"Manifest {field}={value} != frozen qualification {default}")
+    if allow_custom_cohort and all(_is_strict_int(manifest.get(k)) for k in ("budget_B", "n_init", "t_warm")):
+        if not (3 <= manifest["t_warm"] < manifest["n_init"] <= manifest["budget_B"]):
+            violations.append("Manifest requires 3 <= t_warm < n_init <= budget_B")
+
+    expected_count = len(C2_CELLS) * len(seeds_expected) if allow_custom_cohort else 60
+    count = manifest.get("expected_total_shards")
+    if not _is_strict_int(count) or count != expected_count:
+        violations.append(f"Manifest expected_total_shards={count!r} != required {expected_count}")
+
+    for field, digest_fn in (("code_sha256", compute_code_sha256), ("spec_sha256", compute_spec_sha256)):
+        value = manifest.get(field)
+        if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+            violations.append(f"Invalid manifest {field}={value!r}")
+        elif verify_live_digests:
+            try:
+                live = digest_fn(repo_root)
+            except OSError as exc:
+                violations.append(f"Cannot verify live {field}: {exc}")
+            else:
+                if value != live:
+                    violations.append(f"Manifest {field}={value} != live {live}")
+    if violations:
+        return {"verdict": "INVALID_COHORT", "cohort_complete": False, "violations": violations}
+
     expected_keys = {(d, r, s) for d, r in C2_CELLS for s in seeds_expected}
 
     seen_keys: set[Tuple[str, str, int]] = set()
@@ -657,7 +799,10 @@ def aggregate_c2_qual_probe(
     pass_r2 = all(r2_checks.values())
     pass_r3 = all(r3_checks.values())
     all_pass = bool(all_theorem_b_ok and pass_r1 and pass_r2 and pass_r3)
-    verdict = "C2_QUAL_PASS_PROMOTE_FULL_PAPER" if all_pass else "C2_QUAL_FAIL_ADVANCE_CANDIDATE_1"
+    if allow_custom_cohort:
+        verdict = "TEST_COHORT_NON_QUALIFYING"
+    else:
+        verdict = "C2_QUAL_PASS_PROMOTE_FULL_PAPER" if all_pass else "C2_QUAL_FAIL_ADVANCE_CANDIDATE_1"
 
     return {
         "schema_version": C2_SCHEMA_VERSION,
@@ -794,6 +939,10 @@ def main() -> None:
 
     else:
         agg = aggregate_c2_qual_probe(Path(args.shards_dir), Path(args.manifest), verify_live_digests=True)
+        if agg["verdict"] == "INVALID_COHORT":
+            for violation in agg["violations"]:
+                print(f"[C2 INVALID_COHORT] {violation}", file=sys.stderr)
+            sys.exit(2)
         txt = json.dumps(agg, indent=2, allow_nan=False) + "\n"
         _write_json_exclusive(Path(args.out_json), txt)
         print(f"[C2 AGGREGATED] verdict={agg['verdict']} shards={agg.get('n_shards_loaded')} -> {args.out_json}", flush=True)

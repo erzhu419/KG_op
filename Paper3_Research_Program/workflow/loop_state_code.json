@@ -1,15 +1,187 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 3,
+  "state_version": 8,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 1,
-  "rounds_since_human_ack": 0,
-  "open_issues": [],
-  "rounds": [],
+  "current_round": 2,
+  "rounds_since_human_ack": 1,
+  "open_issues": [
+    {
+      "id": "C2-P0-1",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Enforce frozen qualification contract in aggregator; reject duplicate seeds and custom cohorts from qualification verdicts",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P0-2",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Reject nonfinite/null/bool arrays in receipts and re-evaluate simulator Y/f/g_exp/g_cheap to <1e-12",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P0-3",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Reject var_obs<=0 in student_t_log_predictive_density; enforce (M,3) shapes, n_train==step_idx, and cached slack parity",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P0-4",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Stage cluster snapshots via git archive of committed tree and hash all .py files under candidate2_causal_blanket",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P1-1",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Fix cd; grouping under set -e, trap claim_dir, retryable download, nonzero exit on INVALID_COHORT",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P1-2",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Remove unsafe os.replace fallback in _write_json_exclusive and remove --use-total-cores",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P1-3",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Align Theorem B slack tolerance to -1e-10 and fix 60/60 Safe-CB-FNSCBO scope in docs",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "C2-P1-4",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Tighten Theorem 2(2) hybrid advantage and Theorem 2(3)(a) clean-node insulation wording in docs",
+      "status": "open",
+      "opened_round": 1
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "batch": "03_diagnosis/batch_001_c2_qual_probe_build",
+      "verdict": "NEEDS_FIX",
+      "p0_count": 4,
+      "p1_count": 4,
+      "ledger_p0_count": 4,
+      "ledger_p1_count": 4,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "C2-P0-1",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Enforce frozen qualification contract in aggregator; reject duplicate seeds and custom cohorts from qualification verdicts",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-2",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Reject nonfinite/null/bool arrays in receipts and re-evaluate simulator Y/f/g_exp/g_cheap to <1e-12",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-3",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Reject var_obs<=0 in student_t_log_predictive_density; enforce (M,3) shapes, n_train==step_idx, and cached slack parity",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P0-4",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Stage cluster snapshots via git archive of committed tree and hash all .py files under candidate2_causal_blanket",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-1",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Fix cd; grouping under set -e, trap claim_dir, retryable download, nonzero exit on INVALID_COHORT",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-2",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Remove unsafe os.replace fallback in _write_json_exclusive and remove --use-total-cores",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-3",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Align Theorem B slack tolerance to -1e-10 and fix 60/60 Safe-CB-FNSCBO scope in docs",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "C2-P1-4",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Tighten Theorem 2(2) hybrid advantage and Theorem 2(3)(a) clean-node insulation wording in docs",
+          "status": "open",
+          "opened_round": 1
+        }
+      ],
+      "new_issues_count": 8,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "099d7835467ba15db8a29c2c6d9f9e2a6cdc788b",
+      "tests_verified": true,
+      "tier1_verdict": "NEEDS_FIX",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_001_c2_qual_probe_build/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 10261,
+          "sha256": "7bbeeea199e35b25e80a85f2008c83a5e376f0f26b6294712b82c57686f64671",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T20:05:28+0800",
+      "fixer": "carbon",
+      "local_test_seconds": 19.2,
+      "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    }
+  ],
   "loop_type": "code",
   "steps": {
     "triage_and_plan": {
@@ -104,8 +276,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T19:57:44+0800",
-  "active_batch": "03_diagnosis/batch_001_c2_qual_probe_build",
+  "updated_at": "2026-12-05T20:06:09+0800",
+  "active_batch": "03_diagnosis/batch_002_c2_tier1_hardening",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -113,9 +285,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 5.0,
+      "used_pct": 6.0,
       "reserved_pct": 1.0,
-      "remaining_pct": 94.0,
+      "remaining_pct": 93.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797066011.0,
@@ -123,22 +295,22 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 4,
-      "rho_natural_per_day": 0.1367,
-      "rho_voucher_chain_per_day": 0.1265,
-      "score": 21.3669,
+      "rho_natural_per_day": 0.1354,
+      "rho_voucher_chain_per_day": 0.1252,
+      "score": 21.3535,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 4 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.7%/d (rem 94%) [reserved=1%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 4 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.5%/d (rem 93%) [reserved=1%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 5.0,
+        "used_pct": 6.0,
         "reserved_pct": 1.0,
-        "remaining_pct": 94.0,
+        "remaining_pct": 93.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 17:00"
@@ -164,8 +336,8 @@
         "effective_deadline_str": "12-10 15:41"
       }
     ],
-    "expected_demand_windows": 1.8,
-    "auth_epoch": 360,
+    "expected_demand_windows": 1.575,
+    "auth_epoch": 364,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -180,6 +352,47 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-05T19:57:44+0800"
+    "resolved_at": "2026-12-05T20:06:09+0800"
+  },
+  "last_stop_reasons": [],
+  "p0_escalation": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "max_carbon_p0_attempts": 2,
+    "max_astra_p0_attempts": 2,
+    "consecutive_p0_rounds": 1,
+    "failed_carbon_cycles": 0,
+    "astra_failed_cycles": 0,
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": null,
+    "recommended_model": null,
+    "recommended_effort": null,
+    "recommended_sandbox": null,
+    "harness_owner": "Neon",
+    "escalate_to_web_or_human": false,
+    "trigger_strategic_fork": false,
+    "command": null
+  },
+  "perf_detour": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "threshold_seconds": 1200.0,
+    "warning_seconds": 600.0,
+    "bloat_ratio_threshold": 3.0,
+    "max_detour_attempts": 2,
+    "baseline_local_test_seconds": 19.2,
+    "latest_local_test_seconds": 19.2,
+    "latest_local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+    "bloat_ratio": 1.0,
+    "detour_attempts_used": 0,
+    "triggers": [],
+    "reasons": [],
+    "irreducible_waived": false,
+    "profile_command": null,
+    "resume_main_loop": true
   }
 }
