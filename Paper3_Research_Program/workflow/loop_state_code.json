@@ -1,79 +1,14 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 38,
+  "state_version": 41,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 8,
-  "rounds_since_human_ack": 2,
-  "open_issues": [
-    {
-      "id": "C3-P0-1",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Regenerate and verify exact optimizer proposal provenance in replay_c3_arm",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P0-2",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Enforce pre-opt R_pop=200000 Gate 4 in submit, pin R_pop in frozen aggregate, verify every static ref fails Regime2A itself",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P0-3",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Eliminate stale SR alarm latch in update_epoch and require actionable post-onset trigger (triggered and episode_ran) for delay",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P0-4",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Strictly validate preexisting SUMMARY_EXISTS JSON against manifest and schema before local publication in collect_c3",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P1-1",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Emit and bind per-arm R_test, n_epochs, n_obs_live and check manifest bootstrap_seed/n_resamples",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P1-2",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Align ROADMAP and theory brief verbatim with mixture SR, empirical profit hurdle, post-episode reset, and conditional i.i.d. Cert C",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P1-3",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Use simultaneous familywise >=99.9% Hoeffding radius in population gate and align Gate 1-4 thresholds verbatim in ROADMAP",
-      "status": "open",
-      "opened_round": 7
-    },
-    {
-      "id": "C3-P1-4",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Recheck 5-root isolation before chmod in collect_c3 and surface remote INVALID_COHORT diagnostics on exit 2",
-      "status": "open",
-      "opened_round": 7
-    }
-  ],
+  "current_round": 9,
+  "rounds_since_human_ack": 3,
+  "open_issues": [],
   "rounds": [
     {
       "round": 1,
@@ -685,6 +620,76 @@
       "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
       "p0_escalation_stage": "codex_astra_ultra",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 8,
+      "batch": "03_diagnosis/batch_008_c3_tier1_hardening",
+      "verdict": "PASS",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "C3-P0-1",
+        "C3-P0-2",
+        "C3-P0-3",
+        "C3-P0-4",
+        "C3-P1-1",
+        "C3-P1-2",
+        "C3-P1-3",
+        "C3-P1-4"
+      ],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "1d971176535a4b42d04a6cad25fceb78fa5e313c",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_008_c3_tier1_hardening/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 3397,
+          "sha256": "2ed3e693ef789b464025ad593179f787dd8418d30ba8c67b93d33c6e083e449b",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_008_c3_tier1_hardening/02b_codex_pass.md",
+          "name": "02b_codex_pass.md",
+          "size_bytes": 1016,
+          "sha256": "aade63eccb09c10639927ae49c87a7fc3f9a23350fce151e256b71af033c1c11",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_008_c3_tier1_hardening/02c_codex_pass.md",
+          "name": "02c_codex_pass.md",
+          "size_bytes": 504,
+          "sha256": "1f1f406c169cf01e6bf1d047cdfb5e25d0f097b63b48540af4ade6cd46e1eee8",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-06T01:34:51+0800",
+      "fixer": "codex_astra_ultra",
+      "local_test_seconds": 22.51,
+      "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -781,8 +786,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-06T01:26:54+0800",
-  "active_batch": "03_diagnosis/batch_008_c3_tier1_hardening",
+  "updated_at": "2026-12-06T01:34:59+0800",
+  "active_batch": "03_diagnosis/batch_009_c3_qual_probe_cluster_run",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -800,9 +805,9 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 3,
-      "rho_natural_per_day": 0.1038,
-      "rho_voucher_chain_per_day": 0.0958,
-      "score": 41.0379,
+      "rho_natural_per_day": 0.1039,
+      "rho_voucher_chain_per_day": 0.0959,
+      "score": 41.0388,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
@@ -841,8 +846,8 @@
         "effective_deadline_str": "12-13 06:43"
       }
     ],
-    "expected_demand_windows": 1.125,
-    "auth_epoch": 413,
+    "expected_demand_windows": 0.9,
+    "auth_epoch": 416,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -866,35 +871,29 @@
         "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
       }
     ],
-    "resolved_at": "2026-12-06T01:26:54+0800"
+    "resolved_at": "2026-12-06T01:34:59+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {
-    "triggered": true,
-    "stage": "codex_astra_ultra",
+    "triggered": false,
+    "stage": "normal",
     "loop_type": "code",
     "max_carbon_p0_attempts": 2,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 1,
+    "consecutive_p0_rounds": 0,
     "failed_carbon_cycles": 0,
     "astra_failed_cycles": 0,
-    "triggers": [
-      "reopened_or_cyclic_p0"
-    ],
-    "reasons": [
-      "Cyclic P0 'C3-P0-1' (round 7) re-triggered previously resolved P0 'C1-P0-3' (resolved round 5)"
-    ],
-    "stuck_p0_ids": [
-      "C3-P0-1"
-    ],
-    "recommended_fixer": "codex_workspace_write",
-    "recommended_model": "gpt-6.2-astra",
-    "recommended_effort": "ultra",
-    "recommended_sandbox": "workspace-write",
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": null,
+    "recommended_model": null,
+    "recommended_effort": null,
+    "recommended_sandbox": null,
     "harness_owner": "Neon",
     "escalate_to_web_or_human": false,
     "trigger_strategic_fork": false,
-    "command": "python3 \"$HOME/.aris/relay-dir/loop_controller.py\" run-codex \"/home/erzhu419/mine_code/KG_op/Paper3_Research_Program\" --loop-type code --sandbox workspace-write --model gpt-6.2-astra --effort ultra --prompt-file \"<neon_astra_harness_prompt.md>\" -o \"<codex_astra_fix_report.md>\""
+    "command": null
   },
   "perf_detour": {
     "triggered": false,
@@ -905,9 +904,9 @@
     "bloat_ratio_threshold": 3.0,
     "max_detour_attempts": 2,
     "baseline_local_test_seconds": 19.2,
-    "latest_local_test_seconds": 14.18,
-    "latest_local_test_cmd": "PYTHONPATH=. pytest -v -W error",
-    "bloat_ratio": 0.74,
+    "latest_local_test_seconds": 22.51,
+    "latest_local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+    "bloat_ratio": 1.17,
     "detour_attempts_used": 0,
     "triggers": [],
     "reasons": [],
