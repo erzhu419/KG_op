@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 14,
+  "state_version": 15,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
-  "status": "running",
+  "status": "active",
   "current_round": 3,
-  "rounds_since_human_ack": 2,
+  "rounds_since_human_ack": 3,
   "open_issues": [],
   "rounds": [
     {
@@ -175,6 +175,64 @@
       "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 3,
+      "batch": "03_diagnosis/batch_003_c2_qual_probe_cluster_run",
+      "verdict": "KILL_C2_ADVANCE_C1",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "1f7c9dc6a3522550e123e115e75528db14db1dbd",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": "KILL_C2_ADVANCE_C1",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_003_c2_qual_probe_cluster_run/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 27392,
+          "sha256": "94af16bf269797f80b43e2d3b0f44402c5fa52fa6b6eca159b26ab0c2efb0bad",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_003_c2_qual_probe_cluster_run/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 3599,
+          "sha256": "ccd5dd1a244c415353c2e5b3be5102da8ffe3e9b9be68aa832957d0f56ba01fc",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/candidate2_causal_blanket/experiments/c2_qual_probe_summary.json",
+          "name": "c2_qual_probe_summary.json",
+          "size_bytes": 36068,
+          "sha256": "b4e48ff7573ce4962ecdf390eb1af0214adae627a3c767eb27c6e126c42a8c02",
+          "sha256_asserted": true,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Candidate 2 (Safe-CB-FNSCBO) archived as dual-verified negative qualification result (midpoint artifact + zero shield value over Naive + R3 failure); advancing sequentially 2->1->3 to Candidate 1 (ECPF-SCBO).",
+      "recorded_at": "2026-12-05T20:51:36+0800",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -271,7 +329,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T20:32:52+0800",
+  "updated_at": "2026-12-05T20:51:36+0800",
   "active_batch": "03_diagnosis/batch_003_c2_qual_probe_cluster_run",
   "codex_routing_last": {
     "selected": {
