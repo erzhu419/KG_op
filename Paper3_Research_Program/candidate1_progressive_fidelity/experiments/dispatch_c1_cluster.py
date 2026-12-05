@@ -439,7 +439,7 @@ def collect_c1(run_id: str, local_out_json: str) -> None:
     # wait-for can report terminal completion for a failed task. Require the
     # actual published result, and finish sealing it if interrupted after ln.
     digest_cmd = (
-        f"set -euo pipefail; test -f {summary_path}; "
+        f"set -euo pipefail; cd {snap_dir}; test -f {summary_path}; "
         f"writable=$(find {shards_dir} {collect_dir} -perm /222 -print -quit); "
         f"if [ -n \"$writable\" ]; then chmod -R a-w {shards_dir} {collect_dir}; fi; "
         f"sha256sum {summary_path}"

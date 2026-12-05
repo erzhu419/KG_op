@@ -1,103 +1,14 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 24,
+  "state_version": 28,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 5,
-  "rounds_since_human_ack": 4,
-  "open_issues": [
-    {
-      "id": "C1-P0-1",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Make crn_diff_bounds clip-safe ([min(lo,0), max(hi,0)] clamped to [-span,span]) and fix ServiceNet quotient bound",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P0-2",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Require same-stream CRN paired mean > 0 on all ECPF certified promotion fallbacks and align docs",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P0-3",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Replay full arm decisions, incumbent pairings, Cert A/B/C, promotions, verify schedule, alphas, and incumbent_events in aggregator",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P0-4",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Enforce strict ROADMAP Gates 1-4 predicates (strict AUC LCB>0, trajectory false-cert<=alpha + uncertified failure, all 4 cells on Gate 4)",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-1",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Unify certified analytical acquisition margin reference delta and shared batch-size schedule across arms and document TR/audit parity",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-2",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Align docs and ROADMAP explicitly with variance floor 1e-10, standardized obs_var cap 25, and MAX_GP_TRAIN_POINTS=256",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-3",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Set f_infeas_floor = L_F - 1.0 (-66.0 < -65.0) and clarify contract-capped operational payoff in docs and ROADMAP",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-4",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Validate all cached checkpoint numeric/bool fields strictly inside receipt verification so malformed checkpoints exit 2",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-5",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Run collect_c1 aggregation via scheduleurm node001-node006 CPU pool, avoid 80M Sobol recomputation, and make collection crash-retryable",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-6",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Remove non-atomic EPERM/EXDEV fallback in _write_json_exclusive, use atomic exclusive remote ln, and enforce realpath 4-root disjointness",
-      "status": "open",
-      "opened_round": 4
-    },
-    {
-      "id": "C1-P1-7",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Use balanced seed-block paired bootstrap across Regime A and Regime B for pooled domain contrasts",
-      "status": "open",
-      "opened_round": 4
-    }
-  ],
+  "current_round": 6,
+  "rounds_since_human_ack": 0,
+  "open_issues": [],
   "rounds": [
     {
       "round": 1,
@@ -462,6 +373,79 @@
       "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 5,
+      "batch": "03_diagnosis/batch_005_c1_tier1_hardening",
+      "verdict": "PASS",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "C1-P0-1",
+        "C1-P0-2",
+        "C1-P0-3",
+        "C1-P0-4",
+        "C1-P1-1",
+        "C1-P1-2",
+        "C1-P1-3",
+        "C1-P1-4",
+        "C1-P1-5",
+        "C1-P1-6",
+        "C1-P1-7"
+      ],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "41e73a86123175f40b37b13702806df77d541ec1",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 5681,
+          "sha256": "3f035f4d9e9e8a49743d39b8250de4a825623093138315107f288723e9ed4ac2",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02b_codex_final_confirm.md",
+          "name": "02b_codex_final_confirm.md",
+          "size_bytes": 1296,
+          "sha256": "8b5a2a2cb5a72009e366f2b879a1dc5d8e3dea3537c87d9343caff37ccd9f4d1",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_005_c1_tier1_hardening/02c_codex_pass.md",
+          "name": "02c_codex_pass.md",
+          "size_bytes": 752,
+          "sha256": "c9ae68c55cef1a1a9818a7480f2f1092525f7d210a64011ee3ad4139c7ea58a1",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T23:32:22+0800",
+      "fixer": "neon",
+      "local_test_seconds": 32.19,
+      "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -558,8 +542,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T23:19:03+0800",
-  "active_batch": "03_diagnosis/batch_005_c1_tier1_hardening",
+  "updated_at": "2026-12-05T23:34:39+0800",
+  "active_batch": "03_diagnosis/batch_006_c1_qual_probe_cluster_run",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -567,9 +551,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 10.0,
+      "used_pct": 11.0,
       "reserved_pct": 0.0,
-      "remaining_pct": 90.0,
+      "remaining_pct": 89.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797066011.0,
@@ -577,22 +561,22 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 3,
-      "rho_natural_per_day": 0.1336,
-      "rho_voucher_chain_per_day": 0.1234,
-      "score": 41.3359,
+      "rho_natural_per_day": 0.1323,
+      "rho_voucher_chain_per_day": 0.1222,
+      "score": 41.3232,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.4%/d (rem 90%)",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.2%/d (rem 89%)",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 10.0,
+        "used_pct": 11.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 90.0,
+        "remaining_pct": 89.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 17:00"
@@ -618,8 +602,8 @@
         "effective_deadline_str": "12-13 06:43"
       }
     ],
-    "expected_demand_windows": 0.9,
-    "auth_epoch": 384,
+    "expected_demand_windows": 0.675,
+    "auth_epoch": 391,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -643,16 +627,18 @@
         "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
       }
     ],
-    "resolved_at": "2026-12-05T23:19:03+0800"
+    "resolved_at": "2026-12-05T23:34:39+0800"
   },
-  "last_stop_reasons": [],
+  "last_stop_reasons": [
+    "human_reminder: completed 5 continuous rounds (> 4-round threshold) without convergence; paused for manual intervention (stop or resume)"
+  ],
   "p0_escalation": {
     "triggered": false,
     "stage": "normal",
     "loop_type": "code",
     "max_carbon_p0_attempts": 2,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 1,
+    "consecutive_p0_rounds": 0,
     "failed_carbon_cycles": 0,
     "astra_failed_cycles": 0,
     "triggers": [],
@@ -676,14 +662,15 @@
     "bloat_ratio_threshold": 3.0,
     "max_detour_attempts": 2,
     "baseline_local_test_seconds": 19.2,
-    "latest_local_test_seconds": 39.03,
-    "latest_local_test_cmd": "PYTHONPATH=. pytest -v -W error",
-    "bloat_ratio": 2.03,
+    "latest_local_test_seconds": 32.19,
+    "latest_local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+    "bloat_ratio": 1.68,
     "detour_attempts_used": 0,
     "triggers": [],
     "reasons": [],
     "irreducible_waived": false,
     "profile_command": null,
     "resume_main_loop": true
-  }
+  },
+  "last_human_ack_at": "2026-12-05T23:34:39+0800"
 }
