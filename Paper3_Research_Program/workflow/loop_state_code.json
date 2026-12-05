@@ -1,79 +1,14 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 10,
+  "state_version": 14,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 2,
-  "rounds_since_human_ack": 1,
-  "open_issues": [
-    {
-      "id": "C2-P0-1",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Enforce frozen qualification contract in aggregator; reject duplicate seeds and custom cohorts from qualification verdicts",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P0-2",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Reject nonfinite/null/bool arrays in receipts and re-evaluate simulator Y/f/g_exp/g_cheap to <1e-12",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P0-3",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Reject var_obs<=0 in student_t_log_predictive_density; enforce (M,3) shapes, n_train==step_idx, and cached slack parity",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P0-4",
-      "severity": "P0",
-      "source": "audit",
-      "summary": "Stage cluster snapshots via git archive of committed tree and hash all .py files under candidate2_causal_blanket",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P1-1",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Fix cd; grouping under set -e, trap claim_dir, retryable download, nonzero exit on INVALID_COHORT",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P1-2",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Remove unsafe os.replace fallback in _write_json_exclusive and remove --use-total-cores",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P1-3",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Align Theorem B slack tolerance to -1e-10 and fix 60/60 Safe-CB-FNSCBO scope in docs",
-      "status": "open",
-      "opened_round": 1
-    },
-    {
-      "id": "C2-P1-4",
-      "severity": "P1",
-      "source": "audit",
-      "summary": "Tighten Theorem 2(2) hybrid advantage and Theorem 2(3)(a) clean-node insulation wording in docs",
-      "status": "open",
-      "opened_round": 1
-    }
-  ],
+  "current_round": 3,
+  "rounds_since_human_ack": 2,
+  "open_issues": [],
   "rounds": [
     {
       "round": 1,
@@ -180,6 +115,66 @@
       "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 2,
+      "batch": "03_diagnosis/batch_002_c2_tier1_hardening",
+      "verdict": "PASS",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [
+        "C2-P0-1",
+        "C2-P0-2",
+        "C2-P0-3",
+        "C2-P0-4",
+        "C2-P1-1",
+        "C2-P1-2",
+        "C2-P1-3",
+        "C2-P1-4"
+      ],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "01772f31f603fffae5135ac28bc81693121b6078",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_002_c2_tier1_hardening/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 4005,
+          "sha256": "0742fbc439419bc834e032853c76a73e49cdcf421cf4a830ece5d0cb0f6a5ec8",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_002_c2_tier1_hardening/02b_codex_final_confirm.md",
+          "name": "02b_codex_final_confirm.md",
+          "size_bytes": 845,
+          "sha256": "442463e1eb4161d4d1fc85533388b340d68886936c1f25785baca72c191e90d0",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T20:32:09+0800",
+      "fixer": "neon",
+      "local_test_seconds": 16.85,
+      "local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -276,8 +271,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T20:20:50+0800",
-  "active_batch": "03_diagnosis/batch_002_c2_tier1_hardening",
+  "updated_at": "2026-12-05T20:32:52+0800",
+  "active_batch": "03_diagnosis/batch_003_c2_qual_probe_cluster_run",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -285,9 +280,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 7.0,
+      "used_pct": 8.0,
       "reserved_pct": 1.0,
-      "remaining_pct": 92.0,
+      "remaining_pct": 91.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797066011.0,
@@ -295,22 +290,22 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 4,
-      "rho_natural_per_day": 0.1341,
-      "rho_voucher_chain_per_day": 0.124,
-      "score": 21.341,
+      "rho_natural_per_day": 0.1328,
+      "rho_voucher_chain_per_day": 0.1228,
+      "score": 21.328,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 4 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.4%/d (rem 92%) [reserved=1%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 4 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.3%/d (rem 91%) [reserved=1%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 7.0,
+        "used_pct": 8.0,
         "reserved_pct": 1.0,
-        "remaining_pct": 92.0,
+        "remaining_pct": 91.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 17:00"
@@ -328,16 +323,16 @@
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 94.0,
+        "used_pct": 95.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 6.0,
+        "remaining_pct": 5.0,
         "tier_label": "TIGHT_FREE_FINISH",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 15:41"
       }
     ],
-    "expected_demand_windows": 1.575,
-    "auth_epoch": 367,
+    "expected_demand_windows": 1.35,
+    "auth_epoch": 373,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -351,8 +346,13 @@
       "last_chance_min_natural_reset_hours": 12.0
     },
     "backup_auto_redeem_event": null,
-    "advisory_alerts": [],
-    "resolved_at": "2026-12-05T20:20:50+0800"
+    "advisory_alerts": [
+      {
+        "alias": "erzhu419-me",
+        "alert": "REDEEM_NOW_FULL: 95% used, voucher expires 12-13 06:43 (7d10h)"
+      }
+    ],
+    "resolved_at": "2026-12-05T20:32:52+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {
@@ -361,7 +361,7 @@
     "loop_type": "code",
     "max_carbon_p0_attempts": 2,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 1,
+    "consecutive_p0_rounds": 0,
     "failed_carbon_cycles": 0,
     "astra_failed_cycles": 0,
     "triggers": [],
@@ -385,9 +385,9 @@
     "bloat_ratio_threshold": 3.0,
     "max_detour_attempts": 2,
     "baseline_local_test_seconds": 19.2,
-    "latest_local_test_seconds": 19.2,
-    "latest_local_test_cmd": "PYTHONPATH=. pytest -v -W error",
-    "bloat_ratio": 1.0,
+    "latest_local_test_seconds": 16.85,
+    "latest_local_test_cmd": "PYTHONPATH=. pytest -q -W error",
+    "bloat_ratio": 0.88,
     "detour_attempts_used": 0,
     "triggers": [],
     "reasons": [],
