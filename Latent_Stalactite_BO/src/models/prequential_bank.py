@@ -27,7 +27,7 @@ import numpy as np
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize
 from scipy.spatial.distance import cdist
-from scipy.special import logsumexp
+from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 import torch
 import torch.nn as nn
@@ -63,6 +63,8 @@ def predict_obs_moments(
     if isinstance(model, HybridUniversalKrigingGP):
         assert Z_test is not None
         mu, sd_f = model.predict(Z_test, X_test, h_test=h_test, return_cov=False)
+    elif isinstance(model, CalibratedIsoUKGP):
+        mu, sd_f = model.predict(X_test, h_test=h_test, return_cov=False)
     elif isinstance(model, UniversalKrigingGP):
         feat = Z_test if (Z_test is not None and model.Z_train is not None and Z_test.shape[1] == model.Z_train.shape[1]) else X_test
         mu, sd_f = model.predict(feat, h_test=h_test, return_cov=False)
@@ -88,6 +90,41 @@ def log_predictive_density(y_true: np.ndarray, mu: np.ndarray, var_obs: np.ndarr
     m = np.asarray(mu, dtype=np.float64).ravel()
     v = np.maximum(np.asarray(var_obs, dtype=np.float64).ravel(), 1e-10)
     return -0.5 * LOG_2PI - 0.5 * np.log(v) - 0.5 * ((y - m) ** 2) / v
+
+
+def student_t_log_predictive_density(
+    y_true: np.ndarray,
+    mu: np.ndarray,
+    var_obs: np.ndarray,
+    df: float = 5.0,
+) -> np.ndarray:
+    """Proper normalized Student-t(df) log-predictive density in original units.
+
+    Bounding tail sensitivity logarithmically eliminates single-outlier small-n variance-inflation
+    gaming on skewed constraints while remaining a valid normalized probability density
+    (integral == 1), preserving exact pathwise Theorem B log-loss regret bounds verbatim.
+    Uses overflow-safe log-scale evaluation for arbitrarily large finite residuals (e.g. |z| > 1e150).
+    """
+    nu = float(df)
+    if nu <= 0.0:
+        raise ValueError("df must be strictly positive")
+    y = np.asarray(y_true, dtype=np.float64).ravel()
+    m = np.asarray(mu, dtype=np.float64).ravel()
+    v = np.maximum(np.asarray(var_obs, dtype=np.float64).ravel(), 1e-10)
+    sd = np.sqrt(v)
+    abs_z = np.abs(y - m) / sd
+    norm_const = gammaln(0.5 * (nu + 1.0)) - gammaln(0.5 * nu) - 0.5 * math.log(nu * math.pi)
+    # Overflow-safe log(1 + z^2 / nu): switch to 2*log(|z|) - log(nu) + log1p(nu / z^2) for |z| > 1e8
+    large = abs_z > 1e8
+    log_term = np.empty_like(abs_z)
+    if np.any(~large):
+        z_small = abs_z[~large]
+        log_term[~large] = np.log1p((z_small * z_small) / nu)
+    if np.any(large):
+        z_big = abs_z[large]
+        log_z = np.log(z_big)
+        log_term[large] = 2.0 * log_z - math.log(nu) + np.log1p(np.exp(math.log(nu) - 2.0 * log_z))
+    return norm_const - np.log(sd) - 0.5 * (nu + 1.0) * log_term
 
 
 def predictive_diagnostics(y_true: np.ndarray, mu: np.ndarray, var_obs: np.ndarray) -> Dict[str, float]:
@@ -506,11 +543,286 @@ class TraceBalancedL15Encoder:
         return self.y_med[None, :] + self.y_scale[None, :] * g_std
 
 
+def _sample_exact_psd(
+    mu: np.ndarray,
+    cov: np.ndarray,
+    rng: np.random.Generator,
+    n_samples: int = 1,
+) -> np.ndarray:
+    """Draw exact multivariate normal samples without inflating returned PSD covariance with jitter."""
+    cov_sym = 0.5 * (cov + cov.T)
+    n = len(mu)
+    z = rng.standard_normal(size=(n, n_samples))
+    try:
+        L, _ = cho_factor(cov_sym, lower=True, check_finite=False)
+        return (mu[:, None] + np.tril(L) @ z).T
+    except np.linalg.LinAlgError:
+        vals, vecs = np.linalg.eigh(cov_sym)
+        sqrt_vals = np.sqrt(np.maximum(vals, 0.0))
+        return (mu[:, None] + (vecs * sqrt_vals[None, :]) @ z).T
+
+
 def _matern52_iso_kernel(X1: np.ndarray, X2: np.ndarray, ls: float, sf2: float) -> np.ndarray:
     sq = np.maximum(cdist(X1, X2, metric="sqeuclidean") / (ls * ls), 0.0)
     dist = np.sqrt(sq)
     sr = SQRT5 * dist
     return sf2 * (1.0 + sr + (5.0 / 3.0) * sq) * np.exp(-sr)
+
+
+# Shared weakly-informative MAP prior constants on standardized (unit-variance) targets
+MAP_LOG_SN2_MEAN = math.log(0.03)
+MAP_LOG_SN2_SD = 1.5
+MAP_LOG_SF2_MEAN = 0.0
+MAP_LOG_SF2_SD = 1.2
+MAP_LOG_LS_SD = 1.5
+
+
+class CalibratedIsoUKGP:
+    """Calibrated MAP-regularized Isotropic Matérn-5/2 Universal Kriging GP.
+
+    Unifies the isotropic source-free null (`h_low=None`, `E0_IsoAmbient`) and isotropic-residual
+    source-transfer experts (`h_low=h_ridge` / `h_krr`, `E1_Ridge_IsoRes` / `E2_KRR_IsoRes`)
+    under the EXACT SAME kernel, bounds, and weakly-informative MAP hyperparameter prior!
+    Consequently, whenever `nonneg_rho=True` hits the KKT boundary `rho = 0`, `E1`/`E2` reduce
+    bit-for-bit to `E0_IsoAmbient` — eliminating calibration asymmetry on R3.
+    """
+
+    def __init__(
+        self,
+        nonneg_rho: bool = True,
+        noise_bounds: Tuple[float, float] = (1e-3, 1.5),
+        max_iter: int = 60,
+        map_prior: bool = True,
+    ) -> None:
+        self.nonneg_rho = bool(nonneg_rho)
+        self.noise_bounds = noise_bounds
+        self.max_iter = int(max_iter)
+        self.map_prior = bool(map_prior)
+
+        self.X_train: Optional[np.ndarray] = None
+        self.h_mean: float = 0.0
+        self.h_std: float = 1.0
+        self.y_mean: float = 0.0
+        self.y_std: float = 1.0
+        self.y_norm: Optional[np.ndarray] = None
+        self.H_train: Optional[np.ndarray] = None
+        self.active_rho: bool = False
+        self.rho_orig: float = 0.0
+        self.bias_orig: float = 0.0
+        self.beta_norm: Optional[np.ndarray] = None
+        self.A_inv: Optional[np.ndarray] = None
+        self.ls_amb: float = 1.0
+        self.signal_var: float = 1.0
+        self.noise_var: float = 0.03
+        self.L_cho: Optional[Tuple[np.ndarray, bool]] = None
+        self.alpha: Optional[np.ndarray] = None
+        self.loo_mean_orig: Optional[np.ndarray] = None
+        self.loo_var_orig: Optional[np.ndarray] = None
+        self.loo_lpd: float = -1e9
+
+    def fit(self, X: np.ndarray, y: np.ndarray, h_low: Optional[np.ndarray] = None) -> "CalibratedIsoUKGP":
+        X_arr = np.atleast_2d(np.asarray(X, dtype=np.float64))
+        y_arr = np.asarray(y, dtype=np.float64).ravel()
+        n, d = X_arr.shape
+
+        self.X_train = X_arr.copy()
+        self.y_mean = float(np.mean(y_arr))
+        self.y_std = float(np.std(y_arr))
+        if self.y_std < 1e-8:
+            self.y_std = 1.0
+        y_norm = (y_arr - self.y_mean) / self.y_std
+        self.y_norm = y_norm
+
+        h_norm: Optional[np.ndarray] = None
+        if h_low is not None:
+            h_arr = np.asarray(h_low, dtype=np.float64).ravel()
+            h_std = float(np.std(h_arr))
+            if h_std > 1e-8:
+                self.h_mean = float(np.mean(h_arr))
+                self.h_std = h_std
+                h_norm = (h_arr - self.h_mean) / self.h_std
+            else:
+                self.h_mean = float(np.mean(h_arr))
+                self.h_std = 1.0
+
+        sq_x = cdist(X_arr, X_arr, metric="sqeuclidean")
+        can_use_h = h_norm is not None and n > 4
+        H_full = np.column_stack([np.ones(n, dtype=np.float64), h_norm]) if can_use_h else np.ones((n, 1), dtype=np.float64)
+        prior_log_ls = math.log(max(0.8, math.sqrt(d) * 0.5))
+
+        def _obj_and_grad(theta: np.ndarray) -> Tuple[float, np.ndarray]:
+            log_ls = float(theta[0])
+            log_sf2 = float(theta[1])
+            log_sn2 = float(theta[2])
+            ls = math.exp(log_ls)
+            sf2 = math.exp(log_sf2)
+            sn2 = math.exp(log_sn2)
+
+            sc_x = np.maximum(sq_x / (ls * ls), 0.0)
+            dist_x = np.sqrt(sc_x)
+            sr_x = SQRT5 * dist_x
+            exp_x = np.exp(-sr_x)
+            K_x = sf2 * (1.0 + sr_x + (5.0 / 3.0) * sc_x) * exp_x
+            K = K_x + (sn2 + JITTER_DIAG) * np.eye(n, dtype=np.float64)
+
+            try:
+                L = cho_factor(K, lower=True, check_finite=False)
+            except np.linalg.LinAlgError:
+                return 1e8, np.zeros_like(theta)
+
+            K_inv = cho_solve(L, np.eye(n, dtype=np.float64), check_finite=False)
+            if self.nonneg_rho and can_use_h:
+                assert h_norm is not None
+                beta_all, _, act = _fit_gls_nonneg_rho(K_inv, h_norm, y_norm)
+                resid = y_norm - (beta_all[0] + (beta_all[1] * h_norm if act else 0.0))
+            else:
+                A = H_full.T @ K_inv @ H_full + 1e-10 * np.eye(H_full.shape[1])
+                beta_u = np.linalg.solve(A, H_full.T @ (K_inv @ y_norm))
+                resid = y_norm - H_full @ beta_u
+
+            alpha = cho_solve(L, resid, check_finite=False)
+            log_det = 2.0 * float(np.sum(np.log(np.diag(L[0]))))
+            nll = 0.5 * float(resid @ alpha) + 0.5 * log_det + 0.5 * n * LOG_2PI
+
+            W = np.outer(alpha, alpha) - K_inv
+            g_sf2 = -0.5 * float(np.sum(W * K_x))
+            g_sn2 = -0.5 * sn2 * float(np.trace(W))
+            cx = sf2 * (5.0 / 3.0) * (1.0 + sr_x) * exp_x
+            g_ls = -0.5 * float(np.sum((W * cx) * sc_x))
+
+            if self.map_prior:
+                nll += (
+                    0.5 * ((log_ls - prior_log_ls) / MAP_LOG_LS_SD) ** 2
+                    + 0.5 * ((log_sf2 - MAP_LOG_SF2_MEAN) / MAP_LOG_SF2_SD) ** 2
+                    + 0.5 * ((log_sn2 - MAP_LOG_SN2_MEAN) / MAP_LOG_SN2_SD) ** 2
+                )
+                g_ls += (log_ls - prior_log_ls) / (MAP_LOG_LS_SD ** 2)
+                g_sf2 += (log_sf2 - MAP_LOG_SF2_MEAN) / (MAP_LOG_SF2_SD ** 2)
+                g_sn2 += (log_sn2 - MAP_LOG_SN2_MEAN) / (MAP_LOG_SN2_SD ** 2)
+
+            return nll, np.array([g_ls, g_sf2, g_sn2], dtype=np.float64)
+
+        log_amb_lo, log_amb_hi = math.log(0.25), math.log(max(20.0, math.sqrt(d) * 4.0))
+        log_sf_lo, log_sf_hi = math.log(0.02), math.log(10.0)
+        log_sn_lo, log_sn_hi = math.log(self.noise_bounds[0]), math.log(self.noise_bounds[1])
+
+        x0 = np.array([prior_log_ls, 0.0, MAP_LOG_SN2_MEAN], dtype=np.float64)
+        bounds = [(log_amb_lo, log_amb_hi), (log_sf_lo, log_sf_hi), (log_sn_lo, log_sn_hi)]
+        res = minimize(
+            _obj_and_grad,
+            x0,
+            method="L-BFGS-B",
+            jac=True,
+            bounds=bounds,
+            options={"maxiter": self.max_iter, "ftol": 1e-6},
+        )
+        self.ls_amb = float(math.exp(res.x[0]))
+        self.signal_var = float(math.exp(res.x[1]))
+        self.noise_var = float(math.exp(res.x[2]))
+
+        K = _matern52_iso_kernel(X_arr, X_arr, self.ls_amb, self.signal_var) + (
+            self.noise_var + JITTER_DIAG
+        ) * np.eye(n, dtype=np.float64)
+        L_cho = _safe_cholesky(K, base_jitter=1e-9)
+        self.L_cho = L_cho
+        K_inv = cho_solve(L_cho, np.eye(n, dtype=np.float64), check_finite=False)
+        K_used = L_cho[0] @ L_cho[0].T
+
+        if can_use_h:
+            assert h_norm is not None
+            if self.nonneg_rho:
+                beta_all, A_inv, act = _fit_gls_nonneg_rho(K_inv, h_norm, y_norm)
+                self.active_rho = act
+                if act:
+                    self.H_train = np.column_stack([np.ones(n, dtype=np.float64), h_norm])
+                    self.beta_norm = beta_all
+                    self.A_inv = A_inv
+                    self.rho_orig = float(beta_all[1] * self.y_std / self.h_std)
+                    self.bias_orig = float(self.y_mean + beta_all[0] * self.y_std - self.rho_orig * self.h_mean)
+                else:
+                    self.H_train = np.ones((n, 1), dtype=np.float64)
+                    self.beta_norm = np.array([beta_all[0]], dtype=np.float64)
+                    self.A_inv = A_inv
+                    self.rho_orig = 0.0
+                    self.bias_orig = float(self.y_mean + beta_all[0] * self.y_std)
+                loo_m_n, loo_v_n = _exact_per_fold_constrained_loo(K_used, K_inv, h_norm, y_norm, nonneg_rho=True)
+            else:
+                self.active_rho = True
+                self.H_train = np.column_stack([np.ones(n, dtype=np.float64), h_norm])
+                A = self.H_train.T @ K_inv @ self.H_train + 1e-10 * np.eye(2)
+                self.A_inv = np.linalg.inv(A)
+                self.beta_norm = self.A_inv @ (self.H_train.T @ (K_inv @ y_norm))
+                self.rho_orig = float(self.beta_norm[1] * self.y_std / self.h_std)
+                self.bias_orig = float(self.y_mean + self.beta_norm[0] * self.y_std - self.rho_orig * self.h_mean)
+                loo_m_n, loo_v_n = _exact_per_fold_constrained_loo(K_used, K_inv, h_norm, y_norm, nonneg_rho=False)
+        else:
+            self.active_rho = False
+            self.H_train = np.ones((n, 1), dtype=np.float64)
+            a11 = float(np.sum(K_inv)) + 1e-10
+            self.A_inv = np.array([[1.0 / a11]], dtype=np.float64)
+            b0 = float(np.sum(K_inv @ y_norm) / a11)
+            self.beta_norm = np.array([b0], dtype=np.float64)
+            self.rho_orig = 0.0
+            self.bias_orig = float(self.y_mean + b0 * self.y_std)
+            loo_m_n, loo_v_n = _exact_per_fold_constrained_loo(K_used, K_inv, None, y_norm, nonneg_rho=False)
+
+        resid = y_norm - self.H_train @ self.beta_norm
+        self.alpha = cho_solve(L_cho, resid, check_finite=False)
+        self.loo_mean_orig = self.y_mean + self.y_std * loo_m_n
+        self.loo_var_orig = np.maximum((self.y_std ** 2) * loo_v_n, 1e-8)
+        self.loo_lpd = float(np.mean(log_predictive_density(y_arr, self.loo_mean_orig, self.loo_var_orig)))
+        return self
+
+    def predict(
+        self,
+        X_test: np.ndarray,
+        h_test: Optional[np.ndarray] = None,
+        return_cov: bool = False,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        assert (
+            self.X_train is not None
+            and self.L_cho is not None
+            and self.alpha is not None
+            and self.beta_norm is not None
+            and self.H_train is not None
+            and self.A_inv is not None
+        )
+        Xt = np.atleast_2d(np.asarray(X_test, dtype=np.float64))
+        nt = len(Xt)
+        if self.active_rho:
+            if h_test is None:
+                raise ValueError("h_test is required when active_rho=True")
+            ht_n = (np.asarray(h_test, dtype=np.float64).ravel() - self.h_mean) / self.h_std
+            H_t = np.column_stack([np.ones(nt, dtype=np.float64), ht_n])
+        else:
+            H_t = np.ones((nt, 1), dtype=np.float64)
+
+        K_s = _matern52_iso_kernel(Xt, self.X_train, self.ls_amb, self.signal_var)
+        mu_norm = H_t @ self.beta_norm + K_s @ self.alpha
+        mu_orig = self.y_mean + self.y_std * mu_norm
+
+        V = cho_solve(self.L_cho, K_s.T, check_finite=False)
+        R = H_t.T - self.H_train.T @ V
+
+        if return_cov:
+            K_ss = _matern52_iso_kernel(Xt, Xt, self.ls_amb, self.signal_var)
+            cov_n = K_ss - K_s @ V + R.T @ (self.A_inv @ R)
+            cov_n = 0.5 * (cov_n + cov_n.T)
+            return mu_orig, (self.y_std ** 2) * cov_n
+
+        var_n = self.signal_var - np.sum(K_s.T * V, axis=0) + np.sum(R * (self.A_inv @ R), axis=0)
+        sd_orig = self.y_std * np.sqrt(np.maximum(var_n, 1e-10))
+        return mu_orig, sd_orig
+
+    def sample_joint(
+        self,
+        X_test: np.ndarray,
+        h_test: Optional[np.ndarray],
+        rng: np.random.Generator,
+        n_samples: int = 1,
+    ) -> np.ndarray:
+        mu, cov = self.predict(X_test, h_test=h_test, return_cov=True)
+        return _sample_exact_psd(mu, cov, rng, n_samples=n_samples)
 
 
 class HybridUniversalKrigingGP:
@@ -520,19 +832,23 @@ class HybridUniversalKrigingGP:
       k(x, x') = sigma_z^2 * k_M52_ARD(z, z') + sigma_amb^2 * k_M52_iso(x, x')
     Total covariance hyperparameters = r_eff + 4 (r_eff latent lengthscales, 1 isotropic ambient
     lengthscale, 2 amplitudes, 1 observation noise variance), plus GLS mean (b, rho >= 0).
+    Uses the exact matched weakly-informative MAP prior on (ls_amb, sf2_z+sf2_amb, sn2) as
+    `CalibratedIsoUKGP` so small-n prequential steps never suffer noise_var -> 1e-5 collapses.
     """
 
     def __init__(
         self,
         nonneg_rho: bool = True,
         ls_bounds: Tuple[float, float] = (0.05, 20.0),
-        noise_bounds: Tuple[float, float] = (1e-5, 0.5),
+        noise_bounds: Tuple[float, float] = (1e-3, 1.5),
         max_iter: int = 70,
+        map_prior: bool = True,
     ) -> None:
         self.nonneg_rho = bool(nonneg_rho)
         self.ls_bounds = ls_bounds
         self.noise_bounds = noise_bounds
         self.max_iter = int(max_iter)
+        self.map_prior = bool(map_prior)
 
         self.Z_train: Optional[np.ndarray] = None
         self.X_train: Optional[np.ndarray] = None
@@ -551,7 +867,7 @@ class HybridUniversalKrigingGP:
         self.ls_amb: float = 1.0
         self.sf2_z: float = 0.5
         self.sf2_amb: float = 0.5
-        self.noise_var: float = 1e-2
+        self.noise_var: float = 0.03
         self.L_cho: Optional[Tuple[np.ndarray, bool]] = None
         self.alpha: Optional[np.ndarray] = None
         self.loo_mean_orig: Optional[np.ndarray] = None
@@ -592,13 +908,21 @@ class HybridUniversalKrigingGP:
         sq_x = cdist(X_arr, X_arr, metric="sqeuclidean")
         can_use_h = h_norm is not None and n > 4
         H_full = np.column_stack([np.ones(n, dtype=np.float64), h_norm]) if can_use_h else np.ones((n, 1), dtype=np.float64)
+        prior_log_lsz = math.log(max(0.4, min(3.0, math.sqrt(r) * 0.45)))
+        prior_log_lsa = math.log(max(0.8, math.sqrt(d) * 0.5))
 
         def _nll_and_grad(theta: np.ndarray) -> Tuple[float, np.ndarray]:
-            ls_z = np.exp(theta[:r])
-            ls_amb = math.exp(float(theta[r]))
-            sf2_z = math.exp(float(theta[r + 1]))
-            sf2_amb = math.exp(float(theta[r + 2]))
-            sn2 = math.exp(float(theta[r + 3]))
+            log_ls_z = theta[:r]
+            log_ls_amb = float(theta[r])
+            log_sf2_z = float(theta[r + 1])
+            log_sf2_amb = float(theta[r + 2])
+            log_sn2 = float(theta[r + 3])
+
+            ls_z = np.exp(log_ls_z)
+            ls_amb = math.exp(log_ls_amb)
+            sf2_z = math.exp(log_sf2_z)
+            sf2_amb = math.exp(log_sf2_amb)
+            sn2 = math.exp(log_sn2)
 
             inv_lsz2 = 1.0 / (ls_z ** 2)
             sc_z = np.maximum(np.einsum("ijk,k->ij", diff_sq_z, inv_lsz2), 0.0)
@@ -644,6 +968,22 @@ class HybridUniversalKrigingGP:
             cx = sf2_amb * (5.0 / 3.0) * (1.0 + sr_x) * exp_x
             g_ls_amb = -0.5 * float(np.sum((W * cx) * sc_x))
 
+            if self.map_prior:
+                sf2_tot = sf2_z + sf2_amb
+                log_sf2_tot = math.log(sf2_tot)
+                nll += (
+                    0.5 * float(np.sum(((log_ls_z - prior_log_lsz) / MAP_LOG_LS_SD) ** 2))
+                    + 0.5 * ((log_ls_amb - prior_log_lsa) / MAP_LOG_LS_SD) ** 2
+                    + 0.5 * ((log_sf2_tot - MAP_LOG_SF2_MEAN) / MAP_LOG_SF2_SD) ** 2
+                    + 0.5 * ((log_sn2 - MAP_LOG_SN2_MEAN) / MAP_LOG_SN2_SD) ** 2
+                )
+                g_ls_z = g_ls_z + (log_ls_z - prior_log_lsz) / (MAP_LOG_LS_SD ** 2)
+                g_ls_amb += (log_ls_amb - prior_log_lsa) / (MAP_LOG_LS_SD ** 2)
+                d_tot = (log_sf2_tot - MAP_LOG_SF2_MEAN) / (MAP_LOG_SF2_SD ** 2)
+                g_sf2_z += d_tot * (sf2_z / sf2_tot)
+                g_sf2_amb += d_tot * (sf2_amb / sf2_tot)
+                g_sn2 += (log_sn2 - MAP_LOG_SN2_MEAN) / (MAP_LOG_SN2_SD ** 2)
+
             grad = np.concatenate([g_ls_z, [g_ls_amb, g_sf2_z, g_sf2_amb, g_sn2]])
             return nll, grad
 
@@ -652,11 +992,9 @@ class HybridUniversalKrigingGP:
         log_sf_lo, log_sf_hi = math.log(1e-3), math.log(10.0)
         log_sn_lo, log_sn_hi = math.log(self.noise_bounds[0]), math.log(self.noise_bounds[1])
 
-        init_lsz = math.log(max(0.4, min(3.0, math.sqrt(r) * 0.45)))
-        init_lsa = math.log(max(0.8, math.sqrt(d) * 0.5))
         x0 = np.concatenate([
-            np.full(r, init_lsz),
-            [init_lsa, math.log(0.4), math.log(0.2), math.log(1e-2)],
+            np.full(r, prior_log_lsz),
+            [prior_log_lsa, math.log(0.4), math.log(0.4), MAP_LOG_SN2_MEAN],
         ])
         bounds = (
             [(log_ls_lo, log_ls_hi)] * r
@@ -718,9 +1056,9 @@ class HybridUniversalKrigingGP:
         else:
             self.active_rho = False
             self.H_train = np.ones((n, 1), dtype=np.float64)
-            s_inv = float(np.sum(K_inv))
-            self.A_inv = np.array([[1.0 / max(s_inv, 1e-10)]], dtype=np.float64)
-            b0 = float(np.sum(K_inv @ y_norm) / max(s_inv, 1e-10))
+            a11 = float(np.sum(K_inv)) + 1e-10
+            self.A_inv = np.array([[1.0 / a11]], dtype=np.float64)
+            b0 = float(np.sum(K_inv @ y_norm) / a11)
             self.beta_norm = np.array([b0], dtype=np.float64)
             self.rho_orig = 0.0
             self.bias_orig = float(self.y_mean + b0 * self.y_std)
@@ -794,10 +1132,7 @@ class HybridUniversalKrigingGP:
         n_samples: int = 1,
     ) -> np.ndarray:
         mu, cov = self.predict(Z_test, X_test, h_test=h_test, return_cov=True)
-        n = len(mu)
-        L, _ = _safe_cholesky(cov, base_jitter=1e-7 * max(float(np.mean(np.diag(cov))), 1e-6))
-        z = rng.standard_normal(size=(n, n_samples))
-        return (mu[:, None] + L @ z).T
+        return _sample_exact_psd(mu, cov, rng, n_samples=n_samples)
 
 
 class PrequentialExpertWeights:
@@ -806,41 +1141,97 @@ class PrequentialExpertWeights:
     Maintains log-weights `log_w_k = log(pi_{k,0}) + sum_{s} log p_{k,s}(y_s | D_s)`
     with NO arbitrary tempering, forgetting, or zero-snapping so the cumulative
     mixture log-loss satisfies:
-      sum_s -log q_s(y_s) <= sum_s -log p_{0,s}(y_s) + log(1 / pi_{0,0}).
+      - Against every individual expert k:
+          sum_s -log q_s(y_s) <= sum_s -log p_{k,s}(y_s) + log(1 / pi_{k,0})
+      - Against the entire null family M_0 (prior mass Pi_0 = sum_{k in M_0} pi_{k,0}):
+          sum_s -log q_s(y_s) <= sum_s -log q_{0,s}(y_s) + log(1 / Pi_0).
     """
 
-    def __init__(self, expert_names: Sequence[str], null_prior: float = 0.80) -> None:
+    def __init__(
+        self,
+        expert_names: Sequence[str],
+        null_prior: float = 0.80,
+        *,
+        prior_weights: Optional[Sequence[float]] = None,
+        null_indices: Sequence[int] = (0,),
+    ) -> None:
         self.expert_names = list(expert_names)
         k = len(self.expert_names)
         if k < 1:
             raise ValueError("Need at least one expert")
-        if k == 1:
-            priors = np.array([1.0], dtype=np.float64)
+        self.null_indices = tuple(sorted(set(int(i) for i in null_indices)))
+        if not self.null_indices or any(i < 0 or i >= k for i in self.null_indices):
+            raise ValueError("Invalid null_indices")
+        if prior_weights is not None:
+            priors = np.asarray(prior_weights, dtype=np.float64).ravel()
+            if len(priors) != k or np.any(priors <= 0.0):
+                raise ValueError("prior_weights must be strictly positive with length == len(expert_names)")
+            priors = priors / float(np.sum(priors))
+        elif k == len(self.null_indices):
+            priors = np.full(k, 1.0 / float(k), dtype=np.float64)
         else:
-            rem = (1.0 - float(null_prior)) / float(k - 1)
-            priors = np.array([float(null_prior)] + [rem] * (k - 1), dtype=np.float64)
+            n_null = len(self.null_indices)
+            n_src = k - n_null
+            priors = np.empty(k, dtype=np.float64)
+            null_set = set(self.null_indices)
+            for idx in range(k):
+                priors[idx] = (float(null_prior) / float(n_null)) if idx in null_set else ((1.0 - float(null_prior)) / float(n_src))
         self.priors = priors
-        self.log_weights = np.log(np.maximum(priors, 1e-30))
+        self.null_prior_mass = float(np.sum(priors[list(self.null_indices)]))
+        self.src_indices = tuple(i for i in range(k) if i not in set(self.null_indices))
+        self.log_weights = np.log(priors)
+        self.log_weights = self.log_weights - float(logsumexp(self.log_weights))
+        # Exact null-only mixture tracker for family-level Theorem B verification
+        null_p = priors[list(self.null_indices)]
+        null_p = null_p / float(np.sum(null_p))
+        self.null_log_weights = np.log(null_p)
+        self.null_log_weights = self.null_log_weights - float(logsumexp(self.null_log_weights))
         self.cum_expert_loglik = np.zeros(k, dtype=np.float64)
         self.cum_mixture_loglik: float = 0.0
+        self.cum_null_mixture_loglik: float = 0.0
         self.n_updates: int = 0
 
     @property
     def weights(self) -> np.ndarray:
-        lw = self.log_weights - float(np.max(self.log_weights))
-        w = np.exp(lw)
-        return w / float(np.sum(w))
+        lw = self.log_weights - float(logsumexp(self.log_weights))
+        return np.exp(lw)
+
+    @property
+    def null_mass(self) -> float:
+        lw = self.log_weights - float(logsumexp(self.log_weights))
+        return float(math.exp(float(logsumexp(lw[list(self.null_indices)]))))
+
+    @property
+    def non_null_mass(self) -> float:
+        if not self.src_indices:
+            return 0.0
+        lw = self.log_weights - float(logsumexp(self.log_weights))
+        return float(math.exp(float(logsumexp(lw[list(self.src_indices)]))))
 
     def update(self, step_log_densities: np.ndarray) -> Tuple[np.ndarray, float]:
-        """Update with vector `log p_{k,s}(y_s)` produced BEFORE observing `y_s` (exact log-space)."""
+        """Update with vector `log p_{k,s}(y_s)` produced BEFORE observing `y_s` (exact shift-invariant log-space)."""
         lp = np.asarray(step_log_densities, dtype=np.float64).ravel()
         if len(lp) != len(self.expert_names):
             raise ValueError("step_log_densities length mismatch")
-        # Exact normalized log-weights BEFORE observing y_s (zero underflow/floor distortion!)
+        # Shift by max(lp) when updating normalized log-weights so equal huge shifts (e.g. -1e16)
+        # NEVER erase prior odds via float64 precision absorption!
+        lp_max = float(np.max(lp))
+        lp_rel = lp - lp_max
         log_w_before = self.log_weights - float(logsumexp(self.log_weights))
-        mix_lp = float(logsumexp(log_w_before + lp))
+        mix_lp = lp_max + float(logsumexp(log_w_before + lp_rel))
+
+        lp_null = lp[list(self.null_indices)]
+        lp_null_max = float(np.max(lp_null))
+        lp_null_rel = lp_null - lp_null_max
+        log_wn_before = self.null_log_weights - float(logsumexp(self.null_log_weights))
+        null_mix_lp = lp_null_max + float(logsumexp(log_wn_before + lp_null_rel))
+
         self.cum_mixture_loglik += mix_lp
+        self.cum_null_mixture_loglik += null_mix_lp
         self.cum_expert_loglik += lp
-        self.log_weights += lp
+        new_lw = log_w_before + lp_rel
+        self.log_weights = new_lw - float(logsumexp(new_lw))
+        new_lwn = log_wn_before + lp_null_rel
+        self.null_log_weights = new_lwn - float(logsumexp(new_lwn))
         self.n_updates += 1
         return self.weights, mix_lp

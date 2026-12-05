@@ -1,16 +1,20 @@
-"""Phase 0v2 Stage D — Prediction & Evaluation Identification Discovery Runner (Option B(i)).
+"""Phase 0v2 Stage D (v2) — Calibrated Null Family & Evaluation Identification Runner (Option B(i)).
 
 Runs strictly on discovery seeds (0, 1, 2) across 4 R1 + 2 R3 cells (18 independent shards)
 on `node001-node006` via `scheduleurm` (`vram=0`, single-threaded).
 
-Measures with matched observation-predictive variance v_y(x) = v_f(x) + s_y^2 * (noise_var + 1e-7):
-  1. Low-fi learning curve across nested Sobol prefixes N_low in {50, 100, 600}.
-  2. Exogenous HF designs n in {10, 15, 40} x N_low in {100, 600}:
-       - Fixed-hyperparameter conditional LOO vs Full fold-refitted CV vs Chronological Prequential
-       - Held-out 200-pt Uniform AND 200-pt Local TR candidate-distribution test sets (training-info only!)
-       - Decomposed metrics: mean_lpd, mean_log_var, mean_z2, cov90, cov95, mse, r2, pfeas_brier
-  3. Adaptive BO trajectory replay from archived `phase0_kill_gate_v1` SCBO-q1 shards on the cluster,
-     verifying exact Theorem B pathwise log-loss bound and HF10/HF15/HF40 prequential weights on R1 & R3.
+Upgrades Stage D v1 after discovering that unregularized 50-60D ARD E0 allowed E3_L15_HybridRes
+to win R3 via kernel-calibration asymmetry and small-t MLE noise_var -> 1e-5 collapses:
+  - Calibrated Null Family M_0 (prior mass 0.80):
+      * E0_IsoAmbient (0.40): MAP-regularized Isotropic Matern-5/2 GP (`CalibratedIsoUKGP`, h_low=None)
+      * E0_RegAmbientSAAS (0.40): 4-grid MAP SAAS GP (`SAASMatern52GP`)
+  - Matched Source Transfer Family M_S (prior mass 0.20 -> 0.20/3 each):
+      * E1_Ridge_IsoRes: `CalibratedIsoUKGP(h_low=h_ridge)` — EXACTLY nests E0_IsoAmbient at rho=0
+      * E2_KRR_IsoRes: `CalibratedIsoUKGP(h_low=h_krr)` — EXACTLY nests E0_IsoAmbient at rho=0
+      * E3_L15_HybridRes: `HybridUniversalKrigingGP` with matched weakly-informative MAP prior
+  - Also evaluates diagnostic references (`E0_AmbientGP` unreg ARD, `E3_L15_PureLatent`) and the
+    matched 4-expert `AmbientOnly` bank (`E0_Iso + E0_SAAS + E1_Ridge + E2_KRR`, prior 0.4/0.4/0.1/0.1).
+  - Explicitly excludes deterministic StochNet working capital `c3` from `expensive_con_indices` (`[0,1,2]`).
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from src.benchmarks import build_benchmark, make_rng
 from src.models.gp_core import ExactMatern52GP, SAASMatern52GP, UniversalKrigingGP
 from src.models.l15_stalactite import L15ManifoldEncoder
 from src.models.prequential_bank import (
+    CalibratedIsoUKGP,
     HybridUniversalKrigingGP,
     KRRLowFiSurrogate,
     PrequentialExpertWeights,
@@ -52,6 +57,7 @@ from src.models.prequential_bank import (
     log_predictive_density,
     predict_obs_moments,
     predictive_diagnostics,
+    student_t_log_predictive_density,
 )
 from src.optimizers.arms import _best_anchor_from_highfi, _generate_tr_candidates
 
@@ -66,22 +72,46 @@ STAGE_D_MATRIX: List[Tuple[str, str]] = [
 
 STAGE_D_SEEDS: Tuple[int, ...] = (0, 1, 2)
 
-EXPERT_NAMES: Tuple[str, ...] = (
-    "E0_AmbientGP",
+SOURCE_FREE_EXPERTS: Tuple[str, ...] = (
+    "E0_IsoAmbient",
     "E0_RegAmbientSAAS",
-    "E1_Ridge_AmbientRes",
-    "E2_KRR_AmbientRes",
+    "E0_AmbientGP",
+)
+
+SOURCE_DEP_EXPERTS: Tuple[str, ...] = (
+    "E1_Ridge_IsoRes",
+    "E2_KRR_IsoRes",
     "E3_L15_HybridRes",
     "E3_L15_PureLatent",
 )
 
-# Pre-declared 4-expert Stage-P bank (excluding E0_SAAS and PureLatent ablation from online mixture)
+EXPERT_NAMES: Tuple[str, ...] = SOURCE_FREE_EXPERTS + SOURCE_DEP_EXPERTS
+
+# Pre-declared Calibrated 5-Expert Bank: 0.40 Iso + 0.40 SAAS = 0.80 Null Family vs 0.20/3 each Source
 BANK_EXPERTS: Tuple[str, ...] = (
-    "E0_AmbientGP",
-    "E1_Ridge_AmbientRes",
-    "E2_KRR_AmbientRes",
+    "E0_IsoAmbient",
+    "E0_RegAmbientSAAS",
+    "E1_Ridge_IsoRes",
+    "E2_KRR_IsoRes",
     "E3_L15_HybridRes",
 )
+BANK_NULL_INDICES: Tuple[int, ...] = (0, 1)
+
+# Matched Ambient-Only Bank (drops ONLY E3_L15_HybridRes -> 0.40 Iso, 0.40 SAAS, 0.10 Ridge, 0.10 KRR)
+AMBIENT_BANK_EXPERTS: Tuple[str, ...] = (
+    "E0_IsoAmbient",
+    "E0_RegAmbientSAAS",
+    "E1_Ridge_IsoRes",
+    "E2_KRR_IsoRes",
+)
+AMBIENT_BANK_NULL_INDICES: Tuple[int, ...] = (0, 1)
+
+
+def expensive_con_indices(domain: str, n_con: int) -> List[int]:
+    """Return expensive constraint indices (excludes deterministic working-capital c3 on StochNet)."""
+    if domain == "StochNet60D_MF":
+        return [0, 1, 2]
+    return list(range(int(n_con)))
 
 
 def _sobol_pts(dim: int, n: int, seed: int) -> np.ndarray:
@@ -128,23 +158,29 @@ def _fit_one_expert(
     name: str,
     X_tr: np.ndarray,
     y_tr: np.ndarray,
-    Z_tr: np.ndarray,
-    h_ridge_tr: np.ndarray,
-    h_krr_tr: np.ndarray,
-    h_l15_tr: np.ndarray,
-    max_iter: int = 55,
+    Z_tr: Optional[np.ndarray],
+    h_ridge_tr: Optional[np.ndarray],
+    h_krr_tr: Optional[np.ndarray],
+    h_l15_tr: Optional[np.ndarray],
+    max_iter: int = 50,
 ) -> Any:
-    if name == "E0_AmbientGP":
-        return ExactMatern52GP(ard=True, max_iter=max_iter).fit(X_tr, y_tr)
+    if name == "E0_IsoAmbient":
+        return CalibratedIsoUKGP(nonneg_rho=True, max_iter=max_iter, map_prior=True).fit(X_tr, y_tr, h_low=None)
     if name == "E0_RegAmbientSAAS":
         return SAASMatern52GP(max_iter=max_iter).fit(X_tr, y_tr)
-    if name == "E1_Ridge_AmbientRes":
-        return UniversalKrigingGP(ard=True, nonneg_rho=True, max_iter=max_iter).fit(X_tr, y_tr, h_low=h_ridge_tr)
-    if name == "E2_KRR_AmbientRes":
-        return UniversalKrigingGP(ard=True, nonneg_rho=True, max_iter=max_iter).fit(X_tr, y_tr, h_low=h_krr_tr)
+    if name == "E0_AmbientGP":
+        return ExactMatern52GP(ard=True, max_iter=max_iter).fit(X_tr, y_tr)
+    if name == "E1_Ridge_IsoRes":
+        return CalibratedIsoUKGP(nonneg_rho=True, max_iter=max_iter, map_prior=True).fit(X_tr, y_tr, h_low=h_ridge_tr)
+    if name == "E2_KRR_IsoRes":
+        return CalibratedIsoUKGP(nonneg_rho=True, max_iter=max_iter, map_prior=True).fit(X_tr, y_tr, h_low=h_krr_tr)
     if name == "E3_L15_HybridRes":
-        return HybridUniversalKrigingGP(nonneg_rho=True, max_iter=max_iter).fit(Z_tr, X_tr, y_tr, h_low=h_l15_tr)
+        assert Z_tr is not None
+        return HybridUniversalKrigingGP(nonneg_rho=True, max_iter=max_iter, map_prior=True).fit(
+            Z_tr, X_tr, y_tr, h_low=h_l15_tr
+        )
     if name == "E3_L15_PureLatent":
+        assert Z_tr is not None
         return UniversalKrigingGP(ard=True, nonneg_rho=True, max_iter=max_iter).fit(Z_tr, y_tr, h_low=h_l15_tr)
     raise ValueError(f"Unknown expert {name!r}")
 
@@ -153,16 +189,16 @@ def _predict_one_expert_obs(
     name: str,
     model: Any,
     X_te: np.ndarray,
-    Z_te: np.ndarray,
-    h_ridge_te: np.ndarray,
-    h_krr_te: np.ndarray,
-    h_l15_te: np.ndarray,
+    Z_te: Optional[np.ndarray],
+    h_ridge_te: Optional[np.ndarray],
+    h_krr_te: Optional[np.ndarray],
+    h_l15_te: Optional[np.ndarray],
 ) -> Tuple[np.ndarray, np.ndarray]:
-    if name in ("E0_AmbientGP", "E0_RegAmbientSAAS"):
+    if name in ("E0_IsoAmbient", "E0_RegAmbientSAAS", "E0_AmbientGP"):
         return predict_obs_moments(model, X_te)
-    if name == "E1_Ridge_AmbientRes":
+    if name == "E1_Ridge_IsoRes":
         return predict_obs_moments(model, X_te, h_test=h_ridge_te)
-    if name == "E2_KRR_AmbientRes":
+    if name == "E2_KRR_IsoRes":
         return predict_obs_moments(model, X_te, h_test=h_krr_te)
     if name == "E3_L15_HybridRes":
         return predict_obs_moments(model, X_te, Z_test=Z_te, h_test=h_l15_te)
@@ -175,12 +211,12 @@ def _run_full_refit_cv(
     name: str,
     X: np.ndarray,
     y: np.ndarray,
-    Z: np.ndarray,
-    h_ridge: np.ndarray,
-    h_krr: np.ndarray,
-    h_l15: np.ndarray,
+    Z: Optional[np.ndarray],
+    h_ridge: Optional[np.ndarray],
+    h_krr: Optional[np.ndarray],
+    h_l15: Optional[np.ndarray],
     n_folds: int,
-    max_iter: int = 45,
+    max_iter: int = 40,
 ) -> Dict[str, float]:
     """True fold-refitted CV (refits normalization + hyperparameters strictly inside each training fold)."""
     n = len(y)
@@ -191,96 +227,164 @@ def _run_full_refit_cv(
         tr = np.ones(n, dtype=bool)
         tr[fidx] = False
         m = _fit_one_expert(
-            name, X[tr], y[tr], Z[tr], h_ridge[tr], h_krr[tr], h_l15[tr], max_iter=max_iter
+            name,
+            X[tr],
+            y[tr],
+            (Z[tr] if Z is not None else None),
+            (h_ridge[tr] if h_ridge is not None else None),
+            (h_krr[tr] if h_krr is not None else None),
+            (h_l15[tr] if h_l15 is not None else None),
+            max_iter=max_iter,
         )
         mu, var = _predict_one_expert_obs(
-            name, m, X[fidx], Z[fidx], h_ridge[fidx], h_krr[fidx], h_l15[fidx]
+            name,
+            m,
+            X[fidx],
+            (Z[fidx] if Z is not None else None),
+            (h_ridge[fidx] if h_ridge is not None else None),
+            (h_krr[fidx] if h_krr is not None else None),
+            (h_l15[fidx] if h_l15 is not None else None),
         )
         oof_mu[fidx] = mu
         oof_var[fidx] = var
     return predictive_diagnostics(y, oof_mu, oof_var)
 
 
-def _run_chronological_prequential(
-    experts: Sequence[str],
+def _compute_preq_trace_single(
+    name: str,
     X: np.ndarray,
     y: np.ndarray,
-    Z: np.ndarray,
-    h_ridge: np.ndarray,
-    h_krr: np.ndarray,
-    h_l15: np.ndarray,
-    burn_in: int = 5,
+    Z: Optional[np.ndarray],
+    h_ridge: Optional[np.ndarray],
+    h_krr: Optional[np.ndarray],
+    h_l15: Optional[np.ndarray],
+    burn_in: int = 8,
+    max_iter: int = 40,
+    preq_df: float = 5.0,
+) -> Dict[str, np.ndarray]:
+    """Chronological one-step-ahead Student-t(df) trace for a single expert over t = burn_in..len(y)-1."""
+    n = len(y)
+    lps: List[float] = []
+    mus: List[float] = []
+    vars_: List[float] = []
+    rhos: List[float] = []
+    for t in range(burn_in, n):
+        m = _fit_one_expert(
+            name,
+            X[:t],
+            y[:t],
+            (Z[:t] if Z is not None else None),
+            (h_ridge[:t] if h_ridge is not None else None),
+            (h_krr[:t] if h_krr is not None else None),
+            (h_l15[:t] if h_l15 is not None else None),
+            max_iter=max_iter,
+        )
+        mu_t, var_t = _predict_one_expert_obs(
+            name,
+            m,
+            X[t : t + 1],
+            (Z[t : t + 1] if Z is not None else None),
+            (h_ridge[t : t + 1] if h_ridge is not None else None),
+            (h_krr[t : t + 1] if h_krr is not None else None),
+            (h_l15[t : t + 1] if h_l15 is not None else None),
+        )
+        lp = float(student_t_log_predictive_density(y[t : t + 1], mu_t, var_t, df=preq_df)[0])
+        lps.append(lp)
+        mus.append(float(mu_t[0]))
+        vars_.append(float(var_t[0]))
+        rhos.append(float(getattr(m, "rho_orig", 0.0)))
+    return {
+        "lp": np.asarray(lps, dtype=np.float64),
+        "mu": np.asarray(mus, dtype=np.float64),
+        "var": np.asarray(vars_, dtype=np.float64),
+        "rho": np.asarray(rhos, dtype=np.float64),
+    }
+
+
+def _score_bank_from_traces(
+    traces: Dict[str, Dict[str, np.ndarray]],
+    y: np.ndarray,
+    *,
+    burn_in: int = 8,
     checkpoints: Sequence[int] = (10, 15, 40),
     null_prior: float = 0.80,
-    max_iter: int = 45,
 ) -> Dict[str, Any]:
-    """Strict chronological one-step-ahead prequential scoring (burn_in..len(y)-1).
-
-    At each step t >= burn_in, fits every expert strictly on D_t = [0:t] (past-only normalization),
-    scores log p_{k,t}(y_t) BEFORE revealing y_t, and updates exact Theorem B online weights.
-    """
+    """Assemble exact Theorem B bank weights & diagnostics at checkpoints from cached expert traces."""
     n = len(y)
-    k_all = len(experts)
-    bank_indices = [experts.index(nm) for nm in BANK_EXPERTS if nm in experts]
-    bank_names = [experts[i] for i in bank_indices]
-    tracker = PrequentialExpertWeights(bank_names, null_prior=null_prior)
-
-    step_lpd: Dict[str, List[float]] = {nm: [] for nm in experts}
-    step_mu: Dict[str, List[float]] = {nm: [] for nm in experts}
-    step_var: Dict[str, List[float]] = {nm: [] for nm in experts}
-    step_y: List[float] = []
+    tracker_full = PrequentialExpertWeights(BANK_EXPERTS, null_prior=null_prior, null_indices=BANK_NULL_INDICES)
+    tracker_amb = PrequentialExpertWeights(
+        AMBIENT_BANK_EXPERTS, null_prior=null_prior, null_indices=AMBIENT_BANK_NULL_INDICES
+    )
+    all_names = [nm for nm in EXPERT_NAMES if nm in traces]
     ckpt_records: Dict[str, Any] = {}
 
-    for t in range(burn_in, n):
-        lp_vec = np.zeros(k_all, dtype=np.float64)
-        for idx, nm in enumerate(experts):
-            m = _fit_one_expert(
-                nm, X[:t], y[:t], Z[:t], h_ridge[:t], h_krr[:t], h_l15[:t], max_iter=max_iter
-            )
-            mu_t, var_t = _predict_one_expert_obs(
-                nm,
-                m,
-                X[t : t + 1],
-                Z[t : t + 1],
-                h_ridge[t : t + 1],
-                h_krr[t : t + 1],
-                h_l15[t : t + 1],
-            )
-            lp = float(log_predictive_density(y[t : t + 1], mu_t, var_t)[0])
-            lp_vec[idx] = lp
-            step_lpd[nm].append(lp)
-            step_mu[nm].append(float(mu_t[0]))
-            step_var[nm].append(float(var_t[0]))
+    for step_idx, t in enumerate(range(burn_in, n)):
+        lp_full = np.array([traces[nm]["lp"][step_idx] for nm in BANK_EXPERTS], dtype=np.float64)
+        lp_amb = np.array([traces[nm]["lp"][step_idx] for nm in AMBIENT_BANK_EXPERTS], dtype=np.float64)
+        w_full, _ = tracker_full.update(lp_full)
+        w_amb, _ = tracker_amb.update(lp_amb)
 
-        step_y.append(float(y[t]))
-        w_after, _ = tracker.update(lp_vec[bank_indices])
-
-        step_n = t + 1  # number of revealed observations after step t
+        step_n = t + 1
         if step_n in checkpoints:
-            y_arr = np.asarray(step_y, dtype=np.float64)
-            per_exp = {
-                nm: predictive_diagnostics(
-                    y_arr,
-                    np.asarray(step_mu[nm], dtype=np.float64),
-                    np.asarray(step_var[nm], dtype=np.float64),
+            y_slice = y[burn_in:step_n]
+            per_exp = {}
+            for nm in all_names:
+                diag = predictive_diagnostics(
+                    y_slice,
+                    traces[nm]["mu"][: step_idx + 1],
+                    traces[nm]["var"][: step_idx + 1],
                 )
-                for nm in experts
-            }
-            e0_cum = float(tracker.cum_expert_loglik[0])
-            mix_cum = float(tracker.cum_mixture_loglik)
-            # Theorem B exact check: -mix_cum <= -e0_cum + log(1/null_prior)
-            regret_vs_e0 = (-mix_cum) - (-e0_cum)
-            bound_val = math.log(1.0 / null_prior)
+                diag["mean_lpd_student_t"] = float(np.mean(traces[nm]["lp"][: step_idx + 1]))
+                per_exp[nm] = diag
+            # Theorem B exact checks against BOTH individual nulls AND the Null Family mixture M_0
+            mix_cum = float(tracker_full.cum_mixture_loglik)
+            null_mix_cum = float(tracker_full.cum_null_mixture_loglik)
+            regret_vs_null_mix = (-mix_cum) - (-null_mix_cum)
+            bound_null_mix = math.log(1.0 / tracker_full.null_prior_mass)
+            indiv_ok = all(
+                ((-mix_cum) - (-float(tracker_full.cum_expert_loglik[ni])))
+                <= math.log(1.0 / float(tracker_full.priors[ni])) + 1e-9
+                for ni in BANK_NULL_INDICES
+            )
+            amb_regret = (-float(tracker_amb.cum_mixture_loglik)) - (-float(tracker_amb.cum_null_mixture_loglik))
+            amb_bound = math.log(1.0 / tracker_amb.null_prior_mass)
+            thm_ok = bool(
+                regret_vs_null_mix <= bound_null_mix + 1e-9
+                and indiv_ok
+                and amb_regret <= amb_bound + 1e-9
+            )
+
+            # Source vs Null cumulative log-likelihood deltas (key HF15 probe signals!)
+            null_cums = [float(tracker_full.cum_expert_loglik[i]) for i in BANK_NULL_INDICES]
+            src_cums = [float(tracker_full.cum_expert_loglik[i]) for i in range(len(BANK_EXPERTS)) if i not in BANK_NULL_INDICES]
+            amb_src_cums = [float(tracker_amb.cum_expert_loglik[i]) for i in range(len(AMBIENT_BANK_EXPERTS)) if i not in AMBIENT_BANK_NULL_INDICES]
+
             ckpt_records[f"n_{step_n}"] = {
-                "n_scored": int(len(step_y)),
+                "n_scored": int(len(y_slice)),
                 "experts": per_exp,
-                "bank_weights": {bn: float(w_after[i]) for i, bn in enumerate(bank_names)},
-                "bank_non_null_mass": float(1.0 - w_after[0]),
-                "cum_loglik_e0": e0_cum,
+                "bank_weights": {bn: float(w_full[i]) for i, bn in enumerate(BANK_EXPERTS)},
+                "bank_non_null_mass": float(tracker_full.non_null_mass),
+                "ambient_bank_weights": {bn: float(w_amb[i]) for i, bn in enumerate(AMBIENT_BANK_EXPERTS)},
+                "ambient_bank_non_null_mass": float(tracker_amb.non_null_mass),
+                "cum_loglik_null_mix": null_mix_cum,
                 "cum_loglik_mix": mix_cum,
-                "theorem_b_regret_vs_e0": float(regret_vs_e0),
-                "theorem_b_upper_bound": float(bound_val),
-                "theorem_b_holds": bool(regret_vs_e0 <= bound_val + 1e-9),
+                "cum_loglik_best_null": float(max(null_cums)),
+                "cum_loglik_best_src": float(max(src_cums)),
+                "cum_loglik_best_amb_src": float(max(amb_src_cums)),
+                "dll_src_vs_null_mix": float(max(src_cums) - null_mix_cum),
+                "dll_src_vs_best_null": float(max(src_cums) - max(null_cums)),
+                "dll_amb_src_vs_null_mix": float(max(amb_src_cums) - float(tracker_amb.cum_null_mixture_loglik)),
+                "dll_amb_src_vs_best_null": float(max(amb_src_cums) - max(null_cums)),
+                "max_rho_step": float(
+                    max(
+                        traces["E1_Ridge_IsoRes"]["rho"][step_idx],
+                        traces["E2_KRR_IsoRes"]["rho"][step_idx],
+                        traces["E3_L15_HybridRes"]["rho"][step_idx],
+                    )
+                ),
+                "theorem_b_regret_vs_null_mix": float(regret_vs_null_mix),
+                "theorem_b_upper_bound": float(bound_null_mix),
+                "theorem_b_holds": thm_ok,
             }
 
     return ckpt_records
@@ -293,57 +397,98 @@ def run_stage_d_shard(
     *,
     v1_shards_dir: Optional[Path] = None,
     n_test: int = 200,
-    max_iter: int = 50,
+    max_iter: int = 45,
+    burn_in: int = 8,
+    preq_df: float = 5.0,
     n_hi_checkpoints: Tuple[int, ...] = (10, 15, 40),
     n_low_sizes: Tuple[int, ...] = (100, 600),
 ) -> Dict[str, Any]:
-    """Execute complete Stage D discovery diagnostics for one `(domain, regime, seed)`."""
+    """Execute complete Stage D v2 discovery diagnostics for one `(domain, regime, seed)`."""
     t0 = time.perf_counter()
     bench = build_benchmark(domain, regime, seed)
     d = bench.dim
     m = bench.n_con
+    exp_cons = expensive_con_indices(domain, m)
     max_n_hi = max(n_hi_checkpoints)
     max_n_low = max(n_low_sizes)
 
-    # Nested Sobol low-fi prefix pool (50, 100, 600 share exact prefixes!)
+    # Nested Sobol low-fi prefix pool (50, 100, 200, 600 share exact prefixes!)
+    # STRICT ISOLATION (Codex audit fix): slice G_low to `exp_cons` BEFORE fitting ANY low-fi
+    # surrogate or shared L15 encoder so deterministic StochNet c3 NEVER leaks into neural weights
+    # or the active-subspace Jacobian Gram matrix!
     X_low_all = _sobol_pts(d, max(600, max_n_low), seed * 101 + 91)
-    _, G_low_all = bench.eval_lowfi_raw(X_low_all, make_rng(seed * 2027 + 17))
+    _, G_low_raw = bench.eval_lowfi_raw(X_low_all, make_rng(seed * 2027 + 17))
+    G_low_exp = G_low_raw[:, exp_cons].copy()
 
-    # Low-fi learning curve on 50, 100, 600
     lowfi_bundles: Dict[int, Dict[str, Any]] = {}
     curve_meta: Dict[str, Any] = {}
-    for nl in sorted(set((50,) + tuple(n_low_sizes))):
+    for nl in sorted(set((50, 200) + tuple(n_low_sizes))):
         if nl <= len(X_low_all):
-            b_nl = _fit_lowfi_bundle(X_low_all[:nl], G_low_all[:nl], seed=seed)
+            b_nl = _fit_lowfi_bundle(X_low_all[:nl], G_low_exp[:nl], seed=seed)
             curve_meta[f"nlow_{nl}"] = b_nl["meta"]
             if nl in n_low_sizes:
                 lowfi_bundles[nl] = b_nl
 
     # Exogenous common high-fi Sobol design + fresh 200-pt Uniform test set
     X_hi_all = _sobol_pts(d, max_n_hi, seed * 23 + 2)
-    f_hi_all, G_hi_all = bench.eval_highfi_raw(X_hi_all)
+    f_hi_all, G_hi_raw = bench.eval_highfi_raw(X_hi_all)
+    G_hi_all = G_hi_raw[:, exp_cons].copy()
+    m_exp = len(exp_cons)
 
     X_unif = _sobol_pts(d, n_test, seed * 997 + 777)
-    _, G_unif = bench.eval_highfi_raw(X_unif)
+    _, G_unif_raw = bench.eval_highfi_raw(X_unif)
+    G_unif = G_unif_raw[:, exp_cons].copy()
 
-    # Local TR candidate test sets built STRICTLY from training observations at each n in checkpoints!
+    # Local TR candidate test sets built STRICTLY from training observations at each n in checkpoints
     local_tests: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
     for n_tr in n_hi_checkpoints:
-        anchor = _best_anchor_from_highfi(X_hi_all[:n_tr], f_hi_all[:n_tr], G_hi_all[:n_tr])
-        has_feas = bool(np.any(np.all(G_hi_all[:n_tr] <= 0.0, axis=1)))
+        anchor = _best_anchor_from_highfi(X_hi_all[:n_tr], f_hi_all[:n_tr], G_hi_raw[:n_tr])
+        has_feas = bool(np.any(np.all(G_hi_raw[:n_tr] <= 0.0, axis=1)))
         if has_feas:
             gp_ref = ExactMatern52GP(ard=True, max_iter=max_iter).fit(X_hi_all[:n_tr], f_hi_all[:n_tr])
             ls_ref = gp_ref.lengthscales
         else:
             ls_ref = np.mean(
-                [ExactMatern52GP(ard=True, max_iter=max_iter).fit(X_hi_all[:n_tr], G_hi_all[:n_tr, j]).lengthscales for j in range(m)],
+                [ExactMatern52GP(ard=True, max_iter=max_iter).fit(X_hi_all[:n_tr], G_hi_all[:n_tr, j]).lengthscales for j in range(m_exp)],
                 axis=0,
             )
         X_loc = _generate_tr_candidates(anchor, 0.8, ls_ref, n_test, make_rng(seed * 4001 + n_tr * 31))
-        _, G_loc = bench.eval_highfi_raw(X_loc)
-        local_tests[n_tr] = (X_loc, G_loc)
+        _, G_loc_raw = bench.eval_highfi_raw(X_loc)
+        local_tests[n_tr] = (X_loc, G_loc_raw[:, exp_cons].copy())
 
-    # Evaluate across N_low in {100, 600}
+    # Precompute SOURCE-FREE experts ONCE per expensive constraint
+    sf_preq_traces: Dict[int, Dict[str, Dict[str, np.ndarray]]] = {}
+    sf_ckpt_evals: Dict[int, Dict[int, Dict[str, Any]]] = {}
+    for j in range(m_exp):
+        sf_preq_traces[j] = {
+            nm: _compute_preq_trace_single(
+                nm, X_hi_all, G_hi_all[:, j], None, None, None, None, burn_in=burn_in, max_iter=max_iter, preq_df=preq_df
+            )
+            for nm in SOURCE_FREE_EXPERTS
+        }
+        sf_ckpt_evals[j] = {}
+        for n_tr in n_hi_checkpoints:
+            X_loc, G_loc = local_tests[n_tr]
+            n_folds = n_tr if n_tr <= 10 else (5 if n_tr <= 15 else 8)
+            sf_ckpt_evals[j][n_tr] = {}
+            for nm in SOURCE_FREE_EXPERTS:
+                mdl = _fit_one_expert(nm, X_hi_all[:n_tr], G_hi_all[:n_tr, j], None, None, None, None, max_iter=max_iter)
+                fixed_loo = predictive_diagnostics(G_hi_all[:n_tr, j], mdl.loo_mean_orig, mdl.loo_var_orig)
+                full_cv = _run_full_refit_cv(
+                    nm, X_hi_all[:n_tr], G_hi_all[:n_tr, j], None, None, None, None, n_folds=n_folds, max_iter=max(25, max_iter - 10)
+                )
+                mu_u, var_u = _predict_one_expert_obs(nm, mdl, X_unif, None, None, None, None)
+                mu_l, var_l = _predict_one_expert_obs(nm, mdl, X_loc, None, None, None, None)
+                sf_ckpt_evals[j][n_tr][nm] = {
+                    "fixed_loo": fixed_loo,
+                    "full_refit_cv": full_cv,
+                    "test_uniform": predictive_diagnostics(G_unif[:, j], mu_u, var_u),
+                    "test_local_tr": predictive_diagnostics(G_loc[:, j], mu_l, var_l),
+                    "noise_var": float(getattr(mdl, "noise_var", 0.0)),
+                    "rho_orig": 0.0,
+                }
+
+    # Evaluate source-dependent experts across N_low in {100, 600}
     exogenous_results: Dict[str, Any] = {}
     for nl in n_low_sizes:
         bun = lowfi_bundles[nl]
@@ -362,27 +507,37 @@ def run_stage_d_shard(
         Z_unif = l15_m.project(X_unif)
 
         nl_out: Dict[str, Any] = {"by_constraint": {}}
-        for j in range(m):
+        for j in range(m_exp):
+            orig_idx = exp_cons[j]
             c_out: Dict[str, Any] = {
+                "orig_con_index": int(orig_idx),
                 "corr_unif_ridge": float(np.corrcoef(h_r_unif[:, j], G_unif[:, j])[0, 1]) if np.std(h_r_unif[:, j]) > 1e-12 else 0.0,
                 "corr_unif_krr": float(np.corrcoef(h_k_unif[:, j], G_unif[:, j])[0, 1]) if np.std(h_k_unif[:, j]) > 1e-12 else 0.0,
                 "corr_unif_l15_tb": float(np.corrcoef(h_l_unif[:, j], G_unif[:, j])[0, 1]) if np.std(h_l_unif[:, j]) > 1e-12 else 0.0,
                 "by_n_hi": {},
             }
 
-            # Chronological prequential across all checkpoints at once (5..max_n_hi-1)
-            preq_ckpts = _run_chronological_prequential(
-                EXPERT_NAMES,
-                X_hi_all,
+            traces_j: Dict[str, Dict[str, np.ndarray]] = dict(sf_preq_traces[j])
+            for nm in SOURCE_DEP_EXPERTS:
+                traces_j[nm] = _compute_preq_trace_single(
+                    nm,
+                    X_hi_all,
+                    G_hi_all[:, j],
+                    Z_hi,
+                    h_r_hi[:, j],
+                    h_k_hi[:, j],
+                    h_l_hi[:, j],
+                    burn_in=burn_in,
+                    max_iter=max_iter,
+                    preq_df=preq_df,
+                )
+
+            preq_ckpts = _score_bank_from_traces(
+                traces_j,
                 G_hi_all[:, j],
-                Z_hi,
-                h_r_hi[:, j],
-                h_k_hi[:, j],
-                h_l_hi[:, j],
-                burn_in=5,
+                burn_in=burn_in,
                 checkpoints=n_hi_checkpoints,
                 null_prior=0.80,
-                max_iter=max_iter,
             )
 
             for n_tr in n_hi_checkpoints:
@@ -393,8 +548,8 @@ def run_stage_d_shard(
                 Z_loc = l15_m.project(X_loc)
 
                 n_folds = n_tr if n_tr <= 10 else (5 if n_tr <= 15 else 8)
-                exp_map: Dict[str, Any] = {}
-                for nm in EXPERT_NAMES:
+                exp_map: Dict[str, Any] = dict(sf_ckpt_evals[j][n_tr])
+                for nm in SOURCE_DEP_EXPERTS:
                     mdl = _fit_one_expert(
                         nm,
                         X_hi_all[:n_tr],
@@ -405,11 +560,7 @@ def run_stage_d_shard(
                         h_l_hi[:n_tr, j],
                         max_iter=max_iter,
                     )
-                    # Protocol 1: Fixed-hyperparameter analytic LOO
-                    fixed_loo = predictive_diagnostics(
-                        G_hi_all[:n_tr, j], mdl.loo_mean_orig, mdl.loo_var_orig
-                    )
-                    # Protocol 2: Full fold-refitted CV (exact LOO at n=10; 5-fold at n=15; 8-fold at n=40)
+                    fixed_loo = predictive_diagnostics(G_hi_all[:n_tr, j], mdl.loo_mean_orig, mdl.loo_var_orig)
                     full_cv = _run_full_refit_cv(
                         nm,
                         X_hi_all[:n_tr],
@@ -419,24 +570,19 @@ def run_stage_d_shard(
                         h_k_hi[:n_tr, j],
                         h_l_hi[:n_tr, j],
                         n_folds=n_folds,
-                        max_iter=max(30, max_iter - 10),
+                        max_iter=max(25, max_iter - 10),
                     )
-                    # True held-out Uniform 200 (matched obs variance)
                     mu_u, var_u = _predict_one_expert_obs(
                         nm, mdl, X_unif, Z_unif, h_r_unif[:, j], h_k_unif[:, j], h_l_unif[:, j]
                     )
-                    unif_diag = predictive_diagnostics(G_unif[:, j], mu_u, var_u)
-                    # True held-out Local TR 200 (matched obs variance)
                     mu_l, var_l = _predict_one_expert_obs(
                         nm, mdl, X_loc, Z_loc, h_r_loc, h_k_loc, h_l_loc
                     )
-                    loc_diag = predictive_diagnostics(G_loc[:, j], mu_l, var_l)
-
                     exp_map[nm] = {
                         "fixed_loo": fixed_loo,
                         "full_refit_cv": full_cv,
-                        "test_uniform": unif_diag,
-                        "test_local_tr": loc_diag,
+                        "test_uniform": predictive_diagnostics(G_unif[:, j], mu_u, var_u),
+                        "test_local_tr": predictive_diagnostics(G_loc[:, j], mu_l, var_l),
                         "noise_var": float(getattr(mdl, "noise_var", 0.0)),
                         "rho_orig": float(getattr(mdl, "rho_orig", 0.0)),
                     }
@@ -446,7 +592,7 @@ def run_stage_d_shard(
                     "experts": exp_map,
                     "prequential": preq_ckpts.get(f"n_{n_tr}", {}),
                 }
-            nl_out["by_constraint"][f"c{j}"] = c_out
+            nl_out["by_constraint"][f"c{orig_idx}"] = c_out
         exogenous_results[f"nlow_{nl}"] = nl_out
 
     # Adaptive BO History Replay from archived Phase 0 v1 SCBO-q1 trajectory (when available)
@@ -457,8 +603,19 @@ def run_stage_d_shard(
             v1_obj = json.loads(v1_fp.read_text(encoding="utf-8"))
             scbo_rec = v1_obj["arms"]["SCBO-q1"]["raw_receipt"]
             X_adap = np.asarray(scbo_rec["X_hi"][:max_n_hi], dtype=np.float64)
-            G_adap = np.asarray(scbo_rec["G_hi"][:max_n_hi], dtype=np.float64)
+            G_adap_raw = np.asarray(scbo_rec["G_hi"][:max_n_hi], dtype=np.float64)
+            G_adap = G_adap_raw[:, exp_cons].copy()
             adaptive_replay = {"available": True, "source_shard": v1_fp.name, "by_nlow": {}}
+            # Precompute source-free adaptive replay traces ONCE per expensive constraint
+            adap_sf_traces: Dict[int, Dict[str, Dict[str, np.ndarray]]] = {
+                j: {
+                    nm: _compute_preq_trace_single(
+                        nm, X_adap, G_adap[:, j], None, None, None, None, burn_in=burn_in, max_iter=max_iter, preq_df=preq_df
+                    )
+                    for nm in ("E0_IsoAmbient", "E0_RegAmbientSAAS")
+                }
+                for j in range(m_exp)
+            }
             for nl in n_low_sizes:
                 bun = lowfi_bundles[nl]
                 h_r_a = bun["ridge"].predict(X_adap)
@@ -466,29 +623,30 @@ def run_stage_d_shard(
                 h_l_a = bun["l15_tb"].predict(X_adap)
                 Z_a = bun["l15_tb"].project(X_adap)
                 by_c = {}
-                for j in range(m):
-                    by_c[f"c{j}"] = _run_chronological_prequential(
-                        BANK_EXPERTS,
-                        X_adap,
-                        G_adap[:, j],
-                        Z_a,
-                        h_r_a[:, j],
-                        h_k_a[:, j],
-                        h_l_a[:, j],
-                        burn_in=5,
-                        checkpoints=n_hi_checkpoints,
-                        null_prior=0.80,
-                        max_iter=max_iter,
+                for j in range(m_exp):
+                    orig_idx = exp_cons[j]
+                    tr_a = dict(adap_sf_traces[j])
+                    for nm in ("E1_Ridge_IsoRes", "E2_KRR_IsoRes", "E3_L15_HybridRes"):
+                        tr_a[nm] = _compute_preq_trace_single(
+                            nm, X_adap, G_adap[:, j], Z_a, h_r_a[:, j], h_k_a[:, j], h_l_a[:, j], burn_in=burn_in, max_iter=max_iter, preq_df=preq_df
+                        )
+                    by_c[f"c{orig_idx}"] = _score_bank_from_traces(
+                        tr_a, G_adap[:, j], burn_in=burn_in, checkpoints=n_hi_checkpoints, null_prior=0.80
                     )
                 adaptive_replay["by_nlow"][f"nlow_{nl}"] = by_c
 
     return {
-        "schema_version": 1,
+        "schema_version": 4,
         "domain": domain,
         "regime": regime,
         "seed": int(seed),
         "dim": int(d),
         "n_con": int(m),
+        "n_con_expensive": int(m_exp),
+        "expensive_con_indices": exp_cons,
+        "lowfi_sliced_to_expensive_only": True,
+        "burn_in": int(burn_in),
+        "preq_df": float(preq_df),
         "wall_sec": float(time.perf_counter() - t0),
         "lowfi_learning_curve": curve_meta,
         "exogenous": exogenous_results,
@@ -497,12 +655,27 @@ def run_stage_d_shard(
 
 
 def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
-    """Aggregate Stage D shards across discovery seeds (0, 1, 2) into compact decision report."""
+    """Aggregate Stage D v4 shards across discovery seeds (0, 1, 2) with strict shard metadata validation."""
     files = sorted(shards_dir.glob("stage_d__*.json"))
+    if not files:
+        raise ValueError(f"No stage_d__*.json files found in {shards_dir}")
     grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    schemas, burn_ins, preq_dfs, sliced_flags = set(), set(), set(), set()
     for fp in files:
         obj = json.loads(fp.read_text(encoding="utf-8"))
+        schemas.add(int(obj["schema_version"]))
+        burn_ins.add(int(obj["burn_in"]))
+        preq_dfs.add(float(obj["preq_df"]))
+        sliced_flags.add(bool(obj.get("lowfi_sliced_to_expensive_only", False)))
         grouped.setdefault((obj["domain"], obj["regime"]), []).append(obj)
+    if len(schemas) != 1 or len(burn_ins) != 1 or len(preq_dfs) != 1 or len(sliced_flags) != 1:
+        raise ValueError(
+            f"Inconsistent shard metadata: schemas={schemas}, burn_ins={burn_ins}, preq_dfs={preq_dfs}, sliced={sliced_flags}"
+        )
+    schema_v = next(iter(schemas))
+    burn_in_v = next(iter(burn_ins))
+    preq_df_v = next(iter(preq_dfs))
+    sliced_v = next(iter(sliced_flags))
 
     summary_cells: Dict[str, Any] = {}
     all_theorem_b_ok = True
@@ -510,23 +683,28 @@ def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
     for (dom, reg), items in sorted(grouped.items()):
         items.sort(key=lambda x: int(x["seed"]))
         m = int(items[0]["n_con"])
+        exp_cons = list(items[0].get("expensive_con_indices", expensive_con_indices(dom, m)))
+        m_exp = len(exp_cons)
         cell_out: Dict[str, Any] = {
             "n_seeds": len(items),
             "seeds": [int(x["seed"]) for x in items],
+            "expensive_con_indices": exp_cons,
             "wall_sec_mean": float(np.mean([x["wall_sec"] for x in items])),
             "lowfi_curve_val_r2_mean": {},
-            "exogenous_n40": {},
             "exogenous_n15": {},
+            "exogenous_n40": {},
+            "hf15_probe_per_seed_expensive": {},
             "adaptive_replay_preq": {},
+            "adaptive_hf15_probe_per_seed_expensive": {},
         }
 
-        for nl_key in ("nlow_50", "nlow_100", "nlow_600"):
+        for nl_key in ("nlow_50", "nlow_100", "nlow_200", "nlow_600"):
             if all(nl_key in x["lowfi_learning_curve"] for x in items):
                 cell_out["lowfi_curve_val_r2_mean"][nl_key] = {
-                    "ridge": [float(np.mean([x["lowfi_learning_curve"][nl_key]["ridge_val_r2"][j] for x in items])) for j in range(m)],
-                    "krr": [float(np.mean([x["lowfi_learning_curve"][nl_key]["krr_val_r2"][j] for x in items])) for j in range(m)],
-                    "l15_tb": [float(np.mean([x["lowfi_learning_curve"][nl_key]["l15_tb_val_r2"][j] for x in items])) for j in range(m)],
-                    "l15_v1": [float(np.mean([x["lowfi_learning_curve"][nl_key]["l15_v1_val_r2"][j] for x in items])) for j in range(m)],
+                    "ridge": [float(np.mean([x["lowfi_learning_curve"][nl_key]["ridge_val_r2"][j] for x in items])) for j in range(m_exp)],
+                    "krr": [float(np.mean([x["lowfi_learning_curve"][nl_key]["krr_val_r2"][j] for x in items])) for j in range(m_exp)],
+                    "l15_tb": [float(np.mean([x["lowfi_learning_curve"][nl_key]["l15_tb_val_r2"][j] for x in items])) for j in range(m_exp)],
+                    "l15_v1": [float(np.mean([x["lowfi_learning_curve"][nl_key]["l15_v1_val_r2"][j] for x in items])) for j in range(m_exp)],
                     "l15_tb_subspace_dim": float(np.mean([x["lowfi_learning_curve"][nl_key]["l15_tb_subspace_dim"] for x in items])),
                     "l15_tb_lambdas": [x["lowfi_learning_curve"][nl_key]["l15_tb_lambda"] for x in items],
                 }
@@ -534,8 +712,8 @@ def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
         for n_key, target_dict in (("n_15", cell_out["exogenous_n15"]), ("n_40", cell_out["exogenous_n40"])):
             for nl_key in ("nlow_100", "nlow_600"):
                 target_dict[nl_key] = {}
-                for j in range(m):
-                    ck = f"c{j}"
+                for orig_idx in exp_cons:
+                    ck = f"c{orig_idx}"
                     c_summary: Dict[str, Any] = {"experts": {}}
                     for nm in EXPERT_NAMES:
                         e_rows = [x["exogenous"][nl_key]["by_constraint"][ck]["by_n_hi"][n_key]["experts"][nm] for x in items]
@@ -546,7 +724,8 @@ def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
                         c_summary["experts"][nm] = {
                             "fixed_loo_lpd": float(np.mean([r["fixed_loo"]["mean_lpd"] for r in e_rows])),
                             "full_cv_lpd": float(np.mean([r["full_refit_cv"]["mean_lpd"] for r in e_rows])),
-                            "preq_lpd": float(np.mean([r["mean_lpd"] for r in preq_rows])),
+                            "preq_lpd_student_t": float(np.mean([r["mean_lpd_student_t"] for r in preq_rows])),
+                            "preq_lpd_gauss": float(np.mean([r["mean_lpd"] for r in preq_rows])),
                             "unif_lpd": float(np.mean([r["test_uniform"]["mean_lpd"] for r in e_rows])),
                             "unif_r2": float(np.mean([r["test_uniform"]["r2"] for r in e_rows])),
                             "unif_cov95": float(np.mean([r["test_uniform"]["cov95"] for r in e_rows])),
@@ -561,17 +740,38 @@ def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
                     if not all(pm.get("theorem_b_holds", False) for pm in preq_meta):
                         all_theorem_b_ok = False
                     c_summary["preq_bank_non_null_mean"] = float(np.mean([pm["bank_non_null_mass"] for pm in preq_meta]))
+                    c_summary["preq_ambient_bank_non_null_mean"] = float(np.mean([pm["ambient_bank_non_null_mass"] for pm in preq_meta]))
+                    c_summary["preq_dll_src_vs_null_mix_mean"] = float(np.mean([pm["dll_src_vs_null_mix"] for pm in preq_meta]))
+                    c_summary["preq_dll_amb_src_vs_null_mix_mean"] = float(np.mean([pm["dll_amb_src_vs_null_mix"] for pm in preq_meta]))
                     c_summary["preq_bank_weights_mean"] = {
                         bn: float(np.mean([pm["bank_weights"][bn] for pm in preq_meta])) for bn in BANK_EXPERTS
                     }
                     target_dict[nl_key][ck] = c_summary
 
+        # Per-seed HF15 probe summary strictly across EXPENSIVE constraints (for Stage P rule freeze!)
+        for nl_key in ("nlow_100", "nlow_600"):
+            seed_rows = []
+            for x in items:
+                pms = [x["exogenous"][nl_key]["by_constraint"][f"c{j}"]["by_n_hi"]["n_15"]["prequential"] for j in exp_cons]
+                seed_rows.append({
+                    "seed": int(x["seed"]),
+                    "max_full_non_null": float(max(pm["bank_non_null_mass"] for pm in pms)),
+                    "max_amb_non_null": float(max(pm["ambient_bank_non_null_mass"] for pm in pms)),
+                    "max_dll_src_vs_null_mix": float(max(pm["dll_src_vs_null_mix"] for pm in pms)),
+                    "max_dll_amb_src_vs_null_mix": float(max(pm["dll_amb_src_vs_null_mix"] for pm in pms)),
+                    "sum_pos_dll_amb_vs_null_mix": float(sum(max(0.0, pm["dll_amb_src_vs_null_mix"]) for pm in pms)),
+                    "max_dll_amb_src_vs_best_null": float(max(pm["dll_amb_src_vs_best_null"] for pm in pms)),
+                    "sum_pos_dll_amb_vs_best_null": float(sum(max(0.0, pm["dll_amb_src_vs_best_null"]) for pm in pms)),
+                    "max_rho_hf15": float(max(pm["max_rho_step"] for pm in pms)),
+                })
+            cell_out["hf15_probe_per_seed_expensive"][nl_key] = seed_rows
+
         # Adaptive BO Replay summary
         if all(x["adaptive_replay"].get("available", False) for x in items):
             for nl_key in ("nlow_100", "nlow_600"):
                 cell_out["adaptive_replay_preq"][nl_key] = {}
-                for j in range(m):
-                    ck = f"c{j}"
+                for orig_idx in exp_cons:
+                    ck = f"c{orig_idx}"
                     cell_out["adaptive_replay_preq"][nl_key][ck] = {}
                     for n_key in ("n_10", "n_15", "n_40"):
                         pms = [x["adaptive_replay"]["by_nlow"][nl_key][ck][n_key] for x in items]
@@ -579,18 +779,41 @@ def aggregate_stage_d(shards_dir: Path) -> Dict[str, Any]:
                             all_theorem_b_ok = False
                         cell_out["adaptive_replay_preq"][nl_key][ck][n_key] = {
                             "bank_non_null_mean": float(np.mean([pm["bank_non_null_mass"] for pm in pms])),
+                            "ambient_bank_non_null_mean": float(np.mean([pm["ambient_bank_non_null_mass"] for pm in pms])),
+                            "dll_src_vs_null_mix_mean": float(np.mean([pm["dll_src_vs_null_mix"] for pm in pms])),
+                            "dll_amb_src_vs_null_mix_mean": float(np.mean([pm["dll_amb_src_vs_null_mix"] for pm in pms])),
                             "bank_weights_mean": {
                                 bn: float(np.mean([pm["bank_weights"][bn] for pm in pms])) for bn in BANK_EXPERTS
                             },
-                            "cum_loglik_e0_mean": float(np.mean([pm["cum_loglik_e0"] for pm in pms])),
+                            "cum_loglik_null_mix_mean": float(np.mean([pm["cum_loglik_null_mix"] for pm in pms])),
                             "cum_loglik_mix_mean": float(np.mean([pm["cum_loglik_mix"] for pm in pms])),
-                            "max_theorem_b_regret": float(max(pm["theorem_b_regret_vs_e0"] for pm in pms)),
+                            "max_theorem_b_regret": float(max(pm["theorem_b_regret_vs_null_mix"] for pm in pms)),
                             "theorem_b_all_hold": all(pm["theorem_b_holds"] for pm in pms),
                         }
+                # Per-seed adaptive HF15 probe summary across expensive constraints
+                adap_rows = []
+                for x in items:
+                    pms = [x["adaptive_replay"]["by_nlow"][nl_key][f"c{j}"]["n_15"] for j in exp_cons]
+                    adap_rows.append({
+                        "seed": int(x["seed"]),
+                        "max_full_non_null": float(max(pm["bank_non_null_mass"] for pm in pms)),
+                        "max_amb_non_null": float(max(pm["ambient_bank_non_null_mass"] for pm in pms)),
+                        "max_dll_src_vs_null_mix": float(max(pm["dll_src_vs_null_mix"] for pm in pms)),
+                        "max_dll_amb_src_vs_null_mix": float(max(pm["dll_amb_src_vs_null_mix"] for pm in pms)),
+                        "sum_pos_dll_amb_vs_null_mix": float(sum(max(0.0, pm["dll_amb_src_vs_null_mix"]) for pm in pms)),
+                        "max_dll_amb_src_vs_best_null": float(max(pm["dll_amb_src_vs_best_null"] for pm in pms)),
+                        "sum_pos_dll_amb_vs_best_null": float(sum(max(0.0, pm["dll_amb_src_vs_best_null"]) for pm in pms)),
+                        "max_rho_hf15": float(max(pm["max_rho_step"] for pm in pms)),
+                    })
+                cell_out["adaptive_hf15_probe_per_seed_expensive"][nl_key] = adap_rows
 
         summary_cells[f"{dom}/{reg}"] = cell_out
 
     return {
+        "schema_version": schema_v,
+        "preq_df": preq_df_v,
+        "burn_in": burn_in_v,
+        "lowfi_sliced_to_expensive_only": sliced_v,
         "n_shards_loaded": len(files),
         "expected_total_shards": len(STAGE_D_MATRIX) * len(STAGE_D_SEEDS),
         "all_theorem_b_inequalities_hold": all_theorem_b_ok,
@@ -616,7 +839,7 @@ def _exec_item(payload: Tuple[str, str, int, str, Optional[str]]) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Paper 3 Phase 0v2 Stage D Discovery Runner")
+    parser = argparse.ArgumentParser(description="Paper 3 Phase 0v2 Stage D v2 Discovery Runner")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_rng = sub.add_parser("run-range")
