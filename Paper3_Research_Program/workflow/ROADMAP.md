@@ -7,6 +7,7 @@
   - Archived Paper 3 v1/v2 (`../Latent_Stalactite_BO/`): **FROZEN** (`STAGE_P_KILL_DO_NOT_PROMOTE_PHASE1`)
   - Archived Paper 3 Candidate 2 (`candidate2_causal_blanket/`): **FROZEN / ARCHIVED** (`KILL_C2_ADVANCE_C1`, branch `paper3/causal-blanket-fnbo`)
   - Archived Paper 3 Candidate 1 (`candidate1_progressive_fidelity/`): **FROZEN / ARCHIVED** (`KILL_C1_ADVANCE_C3`, branch `paper3/ecpf-progressive-bo`)
+  - Archived Paper 3 Candidate 3 (`candidate3_streaming_recert/`): **FROZEN / ARCHIVED** (`KILL_C3_STOP_ALL_3_CANDIDATES`, branch `paper3/streaming-recert-swo`)
 - **Compute Policy (`AGENTS.md`)**: All multi-seed experiments run strictly on `node001–node006` via `scheduleurm` `submit-cpu-batch` (`vram=0`, single-threaded `OMP/OPENBLAS/MKL/NUMEXPR=1`, live free physical cores only).
 - **Mandatory Anti-Artifact Guardrails (Learned from `Latent_Stalactite_BO`, `Candidate 2`, & `Candidate 1` Kills)**:
   1. **Zero upfront sunk-cost tax** (`c_upfront = 0`).
@@ -18,13 +19,23 @@
 
 ---
 
-## Completed / Archived Stages
-1. **Candidate 2 (`Safe-CB-FNSCBO`) — KILLED (`KILL_C2_ADVANCE_C1`)**: 60-shard probe (`c2_qual_v1`, `paper3/causal-blanket-fnbo`). Center-point artifact ($x=0.5\mathbf{1}$ beat all arms on R1/R2), zero shield value over `Naive-FN-SCBO`, `Traffic/R3` failure, theory gaps.
-2. **Candidate 1 (`ECPF-SCBO`) — KILLED (`KILL_C1_ADVANCE_C3`)**: 60-shard probe (`c1_qual_v1`, `paper3/ecpf-progressive-bo`). Achieved `0.0%` (`0/60`) false certification and positive anytime AUC over `Certified-Full-R` & `Certified-Fixed-Low-r-Verify`, but failed Gate 1b and failed adversarial scrutiny on 5 locally verified facts: population-feasible midpoint in `ServiceNet/RegimeA` (`10M/1M`-scenario check), `88.8`-candidate headline driven by failed seed 0 (`649` cands, `-66`), `85.93%` of showcased Cert A prunes analytically impossible (`w_j*eta_j > tau_j`), information-theoretic Cert B range/cap barrier (`<= 0.56%` power at `r=128`), and flat terminal profit (`+1.08 / +0.73`) over `Certified-Full-R`.
+## Completed / Archived Stages (`2 -> 1 -> 3` Funnel Complete — All 3 Archived as Dual-Verified Negative Results)
+1. **Candidate 2 (`Safe-CB-FNSCBO`) — KILLED (`KILL_C2_ADVANCE_C1`)**: 60-shard probe (`c2_qual_v1`, `paper3/causal-blanket-fnbo` @ `28bfacd6ba08`). Center-point artifact ($x=0.5\mathbf{1}$ beat all arms on R1/R2), zero shield value over `Naive-FN-SCBO`, `Traffic/R3` failure, theory gaps.
+2. **Candidate 1 (`ECPF-SCBO`) — KILLED (`KILL_C1_ADVANCE_C3`)**: 60-shard probe (`c1_qual_v1`, `paper3/ecpf-progressive-bo` @ `4c9a5b950750`). Achieved `0.0%` (`0/60`) false certification and positive anytime AUC over `Certified-Full-R` & `Certified-Fixed-Low-r-Verify`, but failed Gate 1b and failed adversarial scrutiny on 5 locally verified facts: population-feasible midpoint in `ServiceNet/RegimeA` (`10M/1M`-scenario check), `88.8`-candidate headline driven by failed seed 0 (`649` cands, `-66`), `85.93%` of showcased Cert A prunes analytically impossible (`w_j*eta_j > tau_j`), information-theoretic Cert B range/cap barrier (`<= 0.56%` power at `r=128`), and flat terminal profit (`+1.08 / +0.73`) over `Certified-Full-R`.
+3. **Candidate 3 (`SR-SWO`) — KILLED (`KILL_C3_STOP_ALL_3_CANDIDATES`)**: 60-shard probe (`c3_qual_v1`, `paper3/streaming-recert-swo`, run commit `1d971176535a`, summary commit `8e2ff8f83703`, summary SHA-256 `505592860742...`). Passed Gates 2, 3, and 4 on the encoded reference list (`0.000` false-cert, `0.000` pre-breach false alarms, `+411` to `+1206` overall balanced contrasts, 4/4 wins on `ServiceNet28D`), failed Gate 1 on `Inventory30D` (`33%` shared repair rate), and was killed by independent ChatGPT Web `6 Pro` Max + local verification on **decisive structural artifacts**:
+   - **All-Regime Fixed Static Counterexamples**: Keeping `convex_2A_2B_split` (Inventory) and `midpoint_0p5` (ServiceNet) operational coordinates unchanged and setting ONLY the two RU auxiliary coordinates to `(0.80, 0.23)` yields a single fixed static policy certified feasible across **ALL 5 regimes** at $R_{\mathrm{pop}} = 200{,}000$ (all 20 simultaneous $99.9\%$ Hoeffding UCBs $\le -0.0124$ Inventory and $\le -0.0329$ ServiceNet) and beating `SR-SWO` on **all 4 cells** on $R_{\mathrm{test}} = 20{,}000$ (`1815.85` vs `892.29`, `1669.57` vs `-39.56`, `1901.95` vs `1864.15`, `1806.83` vs `1180.16`).
+   - **`Covariate-Drift` Reset Confound & $q(1-q)$ Limit**: Resetting `Covariate-Drift` on `episode_ran` flipped Inventory contrast negative (`-12.32`, CI `[-386.1, +327.0]`); on 1-shock `DriftA`, improving shared repair reliability $q \to 1$ drives `SR-SWO`'s reliability lead $q(1-q) \to 0$.
+   - **Comparator Calibration, Physical-vs-Auxiliary Switch Accounting, & Novelty Gap**: `Naive-PValue` ($z=1.645$ under 4.4% off-peak skew) is weak relative to a calibrated per-epoch betting test ($\delta_{\mathrm{epoch}} = 0.004$); full-vector switch billing charged $c_{\mathrm{sw}}=18$ on auxiliary-only changes; and composing Shin–Ramdas–Rinaldo (2024) e-SR + Podkopaev–Ramdas (2022) risk-only drift monitoring + a shared BO loop lacks standalone *OR*/*MS*/*NeurIPS* novelty without authentic benchmark separation.
 
 ---
 
-## Active Stage: Candidate 3 — Streaming Recertification & Switching-Aware Selective Re-Optimization (`SR-SWO`)
+## Program Status: `STRATEGIC_FORK` (Awaiting PI / User Next-Direction Decision)
+- All 3 user-prioritized candidates (`2 -> 1 -> 3`) have been rigorously built, Tier-1 Codex audited (`0 P0 / 0 P1`), cluster-verified (60 shards each on `node001–node006`), adversarially stress-tested by ChatGPT Web `6 Pro` Max, locally cross-checked, and archived with zero contamination of Paper 1 or Paper 2.
+- **Root Lesson**: Abandon hand-crafted synthetic RU-CVaR toy simulators (whose augmented-vector auxiliary variables repeatedly conceal trivial static/midpoint feasibility holes); any new Paper 3 direction must be grounded in an authentic external/real-world benchmark or an irreducible mathematical/algorithmic problem class.
+
+---
+
+## Archived Specification: Candidate 3 — Streaming Recertification & Switching-Aware Selective Re-Optimization (`SR-SWO`)
 
 - **Directory**: `Paper3_Research_Program/candidate3_streaming_recert/`
 - **Dedicated Branch**: `paper3/streaming-recert-swo`
