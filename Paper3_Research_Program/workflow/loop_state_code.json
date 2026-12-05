@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 23,
+  "state_version": 24,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
@@ -558,7 +558,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T23:07:54+0800",
+  "updated_at": "2026-12-05T23:19:03+0800",
   "active_batch": "03_diagnosis/batch_005_c1_tier1_hardening",
   "codex_routing_last": {
     "selected": {
@@ -577,13 +577,13 @@
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
       "wave_index": 3,
-      "rho_natural_per_day": 0.1334,
-      "rho_voucher_chain_per_day": 0.1233,
-      "score": 41.3344,
+      "rho_natural_per_day": 0.1336,
+      "rho_voucher_chain_per_day": 0.1234,
+      "score": 41.3359,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.3%/d (rem 90%)",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.4%/d (rem 90%)",
       "error": null
     },
     "ranked_summary": [
@@ -601,8 +601,8 @@
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
         "used_pct": 27.0,
-        "reserved_pct": 0.5,
-        "remaining_pct": 72.5,
+        "reserved_pct": 0.0,
+        "remaining_pct": 73.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 17:00"
@@ -619,7 +619,7 @@
       }
     ],
     "expected_demand_windows": 0.9,
-    "auth_epoch": 383,
+    "auth_epoch": 384,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -643,7 +643,7 @@
         "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
       }
     ],
-    "resolved_at": "2026-12-05T23:07:54+0800"
+    "resolved_at": "2026-12-05T23:19:03+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {

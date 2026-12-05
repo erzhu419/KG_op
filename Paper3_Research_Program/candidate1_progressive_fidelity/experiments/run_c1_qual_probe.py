@@ -407,6 +407,9 @@ def _verify_arm_receipt(
         raise ValueError("receipt is not a JSON object")
     if a_obj.get("x_init_sha256") != expected_x_sha:
         raise ValueError("arm x_init_sha256 mismatch")
+    for k_a, exp_a in (("alpha_feas", alpha_feas), ("alpha_prune", alpha_prune)):
+        if k_a in a_obj:
+            _require_replay_match(a_obj.get(k_a), exp_a, f"arm.{k_a}", atol=1e-15)
     raw = a_obj.get("raw_receipt")
     if not isinstance(raw, dict):
         raise ValueError("missing raw_receipt")
@@ -743,7 +746,7 @@ def aggregate_c1_qual_probe(
             f_marg = np.array([r["final_feas_margin_over_floor"] for r in recs], dtype=np.float64)
             auc_v = np.array([r["anytime_true_feas_auc"] for r in recs], dtype=np.float64)
             auc_m = np.array([r["anytime_feas_margin_auc"] for r in recs], dtype=np.float64)
-            f_raw = np.array([r["final_f_true"] for r in recs], dtype=np.float64)
+            f_unpenalized = np.array([r["final_f_true"] for r in recs], dtype=np.float64)
             t_feas = np.array([1.0 if r["true_feasible_at_end"] else 0.0 for r in recs], dtype=np.float64)
             c_end = np.array([1.0 if r["claimed_certified_at_end"] else 0.0 for r in recs], dtype=np.float64)
             f_cert = np.array([1.0 if r["false_certification_violation"] else 0.0 for r in recs], dtype=np.float64)
@@ -769,7 +772,7 @@ def aggregate_c1_qual_probe(
                 "anytime_true_feas_auc_mean": float(np.mean(auc_v)),
                 "anytime_true_feas_auc_std": float(np.std(auc_v, ddof=1)) if n_seeds > 1 else 0.0,
                 "anytime_feas_margin_auc_mean": float(np.mean(auc_m)),
-                "final_f_true_raw_mean": float(np.mean(f_raw)),
+                "final_f_true_unpenalized_mean": float(np.mean(f_unpenalized)),
                 "true_feasible_at_end_rate": float(np.mean(t_feas)),
                 "claimed_certified_at_end_rate": float(np.mean(c_end)),
                 "false_certification_rate": float(np.mean(f_cert)),
