@@ -58,7 +58,10 @@ def test_predict_obs_moments_matches_noise_contract() -> None:
         else:
             mu_f, sd_f = mdl.predict(Xt, return_cov=False)
         np.testing.assert_allclose(mu, mu_f, atol=1e-12)
-        expected_v = np.maximum(sd_f ** 2 + (mdl.y_std ** 2) * (mdl.noise_var + 1e-7), 1e-10)
+        L_mat = mdl.L_cho[0]
+        amp = float(mdl.sf2_z + mdl.sf2_amb) if isinstance(mdl, HybridUniversalKrigingGP) else float(mdl.signal_var)
+        extra_jit = max(0.0, float(np.mean(np.sum(L_mat * L_mat, axis=1))) - amp - mdl.noise_var - 1e-7)
+        expected_v = np.maximum(sd_f ** 2 + (mdl.y_std ** 2) * (mdl.noise_var + 1e-7 + extra_jit), 1e-8)
         np.testing.assert_allclose(v_obs, expected_v, atol=1e-12)
 
 
@@ -94,6 +97,14 @@ def test_prequential_weights_exact_theorem_b_pathwise_bound() -> None:
             assert np.all(w >= 0.0)
             regret_vs_e0 = (-tracker.cum_mixture_loglik) - (-float(tracker.cum_expert_loglik[0]))
             assert regret_vs_e0 <= bound + 1e-9
+
+    # Exact log-space identity even under -1000 nat extreme log-likelihood shifts (Codex check!)
+    from scipy.special import logsumexp
+    tw = PrequentialExpertWeights(["E0", "E1", "E2", "E3"], null_prior=0.8)
+    for lp in (np.array([0.0, -1000.0, -1000.0, -1000.0]), np.array([-1000.0, 0.0, 0.0, 0.0])):
+        tw.update(lp)
+    exact_mix = float(logsumexp(np.log(tw.priors) + tw.cum_expert_loglik))
+    assert math.isclose(tw.cum_mixture_loglik, exact_mix, abs_tol=1e-9)
 
 
 def test_trace_balanced_l15_and_ridge_krr_surrogates() -> None:

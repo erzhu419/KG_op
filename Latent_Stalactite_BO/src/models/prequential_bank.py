@@ -27,6 +27,7 @@ import numpy as np
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize
 from scipy.spatial.distance import cdist
+from scipy.special import logsumexp
 from scipy.stats import norm
 import torch
 import torch.nn as nn
@@ -69,7 +70,15 @@ def predict_obs_moments(
         mu, sd_f = model.predict(X_test, return_cov=False)
     ystd = float(getattr(model, "y_std", 1.0))
     nvar = float(getattr(model, "noise_var", 1e-5))
-    var_obs = np.maximum(sd_f ** 2 + (ystd ** 2) * (nvar + JITTER_DIAG), 1e-10)
+    # Match exact diagonal jitter & 1e-8 variance floor used by analytic LOO
+    extra_jit = 0.0
+    l_cho = getattr(model, "L_cho", None)
+    if l_cho is not None:
+        L_mat = l_cho[0]
+        amp = float(model.sf2_z + model.sf2_amb) if isinstance(model, HybridUniversalKrigingGP) else float(getattr(model, "signal_var", 1.0))
+        diag_mean = float(np.mean(np.sum(L_mat * L_mat, axis=1)))
+        extra_jit = max(0.0, diag_mean - amp - nvar - JITTER_DIAG)
+    var_obs = np.maximum(sd_f ** 2 + (ystd ** 2) * (nvar + JITTER_DIAG + extra_jit), 1e-8)
     return mu, var_obs
 
 
@@ -720,7 +729,7 @@ class HybridUniversalKrigingGP:
         resid = y_norm - self.H_train @ self.beta_norm
         self.alpha = cho_solve(L_cho, resid, check_finite=False)
         self.loo_mean_orig = self.y_mean + self.y_std * loo_m_n
-        self.loo_var_orig = np.maximum((self.y_std ** 2) * loo_v_n, 1e-10)
+        self.loo_var_orig = np.maximum((self.y_std ** 2) * loo_v_n, 1e-8)
         self.loo_lpd = float(np.mean(log_predictive_density(y_arr, self.loo_mean_orig, self.loo_var_orig)))
         return self
 
@@ -823,15 +832,13 @@ class PrequentialExpertWeights:
         return w / float(np.sum(w))
 
     def update(self, step_log_densities: np.ndarray) -> Tuple[np.ndarray, float]:
-        """Update with vector `log p_{k,s}(y_s)` produced BEFORE observing `y_s`."""
+        """Update with vector `log p_{k,s}(y_s)` produced BEFORE observing `y_s` (exact log-space)."""
         lp = np.asarray(step_log_densities, dtype=np.float64).ravel()
         if len(lp) != len(self.expert_names):
             raise ValueError("step_log_densities length mismatch")
-        w_before = self.weights
-        # Exact log mixture density log(sum_k w_{k,s} p_{k,s}(y_s)) via log-sum-exp
-        terms = np.log(np.maximum(w_before, 1e-300)) + lp
-        m_val = float(np.max(terms))
-        mix_lp = m_val + math.log(float(np.sum(np.exp(terms - m_val))))
+        # Exact normalized log-weights BEFORE observing y_s (zero underflow/floor distortion!)
+        log_w_before = self.log_weights - float(logsumexp(self.log_weights))
+        mix_lp = float(logsumexp(log_w_before + lp))
         self.cum_mixture_loglik += mix_lp
         self.cum_expert_loglik += lp
         self.log_weights += lp

@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "loop_id": "loop_7cf8578e36",
-  "state_version": 21,
+  "state_version": 22,
   "project_name": "Latent_Stalactite_BO",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/ROADMAP.md",
@@ -328,7 +328,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T14:54:18+0800",
+  "updated_at": "2026-12-05T15:00:12+0800",
   "active_batch": "03_diagnosis/batch_005_phase0v2_stage_d_discovery",
   "codex_routing_last": {
     "selected": {
@@ -347,9 +347,9 @@
       "resets_at": 1797047540,
       "resets_at_str": "12-12 11:52",
       "wave_index": 3,
-      "rho_natural_per_day": 0.1338,
+      "rho_natural_per_day": 0.1339,
       "rho_voucher_chain_per_day": 0.1204,
-      "score": 41.3384,
+      "score": 41.3392,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
@@ -380,16 +380,16 @@
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 67.0,
+        "used_pct": 68.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 33.0,
+        "remaining_pct": 32.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 15:41"
       }
     ],
     "expected_demand_windows": 0.9,
-    "auth_epoch": 333,
+    "auth_epoch": 334,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -404,7 +404,7 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-05T14:54:18+0800"
+    "resolved_at": "2026-12-05T15:00:12+0800"
   },
   "last_stop_reasons": [
     "strategic fork requires human decision"
