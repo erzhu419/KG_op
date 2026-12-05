@@ -90,6 +90,45 @@ def _get_paper3_branch_sha() -> str:
     return "UNCOMMITTED_WORKTREE"
 
 
+def _compute_branch_tree_digests(git_sha: str) -> tuple[str, str]:
+    """Compute exact (code_sha256, spec_sha256) directly from committed `git_sha` tree bytes."""
+    code_h = hashlib.sha256()
+    ls_proc = subprocess.run(
+        ["git", "-C", str(KG_OP_ROOT), "ls-tree", "-r", "--name-only", git_sha,
+         "Latent_Stalactite_BO/src", "Latent_Stalactite_BO/experiments"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    py_paths = sorted(p for p in ls_proc.stdout.splitlines() if p.endswith(".py") and "__pycache__" not in p)
+    for git_rel in py_paths:
+        rel = git_rel.removeprefix("Latent_Stalactite_BO/")
+        blob = subprocess.run(
+            ["git", "-C", str(KG_OP_ROOT), "show", f"{git_sha}:{git_rel}"],
+            capture_output=True,
+            check=True,
+        ).stdout
+        code_h.update(rel.encode("utf-8"))
+        code_h.update(b"\0")
+        code_h.update(blob)
+        code_h.update(b"\0")
+
+    spec_h = hashlib.sha256()
+    for rel in ("docs/01_kill_gate_spec.md", "workflow/ROADMAP.md"):
+        git_rel = f"Latent_Stalactite_BO/{rel}"
+        blob_p = subprocess.run(
+            ["git", "-C", str(KG_OP_ROOT), "show", f"{git_sha}:{git_rel}"],
+            capture_output=True,
+            check=False,
+        )
+        if blob_p.returncode == 0:
+            spec_h.update(rel.encode("utf-8"))
+            spec_h.update(b"\0")
+            spec_h.update(blob_p.stdout)
+            spec_h.update(b"\0")
+    return code_h.hexdigest(), spec_h.hexdigest()
+
+
 def _paper12_stat(sched_mod) -> str:
     cmd = (
         "set -euo pipefail; "
@@ -106,10 +145,20 @@ def stage_immutable_run_snapshot(run_id: str, n_seeds: int = 10) -> dict:
     sched = _load_scheduler()
     pre = _paper12_stat(sched)
 
-    # Compute local provenance digests BEFORE copying (P3-R1-04 FIX)
+    # Compute local provenance digests BEFORE copying AND assert exact match to committed branch SHA!
     local_code_sha = compute_code_provenance_sha256(P3_ROOT)
     local_spec_sha = compute_spec_sha256(P3_ROOT)
     git_sha = _get_paper3_branch_sha()
+    if git_sha == "UNCOMMITTED_WORKTREE":
+        raise RuntimeError("Refusing to stage cluster run without committed paper3/latent-stalactite-bo branch")
+    branch_code_sha, branch_spec_sha = _compute_branch_tree_digests(git_sha)
+    if local_code_sha != branch_code_sha or local_spec_sha != branch_spec_sha:
+        raise RuntimeError(
+            "Local worktree differs from committed paper3/latent-stalactite-bo SHA "
+            f"{git_sha}! Commit & push before staging. "
+            f"local=({local_code_sha[:12]},{local_spec_sha[:12]}) "
+            f"branch=({branch_code_sha[:12]},{branch_spec_sha[:12]})"
+        )
     manifest = build_approved_manifest(
         run_id=paths["run_id"],
         git_commit=git_sha,
@@ -293,7 +342,7 @@ def collect_and_aggregate(run_id: str, local_out_json: str) -> None:
         f"--manifest-json {shlex.quote(paths['manifest_file'])} "
         f"--out-json {shlex.quote(paths['summary_json'])}"
     )
-    rc, out, err = sched.run_on("node001", agg_cmd)
+    rc, out, err = sched.run_on("node001", agg_cmd, timeout=180)
     print(out, flush=True)
     if rc != 0:
         raise RuntimeError(f"Remote aggregation failed: rc={rc} err={err}")

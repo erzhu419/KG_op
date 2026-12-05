@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import uuid
@@ -269,6 +270,42 @@ def _paired_bootstrap_diff(
     return out
 
 
+SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _expected_snapshot_usage(
+    rkey: str, is_pure: bool, exp_bc: Dict[str, int]
+) -> Tuple[int, int]:
+    """Exact expected `(hi_used, low_used)` for a cost snapshot under `exp_bc`."""
+    n_hi_dual = int(exp_bc["n_hi_dual"])
+    n_hi_pure = int(exp_bc["n_hi_pure"])
+    n_low = int(exp_bc["n_low"])
+    if rkey == "equal_nhi_40":
+        return n_hi_dual, (0 if is_pure else n_low)
+    ratio = float(rkey.split("_", 1)[1])
+    tot_budget = float(n_hi_dual) + float(n_low) / ratio
+    if is_pure:
+        return min(n_hi_pure, int(math.floor(tot_budget + 1e-12))), 0
+    return n_hi_dual, n_low
+
+
+def _validate_manifest_contract(manifest: Dict[str, Any]) -> List[str]:
+    """Fail-closed validation of the manifest itself (rejects unpinned hashes or tampered NI margins)."""
+    errs: List[str] = []
+    if SHA256_HEX_RE.fullmatch(str(manifest.get("code_sha256", ""))) is None:
+        errs.append(f"invalid_manifest_code_sha256:{manifest.get('code_sha256')!r}")
+    if SHA256_HEX_RE.fullmatch(str(manifest.get("spec_sha256", ""))) is None:
+        errs.append(f"invalid_manifest_spec_sha256:{manifest.get('spec_sha256')!r}")
+    if list(manifest.get("expected_arms", [])) != list(ALL_ARMS):
+        errs.append("manifest_expected_arms_mismatch")
+    ni = manifest.get("noninferiority_margins")
+    if not isinstance(ni, dict) or {k: float(v) for k, v in ni.items()} != FIXED_NI_MARGINS:
+        errs.append("manifest_noninferiority_margins_tampered")
+    if float(manifest.get("gate_threshold", -1.0)) != 0.15:
+        errs.append("manifest_gate_threshold_tampered")
+    return errs
+
+
 def _validate_shard_against_manifest(
     fp: Path, obj: Dict[str, Any], manifest: Dict[str, Any]
 ) -> List[str]:
@@ -303,6 +340,14 @@ def _validate_shard_against_manifest(
         exp_lo = 0 if is_pure else int(exp_bc["n_low"])
         if ar.get("n_highfi_calls") != exp_hi or ar.get("n_lowfi_calls") != exp_lo:
             errs.append(f"oracle_call_count_mismatch:{fp.name}:{arm}")
+
+        # Validate gate diagnostics for gated arms (blocks -Inf / NaN / out-of-[0,1] gates!)
+        if arm in ("L15-Stalactite-SCBO", "L15-NoCorridorGrad", "Layer0-Gated-CK", "MF-Joint-Matched"):
+            for gfield in ("mean_gate_non_null", "gate_at_last_decision_non_null", "gate_endpoint_refit_non_null"):
+                gv = ar.get(gfield)
+                if gv is None or not math.isfinite(float(gv)) or not (0.0 <= float(gv) <= 1.0):
+                    errs.append(f"invalid_gate_value:{fp.name}:{arm}:{gfield}={gv!r}")
+
         receipt = ar.get("raw_receipt")
         if not isinstance(receipt, dict):
             errs.append(f"missing_raw_receipt:{fp.name}:{arm}")
@@ -313,7 +358,8 @@ def _validate_shard_against_manifest(
             if len(x_hi) != exp_hi or len(f_hi) != exp_hi or len(g_hi) != exp_hi:
                 errs.append(f"receipt_length_mismatch:{fp.name}:{arm}")
             elif not (
-                np.all(np.isfinite(np.asarray(f_hi, dtype=np.float64)))
+                np.all(np.isfinite(np.asarray(x_hi, dtype=np.float64)))
+                and np.all(np.isfinite(np.asarray(f_hi, dtype=np.float64)))
                 and np.all(np.isfinite(np.asarray(g_hi, dtype=np.float64)))
             ):
                 errs.append(f"nonfinite_receipt:{fp.name}:{arm}")
@@ -324,8 +370,12 @@ def _validate_shard_against_manifest(
             if not isinstance(sn, dict):
                 errs.append(f"missing_snapshot:{fp.name}:{arm}:{rkey}")
                 continue
-            if int(sn.get("hi_used", -1)) > exp_hi or int(sn.get("low_used", -1)) > exp_lo:
-                errs.append(f"snapshot_exceeds_calls:{fp.name}:{arm}:{rkey}")
+            exp_snap_hi, exp_snap_lo = _expected_snapshot_usage(rkey, is_pure, exp_bc)
+            if int(sn.get("hi_used", -1)) != exp_snap_hi or int(sn.get("low_used", -1)) != exp_snap_lo:
+                errs.append(
+                    f"snapshot_budget_mismatch:{fp.name}:{arm}:{rkey}:"
+                    f"got=({sn.get('hi_used')},{sn.get('low_used')})!=exp=({exp_snap_hi},{exp_snap_lo})"
+                )
             if not math.isfinite(float(sn.get("penalized_best_obj", float("nan")))):
                 errs.append(f"nonfinite_snapshot:{fp.name}:{arm}:{rkey}")
     return errs
@@ -344,7 +394,7 @@ def aggregate_shards(
 
     files = sorted(shards_dir.glob("shard__*.json"))
     grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-    cohort_issues: List[str] = []
+    cohort_issues: List[str] = _validate_manifest_contract(manifest)
     seen_keys: set[Tuple[str, str, int]] = set()
 
     if len(expected_seeds) < 10:
@@ -359,7 +409,9 @@ def aggregate_shards(
             cohort_issues.append(f"duplicate_shard:{key}")
             continue
         seen_keys.add(key)
-        grouped.setdefault((key[0], key[1]), []).append(obj)
+        # Only admit structurally valid shards into numeric scoring (prevents KeyError/NaN crashes!)
+        if not shard_errs:
+            grouped.setdefault((key[0], key[1]), []).append(obj)
 
     for dom, reg in expected_matrix:
         items = grouped.get((dom, reg), [])
@@ -475,7 +527,15 @@ def aggregate_shards(
     for reg_tag, reg_name in (("R1", "R1_Aligned"), ("R2", "R2_NonlinearShift")):
         k_ct = ("CoupledTrig50D", reg_name, "ratio_100", "L15-Stalactite-SCBO")
         k_rr = ("RotatedRing50D", reg_name, "ratio_100", "L15-Stalactite-SCBO")
-        if k_ct in raw_pen_by_cell and k_rr in raw_pen_by_cell:
+        ct_seeds = summary_cells.get("CoupledTrig50D", {}).get(reg_name, {}).get("seeds")
+        rr_seeds = summary_cells.get("RotatedRing50D", {}).get(reg_name, {}).get("seeds")
+        if (
+            k_ct in raw_pen_by_cell
+            and k_rr in raw_pen_by_cell
+            and ct_seeds is not None
+            and ct_seeds == rr_seeds
+            and len(ct_seeds) > 0
+        ):
             l15_pool = 0.5 * (
                 raw_pen_by_cell[k_ct] / SYNTHETIC_POOL_SCALE["CoupledTrig50D"]
                 + raw_pen_by_cell[k_rr] / SYNTHETIC_POOL_SCALE["RotatedRing50D"]
@@ -562,7 +622,7 @@ def aggregate_shards(
                     r3_status = "FAIL_GATE_OPEN"
                 elif ni_pass:
                     r3_status = "PASS_NONINFERIOR"
-                elif ci_hi >= 0.0:
+                elif ci_hi > -delta_ni:
                     r3_status = "INCONCLUSIVE"
                 else:
                     r3_status = "FAIL_HARMFUL"

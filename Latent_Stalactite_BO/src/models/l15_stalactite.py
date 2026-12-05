@@ -501,16 +501,26 @@ class LOOGatedConstraintModel:
         mix_rng: Optional[np.random.Generator] = None,
     ) -> np.ndarray:
         """Exact BMA joint posterior draw with upfront fail-closed validation of ALL weighted components."""
+        n_test = int(np.asarray(X_test).shape[0])
         w0, w1, w2 = float(self.weights[0]), float(self.weights[1]), float(self.weights[2])
-        if w1 > 0.0 and (self.m1_latent is None or Z_test is None):
-            raise ValueError("Z_test and fitted m1_latent required whenever weights[1] > 0")
+        if w1 > 0.0:
+            if self.m1_latent is None or Z_test is None:
+                raise ValueError("Z_test and fitted m1_latent required whenever weights[1] > 0")
+            if int(np.asarray(Z_test).shape[0]) != n_test:
+                raise ValueError(f"Z_test row count {len(Z_test)} != X_test row count {n_test}")
         if w2 > 0.0:
             if self.m2_cokrig is None:
                 raise ValueError("fitted m2_cokrig required whenever weights[2] > 0")
-            if self.use_latent_subspace and Z_test is None:
-                raise ValueError("Z_test required whenever latent m2_cokrig has weights[2] > 0")
-            if self.m2_cokrig.active_rho and h_test is None:
-                raise ValueError("h_test required whenever active-slope m2_cokrig has weights[2] > 0")
+            if self.use_latent_subspace:
+                if Z_test is None:
+                    raise ValueError("Z_test required whenever latent m2_cokrig has weights[2] > 0")
+                if int(np.asarray(Z_test).shape[0]) != n_test:
+                    raise ValueError(f"Z_test row count {len(Z_test)} != X_test row count {n_test}")
+            if self.m2_cokrig.active_rho:
+                if h_test is None:
+                    raise ValueError("h_test required whenever active-slope m2_cokrig has weights[2] > 0")
+                if int(np.asarray(h_test).shape[0]) != n_test:
+                    raise ValueError(f"h_test length {len(h_test)} != X_test row count {n_test}")
 
         # Bypass degenerate categorical draw when w0 == 1.0 (preserves exact pathwise RNG parity!)
         if w1 == 0.0 and w2 == 0.0:

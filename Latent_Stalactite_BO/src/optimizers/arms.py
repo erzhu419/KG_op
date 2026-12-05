@@ -72,12 +72,14 @@ class _SCBOTrustRegion:
     fail_count: int = 0
     best_feas_val: Optional[float] = None
     best_min_viol: float = float("inf")
+    f_scale: float = 1.0
 
     def __post_init__(self) -> None:
         self.fail_tol = max(4, int(math.ceil(self.dim / 8.0)))
 
     def initialize_from_batch(self, f_init: np.ndarray, G_init: np.ndarray) -> None:
-        """Seed TR incumbents from initial design WITHOUT advancing adaptation counters."""
+        """Seed TR incumbents & translation-invariant objective spread scale WITHOUT advancing counters."""
+        self.f_scale = max(1.0, float(np.std(f_init)))
         feas = np.all(G_init <= 0.0, axis=1)
         if np.any(feas):
             self.best_feas_val = float(np.min(f_init[feas]))
@@ -89,9 +91,7 @@ class _SCBOTrustRegion:
         is_feas = bool(np.max(g_new) <= 0.0)
         improved = False
         if is_feas:
-            if self.best_feas_val is None or f_new < self.best_feas_val - 1e-4 * max(
-                1.0, abs(self.best_feas_val)
-            ):
+            if self.best_feas_val is None or f_new < self.best_feas_val - 1e-4 * self.f_scale:
                 self.best_feas_val = f_new
                 improved = True
         elif self.best_feas_val is None:
@@ -277,11 +277,11 @@ def run_arm(
     max_lo = 0 if is_pure_hi else int(n_low)
 
     low_rng = make_rng(seed * 2027 + 17)
-    # Purpose-keyed RNG streams (shared seed basis when force_null_gate=True for exact policy parity!)
-    arm_salt = 0 if force_null_gate else (ALL_ARMS.index(arm_name) * 10007)
-    tr_rng = make_rng(seed * 1009 + 37 + arm_salt)
-    ts_rng = make_rng(seed * 2003 + 73 + arm_salt)
-    mix_rng = make_rng(seed * 3001 + 109 + arm_salt)
+    # Purpose-keyed Common Random Numbers (CRN) shared across ALL arms per seed:
+    # reduces paired variance AND ensures bit-identical trajectories whenever the LOO gate naturally hits (1,0,0)!
+    tr_rng = make_rng(seed * 1009 + 37)
+    ts_rng = make_rng(seed * 2003 + 73)
+    mix_rng = make_rng(seed * 3001 + 109)
 
     meter = OracleMeter(
         benchmark=benchmark,
