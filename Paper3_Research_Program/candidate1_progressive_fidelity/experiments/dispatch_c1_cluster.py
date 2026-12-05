@@ -6,8 +6,8 @@ Enforces:
   - Explicit `node001..node006`, `vram=0`, single-threaded `OMP/OPENBLAS/MKL/NUMEXPR=1`, live free physical cores (no `--use-total-cores`)
   - Read-only `--dry-run` (zero remote SSH/staging writes)
   - Atomic `mkdir` ownership claim + `git archive` staging + immutable `chmod a-w` snapshot + remote digest verification
-  - Non-masked `stat` isolation check on Paper 1, Paper 2, archived `Latent_Stalactite_BO`, and archived `candidate2_causal_blanket`
-  - Safe `cd <snap_dir>;` before `find <shards_dir>` + retryable atomic `collect_c1` publication.
+  - Canonical disjointness and `stat` isolation on Paper 1, Paper 2, archived `Latent_Stalactite_BO`, and archived `candidate2_causal_blanket`
+  - Scheduled CPU-pool collection + retryable atomic `collect_c1` publication.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
@@ -93,11 +93,25 @@ def _load_scheduler():
     return scheduler
 
 
+def _verify_remote_root_disjointness(sched_mod, run_dir: str) -> None:
+    roots = (REMOTE_C1_ROOT, run_dir, *FROZEN_REMOTE_ROOTS)
+    cmd = "realpath -m -- " + shlex.join(roots)
+    _, out, _ = sched_mod.run_on("node001", cmd, timeout=20, check=True)
+    canonical = [PurePosixPath(path) for path in out.splitlines()]
+    if len(canonical) != len(roots) or any(not path.is_absolute() for path in canonical):
+        raise RuntimeError("Could not canonicalize all Candidate 1 and frozen remote roots")
+    for candidate in canonical[:2]:
+        for frozen in canonical[2:]:
+            if candidate.is_relative_to(frozen) or frozen.is_relative_to(candidate):
+                raise RuntimeError(f"Candidate 1 remote root overlaps a frozen root: {candidate} vs {frozen}")
+
+
 def _frozen_roots_stat(sched_mod) -> str:
     quoted = " ".join(shlex.quote(p) for p in FROZEN_REMOTE_ROOTS)
     cmd = (
         f"set -euo pipefail; for p in {quoted}; do "
-        'if [ -e "$p" ]; then stat -c \'%Y %n\' "$p"; else echo "ABSENT $p"; fi; done'
+        'p=$(realpath -m -- "$p"); '
+        'if [ -e "$p" ]; then stat -c \'%Y %z %i %n %y\' -- "$p"; else echo "ABSENT $p"; fi; done'
     )
     _, out, _ = sched_mod.run_on("node001", cmd, timeout=20, check=True)
     return out.strip()
@@ -196,6 +210,7 @@ def stage_and_submit_c1(
                 raise RuntimeError("Git archive does not match verified committed Candidate 1 digests")
 
             sched = _load_scheduler()
+            _verify_remote_root_disjointness(sched, paths["run_dir"])
             pre_stat = _frozen_roots_stat(sched)
             claim_cmd = (
                 f"set -euo pipefail; mkdir -p {shlex.quote(REMOTE_C1_ROOT)} && "
@@ -323,22 +338,24 @@ def stage_and_submit_c1(
         "--allow-no-resume",
     ]
     if dry_run:
-        submit_cmd.append("--dry-run")
+        # The scheduler's own --dry-run still probes live nodes. Preview its
+        # exact submission command here, without touching the remote pool.
+        print(f"[C1 DRY RUN] Live free-core sizing deferred to submit.\n{shlex.join(submit_cmd)}", flush=True)
+        return
 
     proc = subprocess.run(submit_cmd, check=True, capture_output=True, text=True)
     if proc.stdout:
         print(proc.stdout, end="", flush=True)
     if proc.stderr:
         print(proc.stderr, end="", file=sys.stderr, flush=True)
-    if not dry_run:
-        tids = re.findall(r"(?m)^submitted\s+(t\d+)\b", proc.stdout or "")
-        if not tids:
-            raise RuntimeError(f"No task IDs parsed from submit-cpu-batch:\n{proc.stdout}")
-        disp_cmd = ["python3", str(SCHEDULER_PY), "dispatch"]
-        for tid in tids:
-            disp_cmd.extend(["--task-id", tid])
-        subprocess.run(disp_cmd, check=True)
-        print(f"[C1 DISPATCHED] task_ids={tids}", flush=True)
+    tids = re.findall(r"(?m)^submitted\s+(t\d+)\b", proc.stdout or "")
+    if not tids:
+        raise RuntimeError(f"No task IDs parsed from submit-cpu-batch:\n{proc.stdout}")
+    disp_cmd = ["python3", str(SCHEDULER_PY), "dispatch"]
+    for tid in tids:
+        disp_cmd.extend(["--task-id", tid])
+    subprocess.run(disp_cmd, check=True)
+    print(f"[C1 DISPATCHED] task_ids={tids}", flush=True)
 
 
 def collect_c1(run_id: str, local_out_json: str) -> None:
@@ -349,39 +366,87 @@ def collect_c1(run_id: str, local_out_json: str) -> None:
 
     expected_n = len(C1_CELLS) * len(C1_QUAL_SEEDS)
     sched = _load_scheduler()
-    claim_dir = f"{paths['collect_dir']}/.collect_claimed"
     rem_summary = paths["summary_json"]
-    pending_summary = f"{claim_dir}/{Path(rem_summary).name}"
-    cleanup = (
-        f"rm -f {shlex.quote(pending_summary)}; "
-        f"rmdir {shlex.quote(claim_dir)} 2>/dev/null || true"
-    )
-
-    collect_cmd = (
-        f"set -euo pipefail; "
-        f"cd {shlex.quote(paths['snap_dir'])}; "
-        f"if [ ! -e {shlex.quote(rem_summary)} ]; then "
-        f"n_sh=$(find {shlex.quote(paths['shards_dir'])} -maxdepth 1 -type f -name '*.json' | wc -l); "
-        f"if [ \"$n_sh\" -ne {expected_n} ]; then echo \"INCOMPLETE_COHORT:$n_sh/{expected_n}\" >&2; exit 22; fi; "
-        f"mkdir {shlex.quote(claim_dir)}; "
-        f"trap {shlex.quote(cleanup)} EXIT; "
-        f"env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 "
-        f"PYTHONPATH={shlex.quote(paths['snap_dir'])} {REMOTE_PYTHON} -B "
-        f"-m experiments.run_c1_qual_probe aggregate "
-        f"--shards-dir {shlex.quote(paths['shards_dir'])} --manifest {shlex.quote(paths['manifest_file'])} "
-        f"--out-json {shlex.quote(pending_summary)}; "
-        f"chmod -R a-w {shlex.quote(paths['shards_dir'])} {shlex.quote(pending_summary)}; "
-        f"mv -T {shlex.quote(pending_summary)} {shlex.quote(rem_summary)}; "
-        f"fi; "
-        f"if [ -w {shlex.quote(paths['collect_dir'])} ]; then "
-        f"chmod -R a-w {shlex.quote(paths['collect_dir'])}; fi; "
-        f"trap - EXIT; "
-        f"sha256sum {shlex.quote(rem_summary)}"
-    )
-    rc, out, err = sched.run_on("node001", collect_cmd, timeout=300, check=False)
-    print(out, flush=True)
+    snap_dir = shlex.quote(paths["snap_dir"])
+    shards_dir = shlex.quote(paths["shards_dir"])
+    collect_dir = shlex.quote(paths["collect_dir"])
+    summary_path = shlex.quote(rem_summary)
+    precheck_cmd = dedent(f"""\
+        set -euo pipefail
+        if [ -e {summary_path} ]; then
+            printf '%s\\n' SUMMARY_EXISTS
+        else
+            cd {snap_dir}
+            n_sh=$(find {shards_dir} -maxdepth 1 -type f -name '*.json' | wc -l)
+            if [ "$n_sh" -ne {expected_n} ]; then
+                echo "INCOMPLETE_COHORT:$n_sh/{expected_n}" >&2
+                exit 22
+            fi
+            printf '%s\\n' READY_TO_COLLECT
+        fi
+        """)
+    rc, out, err = sched.run_on("node001", precheck_cmd, timeout=20, check=False)
     if rc != 0:
-        raise RuntimeError(f"C1 remote aggregation failed: rc={rc} err={err}")
+        raise RuntimeError(f"C1 collection precheck failed (rc={rc}): {err.strip()}")
+
+    if out.strip() == "READY_TO_COLLECT":
+        # Another attempt may finish before launch. Only a complete, read-only
+        # file is ever linked at the final name. A losing link cannot replace it.
+        collect_cmd = dedent(f"""\
+            set -euo pipefail
+            collect_dir={collect_dir}
+            rem_summary={summary_path}
+            if [ ! -e "$rem_summary" ]; then
+                pending="${{collect_dir}}/.pending_summary.$$.$(date +%s%N).$(hostname).json"
+                trap 'rm -f "$pending"' EXIT
+                env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \\
+                    PYTHONPATH={snap_dir} {shlex.quote(REMOTE_PYTHON)} -B -m experiments.run_c1_qual_probe aggregate \\
+                    --shards-dir {shards_dir} --manifest {shlex.quote(paths['manifest_file'])} --out-json "$pending"
+                chmod a-w "$pending"
+                if ! ln "$pending" "$rem_summary"; then
+                    [ -f "$rem_summary" ] || exit 1
+                fi
+                rm -f "$pending"
+                trap - EXIT
+            fi
+            [ -f "$rem_summary" ]
+            chmod -R a-w {shards_dir} "$collect_dir"
+            """)
+        scheduler_cli = ["python3", str(SCHEDULER_PY)]
+        submit_cmd = [
+            *scheduler_cli, "submit", "--cmd", collect_cmd, "--cwd", paths["snap_dir"],
+            "--vram", "0", "--cpu", "1", "--ram-mb", "8192",
+            "--project", "Paper3_Research_Program", "--env-spec", "none", "--skip-launch-staging",
+            "--allow-no-ckpt", "--allow-no-resume", "--allow-duplicate",
+            "--signature", f"P3_C1Qual/{paths['run_id']}/collect",
+            "--description", f"Paper3 C1 Qual {paths['run_id']} collect",
+        ]
+        for node in EXPLICIT_NODES.split(","):
+            submit_cmd.extend(("--allowed-node", node))
+        submitted = subprocess.run(submit_cmd, check=True, capture_output=True, text=True)
+        task_ids = re.findall(r"(?m)^submitted\s+(t\d+)\b", submitted.stdout)
+        if len(task_ids) != 1:
+            raise RuntimeError(f"Expected one collection task ID from scheduler submit:\n{submitted.stdout}")
+        tid = task_ids[0]
+        subprocess.run([*scheduler_cli, "dispatch", "--task-id", tid], check=True)
+        subprocess.run(
+            [*scheduler_cli, "wait-for", "--task-id", tid, "--poll", "5", "--timeout", "1800"],
+            check=True,
+        )
+    elif out.strip() != "SUMMARY_EXISTS":
+        raise RuntimeError(f"Unexpected C1 collection precheck response: {out!r}")
+
+    # wait-for can report terminal completion for a failed task. Require the
+    # actual published result, and finish sealing it if interrupted after ln.
+    digest_cmd = (
+        f"set -euo pipefail; test -f {summary_path}; "
+        f"writable=$(find {shards_dir} {collect_dir} -perm /222 -print -quit); "
+        f"if [ -n \"$writable\" ]; then chmod -R a-w {shards_dir} {collect_dir}; fi; "
+        f"sha256sum {summary_path}"
+    )
+    rc, out, err = sched.run_on("node001", digest_cmd, timeout=20, check=False)
+    if rc != 0:
+        raise RuntimeError(f"C1 aggregation did not produce a verifiable published summary (rc={rc}): {err.strip()}")
 
     lines = (out or "").splitlines()
     m_sha = re.fullmatch(r"([0-9a-f]{64}) [ *]" + re.escape(rem_summary), lines[-1]) if lines else None
@@ -437,7 +502,10 @@ def main() -> None:
             dry_run=args.dry_run,
         )
     else:
-        collect_c1(args.run_id, args.out_json)
+        try:
+            collect_c1(args.run_id, args.out_json)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            parser.exit(2, f"{exc}\n")
 
 
 if __name__ == "__main__":

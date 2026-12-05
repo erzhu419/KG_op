@@ -22,7 +22,6 @@ for _env_k in (
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-import errno
 import hashlib
 import json
 import math
@@ -57,8 +56,8 @@ from src.optimizers.ecpf_arms import (
     compute_array_sha256,
     evaluate_incumbent_trajectory_on_ground_truth,
     generate_paired_cheap_feasible_init,
+    replay_c1_arm,
     run_c1_arm,
-    sample_mean_and_mean_var,
 )
 
 C1_ROOT = Path(__file__).resolve().parents[1]
@@ -194,26 +193,9 @@ def _write_json_exclusive(out_p: Path, payload_text: str) -> None:
             fh.write(payload_text)
             fh.flush()
             os.fsync(fh.fileno())
-        try:
-            os.link(tmp, out_p)
-        except OSError as exc:
-            if exc.errno not in (errno.EXDEV, errno.EPERM):
-                raise
-            fd = os.open(out_p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as out_fh:
-                    out_fh.write(payload_text)
-                    out_fh.flush()
-                    os.fsync(out_fh.fileno())
-            except OSError:
-                out_p.unlink(missing_ok=True)
-                raise
+        os.link(tmp, out_p)
     finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        tmp.unlink(missing_ok=True)
 
 
 def is_c1_code_path(rel: str) -> bool:
@@ -328,7 +310,7 @@ def run_c1_shard(
     alpha_prune: float = DEFAULT_ALPHA_PRUNE,
     repo_root: Path = C1_ROOT,
 ) -> Dict[str, Any]:
-    """Execute all 4 paired arms on one `(domain, regime, seed)` shard."""
+    """Execute all 5 paired arms on one `(domain, regime, seed)` shard."""
     t0 = time.perf_counter()
     c_sha = code_sha256 if code_sha256 is not None else compute_code_sha256(repo_root)
     s_sha = spec_sha256 if spec_sha256 is not None else compute_spec_sha256(repo_root)
@@ -380,6 +362,32 @@ def run_c1_shard(
     }
 
 
+def _require_replay_match(got: Any, expected: Any, field: str, *, atol: float = 0.0) -> None:
+    """Compare a receipt with generated JSON without implicit scalar coercions."""
+    if isinstance(expected, dict):
+        if not isinstance(got, dict) or got.keys() != expected.keys():
+            raise ValueError(f"{field}: missing or unexpected fields")
+        for k, v in expected.items():
+            _require_replay_match(got[k], v, f"{field}.{k}", atol=atol)
+        return
+    if isinstance(expected, list):
+        if not isinstance(got, list) or len(got) != len(expected):
+            raise ValueError(f"{field}: expected a list of length {len(expected)}")
+        for i, (a, b) in enumerate(zip(got, expected)):
+            _require_replay_match(a, b, f"{field}[{i}]", atol=atol)
+        return
+    if isinstance(expected, bool) or expected is None:
+        matches = got is expected
+    elif isinstance(expected, int):
+        matches = _is_strict_int(got) and got == expected
+    elif isinstance(expected, float):
+        matches = _is_strict_finite_num(got) and abs(float(got) - expected) <= atol
+    else:
+        matches = isinstance(got, str) and got == expected
+    if not matches:
+        raise ValueError(f"{field}: {got!r} != replayed {expected!r}")
+
+
 def _verify_arm_receipt(
     a_obj: Any,
     arm_name: str,
@@ -389,8 +397,12 @@ def _verify_arm_receipt(
     n_init: int,
     expected_X_init: np.ndarray,
     expected_x_sha: str,
+    *,
+    alpha_feas: float,
+    alpha_prune: float,
+    n_cand: int,
 ) -> Dict[str, Any]:
-    """Fail-closed verifier replaying candidate streams, audit streams, budget, and R_test oracle."""
+    """Replay arm decisions from proposals, then score only reconstructed events."""
     if not isinstance(a_obj, dict):
         raise ValueError("receipt is not a JSON object")
     if a_obj.get("x_init_sha256") != expected_x_sha:
@@ -405,120 +417,36 @@ def _verify_arm_receipt(
     n_obs = len(cand_recs)
 
     X_obs = _strict_float_array(raw.get("X_obs"), (n_obs, bench.dim), "X_obs")
-    fm_obs = _strict_float_array(raw.get("f_mean_obs"), (n_obs,), "f_mean_obs")
-    fv_obs = _strict_float_array(raw.get("f_var_obs"), (n_obs,), "f_var_obs")
-    gm_obs = _strict_float_array(raw.get("g_exp_mean_obs"), (n_obs, 2), "g_exp_mean_obs")
-    gv_obs = _strict_float_array(raw.get("g_exp_var_obs"), (n_obs, 2), "g_exp_var_obs")
-    gc_obs = _strict_float_array(raw.get("g_cheap_obs"), (n_obs, 1), "g_cheap_obs")
-
     if np.any((X_obs < 0.0) | (X_obs > 1.0)):
         raise ValueError("X_obs outside [0, 1]^d")
     if not np.array_equal(X_obs[:n_init], expected_X_init):
         raise ValueError(f"X_obs[:{n_init}] failed exact paired X_init check")
+    for label, holder in (("raw_receipt", raw), ("arm", a_obj)):
+        _require_replay_match(holder.get("total_replications_used"), C_tot, f"{label}.total_replications_used")
 
-    R = bench.full_R
-    cum_reps = 0
-    for idx, rec in enumerate(cand_recs):
-        if not isinstance(rec, dict):
-            raise ValueError(f"candidate_records[{idx}] is not an object")
-        c_idx = rec.get("cand_idx")
-        s_kind = rec.get("stream_kind")
-        s_idx = rec.get("stream_idx")
-        rx = rec.get("reps_x")
-        rinc = rec.get("reps_inc_paired")
-        p_idx = rec.get("paired_inc_idx")
-        c_after = rec.get("cum_reps_after")
-        if not (_is_strict_int(c_idx) and c_idx == idx and _is_strict_int(s_idx) and s_idx == idx):
-            raise ValueError(f"candidate_records[{idx}] index mismatch")
-        exp_kind = "init" if idx < n_init else arm_name
-        if s_kind != exp_kind:
-            raise ValueError(f"candidate_records[{idx}] stream_kind={s_kind!r} != {exp_kind!r}")
-        if not (_is_strict_int(rx) and 1 <= rx <= R):
-            raise ValueError(f"candidate_records[{idx}] invalid reps_x={rx!r}")
-        if not (_is_strict_int(rinc) and 0 <= rinc <= rx):
-            raise ValueError(f"candidate_records[{idx}] invalid reps_inc_paired={rinc!r}")
-        if rinc == 0:
-            if p_idx is not None:
-                raise ValueError(f"candidate_records[{idx}] paired_inc_idx must be None when rinc==0")
-        else:
-            if not (_is_strict_int(p_idx) and 0 <= p_idx < idx):
-                raise ValueError(f"candidate_records[{idx}] invalid paired_inc_idx={p_idx!r}")
-
-        cum_reps += int(rx) + int(rinc)
-        if not (_is_strict_int(c_after) and c_after == cum_reps):
-            raise ValueError(f"candidate_records[{idx}] cum_reps_after={c_after!r} != {cum_reps}")
-
-        F_s, G_s, gc_s = bench.evaluate_candidate_stream(
-            X_obs[idx], seed=seed, stream_kind=s_kind, stream_idx=idx, start_rep=0, end_rep=int(rx), total_stream_reps=R
-        )
-        fm_re, fv_re = sample_mean_and_mean_var(F_s)
-        g0m_re, g0v_re = sample_mean_and_mean_var(G_s[:, 0])
-        g1m_re, g1v_re = sample_mean_and_mean_var(G_s[:, 1])
-        if gc_s > 1e-12 or abs(float(gc_obs[idx, 0]) - gc_s) > 1e-12:
-            raise ValueError(f"candidate_records[{idx}] cheap constraint mismatch or violation")
-        if (
-            abs(float(fm_obs[idx]) - fm_re) > 1e-11
-            or abs(float(fv_obs[idx]) - fv_re) > 1e-11
-            or abs(float(gm_obs[idx, 0]) - g0m_re) > 1e-11
-            or abs(float(gv_obs[idx, 0]) - g0v_re) > 1e-11
-            or abs(float(gm_obs[idx, 1]) - g1m_re) > 1e-11
-            or abs(float(gv_obs[idx, 1]) - g1v_re) > 1e-11
-        ):
-            raise ValueError(f"candidate_records[{idx}] replayed sample moments mismatch")
-
-    ver_recs = raw.get("verify_records")
-    if not isinstance(ver_recs, list):
-        raise ValueError("verify_records must be a list")
-    if arm_name != "Certified-Fixed-Low-r-Verify" and len(ver_recs) != 0:
-        raise ValueError(f"{arm_name} must have empty verify_records")
-    for v_i, vrec in enumerate(ver_recs):
-        if not isinstance(vrec, dict):
-            raise ValueError(f"verify_records[{v_i}] not an object")
-        a_idx = vrec.get("audit_idx")
-        src_i = vrec.get("source_cand_idx")
-        ra = vrec.get("reps_audit")
-        c_after = vrec.get("cum_reps_after")
-        if not (_is_strict_int(a_idx) and a_idx == v_i and _is_strict_int(src_i) and 0 <= src_i < n_obs):
-            raise ValueError(f"verify_records[{v_i}] invalid audit/source index")
-        if not (_is_strict_int(ra) and 1 <= ra <= R):
-            raise ValueError(f"verify_records[{v_i}] invalid reps_audit={ra!r}")
-        cum_reps += int(ra)
-        if not (_is_strict_int(c_after) and c_after == cum_reps):
-            raise ValueError(f"verify_records[{v_i}] cum_reps_after={c_after!r} != {cum_reps}")
-        F_a, G_a, _ = bench.evaluate_candidate_stream(
-            X_obs[int(src_i)],
-            seed=seed,
-            stream_kind="Certified-Fixed-Low-r-Verify-Audit",
-            stream_idx=v_i,
-            start_rep=0,
-            end_rep=int(ra),
-            total_stream_reps=R,
-        )
-        g_aud = _strict_float_array(vrec.get("g_exp_audit_mean"), (2,), f"verify_records[{v_i}].g")
-        if (
-            not _is_strict_finite_num(vrec.get("f_audit_mean"))
-            or abs(float(vrec["f_audit_mean"]) - float(np.mean(F_a))) > 1e-11
-            or abs(float(g_aud[0]) - float(np.mean(G_a[:, 0]))) > 1e-11
-            or abs(float(g_aud[1]) - float(np.mean(G_a[:, 1]))) > 1e-11
-        ):
-            raise ValueError(f"verify_records[{v_i}] replayed audit mean mismatch")
-
-    if cum_reps > C_tot or raw.get("total_replications_used") != cum_reps or a_obj.get("total_replications_used") != cum_reps:
-        raise ValueError(f"total_replications_used mismatch or budget overrun: cum_reps={cum_reps}, C_tot={C_tot}")
-
-    events = raw.get("incumbent_events")
-    if not isinstance(events, list) or not events:
-        raise ValueError("missing or empty incumbent_events")
-    for e_i, ev in enumerate(events):
-        if not isinstance(ev, dict) or not _is_strict_int(ev.get("compute_reps")) or not isinstance(ev.get("claimed_certified"), bool):
-            raise ValueError(f"incumbent_events[{e_i}] malformed")
-        if ev.get("x") is None:
-            if ev.get("claimed_certified") is True:
-                raise ValueError(f"incumbent_events[{e_i}] null x cannot claim certification")
-        else:
-            xv = _strict_float_array(ev.get("x"), (bench.dim,), f"incumbent_events[{e_i}].x")
-            if np.any((xv < 0.0) | (xv > 1.0)) or bench.eval_cheap(xv) > 1e-12:
-                raise ValueError(f"incumbent_events[{e_i}].x outside cheap-feasible domain")
+    # These are the only inputs to the evaluation state machine. Receipt
+    # decisions, charged reps, pairing indices and finalist ranks cannot steer it.
+    replayed, events = replay_c1_arm(
+        arm_name, bench, seed, expected_X_init, X_obs,
+        C_tot=C_tot, alpha_feas=alpha_feas, alpha_prune=alpha_prune, n_cand=n_cand,
+    )
+    cum_reps = replayed["total_replications_used"]
+    if cum_reps != C_tot:
+        raise ValueError(f"replay did not consume the full budget: {cum_reps} != {C_tot}")
+    if np.any(np.asarray(replayed["g_cheap_obs"]) > 1e-12):
+        raise ValueError("X_obs contains a cheap-constraint violation")
+    for key, shape, atol in (
+        ("f_mean_obs", (n_obs,), 1e-11),
+        ("f_var_obs", (n_obs,), 1e-11),
+        ("g_exp_mean_obs", (n_obs, 2), 1e-11),
+        ("g_exp_var_obs", (n_obs, 2), 1e-11),
+        ("g_cheap_obs", (n_obs, 1), 1e-12),
+    ):
+        got = _strict_float_array(raw.get(key), shape, key)
+        if not np.allclose(got, replayed[key], atol=atol, rtol=0.0):
+            raise ValueError(f"{key}: replayed sample moments mismatch")
+    for key, atol in (("candidate_records", 0.0), ("verify_records", 1e-11), ("incumbent_events", 1e-12)):
+        _require_replay_match(raw.get(key), replayed[key], key, atol=atol)
 
     recon_gt = evaluate_incumbent_trajectory_on_ground_truth(bench, events, C_tot)
     for k_num in (
@@ -541,14 +469,7 @@ def _verify_arm_receipt(
         if a_obj.get(k_bool) is not recon_gt[k_bool]:
             raise ValueError(f"cached {k_bool} mismatch against R_test replay")
 
-    chk_cached = a_obj.get("checkpoints")
-    if not isinstance(chk_cached, list) or len(chk_cached) != len(recon_gt["checkpoints"]):
-        raise ValueError("cached checkpoints missing or wrong length")
-    for c_got, c_exp in zip(chk_cached, recon_gt["checkpoints"]):
-        if not isinstance(c_got, dict) or c_got.get("compute_reps") != c_exp["compute_reps"]:
-            raise ValueError("checkpoint compute_reps mismatch")
-        if abs(float(c_got.get("true_feas_obj", -999.0)) - float(c_exp["true_feas_obj"])) > 1e-9:
-            raise ValueError("checkpoint true_feas_obj mismatch against R_test replay")
+    _require_replay_match(a_obj.get("checkpoints"), recon_gt["checkpoints"], "checkpoints", atol=1e-9)
 
     wall_sec = a_obj.get("wall_sec", 0.0)
     if not _is_strict_finite_num(wall_sec) or float(wall_sec) < 0.0:
@@ -591,6 +512,8 @@ def _reconstruct_and_verify_shard(
     seed = shard_obj.get("seed")
     if not isinstance(dom, str) or not isinstance(reg, str) or (dom, reg) not in C1_CELLS or not _is_strict_int(seed):
         return None, errs + [f"Invalid shard key ({dom!r}, {reg!r}, {seed!r})"]
+    if seed not in manifest["seeds"]:
+        return None, errs + [f"Unexpected shard seed {seed}"]
 
     C_tot = int(manifest["C_tot"])
     full_R = int(manifest["full_R"])
@@ -600,6 +523,16 @@ def _reconstruct_and_verify_shard(
     for k_i, exp_i in (("C_tot", C_tot), ("full_R", full_R), ("R_test", R_test), ("n_init", n0), ("n_cand", nc)):
         if not _is_strict_int(shard_obj.get(k_i)) or int(shard_obj[k_i]) != exp_i:
             errs.append(f"Shard {k_i}={shard_obj.get(k_i)!r} != {exp_i}")
+
+    alpha_feas = float(manifest["alpha_feas"])
+    alpha_prune = float(manifest["alpha_prune"])
+    for key, expected in (("alpha_feas", alpha_feas), ("alpha_prune", alpha_prune)):
+        try:
+            _require_replay_match(shard_obj.get(key), expected, f"Shard {key}", atol=1e-15)
+        except ValueError as exc:
+            errs.append(str(exc))
+    if errs:
+        return None, errs
 
     bench = build_c1_benchmark(dom, reg, full_R=full_R, R_test=R_test)
     expected_X_init = generate_paired_cheap_feasible_init(bench, n0, int(seed))
@@ -617,7 +550,8 @@ def _reconstruct_and_verify_shard(
     for arm_name in C1_ARMS:
         try:
             verified_arms[arm_name] = _verify_arm_receipt(
-                arms_dict[arm_name], arm_name, bench, int(seed), C_tot, n0, expected_X_init, expected_x_sha
+                arms_dict[arm_name], arm_name, bench, int(seed), C_tot, n0, expected_X_init, expected_x_sha,
+                alpha_feas=alpha_feas, alpha_prune=alpha_prune, n_cand=nc,
             )
         except ValueError as exc:
             errs.append(f"{arm_name}: {exc}")
@@ -784,8 +718,12 @@ def aggregate_c1_qual_probe(
     n_seeds = len(seeds_expected)
     boot_rng = np.random.Generator(np.random.PCG64(BOOTSTRAP_SEED))
     boot_idx_cell = boot_rng.integers(0, n_seeds, size=(BOOTSTRAP_N_RESAMPLES, n_seeds))
-    n_dom_pairs = 2 * n_seeds
-    boot_idx_dom = boot_rng.integers(0, n_dom_pairs, size=(BOOTSTRAP_N_RESAMPLES, n_dom_pairs))
+    n_dom_pairs = len(ALL_REGIMES) * n_seeds
+
+    def balanced_domain_ci(contrast: np.ndarray) -> Dict[str, Any]:
+        # Rows are in regime-major order, with the same seed order in each row.
+        seed_block_means = contrast.reshape(len(ALL_REGIMES), n_seeds).mean(axis=0)
+        return _paired_bootstrap_ci(seed_block_means, boot_idx_cell)
 
     cells_summary: Dict[str, Any] = {}
     cell_arm_arrays: Dict[Tuple[str, str], Dict[str, Dict[str, np.ndarray]]] = {}
@@ -794,7 +732,7 @@ def aggregate_c1_qual_probe(
     for dom, reg in C1_CELLS:
         cell_key = f"{dom}/{reg}"
         bench = build_c1_benchmark(dom, reg, full_R=int(manifest["full_R"]), R_test=int(manifest["R_test"]))
-        sanity = evaluate_reference_sanity_gate(bench, n_sobol_probe=2000, seed=BOOTSTRAP_SEED)
+        sanity = evaluate_reference_sanity_gate(bench, n_sobol_probe=256, seed=BOOTSTRAP_SEED)
         cell_refs[(dom, reg)] = sanity
 
         arm_arrays: Dict[str, Dict[str, np.ndarray]] = {}
@@ -885,6 +823,7 @@ def aggregate_c1_qual_probe(
 
     alpha_f = float(manifest["alpha_feas"])
     all_ecpf_fc: List[np.ndarray] = []
+    all_ecpf_any_fc: List[np.ndarray] = []
 
     for dom in ALL_DOMAINS:
         prim = "ECPF-SCBO"
@@ -895,6 +834,9 @@ def aggregate_c1_qual_probe(
         ecpf_a = np.concatenate([cell_arm_arrays[(dom, r)][prim]["anytime_true_feas_auc"] for r in ALL_REGIMES])
         ecpf_fc = np.concatenate([cell_arm_arrays[(dom, r)][prim]["false_cert"] for r in ALL_REGIMES])
         all_ecpf_fc.append(ecpf_fc)
+        ecpf_any_fc = np.concatenate([cell_arm_arrays[(dom, r)][prim]["any_false_cert"] for r in ALL_REGIMES])
+        all_ecpf_any_fc.append(ecpf_any_fc)
+        ecpf_any_fc_mean = float(np.mean(ecpf_any_fc))
 
         for ctrl in (
             "Full-R-SAAS-SCBO",
@@ -904,8 +846,8 @@ def aggregate_c1_qual_probe(
         ):
             ctrl_f = np.concatenate([cell_arm_arrays[(dom, r)][ctrl]["final_true_feas_obj"] for r in ALL_REGIMES])
             ctrl_a = np.concatenate([cell_arm_arrays[(dom, r)][ctrl]["anytime_true_feas_auc"] for r in ALL_REGIMES])
-            dom_contrasts_final[f"{prim}_minus_{ctrl}"] = _paired_bootstrap_ci(ecpf_f - ctrl_f, boot_idx_dom)
-            dom_contrasts_auc[f"{prim}_minus_{ctrl}"] = _paired_bootstrap_ci(ecpf_a - ctrl_a, boot_idx_dom)
+            dom_contrasts_final[f"{prim}_minus_{ctrl}"] = balanced_domain_ci(ecpf_f - ctrl_f)
+            dom_contrasts_auc[f"{prim}_minus_{ctrl}"] = balanced_domain_ci(ecpf_a - ctrl_a)
 
         mid_vec = np.concatenate(
             [
@@ -919,37 +861,19 @@ def aggregate_c1_qual_probe(
                 for r in ALL_REGIMES
             ]
         )
-        dom_contrasts_final[f"{prim}_minus_midpoint_0p5"] = _paired_bootstrap_ci(ecpf_f - mid_vec, boot_idx_dom)
-        dom_contrasts_final[f"{prim}_minus_nominal_policy"] = _paired_bootstrap_ci(ecpf_f - nom_vec, boot_idx_dom)
+        dom_contrasts_final[f"{prim}_minus_midpoint_0p5"] = balanced_domain_ci(ecpf_f - mid_vec)
+        dom_contrasts_final[f"{prim}_minus_nominal_policy"] = balanced_domain_ci(ecpf_f - nom_vec)
 
-        # Gate 1: Beat BOTH Certified-Full-R-SAAS-SCBO AND Full-R-SAAS-SCBO
-        cfull_m_mean = float(
-            np.mean(
-                np.concatenate(
-                    [cell_arm_arrays[(dom, r)]["Certified-Full-R-SAAS-SCBO"]["final_feas_margin_over_floor"] for r in ALL_REGIMES]
-                )
-            )
-        )
-        c_cfull_f = dom_contrasts_final["ECPF-SCBO_minus_Certified-Full-R-SAAS-SCBO"]
-        c_cfull_a = dom_contrasts_auc["ECPF-SCBO_minus_Certified-Full-R-SAAS-SCBO"]
-        c_full_f = dom_contrasts_final["ECPF-SCBO_minus_Full-R-SAAS-SCBO"]
-        c_full_a = dom_contrasts_auc["ECPF-SCBO_minus_Full-R-SAAS-SCBO"]
-        rel_gain_cfull = c_cfull_f["mean"] / max(cfull_m_mean, 1.0)
-        gate1_checks[f"{dom}__beat_Certified_Full_R"] = bool(
-            (c_cfull_f["ci95_low"] > 0.0 or c_cfull_a["ci95_low"] > 0.0)
-            and c_cfull_f["mean"] > 0.0
-            and c_cfull_a["mean"] > 0.0
-            and (rel_gain_cfull >= 0.15 or c_cfull_a["ci95_low"] > 0.0)
-        )
-        gate1_checks[f"{dom}__beat_Full_R_empirical"] = bool(
-            (c_full_f["ci95_low"] > 0.0 or c_full_a["ci95_low"] > 0.0)
-            and c_full_f["mean"] > 0.0
-            and c_full_a["mean"] > 0.0
-        )
+        # Gates 1 and 2 require significant AUC improvement and terminal non-inferiority.
+        def wins_auc_and_not_worse_at_end(control: str) -> bool:
+            key = f"{prim}_minus_{control}"
+            return bool(dom_contrasts_auc[key]["ci95_low"] > 0.0 and dom_contrasts_final[key]["mean"] >= 0.0)
 
-        # Gate 2: Beat Certified-Fixed-Low-r-Verify (95% LCB > 0 on final or AUC + positive both)
-        fix_fc_mean = float(
-            np.mean(np.concatenate([cell_arm_arrays[(dom, r)]["Certified-Fixed-Low-r-Verify"]["false_cert"] for r in ALL_REGIMES]))
+        gate1_checks[f"{dom}__beat_Certified_Full_R"] = wins_auc_and_not_worse_at_end("Certified-Full-R-SAAS-SCBO")
+        gate1_checks[f"{dom}__beat_Full_R_empirical"] = wins_auc_and_not_worse_at_end("Full-R-SAAS-SCBO")
+
+        fix_any_fc_mean = float(
+            np.mean(np.concatenate([cell_arm_arrays[(dom, r)]["Certified-Fixed-Low-r-Verify"]["any_false_cert"] for r in ALL_REGIMES]))
         )
         fix_feas_mean = float(
             np.mean(np.concatenate([cell_arm_arrays[(dom, r)]["Certified-Fixed-Low-r-Verify"]["true_feas"] for r in ALL_REGIMES]))
@@ -957,49 +881,52 @@ def aggregate_c1_qual_probe(
         ecpf_feas_mean = float(
             np.mean(np.concatenate([cell_arm_arrays[(dom, r)][prim]["true_feas"] for r in ALL_REGIMES]))
         )
-        c_fix_f = dom_contrasts_final["ECPF-SCBO_minus_Certified-Fixed-Low-r-Verify"]
-        c_fix_a = dom_contrasts_auc["ECPF-SCBO_minus_Certified-Fixed-Low-r-Verify"]
-        gate2_checks[f"{dom}__win_obj_or_auc_lcb_gt_0"] = bool(
-            (c_fix_f["ci95_low"] > 0.0 or c_fix_a["ci95_low"] > 0.0)
-            and c_fix_f["mean"] > 0.0
-            and c_fix_a["mean"] > 0.0
+        gate2_checks[f"{dom}__win_auc_lcb_gt_0_and_terminal_noninferior"] = wins_auc_and_not_worse_at_end(
+            "Certified-Fixed-Low-r-Verify"
         )
         gate2_checks[f"{dom}__safer_or_equal_feasibility"] = bool(
-            float(np.mean(ecpf_fc)) <= fix_fc_mean + 1e-12 and ecpf_feas_mean >= fix_feas_mean
+            ecpf_any_fc_mean <= fix_any_fc_mean + 1e-12 and ecpf_feas_mean >= fix_feas_mean
         )
 
-        # Gate 3: Beat Uncertified-Progressive-SCBO & valid empirical false-certification <= alpha
-        unc_fc_mean = float(
+        # Gate 3: Safety is assessed over all certification claims, not only the terminal one.
+        unc_any_fc_mean = float(
             np.mean(np.concatenate([cell_arm_arrays[(dom, r)]["Uncertified-Progressive-SCBO"]["any_false_cert"] for r in ALL_REGIMES]))
         )
-        c_unc_f = dom_contrasts_final["ECPF-SCBO_minus_Uncertified-Progressive-SCBO"]
-        c_unc_a = dom_contrasts_auc["ECPF-SCBO_minus_Uncertified-Progressive-SCBO"]
-        gate3_checks[f"{dom}__ecpf_false_cert_le_alpha"] = bool(float(np.mean(ecpf_fc)) <= alpha_f + 1e-12)
-        gate3_checks[f"{dom}__uncertified_violates_or_beaten"] = bool(
-            (unc_fc_mean > alpha_f or c_unc_f["ci95_low"] > 0.0) and c_unc_f["mean"] >= 0.0 and c_unc_a["mean"] >= 0.0
+        gate3_checks[f"{dom}__ecpf_trajectory_false_cert_le_alpha"] = bool(ecpf_any_fc_mean <= alpha_f + 1e-12)
+        gate3_checks[f"{dom}__uncertified_strictly_violates_safety"] = bool(
+            unc_any_fc_mean > alpha_f and ecpf_any_fc_mean < unc_any_fc_mean
         )
 
-        # Gate 4: Midpoint & Nominal Sanity Gate (95% LCB > 0 against both)
-        gate4_checks[f"{dom}__beat_midpoint_0p5"] = bool(
-            dom_contrasts_final["ECPF-SCBO_minus_midpoint_0p5"]["ci95_low"] > 0.0
-        )
-        gate4_checks[f"{dom}__beat_nominal_policy"] = bool(
-            dom_contrasts_final["ECPF-SCBO_minus_nominal_policy"]["ci95_low"] > 0.0
-        )
+        for ref_name in ("midpoint_0p5", "nominal_policy"):
+            gate4_checks[f"{dom}__beat_{ref_name}"] = bool(
+                dom_contrasts_final[f"{prim}_minus_{ref_name}"]["ci95_low"] > 0.0
+            )
 
         domains_summary[dom] = {
             "n_paired_runs": n_dom_pairs,
+            "bootstrap_scheme": "seed_block_paired_balanced_regimes",
             "ecpf_final_true_feas_obj_mean": float(np.mean(ecpf_f)),
             "ecpf_final_feas_margin_over_floor_mean": float(np.mean(ecpf_m)),
             "ecpf_anytime_true_feas_auc_mean": float(np.mean(ecpf_a)),
             "ecpf_false_certification_rate": float(np.mean(ecpf_fc)),
+            "ecpf_trajectory_false_certification_rate": ecpf_any_fc_mean,
             "ecpf_true_feasible_rate": ecpf_feas_mean,
             "paired_contrasts_final_true_feas_obj": dom_contrasts_final,
             "paired_contrasts_anytime_true_feas_auc": dom_contrasts_auc,
         }
 
     overall_ecpf_fc = float(np.mean(np.concatenate(all_ecpf_fc)))
-    gate3_checks["overall__ecpf_false_cert_le_alpha"] = bool(overall_ecpf_fc <= alpha_f + 1e-12)
+    overall_ecpf_any_fc = float(np.mean(np.concatenate(all_ecpf_any_fc)))
+    gate3_checks["overall__ecpf_trajectory_false_cert_le_alpha"] = bool(overall_ecpf_any_fc <= alpha_f + 1e-12)
+
+    # Gate 4 also holds in every individual domain/regime cell.
+    for dom, reg in C1_CELLS:
+        cell_key = f"{dom}/{reg}"
+        contrasts = cells_summary[cell_key]["paired_contrasts_final_true_feas_obj"]
+        for ref_name in ("midpoint_0p5", "nominal_policy"):
+            gate4_checks[f"{cell_key}__beat_{ref_name}"] = bool(
+                contrasts[f"ECPF-SCBO_minus_{ref_name}"]["ci95_low"] > 0.0
+            )
 
     p_g1 = all(gate1_checks.values())
     p_g2 = all(gate2_checks.values())
@@ -1020,6 +947,7 @@ def aggregate_c1_qual_probe(
         "n_shards_loaded": len(seen_keys),
         "expected_total_shards": len(expected_keys),
         "overall_ecpf_false_certification_rate": overall_ecpf_fc,
+        "overall_ecpf_trajectory_false_certification_rate": overall_ecpf_any_fc,
         "code_sha256": manifest["code_sha256"],
         "spec_sha256": manifest["spec_sha256"],
         "jobs_sha256": manifest["jobs_sha256"],

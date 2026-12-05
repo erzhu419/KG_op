@@ -5,16 +5,17 @@ All 5 arms operate under identical:
   - Paired initial cheap-feasible Sobol design `X_init` (`n_init = 12`) & `"init"` scenario streams
   - Fresh per-candidate zero-leakage CRN scenario streams (`Mechanism A`, disjoint from `R_test = 10,000`)
   - `HetSAASMatern52GP` surrogate class, Half-Cauchy `tau` grid, bounds, and exact `s_r^2 / r` noise
-  - Identical zero-backoff SCBO Thompson Sampling acquisition (`g_draws <= 0.0`), trust-region
-    controller (`n_cand = 384`), and cheap algebraic filter `g_cheap(x) <= 0`.
+  - Shared SCBO Thompson Sampling acquisition and batch-size schedule, trust-region controller
+    (`n_cand = 384`), and cheap algebraic filter `g_cheap(x) <= 0`. The certified arms share the
+    same analytical acquisition-margin reference and the uncertified arms use zero backoff.
 
 Arms:
   1. `Full-R-SAAS-SCBO`: Standard empirical `R = 1,024` baseline (`40` designs, `g_hat <= 0`).
   2. `Certified-Full-R-SAAS-SCBO`: Evaluates every design at `R = 1,024` (`40` designs) and promotes
      incumbents using the exact same Berger IUT `HedgedBettingOneSidedTest` Certificate C as `ECPF-SCBO`
      (isolates pure progressive early-stopping + CRN paired-pruning lift).
-  3. `Certified-Fixed-Low-r-Verify`: Spends `75%` of `C_tot` (`240` designs at fixed `r_0 = 128`,
-     batch `q = 4`), then verifies the top `10` candidates on fresh `R = 1,024` audit streams using
+  3. `Certified-Fixed-Low-r-Verify`: Spends `75%` of `C_tot` (`240` designs at fixed `r_0 = 128`),
+     then verifies the top `10` candidates on fresh `R = 1,024` audit streams using
      the exact same Berger IUT `HedgedBettingOneSidedTest` Certificate C (isolates adaptive progressive
      ladder vs two-stage fixed-r screen + certified audit).
   4. `Uncertified-Progressive-SCBO`: Progressive ladder `(32, 64, 128, 256, 512, 1024)` using naive
@@ -272,13 +273,14 @@ def _analytical_cert_margins(
     g_var_arr: np.ndarray,
     reps_arr: Sequence[int],
     full_R: int,
-    delta_f: float,
+    alpha_feas: float,
 ) -> Tuple[float, float]:
-    """Exact analytical certification-aligned interior margin `median(s_j) * sqrt(2*log(1/delta_f)/full_R)`."""
+    """Shared analytical interior margin with nominal reference `delta_1(alpha_feas)`."""
+    delta_ref = hurwitz_alpha_spending_delta(1, alpha_feas)
     r_col = np.maximum(np.asarray(reps_arr, dtype=np.float64).ravel(), 1.0)[:, None]
     scen_sd = np.sqrt(np.maximum(np.asarray(g_var_arr, dtype=np.float64) * r_col, 0.0))
     med_sd = np.median(scen_sd, axis=0)
-    scale = math.sqrt(2.0 * math.log(1.0 / max(float(delta_f), 1e-12)) / float(full_R))
+    scale = math.sqrt(-2.0 * math.log(delta_ref) / float(full_R))
     return (float(med_sd[0] * scale), float(med_sd[1] * scale))
 
 
@@ -334,8 +336,8 @@ def _propose_hetgp_ts_batch(
     return X_cand[chosen].copy()
 
 
-def _progressive_batch_size(n_obs: int) -> int:
-    if n_obs < 36:
+def _shared_batch_size(n_obs: int) -> int:
+    if n_obs < 40:
         return 1
     if n_obs < 96:
         return 2
@@ -344,6 +346,39 @@ def _progressive_batch_size(n_obs: int) -> int:
     if n_obs < 320:
         return 8
     return 16
+
+
+def _next_candidate_batch(
+    benchmark: StochasticOpsBenchmark,
+    seed: int,
+    arm_code: int,
+    step: int,
+    n_cand: int,
+    anchor: np.ndarray,
+    tr_length: float,
+    X_obs: np.ndarray,
+    f_mean: np.ndarray,
+    f_var: np.ndarray,
+    g_mean: np.ndarray,
+    g_var: np.ndarray,
+    feas_margins: Tuple[float, float],
+    X_replay: Optional[np.ndarray],
+) -> np.ndarray:
+    n_obs = len(X_obs)
+    q = _shared_batch_size(n_obs)
+    if X_replay is not None:
+        if n_obs >= len(X_replay):
+            raise ValueError("X_obs ended before the evaluation state machine exhausted its screen budget")
+        return X_replay[n_obs : n_obs + min(q, n_cand)]
+
+    tr_rng = _make_step_rng(seed, arm_code=arm_code, purpose=1, step_idx=step)
+    ts_rng = _make_step_rng(seed, arm_code=arm_code, purpose=2, step_idx=step)
+    X_cand = _generate_cheap_feasible_tr_candidates(benchmark, anchor, tr_length, n_cand, tr_rng)
+    gc_cand = benchmark.eval_cheap_batch(X_cand)
+    return _propose_hetgp_ts_batch(
+        X_obs, f_mean, f_var, g_mean, g_var, X_cand, gc_cand, ts_rng,
+        batch_q=q, anchor=anchor, feas_margins=feas_margins,
+    )
 
 
 def _record_incumbent_event(
@@ -535,6 +570,7 @@ def _run_full_r_arm(
     C_tot: int,
     n_cand: int,
     alpha_feas: float,
+    X_replay: Optional[np.ndarray] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Execute `Full-R-SAAS-SCBO` (empirical) or `Certified-Full-R-SAAS-SCBO` (Berger IUT Cert C)."""
     certified_mode = arm_name == "Certified-Full-R-SAAS-SCBO"
@@ -622,7 +658,7 @@ def _run_full_r_arm(
             np.array(g_v_list, dtype=np.float64),
             [int(r["reps_x"]) for r in cand_records],
             R,
-            hurwitz_alpha_spending_delta(cand_idx + 1, alpha_feas),
+            alpha_feas,
         )
         if certified_mode
         else (0.0, 0.0)
@@ -641,7 +677,7 @@ def _run_full_r_arm(
         gc_arr = np.array(gc_list, dtype=np.float64)
         acq_m = (
             _analytical_cert_margins(
-                gv_arr, [int(r["reps_x"]) for r in cand_records], R, hurwitz_alpha_spending_delta(cand_idx + 1, alpha_feas)
+                gv_arr, [int(r["reps_x"]) for r in cand_records], R, alpha_feas
             )
             if certified_mode
             else (0.0, 0.0)
@@ -652,22 +688,25 @@ def _run_full_r_arm(
             best_i, _ = _best_empirical_index(fm_arr, np.hstack([gm_arr + np.array(acq_m)[None, :], gc_arr]))
             anchor = X_arr[best_i].copy()
 
-        tr_rng = _make_step_rng(seed, arm_code=arm_code, purpose=1, step_idx=step)
-        ts_rng = _make_step_rng(seed, arm_code=arm_code, purpose=2, step_idx=step)
-        X_cand = _generate_cheap_feasible_tr_candidates(benchmark, anchor, tr.length, n_cand, tr_rng)
-        gc_cand = benchmark.eval_cheap_batch(X_cand)
-        X_next = _propose_hetgp_ts_batch(
-            X_arr, fm_arr, fv_arr, gm_arr, gv_arr, X_cand, gc_cand, ts_rng, batch_q=1, anchor=anchor, feas_margins=acq_m
+        X_batch = _next_candidate_batch(
+            benchmark, seed, arm_code, step, n_cand, anchor, tr.length,
+            X_arr, fm_arr, fv_arr, gm_arr, gv_arr, acq_m, X_replay,
         )
         had_cert = certified_mode and (cert_inc_idx is not None)
-        prom, fm_new, gm_new, gc_new = eval_one(X_next[0], arm_name)
+        any_promoted = False
+        f_b: List[float] = []
+        g_b: List[List[float]] = []
+        for row in X_batch:
+            if reps_used >= C_tot:
+                break
+            prom, fm_new, gm_new, gc_new = eval_one(row, arm_name)
+            any_promoted |= prom
+            f_b.append(fm_new)
+            g_b.append([gm_new[0] + acq_m[0], gm_new[1] + acq_m[1], gc_new])
         if had_cert:
-            tr.register_batch_outcome(prom)
+            tr.register_batch_outcome(any_promoted)
         else:
-            tr.update_empirical_batch(
-                np.array([fm_new], dtype=np.float64),
-                np.array([[gm_new[0] + acq_m[0], gm_new[1] + acq_m[1], gc_new]], dtype=np.float64),
-            )
+            tr.update_empirical_batch(np.array(f_b, dtype=np.float64), np.array(g_b, dtype=np.float64))
         step += 1
 
     raw = {
@@ -695,6 +734,7 @@ def _run_certified_fixed_low_r_verify_arm(
     alpha_feas: float,
     r0: int = DEFAULT_FIXED_R0,
     top_k: int = DEFAULT_VERIFY_TOPK,
+    X_replay: Optional[np.ndarray] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """75% fixed `r_0 = 128` screen + 25% top-10 `R = 1,024` Berger IUT Betting-CS Cert C verification."""
     R = benchmark.full_R
@@ -763,7 +803,7 @@ def _run_certified_fixed_low_r_verify_arm(
         np.array(g_v_list, dtype=np.float64),
         [int(r["reps_x"]) for r in cand_records],
         R,
-        hurwitz_alpha_spending_delta(1, alpha_feas),
+        alpha_feas,
     )
     tr = _SCBOTrustRegionMax(dim=benchmark.dim)
     G_init_all = np.hstack([np.array(g_m_list, dtype=np.float64) + np.array(init_m_fix)[None, :], np.array(gc_list, dtype=np.float64)])
@@ -778,17 +818,14 @@ def _run_certified_fixed_low_r_verify_arm(
         gv_arr = np.array(g_v_list, dtype=np.float64)
         gc_arr = np.array(gc_list, dtype=np.float64)
         acq_m_fix = _analytical_cert_margins(
-            gv_arr, [int(r["reps_x"]) for r in cand_records], R, hurwitz_alpha_spending_delta(1, alpha_feas)
+            gv_arr, [int(r["reps_x"]) for r in cand_records], R, alpha_feas
         )
         best_i, _ = _best_empirical_index(fm_arr, np.hstack([gm_arr + np.array(acq_m_fix)[None, :], gc_arr]))
         anchor = X_arr[best_i].copy()
 
-        tr_rng = _make_step_rng(seed, arm_code=3, purpose=1, step_idx=step)
-        ts_rng = _make_step_rng(seed, arm_code=3, purpose=2, step_idx=step)
-        X_cand = _generate_cheap_feasible_tr_candidates(benchmark, anchor, tr.length, n_cand, tr_rng)
-        gc_cand = benchmark.eval_cheap_batch(X_cand)
-        X_batch = _propose_hetgp_ts_batch(
-            X_arr, fm_arr, fv_arr, gm_arr, gv_arr, X_cand, gc_cand, ts_rng, batch_q=4, anchor=anchor, feas_margins=acq_m_fix
+        X_batch = _next_candidate_batch(
+            benchmark, seed, 3, step, n_cand, anchor, tr.length,
+            X_arr, fm_arr, fv_arr, gm_arr, gv_arr, acq_m_fix, X_replay,
         )
         f_b: List[float] = []
         g_b: List[List[float]] = []
@@ -808,7 +845,7 @@ def _run_certified_fixed_low_r_verify_arm(
     gv_all = np.array(g_v_list, dtype=np.float64)
     gc_all = np.array(gc_list, dtype=np.float64)
     rank_m = _analytical_cert_margins(
-        gv_all, [int(r["reps_x"]) for r in cand_records], R, hurwitz_alpha_spending_delta(1, alpha_feas)
+        gv_all, [int(r["reps_x"]) for r in cand_records], R, alpha_feas
     )
     G_tot = np.hstack([gm_all + np.array(rank_m)[None, :], gc_all])
     feas_idx = np.where(np.all(G_tot <= 0.0, axis=1))[0]
@@ -901,8 +938,9 @@ def _run_progressive_arm(
     n_cand: int,
     alpha_feas: float,
     alpha_prune: float,
+    X_replay: Optional[np.ndarray] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Shared zero-backoff progressive engine for `ECPF-SCBO` and `Uncertified-Progressive-SCBO`."""
+    """Shared progressive engine for `ECPF-SCBO` and `Uncertified-Progressive-SCBO`."""
     certified_mode = arm_name == "ECPF-SCBO"
     arm_code = 5 if certified_mode else 4
     R = benchmark.full_R
@@ -1038,15 +1076,10 @@ def _run_progressive_arm(
                         stop_reason = "cert_B_suboptimal"
                         break
                     if is_cert_feas:
-                        if test_win.rejects(delta_feas):
-                            promoted = True
-                            stop_reason = "cert_C_promoted"
-                            break
-                        if cur_r >= R and float(np.mean(F_cat)) > float(f_m_list[active_inc_idx]):
-                            promoted = True
-                            stop_reason = "cert_C_promoted"
-                            break
-                        if cur_r >= 256 and float(np.mean(F_cat)) > float(f_m_list[active_inc_idx]):
+                        paired_mean = float(np.mean(F_cat[:inc_r] - np.concatenate(F_inc_buf)))
+                        # Running-max betting can reject after an earlier winning prefix.
+                        # A nonpositive current paired mean vetoes both promotion routes.
+                        if paired_mean > 0.0 and (test_win.rejects(delta_feas) or cur_r >= 256):
                             promoted = True
                             stop_reason = "cert_C_promoted"
                             break
@@ -1161,7 +1194,7 @@ def _run_progressive_arm(
             np.array(g_v_list, dtype=np.float64),
             [int(r["reps_x"]) for r in cand_records],
             R,
-            hurwitz_alpha_spending_delta(cand_idx + 1, alpha_feas),
+            alpha_feas,
         )
         if certified_mode
         else (0.0, 0.0)
@@ -1180,7 +1213,7 @@ def _run_progressive_arm(
         gc_arr = np.array(gc_list, dtype=np.float64)
         acq_m = (
             _analytical_cert_margins(
-                gv_arr, [int(r["reps_x"]) for r in cand_records], R, hurwitz_alpha_spending_delta(cand_idx + 1, alpha_feas)
+                gv_arr, [int(r["reps_x"]) for r in cand_records], R, alpha_feas
             )
             if certified_mode
             else (0.0, 0.0)
@@ -1192,23 +1225,9 @@ def _run_progressive_arm(
             best_i, _ = _best_empirical_index(fm_arr, np.hstack([gm_arr + np.array(acq_m)[None, :], gc_arr]))
             anchor = X_arr[best_i].copy()
 
-        q_batch = _progressive_batch_size(len(X_arr))
-        tr_rng = _make_step_rng(seed, arm_code=arm_code, purpose=1, step_idx=step)
-        ts_rng = _make_step_rng(seed, arm_code=arm_code, purpose=2, step_idx=step)
-        X_cand = _generate_cheap_feasible_tr_candidates(benchmark, anchor, tr.length, n_cand, tr_rng)
-        gc_cand = benchmark.eval_cheap_batch(X_cand)
-        X_batch = _propose_hetgp_ts_batch(
-            X_arr,
-            fm_arr,
-            fv_arr,
-            gm_arr,
-            gv_arr,
-            X_cand,
-            gc_cand,
-            ts_rng,
-            batch_q=q_batch,
-            anchor=anchor,
-            feas_margins=acq_m,
+        X_batch = _next_candidate_batch(
+            benchmark, seed, arm_code, step, n_cand, anchor, tr.length,
+            X_arr, fm_arr, fv_arr, gm_arr, gv_arr, acq_m, X_replay,
         )
 
         had_cert_before = cert_inc_idx is not None
@@ -1246,6 +1265,61 @@ def _run_progressive_arm(
     return raw, events
 
 
+def _execute_c1_arm(
+    arm_name: str,
+    benchmark: StochasticOpsBenchmark,
+    seed: int,
+    X_init: np.ndarray,
+    *,
+    C_tot: int,
+    n_cand: int,
+    alpha_feas: float,
+    alpha_prune: float,
+    X_replay: Optional[np.ndarray] = None,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    if arm_name in ("Full-R-SAAS-SCBO", "Certified-Full-R-SAAS-SCBO"):
+        return _run_full_r_arm(
+            arm_name, benchmark, seed, X_init, C_tot=C_tot, n_cand=n_cand, alpha_feas=alpha_feas, X_replay=X_replay
+        )
+    if arm_name == "Certified-Fixed-Low-r-Verify":
+        return _run_certified_fixed_low_r_verify_arm(
+            benchmark, seed, X_init, C_tot=C_tot, n_cand=n_cand, alpha_feas=alpha_feas, X_replay=X_replay
+        )
+    return _run_progressive_arm(
+        arm_name, benchmark, seed, X_init, C_tot=C_tot, n_cand=n_cand,
+        alpha_feas=alpha_feas, alpha_prune=alpha_prune, X_replay=X_replay,
+    )
+
+
+def replay_c1_arm(
+    arm_name: str,
+    benchmark: StochasticOpsBenchmark,
+    seed: int,
+    X_init: np.ndarray,
+    X_obs: np.ndarray,
+    *,
+    C_tot: int,
+    alpha_feas: float,
+    alpha_prune: float,
+    n_cand: int = DEFAULT_N_CAND,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Replay all evaluation decisions from observed designs, without running acquisition or truth scoring."""
+    if arm_name not in C1_ARMS or C_tot <= 0 or n_cand <= 0 or len(X_init) == 0:
+        raise ValueError("invalid arm or budget configuration for replay")
+    if not np.array_equal(X_obs[:len(X_init)], X_init):
+        raise ValueError("X_obs does not start with the paired initial design")
+
+    raw, events = _execute_c1_arm(
+        arm_name, benchmark, seed, X_init, C_tot=C_tot, n_cand=n_cand,
+        alpha_feas=alpha_feas, alpha_prune=alpha_prune, X_replay=X_obs,
+    )
+    if raw["total_replications_used"] != C_tot:
+        raise ValueError("replayed arm did not spend the full replication budget")
+    if len(raw["X_obs"]) != len(X_obs):
+        raise ValueError("X_obs includes designs not evaluated within the replayed screen budget")
+    return raw, events
+
+
 def run_c1_arm(
     arm_name: str,
     benchmark: StochasticOpsBenchmark,
@@ -1268,26 +1342,9 @@ def run_c1_arm(
     t_start = time.perf_counter()
     X_init = generate_paired_cheap_feasible_init(benchmark, n0, seed)
     x_init_sha = compute_array_sha256(X_init)
-
-    if arm_name in ("Full-R-SAAS-SCBO", "Certified-Full-R-SAAS-SCBO"):
-        raw, events = _run_full_r_arm(
-            arm_name, benchmark, seed, X_init, C_tot=tot, n_cand=n_cand, alpha_feas=alpha_feas
-        )
-    elif arm_name == "Certified-Fixed-Low-r-Verify":
-        raw, events = _run_certified_fixed_low_r_verify_arm(
-            benchmark, seed, X_init, C_tot=tot, n_cand=n_cand, alpha_feas=alpha_feas
-        )
-    else:
-        raw, events = _run_progressive_arm(
-            arm_name,
-            benchmark,
-            seed,
-            X_init,
-            C_tot=tot,
-            n_cand=n_cand,
-            alpha_feas=alpha_feas,
-            alpha_prune=alpha_prune,
-        )
+    raw, events = _execute_c1_arm(
+        arm_name, benchmark, seed, X_init, C_tot=tot, n_cand=n_cand, alpha_feas=alpha_feas, alpha_prune=alpha_prune
+    )
 
     wall_sec = float(time.perf_counter() - t_start)
     gt_metrics = evaluate_incumbent_trajectory_on_ground_truth(benchmark, events, tot)

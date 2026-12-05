@@ -1,14 +1,103 @@
 {
   "schema_version": 4,
   "loop_id": "loop_61d69560a6",
-  "state_version": 18,
+  "state_version": 23,
   "project_name": "Paper3_Research_Program",
   "wsl_project_root": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program",
   "roadmap_md": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 4,
-  "rounds_since_human_ack": 3,
-  "open_issues": [],
+  "current_round": 5,
+  "rounds_since_human_ack": 4,
+  "open_issues": [
+    {
+      "id": "C1-P0-1",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Make crn_diff_bounds clip-safe ([min(lo,0), max(hi,0)] clamped to [-span,span]) and fix ServiceNet quotient bound",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P0-2",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Require same-stream CRN paired mean > 0 on all ECPF certified promotion fallbacks and align docs",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P0-3",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Replay full arm decisions, incumbent pairings, Cert A/B/C, promotions, verify schedule, alphas, and incumbent_events in aggregator",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P0-4",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Enforce strict ROADMAP Gates 1-4 predicates (strict AUC LCB>0, trajectory false-cert<=alpha + uncertified failure, all 4 cells on Gate 4)",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-1",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Unify certified analytical acquisition margin reference delta and shared batch-size schedule across arms and document TR/audit parity",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-2",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Align docs and ROADMAP explicitly with variance floor 1e-10, standardized obs_var cap 25, and MAX_GP_TRAIN_POINTS=256",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-3",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Set f_infeas_floor = L_F - 1.0 (-66.0 < -65.0) and clarify contract-capped operational payoff in docs and ROADMAP",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-4",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Validate all cached checkpoint numeric/bool fields strictly inside receipt verification so malformed checkpoints exit 2",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-5",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Run collect_c1 aggregation via scheduleurm node001-node006 CPU pool, avoid 80M Sobol recomputation, and make collection crash-retryable",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-6",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Remove non-atomic EPERM/EXDEV fallback in _write_json_exclusive, use atomic exclusive remote ln, and enforce realpath 4-root disjointness",
+      "status": "open",
+      "opened_round": 4
+    },
+    {
+      "id": "C1-P1-7",
+      "severity": "P1",
+      "source": "audit",
+      "summary": "Use balanced seed-block paired bootstrap across Regime A and Regime B for pooled domain contrasts",
+      "status": "open",
+      "opened_round": 4
+    }
+  ],
   "rounds": [
     {
       "round": 1,
@@ -233,6 +322,146 @@
       "recorded_at": "2026-12-05T20:51:36+0800",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 4,
+      "batch": "03_diagnosis/batch_004_c1_ecpf_qual_probe_build",
+      "verdict": "NEEDS_FIX",
+      "p0_count": 4,
+      "p1_count": 7,
+      "ledger_p0_count": 4,
+      "ledger_p1_count": 7,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "C1-P0-1",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Make crn_diff_bounds clip-safe ([min(lo,0), max(hi,0)] clamped to [-span,span]) and fix ServiceNet quotient bound",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-2",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Require same-stream CRN paired mean > 0 on all ECPF certified promotion fallbacks and align docs",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-3",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Replay full arm decisions, incumbent pairings, Cert A/B/C, promotions, verify schedule, alphas, and incumbent_events in aggregator",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P0-4",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Enforce strict ROADMAP Gates 1-4 predicates (strict AUC LCB>0, trajectory false-cert<=alpha + uncertified failure, all 4 cells on Gate 4)",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-1",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Unify certified analytical acquisition margin reference delta and shared batch-size schedule across arms and document TR/audit parity",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-2",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Align docs and ROADMAP explicitly with variance floor 1e-10, standardized obs_var cap 25, and MAX_GP_TRAIN_POINTS=256",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-3",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Set f_infeas_floor = L_F - 1.0 (-66.0 < -65.0) and clarify contract-capped operational payoff in docs and ROADMAP",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-4",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Validate all cached checkpoint numeric/bool fields strictly inside receipt verification so malformed checkpoints exit 2",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-5",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Run collect_c1 aggregation via scheduleurm node001-node006 CPU pool, avoid 80M Sobol recomputation, and make collection crash-retryable",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-6",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Remove non-atomic EPERM/EXDEV fallback in _write_json_exclusive, use atomic exclusive remote ln, and enforce realpath 4-root disjointness",
+          "status": "open",
+          "opened_round": 4
+        },
+        {
+          "id": "C1-P1-7",
+          "severity": "P1",
+          "source": "audit",
+          "summary": "Use balanced seed-block paired bootstrap across Regime A and Regime B for pooled domain contrasts",
+          "status": "open",
+          "opened_round": 4
+        }
+      ],
+      "new_issues_count": 11,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "b475eb9253553e8adc92137d21694c3aadc29452",
+      "tests_verified": true,
+      "tier1_verdict": "NEEDS_FIX",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_004_c1_ecpf_qual_probe_build/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 9965,
+          "sha256": "a6d7956ccbb8d3ada2b57901fa412421892a7bf4464acc8b032ceef1a4cb6af3",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/mine_code/KG_op/Paper3_Research_Program/workflow/03_diagnosis/batch_004_c1_ecpf_qual_probe_build/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 7916,
+          "sha256": "3c750f37b1648f2a29655151abc114f83c1f87d8449e5ec32e7aeb46c3aa2860",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-05T23:05:39+0800",
+      "fixer": "carbon",
+      "local_test_seconds": 39.03,
+      "local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -329,8 +558,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6 Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-05T20:51:44+0800",
-  "active_batch": "03_diagnosis/batch_004_c1_ecpf_qual_probe_build",
+  "updated_at": "2026-12-05T23:07:54+0800",
+  "active_batch": "03_diagnosis/batch_005_c1_tier1_hardening",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -338,32 +567,32 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 8.0,
-      "reserved_pct": 1.0,
-      "remaining_pct": 91.0,
+      "used_pct": 10.0,
+      "reserved_pct": 0.0,
+      "remaining_pct": 90.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797066011.0,
       "effective_deadline_str": "12-12 17:00",
       "resets_at": 1797066011,
       "resets_at_str": "12-12 17:00",
-      "wave_index": 4,
-      "rho_natural_per_day": 0.1331,
-      "rho_voucher_chain_per_day": 0.1231,
-      "score": 21.3306,
+      "wave_index": 3,
+      "rho_natural_per_day": 0.1334,
+      "rho_voucher_chain_per_day": 0.1233,
+      "score": 41.3344,
       "available_vouchers": 2,
       "credits_balance": 36083.636399,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 4 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.3%/d (rem 91%) [reserved=1%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 3 NATURAL_EXPIRY (12-12 17:00), burn_rate=13.3%/d (rem 90%)",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 8.0,
-        "reserved_pct": 1.0,
-        "remaining_pct": 91.0,
+        "used_pct": 10.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 90.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-12 17:00"
@@ -371,9 +600,9 @@
       {
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
-        "used_pct": 25.0,
+        "used_pct": 27.0,
         "reserved_pct": 0.5,
-        "remaining_pct": 74.5,
+        "remaining_pct": 72.5,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-10 17:00"
@@ -381,16 +610,16 @@
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 96.0,
+        "used_pct": 100.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 4.0,
-        "tier_label": "TIGHT_FREE_FINISH",
-        "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "12-10 15:41"
+        "remaining_pct": 0.0,
+        "tier_label": "CREDITS_FALLBACK",
+        "bucket_type": "CREDITS_ONLY",
+        "effective_deadline_str": "12-13 06:43"
       }
     ],
-    "expected_demand_windows": 1.125,
-    "auth_epoch": 376,
+    "expected_demand_windows": 0.9,
+    "auth_epoch": 383,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -407,9 +636,54 @@
     "advisory_alerts": [
       {
         "alias": "erzhu419-me",
-        "alert": "REDEEM_NOW_FULL: 96% used, voucher expires 12-13 06:43 (7d09h)"
+        "alert": "REDEEM_NOW_FULL: 100% used, voucher expires 12-13 06:43 (7d07h)"
+      },
+      {
+        "alias": "erzhu419-me",
+        "alert": "FREE_EXHAUSTED_REDEEM_VOUCHER_BEFORE_CREDITS"
       }
     ],
-    "resolved_at": "2026-12-05T20:51:44+0800"
+    "resolved_at": "2026-12-05T23:07:54+0800"
+  },
+  "last_stop_reasons": [],
+  "p0_escalation": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "max_carbon_p0_attempts": 2,
+    "max_astra_p0_attempts": 2,
+    "consecutive_p0_rounds": 1,
+    "failed_carbon_cycles": 0,
+    "astra_failed_cycles": 0,
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": null,
+    "recommended_model": null,
+    "recommended_effort": null,
+    "recommended_sandbox": null,
+    "harness_owner": "Neon",
+    "escalate_to_web_or_human": false,
+    "trigger_strategic_fork": false,
+    "command": null
+  },
+  "perf_detour": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "threshold_seconds": 1200.0,
+    "warning_seconds": 600.0,
+    "bloat_ratio_threshold": 3.0,
+    "max_detour_attempts": 2,
+    "baseline_local_test_seconds": 19.2,
+    "latest_local_test_seconds": 39.03,
+    "latest_local_test_cmd": "PYTHONPATH=. pytest -v -W error",
+    "bloat_ratio": 2.03,
+    "detour_attempts_used": 0,
+    "triggers": [],
+    "reasons": [],
+    "irreducible_waived": false,
+    "profile_command": null,
+    "resume_main_loop": true
   }
 }

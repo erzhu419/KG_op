@@ -52,6 +52,18 @@ _STREAM_KIND_CODES: Dict[str, int] = {
 _GROUND_TRUTH_NAMESPACE: int = 918_273_645
 
 
+def _clipped_payoff_diff_bounds(delta_fc: float, bv: float, span: float) -> Tuple[float, float]:
+    """Enclose clipped differences using monotonicity and nonexpansiveness."""
+    if bv == 0.0 and delta_fc == 0.0:
+        return (0.0, 0.0)
+    raw_lo = -delta_fc - bv
+    raw_hi = -delta_fc + bv
+    # Applying the same clip to both payoffs shrinks their difference toward zero.
+    lo = max(-span, min(raw_lo, 0.0) - 1e-12)
+    hi = min(span, max(raw_hi, 0.0) + 1e-12)
+    return (lo, hi)
+
+
 def sobol_unit_points(dim: int, n: int, seed: int) -> np.ndarray:
     """Warning-free scrambled Sobol sample of exact size `n` in `[0, 1]^dim`."""
     if n <= 0:
@@ -301,7 +313,7 @@ class MultiEchelonInventory30D(StochasticOpsBenchmark):
             (-t1, self.loss_max[0] / (1.0 - b1) - t1),
             (-t2, 0.5 * self.loss_max[1] + 0.5 * (self.loss_max[1] / (1.0 - b2)) - t2),
         )
-        self.f_infeas_floor = float(self.F_bounds[0])
+        self.f_infeas_floor = float(self.F_bounds[0]) - 1.0
 
         self._ref_shocks = self._sample_shocks(self._make_rng(_STREAM_KIND_CODES["ref_crn"], 0, 0), self.full_R)
         self._gt_shocks = self._sample_shocks(
@@ -384,9 +396,7 @@ class MultiEchelonInventory30D(StochasticOpsBenchmark):
         bv = float(np.sum(lip_a * delta_a + lip_e * delta_e))
         delta_fc = fc_a - fc_b
         span = float(self.F_bounds[1] - self.F_bounds[0])
-        lo = max(-span, -delta_fc - bv)
-        hi = min(span, -delta_fc + bv)
-        return (lo, hi)
+        return _clipped_payoff_diff_bounds(delta_fc, bv, span)
 
     def _eval_batch_on_shocks(
         self,
@@ -505,7 +515,7 @@ class StochasticServiceNetwork28D(StochasticOpsBenchmark):
             (-t1, self.loss_max[0] / (1.0 - b1) - t1),
             (-t2, 0.5 * self.loss_max[1] + 0.5 * (self.loss_max[1] / (1.0 - b2)) - t2),
         )
-        self.f_infeas_floor = float(self.F_bounds[0])
+        self.f_infeas_floor = float(self.F_bounds[0]) - 1.0
 
         self._ref_shocks = self._sample_shocks(self._make_rng(_STREAM_KIND_CODES["ref_crn"], 0, 0), self.full_R)
         self._gt_shocks = self._sample_shocks(
@@ -598,7 +608,11 @@ class StochasticServiceNetwork28D(StochasticOpsBenchmark):
         load_max_b = A_max + 1.18 * (((1.0 - ur_b) * ex_max_b) @ self.route_mat)
         cmin_a = np.maximum(cp_a + 0.40 * cs_a, 0.22)
         cmin_b = np.maximum(cp_b + 0.40 * cs_b, 0.22)
-        d_util = d_load / np.maximum(cmin_a, cmin_b) + (np.minimum(load_max_a, load_max_b) / (cmin_a * cmin_b)) * d_cap
+        # The two quotient expansions tie each load bound to its own denominator term.
+        d_util = np.minimum(
+            d_load / cmin_a + (load_max_b / (cmin_a * cmin_b)) * d_cap,
+            d_load / cmin_b + (load_max_a / (cmin_a * cmin_b)) * d_cap,
+        )
         d_dr = 0.58 * d_util + (d_load + d_cap) / self.base_arr
 
         bv = float(
@@ -610,9 +624,7 @@ class StochasticServiceNetwork28D(StochasticOpsBenchmark):
         )
         delta_fc = fc_a - fc_b
         span = float(self.F_bounds[1] - self.F_bounds[0])
-        lo = max(-span, -delta_fc - bv)
-        hi = min(span, -delta_fc + bv)
-        return (lo, hi)
+        return _clipped_payoff_diff_bounds(delta_fc, bv, span)
 
     def _eval_batch_on_shocks(
         self,
