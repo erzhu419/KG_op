@@ -1,0 +1,6 @@
+Please confirm the final 3 P1 closures on pushed branch `paper3/streaming-recert-swo` commit `9674ff17ef04e13073380e61b3de7216cefc8a50` (matching local working files):
+1. `C3-P1-2` (`workflow/ROADMAP.md` lines 36, 45–46): states the exact conditional-mean null `E[G_j(x^cur, omega_t) | F_{t-1}] <= 0`, updates budget to `36,864` (`36 * 1,024`) and `R_test = 20,000 / R_pop = 200,000`, and states that simulation budget is billed for every executed episode regardless of switch vs hold.
+2. `C3-P1-3` (`workflow/ROADMAP.md` lines 51, 58): explicitly includes the Gate 4 held-out (`R_test = 20,000`) infeasibility requirement for every static reference in every cell and describes `Regime1` KS check as empirical trigger rate `>= 0.90` over 20 fixed paired draws.
+3. `C3-P1-4` (`experiments/dispatch_c3_cluster.py` lines 388–398): preserves both `primary_exc` and any `post_stat != pre_stat` isolation error via `raise RuntimeError(...) from primary_exc` so `INVALID_COHORT` diagnostics are never masked.
+
+Confirm byte parity across all 13 Candidate 3 files + `workflow/ROADMAP.md` with `9674ff17ef04e13073380e61b3de7216cefc8a50` and emit a short confirmation ending with `TIER1_VERDICT: PASS` (if 0 P0 / 0 P1 remain).

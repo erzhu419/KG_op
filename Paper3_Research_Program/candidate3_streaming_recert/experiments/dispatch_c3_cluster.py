@@ -392,7 +392,14 @@ def collect_c3(run_id: str, local_out_json: str) -> None:
         primary_exc = exc
         raise
     finally:
-        post_stat = _frozen_roots_stat(sched)
+        try:
+            post_stat = _frozen_roots_stat(sched)
+        except BaseException as stat_exc:
+            if primary_exc is not None:
+                raise RuntimeError(
+                    f"Post-collection frozen-roots stat failed: {stat_exc}\nPrimary collection error:\n{primary_exc}"
+                ) from primary_exc
+            raise
         if pre_stat != post_stat:
             msg = f"Isolation violation on frozen remote roots!\nPRE={pre_stat}\nPOST={post_stat}"
             if primary_exc is not None:
