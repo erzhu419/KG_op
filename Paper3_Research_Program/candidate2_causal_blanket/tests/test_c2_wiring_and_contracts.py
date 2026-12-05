@@ -758,3 +758,78 @@ def test_json_fallback_cannot_replace_concurrent_publisher(tmp_path: Path, monke
 def test_theorem_b_documentation_counts_only_safe_arm() -> None:
     brief = (C2_ROOT / "docs" / "01_literature_and_theory_brief.md").read_text(encoding="utf-8")
     assert "60/60 Safe-CB-FNSCBO runs" in brief
+
+
+@pytest.mark.parametrize("bad_df", [float("nan"), float("inf"), float("-inf"), 0.0, -5.0, True])
+def test_student_t_rejects_invalid_df(bad_df: object) -> None:
+    with pytest.raises(ValueError):
+        student_t_log_predictive_density(
+            np.array([0.0]), np.array([0.0]), np.array([1.0]), df=bad_df  # type: ignore[arg-type]
+        )
+
+
+def test_receipt_metrics_use_replayed_simulator_outputs_and_enforce_sim_cheap_ceiling() -> None:
+    import math as _math
+    from experiments.run_c2_qual_probe import _verify_arm_receipt
+    from src.optimizers.fnbo_arms import compute_array_sha256, run_c2_arm
+
+    bench = build_c2_benchmark("SupplyNet60D", "R1_ExactGraph")
+    X_init = generate_paired_cheap_feasible_init(bench, 6, seed=0)
+    x_sha = compute_array_sha256(X_init)
+    rec = run_c2_arm("SAAS-MAP-SCBO", bench, seed=0, budget_B=8, n_init=6, t_warm=4, n_cand=48)
+
+    # Case 1: Boundary point with g_cheap_sim > 1e-12 and reported g_cheap_obs <= 1e-12 is rejected
+    x_hi = np.ones(bench.dim, dtype=np.float64)
+    x_lo = X_init[0].copy()
+    lo, hi = 0.0, 1.0
+    for _ in range(70):
+        mid = 0.5 * (lo + hi)
+        if float(bench.eval_cheap_batch((1.0 - mid) * x_lo + mid * x_hi)[0, 0]) <= 1.5e-12:
+            lo = mid
+        else:
+            hi = mid
+    x_bdy = (1.0 - hi) * x_lo + hi * x_hi
+    f_b, ge_b, gc_b, y_b = bench.evaluate_batch(x_bdy[None, :])
+    assert 1e-12 < float(gc_b[0, 0]) < 2e-12
+
+    tampered_ceiling = deepcopy(rec)
+    tampered_ceiling["raw_receipt"]["X_obs"][-1] = x_bdy.tolist()
+    tampered_ceiling["raw_receipt"]["f_obs"][-1] = float(f_b[0])
+    tampered_ceiling["raw_receipt"]["g_exp_obs"][-1] = ge_b[0].tolist()
+    tampered_ceiling["raw_receipt"]["g_cheap_obs"][-1] = [float(gc_b[0, 0]) - 6e-13]
+    tampered_ceiling["raw_receipt"]["Y_obs"][-1] = y_b[0].tolist()
+    with pytest.raises(ValueError, match="cheap feasibility"):
+        _verify_arm_receipt(tampered_ceiling, "SAAS-MAP-SCBO", bench, 8, 6, 4, X_init, x_sha)
+
+    # Case 2: Point with 0 < g_cheap_sim < 5e-13 cannot flip feasibility via reported g_cheap_obs <= 0
+    lo2, hi2 = 0.0, 1.0
+    for _ in range(70):
+        mid = 0.5 * (lo2 + hi2)
+        if float(bench.eval_cheap_batch((1.0 - mid) * x_lo + mid * x_hi)[0, 0]) <= 2e-13:
+            lo2 = mid
+        else:
+            hi2 = mid
+    x_eps = (1.0 - hi2) * x_lo + hi2 * x_hi
+    f_e, ge_e, gc_e, y_e = bench.evaluate_batch(x_eps[None, :])
+    assert 0.0 < float(gc_e[0, 0]) < 5e-13
+
+    tampered_flip = deepcopy(rec)
+    tampered_flip["raw_receipt"]["X_obs"][-1] = x_eps.tolist()
+    tampered_flip["raw_receipt"]["f_obs"][-1] = float(f_e[0])
+    tampered_flip["raw_receipt"]["g_exp_obs"][-1] = ge_e[0].tolist()
+    tampered_flip["raw_receipt"]["g_cheap_obs"][-1] = [-1e-13]
+    tampered_flip["raw_receipt"]["Y_obs"][-1] = y_e[0].tolist()
+    replayed_true = compute_trajectory_metrics(
+        np.asarray(tampered_flip["raw_receipt"]["f_obs"]),
+        np.asarray(tampered_flip["raw_receipt"]["g_exp_obs"]),
+        np.vstack([np.asarray(rec["raw_receipt"]["g_cheap_obs"][:-1]), gc_e]),
+        f_ref_low=bench.f_ref_low,
+        f_ref_high=bench.f_ref_high,
+    )
+    tampered_flip["A"] = float(replayed_true["A"])
+    tampered_flip["final_feas_utility"] = float(replayed_true["final_feas_utility"])
+    tampered_flip["feasible_rate"] = float(replayed_true["feasible_rate"])
+    verified, _ = _verify_arm_receipt(tampered_flip, "SAAS-MAP-SCBO", bench, 8, 6, 4, X_init, x_sha)
+    assert _math.isclose(verified["A"], float(replayed_true["A"]), rel_tol=0.0, abs_tol=1e-12)
+    assert _math.isclose(verified["feasible_rate"], float(replayed_true["feasible_rate"]), rel_tol=0.0, abs_tol=1e-12)
+

@@ -489,9 +489,11 @@ def student_t_log_predictive_density(
     df: float = 5.0,
 ) -> np.ndarray:
     """Normalized Student-t(df) log-predictive density (overflow-safe across arbitrarily large |z|)."""
+    if isinstance(df, bool):
+        raise ValueError("df must be finite and strictly positive")
     nu = float(df)
-    if nu <= 0.0:
-        raise ValueError("df must be strictly positive")
+    if not math.isfinite(nu) or nu <= 0.0:
+        raise ValueError("df must be finite and strictly positive")
     y = np.asarray(y_true, dtype=np.float64).ravel()
     m = np.asarray(mu, dtype=np.float64).ravel()
     v = np.asarray(var_obs, dtype=np.float64).ravel()

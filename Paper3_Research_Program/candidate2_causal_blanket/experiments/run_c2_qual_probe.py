@@ -407,18 +407,20 @@ def _verify_arm_receipt(
     ):
         if not _matches_absolute(obs, sim, 1e-12):
             raise ValueError(f"{name} mismatch against deterministic simulator (requires error < 1e-12)")
-    if not np.all(gc_obs <= 1e-12):
-        raise ValueError("g_cheap_obs violates cheap feasibility")
+    if not (np.all(gc_obs <= 1e-12) and np.all(gc_sim <= 1e-12)):
+        raise ValueError("g_cheap_obs/replayed g_cheap violates cheap feasibility")
     f_phi, ge_phi = bench.eval_phi_batch(X_obs, Y_obs)
     if not (_matches_absolute(f_obs, f_phi, 1e-12) and _matches_absolute(ge_obs, ge_phi, 1e-12)):
         raise ValueError("raw trajectory violates Phi(X_obs, Y_obs) consistency (requires error < 1e-12)")
 
     recon_m = compute_trajectory_metrics(
-        f_obs, ge_obs, gc_obs, f_ref_low=bench.f_ref_low, f_ref_high=bench.f_ref_high
+        f_sim, ge_sim, gc_sim, f_ref_low=bench.f_ref_low, f_ref_high=bench.f_ref_high
     )
     for mk in ("A", "final_feas_utility", "feasible_rate"):
         cached = a_obj.get(mk)
-        if not _is_strict_finite_num(cached) or not math.isclose(float(cached), float(recon_m[mk]), abs_tol=1e-9):
+        if not _is_strict_finite_num(cached) or not math.isclose(
+            float(cached), float(recon_m[mk]), rel_tol=0.0, abs_tol=1e-9
+        ):
             raise ValueError(f"cached {mk}={cached!r} != reconstructed {recon_m[mk]}")
 
     thm_b_ok: Optional[bool] = None
@@ -450,7 +452,7 @@ def _verify_arm_receipt(
                 if not _matches_absolute(wb_m[v], tracker.weights, 1e-10):
                     raise ValueError(f"weights_before drift at step {exp_step} node {v}")
                 lp_re = student_t_log_predictive_density(
-                    np.full(3, Y_obs[exp_step, v], dtype=np.float64), mu_m[v], va_m[v], df=5.0
+                    np.full(3, Y_sim[exp_step, v], dtype=np.float64), mu_m[v], va_m[v], df=5.0
                 )
                 if not _matches_absolute(lp_re, lp_m[v], 1e-10):
                     raise ValueError(f"lp_t5 mismatch at step {exp_step} node {v}")
