@@ -27,7 +27,6 @@ import numpy as np
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize
 from scipy.spatial.distance import cdist
-from scipy.special import gammaln, logsumexp
 from scipy.stats import norm
 import torch
 import torch.nn as nn
@@ -46,6 +45,15 @@ from src.models.l15_stalactite import _GroupSparseBottleneckNet
 LOG_2PI = math.log(2.0 * math.pi)
 SQRT5 = math.sqrt(5.0)
 JITTER_DIAG = 1e-7
+
+
+def _fast_logsumexp(a: np.ndarray) -> float:
+    """Exact overflow/underflow-safe scalar logsumexp without SciPy dispatch overhead."""
+    arr = np.asarray(a, dtype=np.float64).ravel()
+    m = float(np.max(arr))
+    if not math.isfinite(m):
+        return m
+    return m + math.log(float(np.sum(np.exp(arr - m))))
 
 
 def predict_obs_moments(
@@ -113,7 +121,7 @@ def student_t_log_predictive_density(
     v = np.maximum(np.asarray(var_obs, dtype=np.float64).ravel(), 1e-10)
     sd = np.sqrt(v)
     abs_z = np.abs(y - m) / sd
-    norm_const = gammaln(0.5 * (nu + 1.0)) - gammaln(0.5 * nu) - 0.5 * math.log(nu * math.pi)
+    norm_const = math.lgamma(0.5 * (nu + 1.0)) - math.lgamma(0.5 * nu) - 0.5 * math.log(nu * math.pi)
     # Overflow-safe log(1 + z^2 / nu): switch to 2*log(|z|) - log(nu) + log1p(nu / z^2) for |z| > 1e8
     large = abs_z > 1e8
     log_term = np.empty_like(abs_z)
@@ -543,23 +551,65 @@ class TraceBalancedL15Encoder:
         return self.y_med[None, :] + self.y_scale[None, :] * g_std
 
 
-def _sample_exact_psd(
+def sample_exact_psd(
     mu: np.ndarray,
     cov: np.ndarray,
     rng: np.random.Generator,
     n_samples: int = 1,
+    neg_eig_tol: float = 1e-6,
 ) -> np.ndarray:
-    """Draw exact multivariate normal samples without inflating returned PSD covariance with jitter."""
-    cov_sym = 0.5 * (cov + cov.T)
-    n = len(mu)
-    z = rng.standard_normal(size=(n, n_samples))
+    """Draw exact multivariate normal samples without inflating returned PSD covariance with jitter.
+
+    Strictly rejects nonfinite inputs, invalid `neg_eig_tol`, and materially indefinite matrices
+    (`min_eig < -neg_eig_tol * scale`); clips only tiny numerical-roundoff negatives in
+    `[-neg_eig_tol * scale, 0.0]` to `0.0`.
+    """
+    tol = float(neg_eig_tol)
+    if not math.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"neg_eig_tol must be finite and >= 0, got {neg_eig_tol!r}")
+    mu_arr = np.asarray(mu, dtype=np.float64).ravel()
+    cov_arr = np.asarray(cov, dtype=np.float64)
+    if cov_arr.ndim != 2 or cov_arr.shape[0] != cov_arr.shape[1] or cov_arr.shape[0] != len(mu_arr):
+        raise ValueError(f"Invalid shapes for sample_exact_psd: mu={mu_arr.shape}, cov={cov_arr.shape}")
+    if not (np.all(np.isfinite(mu_arr)) and np.all(np.isfinite(cov_arr))):
+        raise ValueError("Non-finite mean or covariance passed to sample_exact_psd")
+    cov_sym = 0.5 * cov_arr + 0.5 * cov_arr.T
+    max_abs = float(np.max(np.abs(cov_sym), initial=0.0))
+    # Use scaled units for both factorizations when LAPACK intermediates could overflow.
+    unit = max_abs if max_abs > 1e150 else 1.0
+    cov_factor = cov_sym / unit if unit != 1.0 else cov_sym
+    n = len(mu_arr)
+    z = rng.standard_normal(size=(n, int(n_samples)))
+    sampling_error = "Covariance matrix is materially indefinite or overflows finite sampling"
     try:
-        L, _ = cho_factor(cov_sym, lower=True, check_finite=False)
-        return (mu[:, None] + np.tril(L) @ z).T
+        L, _ = cho_factor(cov_factor, lower=True, check_finite=True)
     except np.linalg.LinAlgError:
-        vals, vecs = np.linalg.eigh(cov_sym)
-        sqrt_vals = np.sqrt(np.maximum(vals, 0.0))
-        return (mu[:, None] + (vecs * sqrt_vals[None, :]) @ z).T
+        try:
+            vals, vecs = np.linalg.eigh(cov_factor)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(sampling_error) from exc
+        if not (np.all(np.isfinite(vals)) and np.all(np.isfinite(vecs))):
+            raise ValueError(sampling_error)
+        max_eig = float(np.max(vals))
+        # Compare in the same units as vals, preserving the absolute tolerance floor.
+        scale = max(1.0 / unit, max_eig)
+        if float(np.min(vals)) < -tol * scale or not math.isfinite(max_eig * unit):
+            raise ValueError(sampling_error)
+        factor = vecs * np.sqrt(np.maximum(vals, 0.0) * unit)
+    else:
+        if not np.all(np.isfinite(L)):
+            raise ValueError(sampling_error)
+        factor = np.tril(L)
+        if unit != 1.0:
+            factor *= math.sqrt(unit)
+    with np.errstate(over="ignore", invalid="ignore"):
+        out = (mu_arr[:, None] + factor @ z).T
+    if not np.all(np.isfinite(out)):
+        raise ValueError(sampling_error)
+    return out
+
+
+_sample_exact_psd = sample_exact_psd
 
 
 def _matern52_iso_kernel(X1: np.ndarray, X2: np.ndarray, ls: float, sf2: float) -> np.ndarray:
@@ -1163,29 +1213,41 @@ class PrequentialExpertWeights:
         if not self.null_indices or any(i < 0 or i >= k for i in self.null_indices):
             raise ValueError("Invalid null_indices")
         if prior_weights is not None:
-            priors = np.asarray(prior_weights, dtype=np.float64).ravel()
-            if len(priors) != k or np.any(priors <= 0.0):
-                raise ValueError("prior_weights must be strictly positive with length == len(expert_names)")
-            priors = priors / float(np.sum(priors))
+            priors_raw = np.asarray(prior_weights, dtype=np.float64).ravel()
+            if len(priors_raw) != k or not np.all(np.isfinite(priors_raw)) or np.any(priors_raw <= 0.0):
+                raise ValueError("prior_weights must be finite and strictly positive with length == len(expert_names)")
+            # Overflow-safe log-space normalization (handles finite extremes like [1e308, 1e308] cleanly!)
+            log_p = np.log(priors_raw)
+            log_p = log_p - _fast_logsumexp(log_p)
+            priors = np.exp(log_p)
         elif k == len(self.null_indices):
             priors = np.full(k, 1.0 / float(k), dtype=np.float64)
         else:
+            if not math.isfinite(float(null_prior)) or not (0.0 < float(null_prior) < 1.0):
+                raise ValueError(f"null_prior must be strictly in (0, 1), got {null_prior!r}")
             n_null = len(self.null_indices)
             n_src = k - n_null
             priors = np.empty(k, dtype=np.float64)
             null_set = set(self.null_indices)
             for idx in range(k):
                 priors[idx] = (float(null_prior) / float(n_null)) if idx in null_set else ((1.0 - float(null_prior)) / float(n_src))
+        if not np.all(np.isfinite(priors)) or np.any(priors <= 0.0):
+            raise ValueError("Normalized expert priors underflowed or became invalid")
         self.priors = priors
         self.null_prior_mass = float(np.sum(priors[list(self.null_indices)]))
         self.src_indices = tuple(i for i in range(k) if i not in set(self.null_indices))
         self.log_weights = np.log(priors)
-        self.log_weights = self.log_weights - float(logsumexp(self.log_weights))
-        # Exact null-only mixture tracker for family-level Theorem B verification
-        null_p = priors[list(self.null_indices)]
-        null_p = null_p / float(np.sum(null_p))
-        self.null_log_weights = np.log(null_p)
-        self.null_log_weights = self.null_log_weights - float(logsumexp(self.null_log_weights))
+        self.log_weights = self.log_weights - _fast_logsumexp(self.log_weights)
+        # Exact null-only mixture tracker for family-level Theorem B verification (log-space normalized!)
+        log_null_p = np.log(priors[list(self.null_indices)])
+        self.null_log_weights = log_null_p - _fast_logsumexp(log_null_p)
+        if not (
+            np.all(np.isfinite(self.log_weights))
+            and np.all(np.isfinite(self.null_log_weights))
+            and math.isfinite(self.null_prior_mass)
+            and self.null_prior_mass > 0.0
+        ):
+            raise ValueError("Invalid normalized log weights or null prior mass")
         self.cum_expert_loglik = np.zeros(k, dtype=np.float64)
         self.cum_mixture_loglik: float = 0.0
         self.cum_null_mixture_loglik: float = 0.0
@@ -1193,45 +1255,47 @@ class PrequentialExpertWeights:
 
     @property
     def weights(self) -> np.ndarray:
-        lw = self.log_weights - float(logsumexp(self.log_weights))
+        lw = self.log_weights - _fast_logsumexp(self.log_weights)
         return np.exp(lw)
 
     @property
     def null_mass(self) -> float:
-        lw = self.log_weights - float(logsumexp(self.log_weights))
-        return float(math.exp(float(logsumexp(lw[list(self.null_indices)]))))
+        lw = self.log_weights - _fast_logsumexp(self.log_weights)
+        return float(math.exp(_fast_logsumexp(lw[list(self.null_indices)])))
 
     @property
     def non_null_mass(self) -> float:
         if not self.src_indices:
             return 0.0
-        lw = self.log_weights - float(logsumexp(self.log_weights))
-        return float(math.exp(float(logsumexp(lw[list(self.src_indices)]))))
+        lw = self.log_weights - _fast_logsumexp(self.log_weights)
+        return float(math.exp(_fast_logsumexp(lw[list(self.src_indices)])))
 
     def update(self, step_log_densities: np.ndarray) -> Tuple[np.ndarray, float]:
         """Update with vector `log p_{k,s}(y_s)` produced BEFORE observing `y_s` (exact shift-invariant log-space)."""
         lp = np.asarray(step_log_densities, dtype=np.float64).ravel()
         if len(lp) != len(self.expert_names):
             raise ValueError("step_log_densities length mismatch")
+        if not np.all(np.isfinite(lp)):
+            raise ValueError(f"Non-finite log-predictive density passed to PrequentialExpertWeights.update: {lp}")
         # Shift by max(lp) when updating normalized log-weights so equal huge shifts (e.g. -1e16)
         # NEVER erase prior odds via float64 precision absorption!
         lp_max = float(np.max(lp))
         lp_rel = lp - lp_max
-        log_w_before = self.log_weights - float(logsumexp(self.log_weights))
-        mix_lp = lp_max + float(logsumexp(log_w_before + lp_rel))
+        log_w_before = self.log_weights - _fast_logsumexp(self.log_weights)
+        mix_lp = lp_max + _fast_logsumexp(log_w_before + lp_rel)
 
         lp_null = lp[list(self.null_indices)]
         lp_null_max = float(np.max(lp_null))
         lp_null_rel = lp_null - lp_null_max
-        log_wn_before = self.null_log_weights - float(logsumexp(self.null_log_weights))
-        null_mix_lp = lp_null_max + float(logsumexp(log_wn_before + lp_null_rel))
+        log_wn_before = self.null_log_weights - _fast_logsumexp(self.null_log_weights)
+        null_mix_lp = lp_null_max + _fast_logsumexp(log_wn_before + lp_null_rel)
 
         self.cum_mixture_loglik += mix_lp
         self.cum_null_mixture_loglik += null_mix_lp
         self.cum_expert_loglik += lp
         new_lw = log_w_before + lp_rel
-        self.log_weights = new_lw - float(logsumexp(new_lw))
+        self.log_weights = new_lw - _fast_logsumexp(new_lw)
         new_lwn = log_wn_before + lp_null_rel
-        self.null_log_weights = new_lwn - float(logsumexp(new_lwn))
+        self.null_log_weights = new_lwn - _fast_logsumexp(new_lwn)
         self.n_updates += 1
         return self.weights, mix_lp

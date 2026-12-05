@@ -1,0 +1,341 @@
+{
+  "contract_role": "review_contract_not_execution_manifest",
+  "review_date": "2026-12-05",
+  "scientific_verdict": "STAGE_D_PASS_FREEZE_STAGE_P",
+  "reviewed_commit": "78aa15ffa1dee65cc02549da841453ab926dafff",
+  "stage_d_summary_sha256": "6615e07cc42a6a95f662110046324a680f4ef6aac3c95632e5c3adbf497fc7e8",
+  "stage_p_implementation_at_reviewed_commit": "not implemented",
+  "production_launch_requirement": "Implement this amended contract, bind code/spec digests in a new execution manifest, and pass the listed acceptance checks before submission.",
+  "scope": {
+    "seeds": [
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ],
+    "n_shards": 80,
+    "arms_per_shard": 7,
+    "n_arm_runs": 560,
+    "cells": [
+      {
+        "domain": "RotatedRing50D",
+        "regime": "R1_Aligned",
+        "cost_ratio": 100,
+        "budget_hf_equivalent": 46,
+        "f_ref": 6,
+        "f_good": 0
+      },
+      {
+        "domain": "RotatedRing50D",
+        "regime": "R3_Garbage",
+        "cost_ratio": 100,
+        "budget_hf_equivalent": 46,
+        "f_ref": 6,
+        "f_good": 0
+      },
+      {
+        "domain": "StochNet60D_MF",
+        "regime": "R1_LowRep4",
+        "cost_ratio": 50,
+        "budget_hf_equivalent": 52,
+        "f_ref": 120,
+        "f_good": 0
+      },
+      {
+        "domain": "StochNet60D_MF",
+        "regime": "R3_MismatchedDist",
+        "cost_ratio": 50,
+        "budget_hf_equivalent": 52,
+        "f_ref": 120,
+        "f_good": 0
+      }
+    ]
+  },
+  "objective_factory": {
+    "class": "SAASMatern52GP",
+    "max_iter": 65,
+    "tau_grid": [
+      0.001,
+      0.01,
+      0.1,
+      1
+    ],
+    "ls_bounds": [
+      0.05,
+      50
+    ],
+    "noise_bounds": [
+      1e-05,
+      0.5
+    ],
+    "training_targets": "f_hi only",
+    "apply_to": "all seven arms",
+    "refit": "every post-initialization decision, same constructor and normalization implementation"
+  },
+  "arms": [
+    {
+      "name": "SAAS-MAP-SCBO",
+      "low_calls": 0,
+      "high_calls": "B",
+      "purpose": "strong external pure-HF control"
+    },
+    {
+      "name": "PreqBank-NullFamily0",
+      "low_calls": 0,
+      "high_calls": "B",
+      "constraint_experts": [
+        "E0_IsoAmbient",
+        "E0_RegAmbientSAAS"
+      ],
+      "priors": [
+        0.5,
+        0.5
+      ],
+      "purpose": "matched no-source bank control; replaces SCBO-q1 in the seven-arm budget"
+    },
+    {
+      "name": "Layer0-Gated-CK-SAASobj",
+      "low_calls": 600,
+      "high_calls": 40,
+      "purpose": "coordinate transfer comparator under the v2 cheap-constraint and objective contract; not identical to v1"
+    },
+    {
+      "name": "PreqBank-Fixed100",
+      "low_calls": 100,
+      "high_calls": "floor(B-100/r)"
+    },
+    {
+      "name": "PreqBank-Fixed600",
+      "low_calls": 600,
+      "high_calls": 40
+    },
+    {
+      "name": "PreqBank-AmbientOnly600",
+      "low_calls": 600,
+      "high_calls": 40,
+      "constraint_experts": [
+        "E0_IsoAmbient",
+        "E0_RegAmbientSAAS",
+        "E1_Ridge_IsoRes",
+        "E2_KRR_IsoRes"
+      ],
+      "priors": [
+        0.4,
+        0.4,
+        0.1,
+        0.1
+      ],
+      "interpretation": "bank-composition ablation with source-prior redistribution"
+    },
+    {
+      "name": "PreqBank-Adaptive100to600",
+      "initial_low_calls": 100,
+      "additional_low_calls_if_committed": 500,
+      "high_calls_if_committed": 40,
+      "high_calls_if_stopped": "floor(B-100/r)",
+      "primary_candidate": true
+    }
+  ],
+  "bank": {
+    "full_experts": [
+      "E0_IsoAmbient",
+      "E0_RegAmbientSAAS",
+      "E1_Ridge_IsoRes",
+      "E2_KRR_IsoRes",
+      "E3_L15_HybridRes"
+    ],
+    "full_priors": [
+      0.4,
+      0.4,
+      0.06666666666666667,
+      0.06666666666666667,
+      0.06666666666666667
+    ],
+    "expert_fit_max_iter": 45,
+    "burn_in_high_observations": 8,
+    "scoring": {
+      "family": "normalized Student-t",
+      "df": 5,
+      "scale": "sqrt(matched GP observation-predictive variance)",
+      "actual_student_variance": "(5/3)*GP observation-predictive variance",
+      "learning_rate": 1,
+      "forgetting": false,
+      "zero_snapping": false
+    },
+    "forecast_sampling": "categorical expert followed by Gaussian latent joint draw; explicitly distinct from Student-t observation-score mixture",
+    "null_family_theorem": "per-constraint uninterrupted log-loss regret <= log(1/0.8); sum penalties over constraints for product-density loss",
+    "no_claims": [
+      "posterior calibration certified",
+      "exact Student-t posterior GP sampling",
+      "optimization or equal-cost protection follows from Theorem B"
+    ]
+  },
+  "purchase": {
+    "checkpoint_after_high_call": 15,
+    "score_zero_based_indices": [
+      8,
+      15
+    ],
+    "scored_one_based_high_calls": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "score_source_experts": [
+      "E1_Ridge_IsoRes",
+      "E2_KRR_IsoRes"
+    ],
+    "score_null_experts": [
+      "E0_IsoAmbient",
+      "E0_RegAmbientSAAS"
+    ],
+    "statistic": "S15 = sum_j max(0, max_k_in_Ridge_KRR sum_{t=8}^{14} lp[k,j,t] - max_k_in_Iso_SAAS sum_{t=8}^{14} lp[k,j,t])",
+    "threshold": 1,
+    "comparison": ">=",
+    "interpretation": "discovery-selected informativeness heuristic; not a Bayes factor, controlled error test, or estimated marginal value",
+    "post_commit_reset": false,
+    "retain": "all precommit scores, normalized weights, null tracker, TR state, incumbent, and random-stream positions",
+    "refit": "low-fidelity learners on paid nested prefix600 and HF experts on current15 observations, before predicting HF16",
+    "prohibit": "retroactive rescoring of earlier high labels with the600-point source fit",
+    "no_repeat_checkpoint": true
+  },
+  "shared_information": {
+    "initial_high_design": {
+      "n": 10,
+      "recipe": "same scrambled Sobol points and order per paired seed; unchanged deterministic initial design across arms"
+    },
+    "n_candidates": 600,
+    "corridor_gradients": false,
+    "stoch_expensive_indices": [
+      0,
+      1,
+      2
+    ],
+    "stoch_true_feasibility_indices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "stoch_cheap_constraint": "exact algebraic g3 on candidate inputs for every arm; no simulator/HF query inside helper",
+    "source_fitting": "slice G_low to expensive indices before any scaling, validation, surrogate fit, shared encoder, Gram, or hyperparameter selection",
+    "source_free_control": "no low calls, source features, learned low representation, or access to bank source fits",
+    "random_streams": "paired seed plus purpose and HF decision index; nested low-query prefixes",
+    "low_oracle_response_stream": "canonical query-index-keyed per-row RNG preserving the source distribution; identical paid prefixes across Fixed100, Fixed600, and Adaptive regardless of batch/chunk size; future responses unavailable before payment",
+    "proposal_parity": "all PreqBank arms and NullFamily0 use the same proposal/TR recipe; preserve and disclose comparator-specific constraint/proposal mechanisms"
+  },
+  "accounting": {
+    "high_call_cost": 1,
+    "low_call_cost": "1/r",
+    "initial_low_charge": "before HF1 for source arms",
+    "commit_low_charge": "after HF15 response/update/decision and before HF16",
+    "payoff_curve": "right-continuous observed-incumbent utility; carry preceding utility through source-purchase gaps and HF evaluation intervals",
+    "primary_endpoint": "A=(1/B)*integral_0^B 1{observed feasible}*clip((f_ref-best_feasible)/(f_ref-f_good),0,1) dc",
+    "no_feasible_utility": 0,
+    "terminal_incumbent": "best actually evaluated point satisfying all true constraints",
+    "endpoints_also_report": [
+      "terminal penalized objective",
+      "terminal feasibility",
+      "cost to first feasibility censored at B",
+      "source purchase count and cost",
+      "prefix wall time"
+    ]
+  },
+  "inference": {
+    "paired_unit": "instance seed within a fixed cell",
+    "bootstrap_method": "paired percentile bootstrap of20 seed rows",
+    "n_bootstrap": 100000,
+    "rng": "NumPy Generator(PCG64(20261205)); shared resample index matrix across arms and contrasts",
+    "interval_quantiles": [
+      0.025,
+      0.975
+    ],
+    "quantile_method": "linear",
+    "primary_candidate": "PreqBank-Adaptive100to600",
+    "joint_promotion": "intersection of all prespecified primary/economic guards; no Adaptive-and/or-Fixed600 selection",
+    "inconclusive": "no Phase1 promotion; no optional seed extension",
+    "malformed_missing_or_nonfinite": "INVALID_COHORT, not a scientific PASS or a rescued partial-cohort result"
+  },
+  "promotion_gates": {
+    "operational": {
+      "cell": "StochNet60D_MF/R1_LowRep4",
+      "controls": [
+        "SAAS-MAP-SCBO",
+        "PreqBank-NullFamily0",
+        "Layer0-Gated-CK-SAASobj"
+      ],
+      "require_all": true,
+      "mean_A_gain_at_least": 0.02,
+      "LCB_A_gain_strictly_above": 0
+    },
+    "R3_noninferiority": {
+      "cells": [
+        "RotatedRing50D/R3_Garbage",
+        "StochNet60D_MF/R3_MismatchedDist"
+      ],
+      "controls": [
+        "SAAS-MAP-SCBO",
+        "PreqBank-NullFamily0"
+      ],
+      "require_all": true,
+      "LCB_A_gain_strictly_above": -0.03
+    },
+    "purchase_useful": {
+      "cell": "StochNet60D_MF/R1_LowRep4",
+      "LCB_adaptive_minus_fixed100_strictly_above": 0,
+      "LCB_adaptive_minus_fixed600_strictly_above": -0.02
+    },
+    "purchase_R3": {
+      "require_each_R3_cell": true,
+      "LCB_adaptive_minus_fixed100_strictly_above": -0.02,
+      "mean_low_calls_at_most": 150
+    },
+    "terminal_guard": {
+      "metric": "paired baseline penalized_score minus adaptive penalized_score",
+      "controls": [
+        "SAAS-MAP-SCBO",
+        "PreqBank-NullFamily0"
+      ],
+      "cells": "StochNetR1 and bothR3 cells",
+      "strict_LCB_lower_limits": {
+        "RotatedRing50D": -0.45,
+        "StochNet60D_MF": -5
+      }
+    },
+    "geometry_claim": "secondary matched Fixed600-versus-AmbientOnly600 bank-composition contrast; no rescue of failed primary adaptive candidate"
+  },
+  "build_acceptance_checks": [
+    "Exact80 unique cell-seed shards with seven exact arms; schema, seeds, expensive indices, code/spec digests and budgets checked against immutable execution manifest.",
+    "Reconstruct A and terminal metrics from complete raw observation and purchase-event receipts; reject missing, duplicate, nonfinite, inconsistent, or forged cached summaries.",
+    "Save pre-observation densities and expert/model/source-prefix versions; recompute HF15 scores and per-constraint TheoremB identities from them.",
+    "Perturb excluded lowfi g3 while holding all expensive data fixed; fitted low learners, representation, expensive predictions and S15 must remain unchanged.",
+    "Shared cheap g3 helper equals the full oracle's algebraic g3 without making high/simulator calls.",
+    "On common HF history, all objective adapters yield the same SAAS fit/predictions, tau selection and relevant objective/TR arithmetic.",
+    "Adaptive equals Fixed100 before HF15 and throughout stopped runs under common random streams; commit changes only paid source prefix and future fits, not score history or weights.",
+    "Use one latent mean/covariance PSD sampler adapter for every expert/arm; reject nonfinite inputs and materially indefinite covariance; clip only declared numerical-roundoff negatives.",
+    "Reject nonfinite scores or invalid priors in the weight tracker; no NaN-to-PASS path.",
+    "Test cost-integral jumps, purchase gaps, ties, no-feasible runs, budget endpoints and strict NI/superiority inequalities.",
+    "Freeze all seeds20\u201339 away from development; one analysis at completion.",
+    "Test actual noisy low-response prefix invariance: evaluate100 then500 equals evaluate600; shared Sobol inputs alone are insufficient with the frozen batch-dependent oracle."
+  ]
+}

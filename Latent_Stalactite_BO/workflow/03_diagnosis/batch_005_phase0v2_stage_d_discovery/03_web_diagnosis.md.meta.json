@@ -1,0 +1,101 @@
+{
+  "job_id": "f11da3b19ba740ac",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622384813,
+  "thread_url": "https://chatgpt.com/c/6b1397f8-dc2c-83ec-a860-e3d135823565",
+  "client_id": "prof-mx01rity-zmtl6osa",
+  "expected_model": "6 Pro",
+  "model_label": "6 Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-paper3-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622384813,
+    "thread_url": "https://chatgpt.com/c/6b1397f8-dc2c-83ec-a860-e3d135823565",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_005_phase0v2_stage_d_discovery/01_handoff.md",
+    "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/experiments/stage_d_discovery_summary.json"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper3_R5_StageD_Signoff_StageP_Freeze_78aa15ff.md",
+      "path": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_005_phase0v2_stage_d_discovery/attachments/Paper3_R5_StageD_Signoff_StageP_Freeze_78aa15ff.md",
+      "size_bytes": 27728,
+      "sha256": "6f525a69593fb8d99893ed56a8c9850bb02c4ed868da9b7f5d02bb352885d571",
+      "mime": "text/markdown"
+    },
+    {
+      "name": "Paper3_StageP_Review_Freeze_Contract.json",
+      "path": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_005_phase0v2_stage_d_discovery/attachments/Paper3_StageP_Review_Freeze_Contract.json",
+      "size_bytes": 12064,
+      "sha256": "13de2e4f01a8dd549427777d10b22effbb362c982f64c802269ef5cb2a9c71ad",
+      "mime": "application/json"
+    },
+    {
+      "name": "stage_d_discovery_summary.json",
+      "path": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_005_phase0v2_stage_d_discovery/attachments/stage_d_discovery_summary.json",
+      "size_bytes": 638342,
+      "sha256": "6615e07cc42a6a95f662110046324a680f4ef6aac3c95632e5c3adbf497fc7e8",
+      "mime": "application/octet-stream"
+    }
+  ],
+  "output_md": "/home/erzhu419/mine_code/KG_op/Latent_Stalactite_BO/workflow/03_diagnosis/batch_005_phase0v2_stage_d_discovery/03_web_diagnosis.md",
+  "response_chars": 20820,
+  "duration_sec": 1368.2,
+  "captured_at": "2026-12-05T16:11:41+0800",
+  "thoughts_chars": 10,
+  "assistant_turns_count": 2,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 3,
+        "directCount": 0,
+        "hookedCount": 3,
+        "interceptedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/5a010ef5-0cb7-413c-aa47-d95b0e3f56dc",
+      "attempts": [
+        "tab(include):ok:27728B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/b0a90936-0589-43d5-9c51-b68c3d665be6",
+      "attempts": [
+        "tab(include):ok:12064B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/2cc27fcf-ed14-4b70-b789-cca39e28350b",
+      "attempts": [
+        "tab(include):ok:638342B"
+      ]
+    }
+  ]
+}
