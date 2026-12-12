@@ -29,7 +29,7 @@ Although $X_{r_{\mathrm{cut}}}(C_i)$ is unknown, any offline full-domain dual lo
 \begin{equation}\label{eq:inner_subset}
 K_{r_{\mathrm{cut}}}(C_i) \;\coloneqq\; \bigl\{ x \in \cF(C_i) : J(x; C_i) \le (1 + r_{\mathrm{cut}})\, L_i \bigr\} \;\subseteq\; X_{r_{\mathrm{cut}}}(C_i).
 \end{equation}
-Any verified feasible witness $x_i \in K_{r_{\mathrm{cut}}}(C_i)$ provides a valid conservative upper bound $\overline{S}_i = S(C_i, x_i) \ge S_i^\star$ (setting $\overline{S}_i = +\infty$ if none is verified, without dropping the task). Dual lower bounds of a score-minimization sub-MIP may never substitute for $\overline{S}_i$, as underestimating $S_i^\star$ breaks coverage (Electronic Companion Section~\ref{ec:counterexamples}).
+Any verified feasible witness $x_i \in K_{r_{\mathrm{cut}}}(C_i)$ provides a valid conservative upper bound $\overline{S}_i = S(C_i, x_i) \ge S_i^\star$ (setting $\overline{S}_i = +\infty$ if none is verified, without dropping the task). A dual lower bound on the minimum score need not dominate $S_i^\star$. Substituting it for $\overline{S}_i$ can invalidate the retention guarantee (EC Section~\ref{ec:counterexamples}).
 
 \begin{theorem}[Upper-Bound Witness Dominance for Set-Level Retention]\label{thm:retention}
 Condition on $\cH_{\mathrm{trn}}$ and fix a frozen measurable score $S(C, x)$ such that, conditional on $\cH_{\mathrm{trn}}$, the ideal set minima $S_1^\star, \dots, S_{n_{\mathrm{cal}}}^\star, S_{n_{\mathrm{cal}}+1}^\star$ in \eqref{eq:ideal_set_score} are measurable, finite-valued, attained on $X_{r_{\mathrm{cut}}}(C_i)$, and exchangeable. Let $\Omega_{\mathrm{witness}}$ denote any offline witness-solver randomization independent of $C_{n_{\mathrm{cal}}+1}$ given $(\cH_{\mathrm{trn}}, \cH_{\mathrm{cal}})$, and suppose the offline procedure returns measurable conservative upper bounds $\overline{S}_i \in [S_i^\star, +\infty]$ for $i = 1, \dots, n_{\mathrm{cal}}$. The bounds $\overline{S}_1, \dots, \overline{S}_{n_{\mathrm{cal}}}$ need not be exchangeable with one another, may allocate uneven solver effort across calibration instances, and need not be re-executed at test time.
@@ -109,7 +109,7 @@ For example, if coordinates are unrestricted but each pair must sum to one and t
 
 \subsection{Scoped Certification, Realized-\texorpdfstring{$B_0$}{B0} Protection, and Fixed-Trajectory Discovery Floor}
 
-A restriction can be infeasible even if every component interval is nonempty. Any incumbent it returns is original-feasible, but a bound $L_R\le\inf_{x\in\cF(C)\cap R(C)}J(x;C)$ need not hold globally. We use $\inf\varnothing=+\infty$ and require a feasible incumbent for issuance.
+A restriction can be infeasible even if every component interval is nonempty. Every feasible solution of the restriction is feasible for the original problem, but a bound $L_R\le\inf_{x\in\cF(C)\cap R(C)}J(x;C)$ need not hold globally. We use $\inf\varnothing=+\infty$ and require a feasible incumbent for issuance.
 
 \begin{theorem}[Certification Within a Restriction and After Expansion]\label{thm:service_recovery}
 Fix $r_{\mathrm{cut}} \ge 0$, $r_{\mathrm{target}} \ge r_{\mathrm{cut}}$, and an initial region $R^{(0)}(C)$ satisfying $\Prob(\mathcal{E}_{\mathrm{ret}} \mid \cH_{\mathrm{trn}}) \ge 1 - \delta_{\mathrm{cut}}$, where $\mathcal{E}_{\mathrm{ret}} \coloneqq \{X_{r_{\mathrm{cut}}}(C) \cap R^{(0)}(C) \neq \varnothing\}$.

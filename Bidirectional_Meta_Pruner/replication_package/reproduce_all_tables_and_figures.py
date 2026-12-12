@@ -708,6 +708,8 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
 
     choices = []
     receipts = load_json("first_receipts.json")["blocks"]
+    pooled_eb_minus_equiv = 0.
+    pooled_extra_bad = 0
     for a_be in archives:
         aid = int(a_be["archive_id"])
         arch_costs = ec_costs["archives"][f"archive_{aid}"]
@@ -817,6 +819,13 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
         labels = ("cold", "retrieval", "eb", "equiv", "witness")
         means = [y_cold, y_nn, y_eb, y_eq, y_wit]
         setup = [0., s1_60, c_eb, c_eq, s1_120+.5*s2a]
+        # Reprice only BAD receipts, with no additional audit charge.
+        arms = ("Cold-Start", "Nearest-Context", "OptSet-Coord-EB",
+                "OptSet-Coord-Equiv", "Witness-Coord-EB")
+        bad = [sum(b[arm][3] == "BAD" for b in subset) for arm in arms]
+        require(bad == [0, 0, 0, 2 if aid == 0 else 0, 0], "Five-policy ID BAD counts")
+        pooled_eb_minus_equiv += len(subset)*(y_eb-y_eq)
+        pooled_extra_bad += bad[3]-bad[2]
         require(len(set(means)) == len(labels) and s1_120 > s1_60, "Five-policy inputs")
         detail = {}
         for count, sunk in ((0, 0.), (60, s1_60), (120, s1_120)):
@@ -844,6 +853,15 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
             top = labels[losses48.index(min(losses48))]
             require(top == {0:"cold", 60:"retrieval", 120:"equiv"}[count], "48-job decision")
             detail[f"five_winner48_sunk{count}"] = top
+            if aid == 0:
+                # The common reference charge cancels for EB vs Equiv, but
+                # whether it was prepaid changes the five-way decision.
+                tie = 30 + 48*(losses48[2]-losses48[3])/(bad[3]-bad[2])
+                require(round(tie, 3) == 35.370, "Archive 0 BAD price tie at N=48")
+                at36 = [loss + (36-30)*n_bad/48 for loss, n_bad in zip(losses48, bad)]
+                winner = labels.index({0:"cold", 60:"retrieval", 120:"eb"}[count])
+                require(all(at36[winner] < z for i, z in enumerate(at36) if i != winner),
+                        "Archive 0 five-policy decision at BAD price 36")
 
         # To win at any integer horizon retrieval must win at the first whole
         # N above n_rc. Each rival considered here has higher setup cost.
@@ -865,6 +883,9 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
         probes_payback = float(cal["optset_eb"]) / sw
         check_close(round(probes_payback, 1), expected_ec11[aid]["Probes_vs_Witness"], 1e-9, f"EC.11 a{aid} probes_vs_wit")
 
+    # Pooled ID blocks with equal offline charges, unlike the archive-specific fees.
+    require(round(30 + pooled_eb_minus_equiv/pooled_extra_bad, 3) == 70.329,
+            "Pooled equal-cost EB vs Equiv BAD price tie")
     write_csv("table_policy_horizons.csv", list(choices[0]), choices, verify_only)
     require(len(rows) == 12, "Expected 12 rows in table_ec11_study2_breakeven.csv")
     write_csv("table_ec11_study2_breakeven.csv", list(rows[0].keys()), rows, verify_only)
@@ -1197,6 +1218,128 @@ def regenerate_figures(verify_only: bool, pilots: dict) -> list[Path]:
     return files
 
 
+def pilot_rank_certificate(packet: dict, method: str, whole_records=None) -> dict:
+    """Bound the inner-set rank using only numerically ordered evidence.
+
+    Skipping a suspect bound here does not simulate a different query order.
+    Actual feasibility and dual validity are assumptions, not verified by the packet.
+    """
+    from verify_prospective import GRID
+    refs = packet["ref"]
+    upper = [row["idx_wit"] for row in refs]
+    lower = [0]*len(upper)
+    if method == "partial":
+        probes = packet["partial"][0]["trace"]
+    else:
+        records = range(len(refs)) if method == "full" else whole_records
+        probes = [p for i in records for p in packet["paired"][i]["full"]["probes"]]
+    dropped, found, excluded = 0, 0, 0
+    for probe in probes:
+        i, j = probe["i"], probe["grid_idx"]
+        limit = 1.01*refs[i]["l_ref"]
+        lo, hi = probe["l_best"], probe["u_best"]
+        status = probe["probe_status"]
+        require(not probe["overdue"] and status in ("proven_excluded", "found"),
+                "Unexpected unresolved pilot probe")
+        require(all(v is not None and math.isfinite(v) for v in (lo, hi)), "Missing probe bound")
+        if lo > hi:
+            require(status == "proven_excluded" and lo-hi == math.ulp(hi) and hi > limit,
+                    "Unexpected bound inversion")
+            dropped += 1
+        elif status == "found":
+            require(0 < hi <= limit, "Candidate above cost cutoff")
+            upper[i] = min(upper[i], j)
+            found += 1
+        else:
+            require(lo > limit, "Insufficient exclusion bound")
+            lower[i] = max(lower[i], j+1)
+            excluded += 1
+    require(all(l <= u for l, u in zip(lower, upper)), "Inconsistent pilot endpoints")
+    k = packet["cutoff"]["k"]
+    q = sorted(upper)[k-1]
+    require(sorted(lower)[k-1] == q and GRID[q] == 3.3, "Inner-set rank not pinned")
+    n_below = sum(u <= q for u in upper)
+    n_above = sum(l >= q for l in lower)
+    if method == "whole":
+        require(dropped == 0 and found+excluded == 26 and (n_below, n_above) == (60, 3),
+                "Unexpected whole-record evidence")
+    else:
+        expected = {"full": (1, 53, 102, 60, 4), "partial": (0, 7, 14, 58, 3)}
+        require((dropped, found, excluded, n_below, n_above) == expected[method],
+                "Unexpected rank certificate counts")
+    # Withhold all evidence for a record, keeping n and k fixed.
+    # For an interior cutoff each affected endpoint may lose one supporting vote.
+    require(0 < q < len(GRID)-1, "Expected an interior rank")
+    removable = min(n_below-k, n_above-(len(refs)-k+1))
+    require(removable == int(method == "full"), "Record sensitivity")
+    keep_rank = []
+    for i in range(len(refs)):
+        lo, hi = lower.copy(), upper.copy()
+        lo[i], hi[i] = 0, len(GRID)-1
+        if sorted(lo)[k-1] == sorted(hi)[k-1] == q:
+            keep_rank.append(i)
+    require(len(keep_rank) == {"full": 60, "whole": 57, "partial": 0}[method],
+            "Single-record evidence sensitivity")
+    return dict(rank=k, index=q, gamma=GRID[q], ignored_inversions=dropped,
+                single_record_losses_tolerated=len(keep_rank),
+                arbitrary_records_withheld=removable,
+                included_witnesses=found, included_exclusions=excluded,
+                upper_at_most=n_below, lower_at_least=n_above)
+
+
+def pilot_prices(pilot: dict) -> dict:
+    """Descriptive repricing of one calibration and the same 48 target blocks."""
+    arms, cal = pilot["arms"], pilot["calibration"]
+    n = 48
+    shared = cal["shared_s"]
+    require(round(shared/n, 3) == 52.069 and shared/n > 30, "Common charge vs score ceiling")
+    require(pilot["full_vs_partial"]["common_masks"] == pilot["full_vs_partial"]["same_grade"] == n,
+            "Different bisection masks or grades")
+    shift = cal["posthoc"]["transitions"][0]
+    require(shift["absolute_tolerance"] == 2.9103830456733704e-11 and shift["gamma"] == 3.3,
+            "First cost sensitivity transition")
+
+    # Reject every restricted first receipt, with no restart and no audit surcharge.
+    global_only = {"grid_proxy": 30+shared/n}
+    floors = {}
+    for key, loss, count, first in (("direct", 107.079, 44, 165), ("full", 86.559, 41, 114),
+                                    ("partial", 82.633, 41, 106)):
+        row = arms[key]
+        require(row["issued"] == {"restricted_conformal": n} and
+                (row["retained"], row["checked"]) == (count, n), "Pilot scope or vector count")
+        cost = shared+row["policy_s"]
+        global_only[key] = 30+cost/n
+        # Necessary horizon for strict benefit over the most expensive zero-setup score.
+        floors[key] = math.floor(cost/(30-row["score_s"]))+1
+        require(round(global_only[key], 3) == loss and floors[key] == first, "Pilot price limits")
+    require(round(global_only["grid_proxy"], 3) == 82.069 and
+            global_only["grid_proxy"] < global_only["partial"], "Global-only proxy reversal")
+
+    full, partial = arms["full"]["policy_s"], arms["partial"]["policy_s"]
+    replay = pilot["posthoc_whole_records"]["full"]
+    gap = replay["cost_s"]-partial
+    share = (full-replay["cost_s"])/(full-partial)
+    require(round(100*share, 2) == 96.88 and round(gap/n, 3) == .123, "Savings decomposition")
+    # Both contrasts use the same target order and the same fixed acquisition charges.
+    d = pilot["direct_minus"]
+    dp, df = (np.asarray(d[key]["score"]["paired_s"]) for key in ("partial", "full"))
+    require(dp.shape == df.shape == (n,), "Target pairs")
+    intervals = {}
+    for label, diffs, other, expected in (
+        ("whole_bisection", dp-df+gap/n, replay["loss_s"], (.070, -.166, .307)),
+        ("grid_proxy", dp-partial/n, pilot["posthoc_witness_proxy"]["loss_s"], (.895, -.185, 1.974)),
+    ):
+        avg = float(np.mean(diffs))
+        check_close(avg, other-arms["partial"]["loss_s"], 1e-10, "Paired saving")
+        radius = float(stats.t.ppf(.975, n-1)*stats.sem(diffs))
+        limits = [avg-radius, avg+radius]
+        require(tuple(round(x, 3) for x in [avg, *limits]) == expected, "Nominal target interval")
+        intervals[label] = dict(saving_s=avg, nominal_target_95_s=limits)
+    return dict(common_per_job_s=shared/n, global_first_loss_s=global_only,
+                first_possible_against_30=floors, whole_stopping_share=share,
+                shared_service_saving_s=gap/n, partial_vs=intervals)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fail-closed double-anonymous replication verifier.")
     parser.add_argument(
@@ -1254,7 +1397,33 @@ def main() -> None:
                               minus_partial_s=loss-roles["partial"]["loss_s"])
     require(replay["full"]["calls"] == 26 and
             round(replay["full"]["minus_partial_s"], 3) == .070, "Whole-value sensitivity")
+    # Relax only the comparison of the already recorded cost excesses.
+    # The cutoff changes, so the original service scores cannot be reused.
+    eps = pilot["posthoc"]["transitions"][0]["absolute_tolerance"]
+
+    def hypothetical_direct(i):
+        arm = archive["paired"][i]["direct"]
+        s = arm["solve"]
+        raw = s["raw"]
+        if (s["status"] == "invalid_witness" and s["anomalies"] == ["cost_cutoff"]
+                and raw["cost"]-raw["cutoff"] <= eps):
+            return min(arm["idx"], raw["idx"])
+        return arm["idx"]
+
+    q, read = resolve_rank(initial, 58, hypothetical_direct)
+    require(q == 9 and len(read) == 7, "First direct tolerance transition with stopping")
+    replay["direct"]["cost_sensitivity"] = dict(absolute_tolerance=eps, idx=q, records=read)
     prospective["posthoc_whole_records"] = replay
+    prospective["posthoc_prices"] = pilot_prices(prospective)
+    prospective["inner_set_certificate"] = {
+        k: pilot_rank_certificate(archive, k, replay["full"]["records"])
+        for k in ("full", "whole", "partial")
+    }
+    unverified = [r for r in archive["target"] if not r["verified_1pct"]]
+    require(len(unverified) == 1 and all(a["witness_retained"] and
+            a["primary_quality_label"] == "AMBIGUOUS" for a in unverified[0]["arms"].values()),
+            "Unverified target reference and masks")
+    prospective["target_vectors_verified_1pct"] = len(archive["target"])-len(unverified)
 
     print("  Prospective acquisition and service, 60 calibration and 48 new targets:", compare)
 

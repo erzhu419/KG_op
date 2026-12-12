@@ -30,12 +30,13 @@ On consolidation, EB costs $157.2$ and $193.5$ seconds more upfront than the con
 
 At $5\%$ marginal risk and no audit surcharge, cold search pays no setup cost. Retrieval buys 60 references. EB buys 120 and pays half the joint training cost plus calibration. Even with free probes its extra cost over retrieval for 48 jobs is $48.0$ and $51.8$ seconds per job, exceeding the entire 30-second score range. With actual probe costs, EB overtakes retrieval at $187.5$ and $278.6$ jobs, before retrieval overtakes cold search at $924.7$ and $2{,}134.0$. Retrieval is never cheapest among these three when building from scratch.
 
-Add the equivariant variant and continuous witness at the same training share. For a new build the switch from cold search is still to EB at 306 jobs in archive~0, but to Equiv at 410 in archive~1, where EB never wins. At 48 jobs the cheapest of five in both archives is cold search with no references, retrieval with the first 60 prepaid, and Equiv with all 120 prepaid. In this last case Equiv costs $11.009$ and $15.539$ seconds per job. In archive~1 even the continuous witness beats EB ($16.335$ versus $16.867$).
+Add the equivariant variant and continuous witness at the same training share. For a new build the switch from cold search is still to EB at 306 jobs in archive~0, but to Equiv at 410 in archive~1, where EB never wins. At 48 jobs the cheapest of five in both archives is cold search with no references, retrieval with the first 60 prepaid, and Equiv with all 120 prepaid. In this last case Equiv costs $11.009$ and $15.539$ seconds per job. In archive~1 even the continuous witness beats EB ($16.335$ versus $16.867$). In archive~0 Equiv issued two incorrect claims and EB none. At 48 jobs with all references prepaid, their break-even BAD price is about $35.370$ seconds. At $36$ seconds EB wins among all five. Exhibit~\ref{ex:service} summarizes the three original choices.
 
 \par\addvspace{7pt}
 \noindent\begin{minipage}{\linewidth}
 \centering
-\textbf{Service requirements and choices among cold search, retrieval and EB}\par\smallskip
+\newcounter{decisionexhibit}\refstepcounter{decisionexhibit}\label{ex:service}
+\textbf{Exhibit \thedecisionexhibit. Cold search, retrieval and EB under the original prices}\par\smallskip
 \small
 \begin{tabular}{@{}p{.31\linewidth}p{.63\linewidth}@{}}
 \toprule
@@ -83,11 +84,16 @@ Figure~\ref{fig:fig4} compares the distributions of paired differences. On the c
 
 \subsection{Does selective calibration pay on new instances?}\label{sec:prospective}
 
-We returned to the favorable consolidation graph with its first trained EB predictor, 60 fresh calibration cases and 48 fresh targets. We fixed the comparison before drawing the cases. Each policy could spend up to 40 seconds per calibration record. After sealing the cutoffs, we ran all three policies separately on each target in balanced random order. The loss adds calibration seconds per target to the first-claim score. All policies pay the same $2{,}499.29$ seconds for references and predictions. Training is already paid for.
+We kept the first trained EB predictor on the favorable consolidation graph. We fixed the three policies in Exhibit~\ref{ex:pilot} before drawing 60 calibration cases and 48 targets. Each policy could spend 40 seconds per record. After sealing the cutoffs we timed all three separately in balanced random order.
+
+\paragraph{Should the planner buy calibration?}
+At equal prices, references and predictions alone cost $S/48=2{,}499.29/48=52.07$ seconds per job. Even free acquisition and service cannot beat a zero-setup policy capped at 30 seconds. Cold search qualifies, as does retrieval with prepaid training references and no further setup. This bound uses the original penalty without surcharges. We did not time either policy here.
 
 \par\addvspace{7pt}
 \noindent\begin{minipage}{\linewidth}
 \centering
+\refstepcounter{decisionexhibit}\label{ex:pilot}
+\textbf{Exhibit \thedecisionexhibit. Measured policies on 48 new targets, times in seconds}\par\smallskip
 \small
 \renewcommand{\arraystretch}{1.18}
 \begin{tabular}{@{}lrrrrrr@{}}
@@ -100,18 +106,20 @@ Sequential probes & 3.3 & 21 & 27.08 & 6.03 & 58.66 & 46 / 1\\
 \bottomrule
 \end{tabular}
 \end{minipage}\par\addvspace{7pt}
-In addition to the counts shown, each row has one ambiguous claim. Cost sums the policy's acquisition times, excluding the common charge. Both bisections fixed the same arcs to the same values on all 48 targets and received identical audit grades. Sequential probing touched only 11 calibration records. It saved $188.46$ seconds in acquisition over full bisection. This saving more than offset the $0.052$ second higher mean service score.
+Each policy had one ambiguous claim. Loss is mean $Y$ plus $(S+\text{Cost})/48$. Both bisections gave identical masks and grades. They retained 41 of 48 reference vectors versus 44 for direct. Only 47 vectors met the $1\%$ test. Losing one vector need not exclude all near optima. Sequential probes touched 11 records. The $188.46$ seconds saved in acquisition outweighed the $0.052$ second increase in mean service score.
 
-Of the $25.91$ seconds per target saved over direct minimization, $24.45$ came from acquisition. The difference in cutoffs is numerically fragile. Recomputed costs disqualified 27 direct candidates by at most $1.19\times10^{-10}$. Counting those candidates would make all three cutoffs equal (EC Section~\ref{ec:prospective}). The direct method's measured acquisition charge alone would still leave it behind even with instantaneous, error-free service.
+Acquisition accounted for $24.45$ of the $25.91$ seconds saved per job over direct minimization. Direct used no inward cost margin and rechecked the primal vector. Bisection used the solver's incumbent cost. Of 51 direct calls reporting optimality, 27 failed the cost check by 1 to 65 floating-point units. The cutoff of 4.4 depends on those choices (EC Section~\ref{ec:prospective}). With acquisition costs fixed, even free service would leave direct behind.
 
-A cheaper comparison matters. The initial gridded witness already gave 4.4. Reusing the direct policy's service trace at that cutoff and removing its acquisition cost gives $59.56$ seconds per target. Against this post hoc estimate, sequential probes save only $0.895$ seconds and full bisection loses $2.979$. Raising the loss for an incorrect claim from 30 to $72.94$ seconds would erase the sequential saving. This estimate shares an execution trace. We did not time a fourth arm.
+The initial grid witness also gave 4.4. Using the direct service trace with free acquisition gives $59.56$ seconds per job. Sequential probes save $0.895$ against this proxy. Full bisection loses $2.979$. The sequential saving vanishes at a BAD price of about $72.94$ and reverses under a global first-proof rule without a restart. All 144 first claims were restricted. We timed neither the grid nor the continuous witness separately.
 
 \paragraph{How much of the saving requires partial queries?}
-The primary controls processed all 60 records. A planner who needs only the cutoff can also stop after reading a few \emph{whole} records. We applied the descending initial-index rule to the saved replies and charged the recorded times of the selected records. This calculation uses no unobserved answer to decide what to read. It preserves the measured service score of each policy at its recovered cutoff.
+Exhibit~\ref{ex:stopping} replays whole records in descending order of initial index until the revealed replies determine the cutoff. We charge only those records and reuse each policy's service trace at that cutoff.
 
 \par\addvspace{7pt}
 \noindent\begin{minipage}{\linewidth}
 \centering
+\refstepcounter{decisionexhibit}\label{ex:stopping}
+\textbf{Exhibit \thedecisionexhibit. Projected costs of stopping between records}\par\smallskip
 \small
 \renewcommand{\arraystretch}{1.18}
 \begin{tabular}{@{}lrrrr@{}}
@@ -124,4 +132,4 @@ Bisection with whole-record stopping & 7 & 26 & 32.97 & 58.73\\
 \end{tabular}
 \end{minipage}\par\addvspace{7pt}
 
-These projections narrow the sequential advantage to $2.64$ and $0.070$ seconds per job, respectively. The second difference is too small to support a choice on timing grounds. It compares a replay with an independent execution. The larger measured gain over exhaustive calibration is consistent with a benefit from stopping on this sample. It does not establish that interleaving individual probes is essential.
+Stopping between records recovers $96.88\%$ of the acquisition saving over full bisection. Interleaving probes saves a further $5.89/48=0.123$ seconds per job at identical service times. With the observed traces this falls to $0.070$, with a nominal paired interval spanning zero. The cheaper rule also depends on every record. Withhold all evidence for one record at a time, keeping rank 58 fixed. Full bisection still pins the cutoff in all 60 cases, the whole-record replay in 57 and sequential probes in none (EC Section~\ref{ec:prospective}).
