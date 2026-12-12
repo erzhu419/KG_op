@@ -188,6 +188,31 @@ class BlockDataTests(unittest.TestCase):
             d._check_arm(row, dict(arm, primary_receipt=dict(receipt, decision_time_sec=late)),
                          arm["idx"])
 
+    def test_exhaustion_and_rounded_limit_below_thirty(self):
+        start = 2.**24 - 15. + 2.**-29
+        self.now = start - self.ref.wall_sec
+        tr = trace()
+        tr.status = "budget_exhausted_before_solve"
+        tr.wall_sec = 30.
+        tr.u_final, tr.l_final = math.inf, -math.inf
+        tr.incumbent_events, tr.bound_events = [], []
+        self.results = [tr, trace(), trace()]
+        self.service.side_effect = self._delayed
+        row = d.target(5, 0, "/", self.cutoff)
+        arm = row["arms"][row["order"][0]]
+        self.assertEqual(arm["normal_wall_limit_sec"], 30. - 2.**-29)
+        self.assertEqual(arm["wall_sec"], 30.)
+        self.assertEqual(arm["score_s"], 30.)
+        d.validate_target(5, 0, row, self.cutoff)
+        for mutation in (dict(wall_sec=30.00001), dict(status="Optimal"),
+                         dict(primary_receipt={"decision_time_sec": 30.})):
+            with self.assertRaises(ValueError):
+                d._check_arm(row, dict(arm, **mutation), arm["idx"])
+
+    def _delayed(self, *args, **kw):
+        self.now += .01
+        return self.online(*args, **kw)
+
     def test_exhausted_between_export_and_solver(self):
         original = d.data._arm
 
