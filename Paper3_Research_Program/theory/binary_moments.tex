@@ -45,8 +45,9 @@ Requiring exact quadratic moments conditional on fixed bits reaches
 $\nu_2(K)$ bits. A common witness gives a ratio tending to $4/3$
 at simultaneous depths asymptotic to $d/2$.
 We bound the loss at the first failing levels and compute it exactly
-for one and two conditional bits. For $K\equiv2\pmod4$ with $K\ge10$, adding order-two matrix positivity preserves this exact value
-while order three strictly lowers it.
+for one and two conditional bits. For $K\equiv2\pmod4$ with $K\ge6$, order-two matrix positivity preserves the two-bit optimum,
+while order three strictly lowers it. One round of integer cuts on a
+specified lift also incurs a loss independent of the ambient dimension.
 \end{abstract}
 
 \section{The obstruction and the three thresholds}
@@ -91,7 +92,7 @@ $\HH_h$, exact quadratic moments given up to $h$ bits & $b$ & $b+1$\\
 \end{center}
 A common moment vector attains $B_K$ simultaneously in $\A_{m+1},\M_{m+1},\HH_b$. The extra atom level for $e=1$ is a separate construction.\end{theorem}
 
-Sections 3--7 prove Theorem~\ref{thm:main}. The known integer maximum \cite{sam} and the ratio on a sequence with $s/P\to 1/3$ are
+Sections 3--7 prove Theorem~\ref{thm:main}. The known integer maximum \cite{sam,hry} and the ratio on a sequence with $s/P\to 1/3$ are
 \[
  I_K=\frac{P^2+3s^2-3K+2}{6},\qquad
  B_K/I_K\longrightarrow 4/3 .
@@ -109,12 +110,13 @@ conditional bit at odd $K$ and $(K-1)(K-2)/(K-3)$ for two conditional
 bits at $K\equiv2\pmod4$. Section 11 separates the latter optimum
 from the one obtained after adding matrix positivity of order three.
 Section 12 explains how a single round of integer cuts on a higher
-lift can remove saturation.
+lift forces a positive defect independent of $d$.
 
 \subsection*{Relation to prior work}
 The underlying extremum follows from the binary case of Samotij
-and Sudakov \cite[Theorem 1.5]{sam}. Its role here is to specify
-the integer denominator exactly. The inclusion and intersection
+and Sudakov \cite[Theorem 1.5]{sam} by complementation. It is also
+the triple case of Huczynska, Rakhmonov and Yip
+\cite[Proposition 5.2]{hry}. It specifies the integer denominator. The inclusion and intersection
 products for a random subspace at power-of-two sizes are used in
 quantum query lower bounds by Koiran, Nesme and Portier
 \cite[proof of Proposition 1]{knp} and van Apeldoorn and Gribling
@@ -129,8 +131,10 @@ For linear codes, Coregliano, Jeronimo and Jones \cite{codes}
 prove exact recovery by two linear programming hierarchies at a level
 equal to the block length. Here an integral size is fixed in advance
 and the objective counts a departure from subspace closure.
-Densest-subhypergraph gaps for Sherali--Adams and sum of squares
-already occur on random instances \cite{cm,raj}. The question here
+Chlamt\'a\v c and Manurangsi \cite[Corollary 6]{cm} give Sherali--Adams
+gaps for random uniform hypergraphs. Rajendran \cite[Theorem 3.17]{raj}
+transfers sum-of-squares gaps from graphs to hypergraphs.
+The question here
 is the exact equality threshold for a deterministic family with one
 line per pair. Gay, Jeronimo and Liu
 \cite[Section 9]{honey} localize quadratic certificates by anchors in a
@@ -152,11 +156,21 @@ The objective is $\Lambda=\sum_{\text{lines }L} y_L$. An atom fixes bits with a 
 \item $\M_t$ has $D=2t$, $t\ge2$, and requires $\E[p^2]\ge0$ for all $\deg p\le t$.
 \item $\HH_h$, $h\ge0$, imposes $\A_{\max(3,h+2)}$. For each atom $a$ on up to $h$ points it requires a measure of mass $\E[a]$ on $K$-sets containing zero and obeying the fixed bits. The measure must integrate $x_S$ to $\E[a x_S]$ for $|S|\le2$. Measures for different atoms need only agree through the specified moments.
 \end{itemize}
+For a positive-mass assignment of $a$ anchor bits, $a_+$ of them
+positive, divide the conditional moments by the event mass. On the
+$N-1-a$ free coordinates the resulting first and second moments must
+belong to the Boolean quadric polytope with cardinality $K-1-a_+$
+\cite{ben}. A zero-mass event has the zero measure.
+
 Combining tests means that entries of overlapping degrees agree. These definitions avoid competing hierarchy indexing conventions. Each test has a compact feasible region. Atom bounds give bounded coordinates. For $\M_t$ the diagonal is in $[0,1]$ by Boolean reduction and the squares of $x_S,1-x_S$, so all entries are bounded. The conditional measures range over finite simplices with mass at most one.
 
 \textbf{Integer control.} For $A$ containing zero with $|A|=K$, let $R(A)$ count ordered solutions of $u+v=w$ inside $A$. The solutions involving zero number $3K-2$, and each other line contributes six. Complementation gives
 $R(A)+R(V\setminus A)=N^2-3NK+3K^2$.
-Theorem 1.5 of \cite{sam} minimizes the second term on a binary final segment. Here is a direct check of the equivalent maximum.
+Theorem 1.5 of \cite{sam} minimizes the second term on a binary final segment. In \cite[Proposition 5.2]{hry} take the tuple length to be three, the set
+size to be $K$, and the next power of two to be $2P$. The resulting
+maximum is $(K^3+(2P-K)^3)/(2P)=P^2+3s^2$ and an extremizing
+initial segment contains zero. We recall the binary compression
+argument of \cite[Section 3]{hry} for this case.
 
 For a nonzero direction $z$, split $V$ into pairs using the complement whose bit at the highest set bit of $z$ vanishes. In each singly occupied pair move the element to that complement. For each ordered quotient solution, the number of lifts satisfying the one-bit equation stays fixed if a fiber is full or empty. With three singleton roles it becomes one. This holds also when roles repeat because the three entries of a solution are chosen with repetition. Thus $R$ never decreases. A missing smaller integer and a selected larger integer give a strict decrease of the sum of labels by using their xor as direction. Iteration ends at $[0,K)$.
 
@@ -178,7 +192,11 @@ If $\dim\Span(S)=j<d$, the left side of (1) equals $2^j f_j+(N-2^j)f_{j+1}=K f_j
  \frac{\displaystyle\prod_{i<j}(K-2^i)\prod_{i<w-j}(N-2^iK)}
  {\displaystyle\prod_{i<w}(N-2^i)} . \tag{3}
 \]
-All product indices start at zero. This is a signed distribution on subspaces of $W$ whose inclusion moments are (2). Indeed $p_{w,w}=f_w$, and direct cancellation gives
+All product indices start at zero. Equation (3) is the product of the
+first two probabilities in the proof of \cite[Lemma 3]{ag}, with
+$p=2,n=d,z=j,k=w,D=K$ in their notation. The first probability is
+(2). Our question concerns the intermediate integer sizes.
+This is a signed distribution on subspaces of $W$ whose inclusion moments are (2). Indeed $p_{w,w}=f_w$, and direct cancellation gives
 \[
  p_{w,j}=p_{w+1,j}+2^{w-j}p_{w+1,j+1}\qquad(w<d).
 \]
@@ -191,11 +209,19 @@ For $w\le m+1$ the factors in (3) are nonnegative, since $K>2^m$ and $N/K>2^m$. 
 \section{Global positivity through order \texorpdfstring{$m+1$}{m+1}}
 Monomials with the same span give identical rows. Index rows by subspaces, and let $G_t$ be the block on subspaces of dimension exactly $t$, with entry $f_{\dim(X+Y)}$. We prove $G_t\succeq0$ by induction through $t=m+1$, beginning with $G_0=(1)$.
 
-Let $R$ have rows indexed by $(t-1)$-spaces, columns by $t$-spaces and entries indicating inclusion. On a fixed $(t-1)$-space inside a true subspace of size $K$, the number of contained one-dimensional extensions is $K/2^{t-1}-1$. Therefore
+Let $R$ have rows indexed by $(t-1)$-spaces, columns by $t$-spaces and entries indicating inclusion. For $\dim X=u<t$, $\dim Y\le t$ and $l=\dim(X+Y)$,
+sum over all one-dimensional extensions $Z$ of $X$. There are
+$2^{l-u}-1$ inside $X+Y$, giving
+\[
+ \sum_{Z} f_{\dim(Z+Y)}
+ =(2^{l-u}-1)f_l+(N-2^l)2^{-u}f_{l+1}
+ =(K/2^u-1)f_l .
+\]
+Applying this on each side for $u=t-1$ gives
 \[
  R G_t R^\top=(K/2^{t-1}-1)^2G_{t-1} . \tag{4}
 \]
-This identity holds at $K=2^a$ for $0\le a\le d$, including smaller dimensions where the relevant indicators vanish or the extension count is zero. It holds identically since both sides are polynomials of degree at most $2t\le d$. The quadratic form is thus nonnegative on $\operatorname{im}R^\top$.
+The quadratic form is thus nonnegative on $\operatorname{im}R^\top$.
 
 \textbf{The complementary subspace.} For $0\le j\le t$ let $I_j$ be the inclusion matrix with rows of dimension $j$ and columns of dimension $t$. If $l=\dim(X\cap Y)$ then $(I_j^\top I_j)_{XY}$ counts the $j$-spaces in an $l$-space. Denote this count by $Q(l,j)$. These functions of $l$ form a triangular basis, so there are coefficients $c_j$ with
 \[
@@ -209,7 +235,11 @@ To evaluate $c_t$, split a $2t$-space as $A\oplus B$ with both parts of dimensio
  c_t=p_{2t,t}=
  \frac{\prod_{i<t}(K-2^i)(N-2^iK)}{\prod_{i<2t}(N-2^i)}\ge0.
 \]
-This proves the induction. Finally each lower row of dimension $u<t$ is the sum of its one-dimensional extension rows divided by $K/2^u-1$. The same counting and polynomial argument as in (4) holds against every column of dimension at most $t$. The divisor is nonzero. Applying this to both indices proves full moment positivity.
+This proves the induction. Other coefficients need not be nonnegative.
+For instance $K=7,d=8,t=3$ gives $c_2=f_4-3f_5+2f_6=p_{6,4}<0$
+by (3) and the triangular system. Only $c_t$ acts on $\ker R$.
+
+Finally each lower row of dimension $u<t$ is the sum of its one-dimensional extension rows divided by $K/2^u-1$. The divisor is nonzero. Applying this to both indices proves full moment positivity.
 
 \section{Conditional quadratic hulls through \texorpdfstring{$b$}{b} anchors}
 Fix any space $W$ of dimension $w\le b$. We realize all its bits and all first and second moments outside it jointly. Sample $U\le W$ using (3), put $j=\dim U$, and select exactly $U$ inside $W$. Outside $W$ use the following choices.
@@ -703,9 +733,11 @@ For $K\equiv2\pmod4$, $K\ge6$ and $N\ge4(K-2)$,
 \end{array}
 \]\end{theorem}
 
-Both lower bounds are strictly
-above it for $K\ge10$. Thus one more matrix order already changes the
-optimum in that range. The inequalities do not determine the new optimum.
+For $K\ge10$ both lower bounds strictly exceed the first row.
+At $K=6$ Section 11.4 gives $\Lambda\le73235/33009<20/9$ already
+for $\A_4\cap\M_3$. Thus one more matrix order changes the
+two-anchor optimum in the entire stated domain. These inequalities
+do not determine the new optimum.
 
 \subsection{An upper estimate for an energy}
 Work modulo the Boolean relations and $x_0=1$. Define
@@ -806,50 +838,205 @@ $d_{uv}^2=d_{uv}$, this gives $X\ge\Delta$, or
 $2A+B\ge(K+1)\Delta$. Combining with (E) proves the last row.
 No positivity of arbitrary atoms of degree five or six is assumed.
 
-\textbf{The boundary case $K=6$.}
-At $K=6$, the order-four test also precludes attaining $20/9$.
-Suppose equality held. The sum of nonnegative slacks in Section 11.2
-would vanish. Every positive sample given two selected anchors would
-have just one partially filled ordinary square and no full ones, since
-$L$ is two or three. The two anchors and any other two selected
-points then span a space of dimension at most three. Thus
-$y_I=0$ for every independent four-set $I$. The order-four matrix
-makes $x_I$ a zero column, so every five-set of rank at least four
-has moment zero. The remaining five-sets lie in a binary space of dimension
-three. Deleting two nonzero points from its seven removes five of the seven
-lines, leaving two. Iterating (1) now gives
+\subsection{A four-square certificate for five selected points}
+Here $K=6$. We prove the stronger statement
 \[
- \sum_{|S|=5}y_S=1,\qquad
- \Lambda=\sum_{|S|=5} \#\{\text{lines in } S\}\,y_S=2 ,
+ \mathsf A_4\cap\mathsf M_3 \quad\Longrightarrow\quad
+ \Lambda\le \frac{73235}{33009}<\frac{20}{9}.
 \]
-where all sets exclude zero. This contradicts $20/9$ and does not
-use the sign of any five-set moment. The argument leaves the
-order-three case at $K=6$ open.
+The argument cancels the unknown fifth and sixth moments between
+two squares in each three-dimensional space and two more comparing
+different spaces through a common line.
+
+In this subsection let $t,X,J$ denote the following sums of moments
+over unordered sets of nonzero points. The first two sum respectively
+over five-sets and six-sets of rank three. The last sums over six-sets
+of rank four that partition into three pairs of a common sum. Such
+a sum is the xor of the entire set, so the partition is unique.
+The moments counted by $t,X,J$ may be signed. The total masses of
+nonline triples, four-sets containing a line and zero-sum four-sets
+are respectively $10-\Lambda,2\Lambda,Q$, by (1).
+These three types all have rank three. All four-sets together have
+mass five, so $\A_4$ gives
+\[
+ Q\le5-2\Lambda. \tag{F}
+\]
+
+\textbf{Two squares in a plane.}
+Label the seven nonzero points of each three-dimensional vector
+space by $1,\ldots,7$ in binary, using a uniformly chosen ordered
+basis. Addition is xor. Write $\sigma(S)$ for the sum of the points of
+$S$. Form
+\[
+ U=\sum_{\substack{|S|=3\\\sigma(S)\ne0}}
+ (4\mathbf 1_{1\in S}+9\mathbf 1_{\sigma(S)=1}-3)x_S,\qquad
+ W=(x_6-x_7)\big[x_1(x_4+x_5-x_2-x_3)+x_2x_3-x_4x_5\big].
+\]
+All their monomials span the plane. The table gives the sum of
+coefficients in the Boolean square for each type with the labels fixed.
+\begin{center}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Type & Nonline triple & Four with line & Zero-sum four & Five & Six\\
+\midrule
+Sets per plane &28&28&7&21&7\\
+$U^2$ &264&$-744$&492&$-120$&108\\
+$W^2$ &12&$-24$&$-12$&36&$-12$\\
+\bottomrule
+\end{tabular}
+\end{center}
+To reproduce each row, loop over ordered pairs of monomials, add the
+product of their coefficients to the column for their union, and
+distinguish the two four-point types by their xor. The basis changes
+are transitive on each column. Indeed the triples are bases, and the
+other columns are distinguished by the type of their complements
+in the seven points. Each set in the table spans exactly one plane.
+Thus averaging, summing over planes and multiplying by seven gives
+two nonnegative quantities
+\begin{align*}
+ u&=660-438\Lambda+492Q-40t+108X,\\
+ w&=30-15\Lambda-12Q+12t-12X .
+\end{align*}
+
+\textbf{Two squares through a line.}
+For a line $L$ put $H=L\cup\{0\}$. Let $T_L$ sum the triple
+monomials in individual cosets other than $H$. For $j\in L$ write
+$\{i,k\}=L\setminus\{j\}$ and let $E_j$ sum unordered pair monomials
+outside $H$ with pair sum $j$. Set $D_L=\sum_{j\in L} x_i x_k(1-x_j)$.
+Use
+\[
+ S=\sum_L\E[(5T_L-9x_L+7D_L)^2],\qquad
+ F=\sum_{L,j\in L}\E[((x_i-x_k)(E_j-x_j))^2].
+\]
+To expand $S$, suppress the functional and the sums over lines in
+the following table.
+\[
+\begin{array}{c|ccccc}
+ & T_L^2&T_Lx_L&T_LD_L&x_L^2&D_L^2\\ \hline
+ \text{total}&10-\Lambda+12Q+8J&4X&4t-12X&\Lambda&10-3\Lambda
+\end{array}
+\]
+The product $x_LD_L$ vanishes. The three events defining $D_L$ are
+disjoint. To check the first entry, a nonline triple determines a
+unique line of pair sums. Two different triples from one coset give
+twelve ordered choices on a zero-sum four-set. In different cosets the
+two triples are translates of each other and together have rank four.
+Conversely, a set counted by $J$ gives eight ordered choices by
+selecting one endpoint of each pair for the first triple. Its pair sums
+give $L$. The common translation lies outside $H$, since it cannot be
+a difference within that triple. The first triple is not a line, since
+that would give rank at most three after translation. Every valid split
+arises this way since the common sum is unique.
+For the next two entries, deleting a point in a plane leaves four
+whole lines. Deleting two leaves four lines meeting precisely one
+deleted point. Thus the sum for $T_L\sum_{j\in L}x_ix_k$ is $4t$,
+from which we subtract $3\cdot4X$.
+
+For $F$ the corresponding totals over lines and marks $j$ are
+\begin{align*}
+ \sum\E[(x_i-x_k)^2 E_j^2]
+ &=3(10-\Lambda)+4t+6(Q-t)-12(Q+X+J),\\
+ \sum\E[(x_i-x_k)^2 x_j E_j]&=6\Lambda-4t,\\
+ \sum\E[(x_i-x_k)^2 x_j]&=2(10-3\Lambda).
+\end{align*}
+For the first identity, expand the difference square as
+$x_i+x_k-2x_i x_k$. For the single-point terms a repeated external
+pair gives three choices of distinguished point on a nonline triple.
+Distinct pairs give a zero-sum four-set plus a fifth point. The
+four-set is unique and its extensions have total mass $Q$ by (1).
+There are three pairings with two orders, except that in rank three
+the extra point is one of the three directions and that pairing
+is forbidden. For the two-point term, a repeated pair gives three
+pairings of a four-set with two choices of the marked pair. Distinct
+pairs give three equal-sum pairs with three choices of the marked pair
+and two orders of the others. In rank three these are precisely the
+six-sets missing their common sum in a plane. In higher rank they are
+exactly the sets counted by $J$ since three such pairs span at most
+four dimensions.
+
+For the second identity each line extension gives three choices of
+$j$ on the completed line, and a rank-three five-set contains two
+lines intersecting at $j$, with two choices for which is $L$.
+The last identity follows by counting the events in $D_L$ twice.
+
+Combining the four expansions gives
+\[
+ 0\le3S+50F+45u+55w=36070-21858\Lambda+22080Q
+ \le146470-66018\Lambda
+\]
+by (F). This proves the claim using only cubic squares, the degree-six
+size equations and the stated four-point positivity.
 
 \section{What changes under integer rounding}
-In this section use $j=b+1$ and the atom relaxation $\A_{j+2}$. Define the defect on unordered pairs by
-
-\[ D=\binom{K-1}{2}-3\Lambda
- =\sum_{\{u,v\}}\E[x_u x_v(1-x_{u+v})]\ge0 ,
-\]
-over unordered pairs of distinct nonzero points. Declare all lifted moment coordinates integral in the target integer model. One round of Chv\'atal--Gomory cuts excludes $D=0$ on this lift.
-
-Fix a set $J$ of $j$ independent vectors, put $W=\Span J$, take one representative $v$ of each coset of $W$ (zero for $W$ itself), and let $S_J$ sum $y_{J\cup\{v\}}$ over representatives, with $x_0=1$. We claim
+Set $j=b+1$, $r=2^j$ and take the atom relaxation $\A_{j+2}$.
+Declare all its lifted moment coordinates integral in the target
+integer formulation. In this section one round means the Chv\'atal--Gomory
+closure of that relaxation. We show that after one round
 \[
- 2^j S_J-Ky_J=
- \sum_{v}\sum_{w\in W}(y_{J\cup\{v\}}-y_{J\cup\{v+w\}})\le2^j D .
+ \boxed{\displaystyle
+ \Delta\ \ge\ \frac{rF_j}{2(r-1)\fall{K-2}{j-1}} .} \tag{G}
 \]
-The identity uses the size equation. Telescope each difference by adding the basis elements of $w$ in fixed order. A step $p\mapsto p+u$ for $u\in J$ costs at most $\E[x_u x_p(1-x_{p+u})]$ by the atom bounds through $j+2$. Steps involving zero cost zero. For each ordered $(u,p)$ the coset determines $v$ and at most $2^{j-1}$ choices of $w$ use $u$. At most two orders charge any unordered defect. This proves the claim.
+In particular for odd $K$ the right side is $K-1$, the exact defect
+of the separate one-anchor model in Section 10. The bound involves
+no ambient dimension.
 
-Since the fractional part of $K/2^j$ is $1/2$, the valid integral-coefficient left side
+Fix $J\in\ind_j$, let $W=\Span J$, and abbreviate
+$z_p=\E[x_Jx_p]$, $z_{pq}=\E[x_Jx_px_q]$. In each coset of $W$
+pick a spanning tree $T$ of the cube with edge directions in $J$.
+Use the tree expression associated with Hunter's union bound
+\cite{hunter} applied to complementary events,
 \[
- S_J-\lfloor K/2^j\rfloor y_J-D\le\tfrac12 y_J\le\tfrac12
+ Z_T=\sum_{\{p,q\}\in T}z_{pq}
+       -\sum_{p\in T}(\deg_T(p)-1)z_p .
 \]
-can be rounded down to a right side of zero. If $D=0$, all atom defects vanish, and the coset moments agree exactly by translation in both directions. The rounded row thus forces $y_J=0$. But some independent $J$ has positive mass by the extension argument of Section 6. Applying these rows for all $J$ proves strict loss of the pair bound.
+Its validity here follows directly from the atom inequalities. For
+any root $v$ orient the tree away from $v$. Then
+\[
+ z_v-Z_T=\sum_{p\to q}(z_p-z_{pq})\ge0.
+\]
+Average over roots and sum over the cosets. Equation (1) gives
+$\sum_T Z_T\le(K/r)y_J$. The fractional part of $K/r$ is one half.
+Hence
+\[
+ \sum_T Z_T-\lfloor K/r\rfloor y_J\le y_J/2\le1/2.
+\]
+The left side has integer coefficients in the designated coordinates.
+Rounding the right side to zero gives a first-round cut for each
+choice of trees.
 
-For a quantitative estimate take a maximum-mass representative in each coset. Zero is a maximizer in $W$. Then $S_J\ge Ky_J/2^j$ by averaging. The rounded row gives $D\ge y_J/2$. At independent size $i<j$, outside extensions have total mass at least $(K-2^i)y$ for current mass $y$. Choosing a largest of the $N-2^i$ extensions at every step gives some $y_J\ge f_j$. Thus the full round implies $\Lambda\le B_K-f_j/6$.
+Now average these cuts over cube symmetries and uniform roots. A
+directed edge occurs with probability $(r-1)/(jr)$, since the cube
+has $jr$ directed edges and a rooted tree uses $r-1$. The root
+identity therefore gives
+\[
+ \sum_{u\in J}\sum_{v\in V}\E[x_Jx_v(1-x_{u+v})]
+ \ \ge\ \frac{jr}{2(r-1)}y_J .
+\]
+Sum over ordered independent tuples. As in Section 9.4, the left
+side totals at most $j\fall{K-2}{j-1}\Delta$ using only the atom
+constraints and (1). The right side totals at least $jrF_j/(2(r-1))$.
+This proves (G).
 
-For $b\le m-2$ this strictly improves the unrounded value by Theorem~\ref{thm:main}. If $b=m-1$, $K=3\cdot2^{m-1}$ and the underlying atom level already excludes saturation. The result leaves the remaining gap unknown and does not apply automatically to the original cubic formulation. Rounding just the objective can be strictly weaker. For $K=5$, $m=2$ and $b=0$, $\A_3$ attains the integer pair bound $B_K=2$, whereas the cuts above force a strict loss.
+\textbf{Two directions.} For $j=2$ we can sharpen (G) to
+$\Delta\ge 2F_2/(3K-10)$. Write $J=(u,v)$ and
+$\delta_J=y_J-z_{u+v}$. The coset containing zero contributes
+$2\delta_J$ to the directed defect and $4y_J-\delta_J$ to the selected
+mass. Applying the tree argument only on the other cosets gives
+\[
+ \sum_{T\text{ outside }W}Z_T-\lfloor (K-4)/4\rfloor y_J
+ \ \le\ y_J/2+\delta_J/4\ \le\ 3/4.
+\]
+This row also rounds to zero directly from the original relaxation.
+After averaging, the outside defect is at least
+$4y_J/3+2\delta_J/3$. Adding the zero coset and summing as above yields
+$2(K-2)\Delta\ge4F_2/3+8\Delta/3$ since $\sum_J\delta_J=\Delta$.
+
+For $b\le m-2$ the unrounded relaxation attains $B_K$ by
+Theorem~\ref{thm:main}. For $b=m-1$ it already excludes saturation.
+The conclusions concern the stated lift. They need not apply to the
+original cubic formulation. Merely rounding the pair bound can be weaker.
+For $K=5$ the atom model $\A_3$ attains $B_K=2$, an integer, while
+(G) forces strict loss. No second rounding of (G) is used.
 
 \subsection*{Limitations and open questions}
 For any fixed labeling of items by distinct nonzero binary vectors,
@@ -1110,14 +1297,20 @@ the following block on every unit contrast, with its determinant at right,
 It is positive definite because $n\ge4g-1$ and $g\ge4$.
 Thus $\HH_2\cap\mathsf M_2$ attains the same exact value.
 
-\begin{thebibliography}{10}
+\begin{thebibliography}{13}
 \small
+\bibitem{ben} W. Ben-Ameur.
+\href{https://doi.org/10.1016/j.orl.2024.107166}{Proximity guarantees of a lift-and-project approach for the cardinality-constrained Boolean quadric polytope}. Operations Research Letters 57, 107166, 2024.
 \bibitem{cm} E. Chlamt\'a\v c and P. Manurangsi.
 \href{https://arxiv.org/abs/1804.07842}{Sherali--Adams integrality gaps matching the log-density threshold}. arXiv:1804.07842, 2018.
 \bibitem{codes} L. N. Coregliano, F. G. Jeronimo and C. Jones.
 \href{https://doi.org/10.4230/LIPIcs.ITCS.2023.40}{Exact completeness of LP hierarchies for linear codes}. ITCS, article 40, 2023.
 \bibitem{honey} W. Gay, F. G. Jeronimo and L. Liu.
 \href{https://arxiv.org/abs/2608.20287}{The honeycomb framework for code bounds}. arXiv:2608.20287, 2026.
+\bibitem{hry} Sophie Huczynska, Firdavs Rakhmonov and Chi Hoi Yip.
+\href{https://arxiv.org/abs/2609.07855}{Majorization and additive tuples in $\mathbb Z_2^n$}. arXiv:2609.07855, 2026.
+\bibitem{hunter} D. Hunter.
+\href{https://doi.org/10.2307/3212481}{An upper bound for the probability of a union}. Journal of Applied Probability 13(3), 597--603, 1976.
 \bibitem{knp} P. Koiran, V. Nesme and N. Portier.
 \href{https://arxiv.org/abs/quant-ph/0501060}{A quantum lower bound for the query complexity of Simon's problem}. arXiv:quant-ph/0501060, 2005.
 \bibitem{pot} A. Potechin.
@@ -1127,7 +1320,7 @@ Thus $\HH_2\cap\mathsf M_2$ attains the same exact value.
 \bibitem{sam} W. Samotij and B. Sudakov.
 \href{https://arxiv.org/abs/1507.03764}{The number of additive triples in subsets of abelian groups}. arXiv:1507.03764, 2015.
 \bibitem{sri} M. K. Srinivasan.
-\href{https://www.math.iitb.ac.in/~mks/papers/gr.pdf}{The Goldman--Rota identity and the Grassmann scheme}.
+\href{https://doi.org/10.37236/3557}{The Goldman--Rota identity and the Grassmann scheme}. Electronic Journal of Combinatorics 21(1), P1.37, 2014.
 \bibitem{suda} S. Suda and H. Tanaka.
 \href{https://arxiv.org/abs/1304.5466}{A cross-intersection theorem for vector spaces based on semidefinite programming}. arXiv:1304.5466, 2013.
 \bibitem{ag} J. van Apeldoorn and S. Gribling.
