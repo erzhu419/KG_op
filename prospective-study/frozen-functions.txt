@@ -1,0 +1,470 @@
+Frozen functions used by the study. Selected excerpts only. No training or model files.
+
+
+### prospective_data.py
+def _generate(seed):
+    from src.benchmarks.optionc_loose_lp_families import generate_mmcn_instance
+    return generate_mmcn_instance(
+        seed=seed, instance_id=f"mmcn_p1_prospective_{seed}", ood_mode=None,
+        n_hubs=5, n_spokes=13, n_direct_express=38, n_comm=38,
+        fixed_ratio=9.5, cap_tightness=2.25)
+
+def _predict(ens, feats):
+    p = ens.predict_p_arc(feats)
+    protocol._require(p.shape == (N_ARCS,) and ((p > 0) & (p < 1)).all(),
+                      "Invalid arc prediction")
+    return p
+
+def _bounds(row, tr):
+    lo, hi = protocol._finite(tr.l_final), protocol._finite(tr.u_final)
+    row.update(raw_l_ref=lo, raw_u_ref=hi, ref_status=tr.status, ref_wall_sec=tr.wall_sec)
+    lo, hi, valid = protocol._bracket(lo, hi)
+    y = tr.y_final if hi is not None and hi > 0 else None
+    if y is not None:
+        protocol._require(len(y) == N_ARCS and all(v in (0, 1) for v in y), "Invalid witness")
+    row.update(l_ref=lo, u_ref=hi, ref_valid=valid,
+               verified_1pct=bool(valid and y is not None and hi <= 1.01 * lo),
+               y_ref=None if y is None else "".join(str(int(v)) for v in y))
+    return y
+
+def _reference(row, loc, solve):
+    # The frozen LP and trace code require the monotonic clock origin.
+    start = time.monotonic()
+    inst = _generate(row["seed"])
+    try:
+        feats = loc.extract_mcnf_predecision_features(inst, deadline_monotonic=start + REF)
+    except TimeoutError as exc:
+        row.update(raw_l_ref=None, raw_u_ref=None, l_ref=None, u_ref=None, y_ref=None,
+                   ref_status="reference_feature_timeout", ref_error=str(exc),
+                   ref_wall_sec=time.monotonic()-start, ref_valid=False, verified_1pct=False)
+        return inst, None, None
+    trace = solve(inst, time_limit=REF, mip_rel_gap=1e-4, dt=.25, arm_start_monotonic=start)
+    return inst, feats, _bounds(row, trace)
+
+def _arm(inst, loc, ens, solve, idx):
+    """Independent finite-mask LP/inference/search or fresh unrestricted fallback."""
+    gamma = GRID[idx]
+    tick = time.perf_counter()
+    start = time.monotonic()
+    mask, bounds, n = "." * N_ARCS, None, 0
+    if gamma is not None:
+        try:
+            feats = loc.extract_mcnf_predecision_features(inst, deadline_monotonic=start + ONLINE)
+            lb, ub, n = loc.export_optset_gamma_cuts(_predict(ens, feats), gamma)
+            bounds = lb, ub
+            mask = "".join("." if l != u else str(int(l)) for l, u in zip(lb, ub))
+            protocol._require(len(mask) == N_ARCS and N_ARCS-mask.count(".") == n,
+                              "Invalid deployment mask")
+            if time.monotonic() > start + ONLINE:
+                raise TimeoutError("Prediction or mask export exceeded the service clock")
+        except TimeoutError as exc:
+            elapsed = time.perf_counter() - tick
+            return dict(idx=idx, gamma=gamma, primary_receipt=None, mask=None, n_fixed_binaries=None,
+                        status="feature_timeout", error=str(exc), overhead_sec=elapsed,
+                        wall_sec=elapsed, elapsed_sec=elapsed, l_final=None, u_final=None)
+    overhead = time.monotonic() - start
+    tr = solve(inst, time_limit=ONLINE, arm_start_monotonic=start, dt=.25, bin_lb_ub=bounds,
+               mip_rel_gap=(1. / 102 if n else .02 / 1.02) - 1e-6)
+    elapsed = time.perf_counter() - tick
+    return dict(idx=idx, gamma=gamma, primary_receipt=protocol._first(tr, n > 0),
+                n_fixed_binaries=int(n), mask=mask, status=tr.status, overhead_sec=overhead,
+                wall_sec=tr.wall_sec, elapsed_sec=elapsed,
+                l_final=protocol._finite(tr.l_final), u_final=protocol._finite(tr.u_final))
+
+### postseal_external.py
+def _witness_index(gamma):
+    # Same strictly padded export rule as compute_optset_cal_detailed_for_gamma.
+    if gamma is None:
+        return FULL
+    _require(0 <= gamma < math.inf, "Invalid witness threshold")
+    return next((i for i, g in enumerate(GRID[:-1]) if g - 1e-9 > gamma), FULL)
+
+def _bracket(lo, hi):
+    # Widen a one-ULP inversion for scoring. Larger inversions or missing
+    # bounds fail closed. The raw bounds remain available for replay.
+    if lo is not None and hi is not None and hi < lo <= hi + math.ulp(hi):
+        lo, hi = hi, lo
+    return lo, hi, lo is not None and hi is not None and 1e-9 < lo <= hi
+
+def _first(tr, restricted):
+    """First on-time atomic proof. Never substitute a later final objective."""
+    events = [(t, u, -math.inf) for t, u in tr.incumbent_events if 0 <= t <= ONLINE]
+    events += [(t, math.inf, l) for t, l, _ in tr.bound_events if 0 <= t <= ONLINE]
+    u, l = math.inf, -math.inf
+    events.sort()
+    for i, (t, ub, lb) in enumerate(events):
+        u, l = min(u, ub), max(l, lb)
+        if i + 1 < len(events) and events[i + 1][0] == t:
+            continue
+        if not (math.isfinite(u) and 0 < l <= u + math.ulp(u)):
+            continue
+        bound = min(l, u)
+        if (u - bound) <= (u / 102. if restricted else .02 * bound):
+            return dict(decision_time_sec=float(t), incumbent_u=float(u), bound_l=float(bound),
+                        bound_scope="restricted_domain" if restricted else "full_domain",
+                        cert_type="restricted_conformal" if restricted else "deterministic_global",
+                        pred_gap=None)
+    return None
+
+def _score(row, receipt):
+    if receipt is None:
+        return "UNCERTIFIED", ONLINE
+    if row["ref_valid"]:
+        u = receipt["incumbent_u"]
+        if u <= 1.02 * row["l_ref"]:
+            return "GOOD", receipt["decision_time_sec"]
+        if u > 1.02 * row["u_ref"]:
+            return "BAD", ONLINE
+    return "AMBIGUOUS", ONLINE
+
+### prospective_cal.py
+def _check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+def _digest(obj):
+    return sha256(json.dumps(obj, sort_keys=True, allow_nan=False,
+                             separators=(",", ":")).encode()).hexdigest()
+
+def _valid_index(idx):
+    return type(idx) is int and 0 <= idx <= FULL
+
+def _number(x):
+    return type(x) in (float, int) and math.isfinite(x)
+
+def _seconds(x):
+    return _number(x) and x >= 0
+
+def _disagreement(p, y):
+    _check(isinstance(y, str) and len(y) == ARCS and set(y) <= {"0", "1"}, "Binary vector")
+    clipped = (min(.999, max(.001, x)) for x in p)
+    return max((abs(math.log(a/(1-a))) for a, bit in zip(clipped, y)
+                if (a >= .5) != (bit == "1")), default=None)
+
+def _advance(row, left, right, p):
+    mid = (left+right-1)//2
+    _check(0 <= left < right <= FULL and p["i"] == row["i"] and p["grid_idx"] == mid
+           and type(p["n_fix"]) is int and 0 <= p["n_fix"] <= ARCS, "Probe identity")
+    dt = p["wall_sec"]
+    _check(_seconds(dt) and _seconds(p["solver_wall_sec"]) and p["solver_wall_sec"] <= dt
+           and _seconds(p["cap_sec"]) and p["cap_sec"] <= PROBE-HEADROOM
+           and p["overdue"] is (dt > PROBE), "Probe clock")
+    raw = p["raw_status"]
+    _check(raw in ("found", "proven_excluded", "unresolved") and p["feasible"] is (raw == "found")
+           and p["probe_status"] == ("unresolved" if dt > PROBE else raw), "Probe outcome")
+    if p["probe_status"] == "found":
+        _check(_number(p["u_best"]) and 0 < p["u_best"] <= 1.01*row["l_ref"], "Witness cost")
+        return left, mid
+    return mid+1, right
+
+### conformal_early_stopping.py
+def record_mcnf_solver_trace(
+    inst: MCNFInstance,
+    time_limit: float = 150.0,
+    mip_rel_gap: float = 1e-4,
+    warm_start_col_value: Optional[np.ndarray] = None,
+    warm_start_overhead_sec: float = 0.0,
+    bin_lb_ub: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    extra_aggregate_rows: Optional[List[Tuple[np.ndarray, float, float]]] = None,
+    extra_weighted_rows: Optional[List[Tuple[np.ndarray, np.ndarray, float, float]]] = None,
+    dt: float = 0.25,
+    extra_overhead_sec: float = 0.0,
+    arm_start_monotonic: Optional[float] = None,
+    initial_incumbent_u: Optional[float] = None,
+) -> SolverTrace:
+    """Run single-threaded HiGHS under a single strict absolute deadline with atomic R5-1 snapshots.
+
+    All model construction, warm-start setup, and callback registration happen inside the unified
+    deadline `arm_t0 + time_limit`. Any post-deadline HiGHS teardown progress is strictly censored.
+    """
+    t_now_entry = time.monotonic()
+    t_pre = float(warm_start_overhead_sec) + float(extra_overhead_sec)
+    arm_t0 = float(arm_start_monotonic) if arm_start_monotonic is not None else (t_now_entry - t_pre)
+    arm_deadline = arm_t0 + float(time_limit)
+
+    incumbent_events: List[Tuple[float, float]] = []
+    bound_events: List[Tuple[float, float, int]] = []
+    root_bound = [float("-inf")]
+    best_u = [float("inf")]
+    last_l = [float("-inf")]
+    last_n = [-1]
+
+    # Record verified warm-start incumbent at its exact in-budget availability time
+    if initial_incumbent_u is not None and math.isfinite(float(initial_incumbent_u)):
+        t_avail = min(t_now_entry - arm_t0, float(time_limit))
+        if t_now_entry <= arm_deadline + 1e-12:
+            best_u[0] = float(initial_incumbent_u)
+            incumbent_events.append((max(0.0, t_avail), float(initial_incumbent_u)))
+
+    # V2-P1-2: Check expired deadline BEFORE building HiGHS model (zero wasted expired work!)
+    if arm_deadline - time.monotonic() <= 1e-4:
+        total_wall = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
+        times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, total_wall, dt=dt, max_horizon=float(time_limit))
+        return SolverTrace(
+            times=times,
+            u_series=u_s,
+            l_series=l_s,
+            nodes_series=n_s,
+            wall_sec=float(total_wall),
+            status="budget_exhausted_before_solve",
+            u_final=float(best_u[0]),
+            l_final=float(last_l[0]),
+            root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(last_l[0]),
+            nodes_final=max(0, int(last_n[0])),
+            y_final=np.round(np.asarray(warm_start_col_value[: inst.n_arcs], dtype=np.float64)) if (warm_start_col_value is not None and math.isfinite(best_u[0])) else None,
+            incumbent_events=incumbent_events,
+            bound_events=bound_events,
+            warm_start_overhead_sec=float(warm_start_overhead_sec),
+            dt=float(dt),
+        )
+
+    h, meta = build_mcnf_highs(
+        inst,
+        lp_relaxation=False,
+        bin_lb_ub=bin_lb_ub,
+        extra_aggregate_rows=extra_aggregate_rows,
+        extra_weighted_rows=extra_weighted_rows,
+        warm_start_col_value=warm_start_col_value,
+    )
+
+    def _cb(cb_type, message, data_out, data_in, user_data):
+        t_cb = time.monotonic()
+        now = t_cb - arm_t0
+        if t_cb > arm_deadline + 1e-12:
+            data_in.user_interrupt = 1
+            return
+        try:
+            u = float(data_out.mip_primal_bound)
+            l = float(data_out.mip_dual_bound)
+            nodes = int(data_out.mip_node_count)
+        except Exception:
+            return
+        if math.isfinite(l) and (l > last_l[0] + 1e-9 or nodes > last_n[0]):
+            last_l[0] = max(last_l[0], l)
+            last_n[0] = max(last_n[0], nodes)
+            bound_events.append((now, last_l[0], last_n[0]))
+            if nodes <= 1 and l > root_bound[0]:
+                root_bound[0] = l
+        if math.isfinite(u) and u < best_u[0] - 1e-9:
+            best_u[0] = u
+            incumbent_events.append((now, u))
+
+    # Deduct ALL pre-solve & model-build overhead BEFORE registering callbacks,
+    # then re-check residual time AFTER callback/option setup right before h.run() (finally cleans up callbacks).
+    def _exhausted_trace() -> SolverTrace:
+        total_wall_ex = min(float(time_limit), max(0.0, time.monotonic() - arm_t0))
+        times_ex, u_ex, l_ex, n_ex = _resample_trace(incumbent_events, bound_events, total_wall_ex, dt=dt, max_horizon=float(time_limit))
+        return SolverTrace(
+            times=times_ex,
+            u_series=u_ex,
+            l_series=l_ex,
+            nodes_series=n_ex,
+            wall_sec=float(total_wall_ex),
+            status="budget_exhausted_before_solve",
+            u_final=float(best_u[0]),
+            l_final=float(last_l[0]),
+            root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(last_l[0]),
+            nodes_final=max(0, int(last_n[0])),
+            y_final=np.round(np.asarray(warm_start_col_value[: meta["n_bin"]], dtype=np.float64)) if (warm_start_col_value is not None and math.isfinite(best_u[0])) else None,
+            incumbent_events=incumbent_events,
+            bound_events=bound_events,
+            warm_start_overhead_sec=float(warm_start_overhead_sec),
+            dt=float(dt),
+        )
+
+    if arm_deadline - time.monotonic() <= 1e-4:
+        return _exhausted_trace()
+
+    h.setCallback(_cb, None)
+    h.setOptionValue("mip_rel_gap", float(mip_rel_gap))
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    try:
+        rem_time = arm_deadline - time.monotonic()
+        if rem_time <= 1e-4:
+            return _exhausted_trace()
+        h.setOptionValue("time_limit", float(rem_time))
+        h.run()
+    finally:
+        try:
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+        except Exception:
+            pass
+    t_end = time.monotonic()
+    total_wall = t_end - arm_t0
+    terminated_in_budget = bool(t_end <= arm_deadline + 1e-9)
+
+    info = h.getInfo()
+    sol = h.getSolution()
+    raw_status = str(h.modelStatusToString(h.getModelStatus()))
+    raw_u = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
+    raw_l = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
+    raw_nodes = int(getattr(info, "mip_node_count", 0))
+    raw_y = np.round(np.asarray(sol.col_value[: meta["n_bin"]], dtype=np.float64)) if len(sol.col_value) >= meta["n_bin"] else None
+
+    if terminated_in_budget:
+        status = raw_status
+        u_final = min(best_u[0], raw_u)
+        l_final = max(last_l[0], raw_l)
+        nodes_final = max(0, max(last_n[0], raw_nodes))
+        y_final = raw_y
+        if math.isfinite(u_final) and (not incumbent_events or u_final < incumbent_events[-1][1] - 1e-9):
+            incumbent_events.append((total_wall, u_final))
+        if math.isfinite(l_final) and (not bound_events or l_final > bound_events[-1][1] + 1e-9 or nodes_final > bound_events[-1][2]):
+            bound_events.append((total_wall, l_final, nodes_final))
+    else:
+        # Strict R5-1 post-deadline quarantine: unconditionally restore last in-budget callback state!
+        status = "Time limit reached (R5-1 restored)"
+        u_final = float(best_u[0])
+        l_final = float(last_l[0])
+        nodes_final = max(0, int(last_n[0]))
+        y_final = raw_y if (math.isfinite(raw_u) and math.isfinite(u_final) and abs(raw_u - u_final) <= 1e-6) else None
+
+    horizon = min(float(total_wall), float(time_limit))
+    times, u_s, l_s, n_s = _resample_trace(incumbent_events, bound_events, horizon, dt=dt, max_horizon=float(time_limit))
+    return SolverTrace(
+        times=times,
+        u_series=u_s,
+        l_series=l_s,
+        nodes_series=n_s,
+        wall_sec=float(total_wall),
+        status=status,
+        u_final=float(u_final),
+        l_final=float(l_final),
+        root_bound=float(root_bound[0]) if math.isfinite(root_bound[0]) else float(l_final),
+        nodes_final=nodes_final,
+        y_final=y_final,
+        incumbent_events=incumbent_events,
+        bound_events=bound_events,
+        warm_start_overhead_sec=float(warm_start_overhead_sec),
+        dt=float(dt),
+    )
+
+### mcnf_localization.py
+def export_optset_gamma_cuts(p_arc: np.ndarray, gamma: float) -> Tuple[np.ndarray, np.ndarray, int]:
+    """Export nested log-odds confidence fixing R_gamma(C) = {y : y_e = y_hat_e whenever w_e >= gamma - EPS_FP}.
+
+    Strictly nested: gamma_1 <= gamma_2 => R_{gamma_1}(C) subseteq R_{gamma_2}(C); R_inf(C) = {0,1}^E.
+    """
+    p = np.clip(np.asarray(p_arc, dtype=np.float64).ravel(), PROB_CLAMP, 1.0 - PROB_CLAMP)
+    E = int(p.size)
+    if not math.isfinite(float(gamma)):
+        return np.zeros(E, dtype=np.float64), np.ones(E, dtype=np.float64), 0
+    w = np.abs(np.log(p / (1.0 - p)))
+    y_hat = (p >= 0.5).astype(np.float64)
+    fix_mask = w >= float(gamma) - EPS_FP
+    lb = np.where(fix_mask, y_hat, 0.0)
+    ub = np.where(fix_mask, y_hat, 1.0)
+    return lb, ub, int(np.sum(fix_mask))
+
+def witness_min_valid_gamma(
+    p_arc: np.ndarray,
+    y_ref: Optional[np.ndarray],
+    verified_1pct: bool,
+) -> float:
+    """Exact single-witness nonconformity threshold: smallest gamma > max_{y_e != y_hat_e} w_e (+inf if unverified)."""
+    if (not verified_1pct) or (y_ref is None):
+        return float("inf")
+    p = np.clip(np.asarray(p_arc, dtype=np.float64).ravel(), PROB_CLAMP, 1.0 - PROB_CLAMP)
+    y = np.round(np.asarray(y_ref, dtype=np.float64).ravel())
+    y_hat = (p >= 0.5).astype(np.float64)
+    w = np.abs(np.log(p / (1.0 - p)))
+    wrong = w[y != y_hat]
+    if wrong.size == 0:
+        return 0.0
+    return float(np.max(wrong)) + 2.0 * EPS_FP
+
+def check_restricted_feasible_rcut_detailed(
+    inst: MCNFInstance,
+    lb: np.ndarray,
+    ub: np.ndarray,
+    l_ref: float,
+    r_cut: float = 0.01,
+    cal_solve_cap: float = 10.0,
+) -> Dict[str, Any]:
+    """Strictly conservative feasibility check returning exact probe status & bounds.
+
+    Returns dict with:
+      - feasible: True ONLY if a feasible integer solution y in [lb, ub] is explicitly found
+        satisfying the EXACT inequality f(y) <= (1 + r_cut) * L_ref (ZERO outward slack!).
+      - probe_status: 'found' | 'proven_excluded' | 'unresolved' | 'invalid_lref'
+      - u_best, l_best, wall_sec.
+    """
+    import highspy
+
+    t0 = time.monotonic()
+    deadline = t0 + float(cal_solve_cap)
+    if not (math.isfinite(float(l_ref)) and float(l_ref) > 1e-9):
+        return {"feasible": False, "probe_status": "invalid_lref", "u_best": None, "l_best": None, "wall_sec": 0.0}
+    if deadline - time.monotonic() <= 1e-4:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(time.monotonic() - t0)}
+    thresh = (1.0 + float(r_cut)) * float(l_ref)
+    h, _ = build_mcnf_highs(inst, lp_relaxation=False, bin_lb_ub=(lb, ub))
+    h.setOptionValue("mip_rel_gap", 1e-4)
+    hit = [False]
+    proven_excl = [False]
+    u_cb = [float("inf")]
+    l_cb = [float("-inf")]
+
+    def _cb(cb_type, message, data_out, data_in, user_data):
+        if time.monotonic() > deadline + 1e-12:
+            data_in.user_interrupt = 1
+            return
+        try:
+            u = float(data_out.mip_primal_bound)
+            l = float(data_out.mip_dual_bound)
+        except Exception:
+            return
+        if math.isfinite(u) and u < u_cb[0]:
+            u_cb[0] = u
+        if math.isfinite(l) and l > l_cb[0]:
+            l_cb[0] = l
+        if math.isfinite(u) and u <= thresh:
+            hit[0] = True
+            data_in.user_interrupt = 1
+        elif math.isfinite(l) and l > thresh + 1e-5:
+            proven_excl[0] = True
+            data_in.user_interrupt = 1
+
+    if deadline - time.monotonic() <= 1e-4:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(time.monotonic() - t0)}
+
+    h.setCallback(_cb, None)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+    h.startCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+    ran = False
+    try:
+        rem = deadline - time.monotonic()
+        if rem > 1e-4:
+            h.setOptionValue("time_limit", float(rem))
+            h.run()
+            ran = True
+    finally:
+        try:
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipImprovingSolution)
+            h.stopCallback(highspy.cb.HighsCallbackType.kCallbackMipInterrupt)
+        except Exception:
+            pass
+    wall = time.monotonic() - t0
+    if not ran:
+        return {"feasible": False, "probe_status": "unresolved", "u_best": None, "l_best": None, "wall_sec": float(wall)}
+    info = h.getInfo()
+    u_fin = float(info.objective_function_value) if getattr(info, "primal_solution_status", 0) == 2 else float("inf")
+    l_fin = float(info.mip_dual_bound) if math.isfinite(float(info.mip_dual_bound)) else float("-inf")
+    u_best = min(u_cb[0], u_fin)
+    l_best = max(l_cb[0], l_fin)
+    feasible = bool(hit[0] or (math.isfinite(u_fin) and u_fin <= thresh))
+    if feasible:
+        pstat = "found"
+    elif proven_excl[0] or (math.isfinite(l_best) and l_best > thresh + 1e-5) or h.getModelStatus() == highspy.HighsModelStatus.kInfeasible:
+        pstat = "proven_excluded"
+    else:
+        pstat = "unresolved"
+    return {
+        "feasible": feasible,
+        "probe_status": pstat,
+        "u_best": float(u_best) if math.isfinite(u_best) else None,
+        "l_best": float(l_best) if math.isfinite(l_best) else None,
+        "wall_sec": float(wall),
+    }
