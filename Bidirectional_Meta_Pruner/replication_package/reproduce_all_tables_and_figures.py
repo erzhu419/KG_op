@@ -18,7 +18,7 @@ Audits all packaged inputs strictly fail-closed using explicit ValueError checks
     (Table 1 Panels A & B + 144-target recomputed p=0.4419, Table EC.3 all 10 arms incl.
     N_BE_full, Table EC.4 all 8 archives, Table EC.5 all 8 rows, Table EC.6 all 8 rows incl.
     Ep.0 cert rates, and Table EC.7 all 4 CFLP grids);
-  - Emits 8 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
+  - Emits 9 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
     generate 4 PDF and 4 PNG files in `output_figures/`.
 
 Pass `--verify-only` in strictly read-only environments to execute every check in memory
@@ -702,6 +702,8 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
     s2b = float(ec_costs["s2b_dual_lstm_fit_sec_avg_exact"])
     rows: list[dict[str, Any]] = []
 
+    choices = []
+    receipts = load_json("first_receipts.json")["blocks"]
     for a_be in archives:
         aid = int(a_be["archive_id"])
         arch_costs = ec_costs["archives"][f"archive_{aid}"]
@@ -766,10 +768,57 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
                 "n_be_net_vs_nn": "" if n_net_nn is None else f"{n_net_nn:.1f}",
             })
 
+        # Cost projections conditional on one archive, with half of joint training.
+        y_eb = mm_id["OptSet-Coord-EB"]["y_primary_mean_s"]
+        y_eq = mm_id["OptSet-Coord-Equiv"]["y_primary_mean_s"]
+        c_eq = s1_120 + .5*s2a + float(cal["optset_equiv"])
+        inc = .5*s2a + float(cal["optset_eb"])
+        c_eb = s1_120 + inc
+        require(y_cold > y_nn > y_eb and c_eb > s1_60 > 0, "Three-policy slopes or setup")
+        n_rc = s1_60/(y_cold-y_nn)
+        n_er = (c_eb-s1_60)/(y_nn-y_eb)
+        n_ec = c_eb/(y_cold-y_eb)
+        n_sunk = inc/(y_nn-y_eb)
+        n_qc = c_eq/(y_cold-y_eq)
+        require(n_er < n_ec < n_rc and round(n_rc, 1) == [924.7, 2134.0][aid],
+                "Retrieval must be above the fresh-build envelope")
+        require((math.floor(n_ec)+1, math.floor(n_sunk)+1) == [(306, 22), (483, 34)][aid],
+                "First whole horizons for fresh and prepaid references")
+        require((n_ec < n_qc and y_eb < y_eq) if aid == 0 else
+                (n_qc < n_ec and y_eq < y_eb and math.floor(n_qc)+1 == 410),
+                "Change in the best policy after admitting Equiv")
+        subset = [b["arms"] for b in receipts if b["archive"] == aid and
+                  b["network"] == "mmcn_p1" and b["split"] == "test_id"]
+        def audited_count(arm):
+            return sum(x[2] is not None and x[2][4] != "deterministic_global"
+                       for x in (b[arm] for b in subset))
+        m = audited_count("OptSet-Coord-EB")
+        require(len(subset) == 48 and m == 48-aid and
+                audited_count("Cold-Start") == audited_count("Nearest-Context") == 0,
+                "Non-global first receipts")
+        rho = m/48
+        v_star = (y_nn-y_eb-(c_eb-s1_60)/n_rc)/rho
+        require(round(v_star, 3) == [10.461, 8.543][aid], "Continuous audit-price boundary")
+        def losses(n, v, paid):
+            return [y_cold, y_nn+(0 if paid else s1_60)/n,
+                    y_eb+rho*v+(inc if paid else c_eb)/n]
+        check_close(losses(n_rc, v_star, False)[2], y_cold, 1e-10, "Triple tie")
+        for n, paid, before in ((n_ec, False, 0), (n_sunk, True, 1)):
+            for j, winner in enumerate((before, 2)):
+                values = losses(math.floor(n)+j, 0, paid)
+                require(all(values[winner] < z for i,z in enumerate(values) if i != winner),
+                        "Adjacent integer horizons")
+        choices.append(dict(archive=aid, cold_s=y_cold, retrieval_s=y_nn, eb_s=y_eb,
+                            setup_retrieval_s=s1_60, setup_eb_s=c_eb, eb_no_references_s=inc,
+                            n_retrieval_cold=n_rc, n_eb_retrieval=n_er, n_eb_cold=n_ec,
+                            n_eb_retrieval_prepaid_references=n_sunk, n_equiv_cold=n_qc,
+                            eb_audits_per_job=rho, continuous_audit_price_boundary_s=v_star))
+
         sw = y_wit - mm_id["OptSet-Coord-EB"]["y_primary_mean_s"]
         probes_payback = float(cal["optset_eb"]) / sw
         check_close(round(probes_payback, 1), expected_ec11[aid]["Probes_vs_Witness"], 1e-9, f"EC.11 a{aid} probes_vs_wit")
 
+    write_csv("table_policy_horizons.csv", list(choices[0]), choices, verify_only)
     require(len(rows) == 12, "Expected 12 rows in table_ec11_study2_breakeven.csv")
     write_csv("table_ec11_study2_breakeven.csv", list(rows[0].keys()), rows, verify_only)
     print("  Verified exact archive set {0, 1} & all Table EC.11 costs/crossovers from unrounded IEEE-754 inputs (4,771.6 / 5,688.9 / 3,797.8) [PASS]")
@@ -1149,7 +1198,7 @@ def main() -> None:
         )
     else:
         tbl_files = sorted(OUT_TABLES.glob("*.csv"))
-        require(len(tbl_files) == 8, f"Expected 8 CSV tables, got {len(tbl_files)}")
+        require(len(tbl_files) == 9, f"Expected 9 CSV tables, got {len(tbl_files)}")
         print(
             f"\nALL FAIL-CLOSED REPLICATION CHECKS PASSED: "
             f"{len(tbl_files)} CSV tables emitted to output_tables/, "

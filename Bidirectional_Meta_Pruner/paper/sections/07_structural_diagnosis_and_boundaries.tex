@@ -4,7 +4,7 @@ We use the original proof categories and distinguish solver execution, the servi
 
 \subsection{Delivery, Safety, Nonissuance, and Out-of-Distribution Tradeoffs}
 
-Table~\ref{tab:study2_safety} reports fixing intensity, GOOD delivery, BAD/AMBIGUOUS issuances, and uncertified counts jointly across all ten Study~2 arms on both networks (complete archive-specific ID Clopper--Pearson intervals, pooled OOD breakdowns, and key archive-specific $n = 12$ OOD intervals appear in Electronic Companion Section~\ref{ec:study2}). Figure~\ref{fig:fig3}(b) contrasts observed invalid-certificate rates across \texttt{MMCN\_P1} ID and the arm-specific maximum over two OOD slices for each network (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}). Three concrete findings govern operational risk:
+Table~\ref{tab:study2_safety} reports fixing intensity, GOOD delivery, BAD/AMBIGUOUS issuances, and uncertified counts jointly across all ten Study~2 arms on both networks (complete archive-specific ID Clopper--Pearson intervals, pooled OOD breakdowns, and key archive-specific $n = 12$ OOD intervals appear in Electronic Companion Section~\ref{ec:study2}). Figure~\ref{fig:fig3}(b) contrasts observed invalid-certificate rates across \texttt{MMCN\_P1} ID and the arm-specific maximum over two OOD slices for each network (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}). Four findings bear on operational risk.
 
 \begin{enumerate}
 \item \textbf{Uncalibrated LP Thresholding Exhibits High Observed Invalid Rates.}
@@ -28,20 +28,22 @@ Let $C_a$ be offline cost in seconds and $\bar Y_a$ the mean service score. Valu
 
 On the consolidation graph, the incremental offline charges of EB over the continuous witness are $157.2$ and $193.5$ seconds. The observed differences between these two complete policies imply crossovers at 26 and 56 whole targets. Only the first archive covers its added cost in 48 targets. One policy uses a continuous score and the other a grid, so we cannot assign that difference to probing alone.
 
-Against retrieval, suppose each method builds its own archive and EB pays half the training cost. Even if probing were free, the difference in reference and training costs per target would be $(C_{120}-C_{60}+C_{\rm train}/2)/48$, or $48.0$ and $51.8$ seconds. No improvement on a score bounded by 30 can cover either charge. With actual probes the projected crossovers are $187.5$ and $278.6$ targets. On the general network EB already loses to retrieval before offline costs.
+Consider cold search, retrieval and EB on the consolidation graph at $5\%$ marginal risk, with no audit surcharge. Cold search pays no setup cost. Retrieval buys 60 references. EB buys 120 and pays half the joint training cost plus calibration. Even with free probes, the extra cost over retrieval across 48 jobs is $48.0$ and $51.8$ seconds per job, more than the entire 30-second score range.
+
+With actual probe costs, EB overtakes retrieval at $187.5$ and $278.6$ targets, before retrieval can overtake cold search at $924.7$ and $2{,}134.0$. Thus retrieval is never cheapest among these three. The preferred policy switches directly from cold search to EB. If we also admit the equivariant variant at the same training share, the first switch in archive~0 is unchanged. In archive~1 the switch is to that variant at job 410. These are projections for each archive, not estimates of an optimal lifetime for a new archive.
 
 \begin{center}
 \centering
-\textbf{Decisions under the observed conditions}\par\smallskip
+\textbf{Service requirements and three-policy choices}\par\smallskip
 \small
 \begin{tabular}{@{}p{.31\linewidth}p{.63\linewidth}@{}}
 \toprule
 Requirement & Consequence in the archived cases \\
 \midrule
-Global proof on delivery & Retrieval retains 69 of 96 consolidation claims. EB retains none.\\
+Global proof on delivery & Retrieval delivers in 69 of 96 consolidation blocks. EB delivers in none.\\
 Nominal marginal risk of 4.9\% & Three of four active EB archives fix no arcs.\\
-Build for 48 future jobs & On consolidation, extra offline cost alone rules out a net gain over retrieval at equal prices.\\
-Reuse an existing archive & At the original 5\% level, EB beats retrieval on consolidation. Retrieval wins on the general network.\\
+Consolidation, new build & Cold search wins for 48 jobs. EB first beats both alternatives at 306 jobs (archive~0) or 483 (archive~1).\\
+Only references sunk & On consolidation, retrieval wins until EB first beats it at 22 jobs (archive~0) or 34 (archive~1). On the general network EB loses even without setup costs.\\
 Acquire only the cutoff & Partial queries use 102 versus 145 probes over six archives, but 180 versus 12 on the separate topology.\\
 \bottomrule
 \end{tabular}

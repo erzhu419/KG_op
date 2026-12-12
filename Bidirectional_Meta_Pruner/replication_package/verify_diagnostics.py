@@ -126,12 +126,21 @@ def service_sensitivity(blocks):
         # Difference as a function of the three prices, each centred at 30.
         gains = mean(diffs)
         # Point-mean sensitivity only. The statistical tests always use the original service endpoint.
-        v25 = None
+        v25 = price_check = None
         if (blocks[0]["network"] == "mmcn_p1" and arm in ("Nearest-Context", "CS-WarmLocPred")):
             check((control["non_global_issued"], eb["non_global_issued"]) == (0, 95), "Audit counts")
             v25 = (.75*control["score_s"]-eb["score_s"])*96/95
             check(round(v25, 3) == (6.663 if arm == "Nearest-Context" else 6.572), "25 percent sensitivity")
-        comparisons[arm] = dict(extra_audit_for_25pct_s=v25, score_s=gains, execution_s=control["wall_s"]-eb["wall_s"],
+            # A common per-job charge cancels in the difference but not in the ratio.
+            slope = -.25*96/95
+            gain30 = 100*gains/(control["score_s"]+30)
+            check(round(gain30, 2) == (23.15 if arm == "Nearest-Context" else 22.97)
+                  and v25+30*slope < 0, "No nonnegative audit price at K=30")
+            for k in (0, 10, 30):
+                check(abs(eb["score_s"]+k+(v25+k*slope)*95/96-.75*(control["score_s"]+k))
+                      < 1e-10, "Percent margin identity")
+            price_check = dict(common_charge_slope=slope, gain_percent_at_K30_v0=gain30)
+        comparisons[arm] = dict(extra_audit_for_25pct_at_K0_s=v25, shared_charge=price_check, score_s=gains, execution_s=control["wall_s"]-eb["wall_s"],
                                 common_n=len(common), common_s=mean(common) if common else None,
                                 common_contribution_s=sum(common)/96,
                                 other_contribution_s=gains-sum(common)/96, slopes=slopes,
