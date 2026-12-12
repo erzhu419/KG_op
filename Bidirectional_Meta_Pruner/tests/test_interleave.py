@@ -51,6 +51,14 @@ class Interleave(unittest.TestCase):
         self.assertEqual((q, len(seen)), (7, sum(depths)))
         self.assertEqual(seen[:4], [0, 0, 1, 0])
 
+    def test_two_record_lower_bound(self):
+        for first in (0, 1):
+            # Scale prices (1, 1-epsilon) by 1024 to keep all charges exact.
+            rows = [path(1, int(i != first), 1024-i) for i in (0, 1)]
+            fees = compare(rows, 2, unit=False)["fees"]
+            self.assertEqual(fees[("whole", "partial")[first]], 2047)
+            self.assertEqual(min(fees["whole"], fees["partial"]), 1023+first)
+
     def test_known_unequal_prices(self):
         rows = [path(3, 0, 100), path(2, 1), path(1, 1)]
         with self.assertRaisesRegex(ValueError, "Nonunit"):

@@ -62,6 +62,12 @@ class ErasureTests(unittest.TestCase):
         self.assertIsNone(certificate(no_extra, 3, 1, 2)["cost"])
         self.assertEqual(certificate(no_extra, 3, 1, 2, keep_initial=True)["cost"], 4)
 
+    def test_median_without_triple_tie(self):
+        rows = [[(0, 0, x), (1, x, x)] for x in (1, 1, 2)]
+        for backup, upper in [(True, 1), (False, 2)]:
+            r = certificate(rows, 2, 1, 2, keep_initial=backup)
+            self.assertEqual((r["lo"], r["hi"]), (1, upper))
+
     def test_edge_prices_and_grid(self):
         self.assertEqual(certificate([[(0, 0, 0)]], 1, 1, 0)["cost"], 0)
         paths = [[(0, 0, 1), (Fraction(1, 3), 1, 1)]]*3

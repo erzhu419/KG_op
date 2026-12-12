@@ -110,7 +110,7 @@ Each policy had one ambiguous claim. Loss is mean $Y$ plus $(S+\text{Cost})/48$.
 
 Acquisition accounted for $24.45$ of the $25.91$ seconds saved per job over direct minimization. Direct used no inward cost margin and rechecked the primal vector. Bisection used the solver's incumbent cost. Of 51 direct calls reporting optimality, 27 failed the cost check by 1 to 65 floating-point units. The cutoff of 4.4 depends on those choices (EC Section~\ref{ec:prospective}). With acquisition costs fixed, even free service would leave direct behind.
 
-The initial grid witness also gave 4.4. Using the direct service trace with free acquisition gives $59.56$ seconds per job. Sequential probes save $0.895$ against this proxy. Full bisection loses $2.979$. The sequential saving vanishes at a BAD price of about $72.94$ and reverses under a global first-proof rule without a restart. All 144 first claims were restricted. We timed neither the grid nor the continuous witness separately.
+The initial grid witness also gave 4.4. Using the direct service trace with free acquisition gives $59.56$ seconds per job. Sequential probes save $0.895$ (nominal $95\%$ interval $[-0.185,1.974]$). Full bisection loses $2.979$. The sequential saving vanishes at a BAD price of about $72.94$ and reverses under a global first-proof rule without a restart. All 144 first claims were restricted. We timed neither the grid nor the continuous witness separately.
 
 \paragraph{How much of the saving requires partial queries?}
 Exhibit~\ref{ex:stopping} replays whole records in descending order of initial index until the revealed replies determine the cutoff. We charge only those records and reuse each policy's service trace at that cutoff.
@@ -132,4 +132,4 @@ Bisection with whole-record stopping & 7 & 26 & 32.97 & 58.73\\
 \end{tabular}
 \end{minipage}\par\addvspace{7pt}
 
-Stopping between records recovers $96.88\%$ of the acquisition saving over full bisection. Interleaving probes saves a further $5.89/48=0.123$ seconds per job at identical service times. With the observed traces this falls to $0.070$, with a nominal paired interval spanning zero. Withhold all evidence for one record at a time. Full bisection still pins rank 58 in 60 cases, the whole-record replay in 57 and sequential probes in none. With initial witnesses backed up, the counts become 60, 57 and 53 (EC Section~\ref{ec:prospective}).
+Stopping between records captures $96.88\%$ of the acquisition saving. Sequential probes save another $0.123$ seconds per job before service and $0.070$ after it (nominal $95\%$ interval $[-0.166,0.307]$). Using one log and excluding overhead gives a saving of $0.053$ (EC Section~\ref{ec:replaypanel}). After loss of one record, full, whole and sequential still pin rank 58 in 60, 57 and 0 of 60 cases. With initial witnesses backed up the counts are 60, 57 and 53 (EC Section~\ref{ec:prospective}).

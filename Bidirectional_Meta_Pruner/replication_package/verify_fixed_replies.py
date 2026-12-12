@@ -135,6 +135,46 @@ def initial_backup():
     return out
 
 
+def pilot_contrasts(panel):
+    """The same probe prices on both orders, separate from independently timed calls."""
+    data = json.loads(pinned("prospective.json", PILOT))
+    seq, = data["partial"]
+    full = [pair["full"]["probes"] for pair in data["paired"]]
+    depth = [0]*len(full)
+    for x in seq["trace"]:
+        i = x["i"]
+        y = full[i][depth[i]]
+        require(all(x[key] == y[key] for key in ("grid_idx", "probe_status")),
+                "Inconsistent probe prefix")
+        depth[i] += 1
+    init = [row["idx_wit"] for row in data["ref"]]
+    paths = [probe_path(u, pair["full"]["idx"],
+                        [(x["grid_idx"], x["probe_status"]) for x in row])
+             for u, pair, row in zip(init, data["paired"], full)]
+    cutoff, replay = priced_rank(init, K, lambda i, t: t, lambda i, t: paths[i][t][1:])
+    require(replay == depth and cutoff == seq["idx"], "Different sequential prefixes")
+    times = panel["selected_probe_seconds"]
+    probe_cost = fsum(x["wall_sec"] for row, t in zip(full, depth) for x in row[:t])
+    require(abs(times["partial"]-probe_cost) < 1e-10, "Different probe charges")
+    q = panel["orders"]["q"]
+    upper = {i for i, hi in enumerate(seq["hi"]) if hi <= q}
+    lower = {i for i, lo in enumerate(seq["lo"]) if lo >= q}
+    support = [len(upper), len(lower), len(upper & lower), len(upper | lower)]
+    require(support == [58, 3, 1, 60], "Single-loss support")
+    jobs = data["target"]
+    require(len(jobs) == 48, "Missing pilot targets")
+    same = (times["whole"]-times["partial"])/len(jobs)
+    change = fsum(t["arms"]["full"]["score_s"]-t["arms"]["partial"]["score_s"]
+                  for t in jobs)/len(jobs)
+    independent = fsum(x["wall_sec"] for x in seq["trace"])
+    require((round(same, 4), round(same+change, 5), round(independent, 2),
+             round(seq["wall_sec"], 2)) == (.0533, .00086, 27.05, 27.08),
+            "Changed pilot price contrast")
+    return dict(upper_lower_intersection_union=support, full_log_common_service_s=same,
+                full_log_separate_service_s=same+change, independent_probes_s=independent,
+                independent_including_overhead_s=seq["wall_sec"])
+
+
 def verify():
     rows = {name: audit(group) for name, group in panels()}
     expected = {
@@ -179,7 +219,8 @@ def verify():
             [9.68, 24.85], "Pilot evidence prices")
     require(round(fsum(v["selected_probe_seconds"]["merged"] for v in list(rows.values())[:6]),
                   2) == 628.15, "Merged probe timing")
-    return dict(panels=rows, pilot_single_losses=initial_backup())
+    return dict(panels=rows, pilot_single_losses=initial_backup(),
+                pilot_contrasts=pilot_contrasts(pilot))
 
 
 if __name__ == "__main__":

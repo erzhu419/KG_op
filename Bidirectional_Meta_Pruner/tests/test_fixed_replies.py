@@ -23,7 +23,13 @@ class FixedReplyTests(unittest.TestCase):
                                                       "touched": 11, "retain_touched": 4})
 
     def test_frozen_panels(self):
-        p = verify()["panels"]
+        result = verify()
+        p = result["panels"]
+        m = result["pilot_contrasts"]
+        self.assertEqual(m["upper_lower_intersection_union"], [58, 3, 1, 60])
+        self.assertAlmostEqual(m["full_log_common_service_s"], .05331495, places=7)
+        self.assertAlmostEqual(m["full_log_separate_service_s"], .00085948, places=7)
+        self.assertLess(m["independent_probes_s"], m["independent_including_overhead_s"])
         self.assertEqual(p["sioux_falls"]["recorded"]["erase"]["calls"], 16)
         self.assertIsNone(p["sioux_falls"]["inner"]["ordinary"]["calls"])
         self.assertEqual(p["pilot_full"]["inner"]["erase"]["calls"], 17)
