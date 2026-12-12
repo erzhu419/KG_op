@@ -17,9 +17,19 @@ PIN = "3f7993922581f3aab33dd4f612be93be17499880b0ffa65133991deace68da4a"
 MANIFEST = "REPLICATION_MANIFEST.json"
 ROOT_FILES = {
     "README_REPLICATION.md": "README_REVIEW.md", "U3_REPLAY.md": "U3_REVIEW_REPLAY.md",
-    **{s: s for s in ("verify_plan_b_readouts.py", "test_plan_b_replay.py",
+    **{s: s for s in ("verify_decision_receipts.py", "verify_plan_b_readouts.py", "test_plan_b_replay.py",
                       "verify_archive_contrasts.py", "test_archive_contrasts.py")},
 }
+
+
+FIGURES = {str(PAPER / "figures" / f"fig1_prospective_eckg.{fmt}") for fmt in ("pdf", "png")}
+
+
+def allowed(key):
+    return (key in ROOT_FILES or key in FIGURES or
+            (Path(key).is_relative_to(PAPER) and
+             (key.endswith(".tex") or key in {str(PAPER / "build_u4_tables_and_figures.py"),
+                                              str(PAPER / "build_decision_comparisons.py")})))
 
 
 def require(condition, message):
@@ -52,13 +62,13 @@ def build(out):
                        cwd=root / PAPER, check=True)
         for dest, name in ROOT_FILES.items():
             shutil.copyfile(REPLICATION / name, root / dest)
+        for dest in sorted(FIGURES):
+            shutil.copyfile(HERE / "figures" / Path(dest).name, root / dest)
         after = records(root)
         require(set(after) == set(before) | set(ROOT_FILES), "Unexpected packaged files")
         changed = sorted(k for k in after if before.get(k) != after[k])
         for key in changed:
-            require(key in ROOT_FILES or (Path(key).is_relative_to(PAPER) and
-                    (key.endswith(".tex") or key == str(PAPER / "build_u4_tables_and_figures.py"))),
-                    f"Unexpected modification {key}")
+            require(allowed(key), f"Unexpected modification {key}")
         meta["files"] = [dict(relpath=k, **r) for k, r in after.items()]
         (root / MANIFEST).write_text(json.dumps(meta, indent=2) + "\n")
         result = Path(temp) / "code_and_data.zip"

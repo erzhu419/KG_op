@@ -1,4 +1,5 @@
 """Audit a fresh verify.sh extraction, including both halves of the typeset article."""
+import argparse
 from collections import Counter
 import json
 from pathlib import Path
@@ -8,7 +9,9 @@ from zipfile import ZipFile
 
 import fitz
 
-from build import BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, digest, require
+import layout_env
+
+from build import BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, allowed, digest, require
 
 sys.path.insert(0, str(REPO / PAPER))
 from export_review_supplement import STRICT_LEAK_RE
@@ -18,7 +21,7 @@ def check_zip(path):
     require(digest(BASE) == PIN, "Original release changed")
     with ZipFile(BASE) as base, ZipFile(path) as z:
         names = z.namelist()
-        require(len(names) == len(set(names)) == 823, "Duplicate or missing files")
+        require(len(names) == len(set(names)) == 824, "Duplicate or missing files")
         meta = json.loads(z.read(MANIFEST))
         require({row["relpath"] for row in meta["files"]} == set(names) - {MANIFEST}, "Manifest keys")
         require(set(names) == set(base.namelist()) | set(ROOT_FILES), "Unexpected membership")
@@ -29,7 +32,7 @@ def check_zip(path):
             if key == MANIFEST:
                 continue
             if key not in base.namelist() or z.read(key) != base.read(key):
-                require(key in ROOT_FILES or Path(key).is_relative_to(PAPER), key)
+                require(allowed(key), key)
                 changed.append(key)
             if key.endswith((".py", ".json", ".md", ".tex", ".csv", ".txt", ".lean", ".bib")):
                 require(not STRICT_LEAK_RE.search(z.read(key).decode("utf-8")), f"Review identifier in {key}")
@@ -53,6 +56,11 @@ def delta(a, b, path=""):
 
 def check_numbers(run):
     results = json.loads((run / "replay.json").read_bytes())
+    archive = json.loads((run / "archive.json").read_bytes())
+    decisions = json.loads((run / "decisions.json").read_bytes())
+    require(decisions.get("status") == "PASS", "Decision receipts")
+    require(results.get("status") == archive.get("status") == "PASS", "Offline replay status")
+    require(archive["n_tasks"] == 86 and archive["streams_per_arm"] == 172, "Archive panel")
     orig = run / "extracted/SC-OLH-KG/paper_artifacts"
     b1 = Path("v2_or_plan_b_fair_single_slot_v1/summary.json")
     b2 = Path("v2_or_plan_b_facsize_diagnostics_v1/summary.json")
@@ -61,33 +69,69 @@ def check_numbers(run):
     diffs = list(delta(json.loads((orig / b2).read_bytes()),
                        json.loads((run / "plan_b" / b2).read_bytes())))
     require(len(diffs) <= 5, "More than five rounded fields")
-    files = Counter(p.suffix for p in (run / "report").rglob("*") if p.is_file())
+    return dict(**results, decisions=decisions, b2_rounding=diffs, archive_tasks=archive["n_tasks"],
+                archive_streams_per_arm=archive["streams_per_arm"])
+
+
+def check_assets(run):
+    def asset_hashes(root):
+        return {str(p.relative_to(root)): digest(p) for sub in ("tables", "figures")
+                for p in (root / sub).rglob("*") if p.is_file()}
+
+    root = run / "report"
+    rebuilt = {str(p.relative_to(root)): digest(p) for p in root.rglob("*") if p.is_file()}
+    require(rebuilt == asset_hashes(run / "extracted" / PAPER), "Changed table or figure bytes")
+    files = Counter(Path(p).suffix for p in rebuilt)
     require(files == {".tex": 29, ".pdf": 3, ".png": 3}, "Unexpected figure/table count")
-    return dict(**results, b2_rounding=diffs, byte_compared=files)
+    return files
+
+
+def check_pins():
+    candidate = REPO / "OR_Submission_GP_FTA_Candidate_20261212"
+    files = ("code_and_data.zip", "manuscript.pdf", "electronic_companion.pdf")
+    checks = (candidate / "SHA256SUMS").read_text().splitlines()
+    require(checks == [f"{digest(candidate / 'upload' / name)}  {name}" for name in files],
+            "Candidate checksums")
+    return checks
+
+
+def links(page):
+    return [{k: v for k, v in x.items() if k not in ("xref", "id")} for x in page.get_links()]
+
+
+def pdf_differences(ref_file, rebuilt_file):
+    with fitz.open(ref_file) as ref, fitz.open(rebuilt_file) as new:
+        count = min(len(ref), len(new))
+        differences = dict(page_count=len(ref) != len(new), bookmarks=ref.get_toc() != new.get_toc(),
+                           size=[], text=[], render=[], links=[])
+        for i in range(count):
+            a, b = ref[i], new[i]
+            if a.rect != b.rect:
+                differences["size"].append(i + 1)
+            if a.get_text() != b.get_text():
+                differences["text"].append(i + 1)
+            if a.get_pixmap().digest != b.get_pixmap().digest:
+                differences["render"].append(i + 1)
+            if links(a) != links(b):
+                differences["links"].append(i + 1)
+        return dict(reference_pages=len(ref), rebuilt_pages=len(new), pages_compared=count,
+                    exact=not any(differences.values()), differences=differences)
 
 
 def check_candidate(run):
-    """Compare the rebuild to the three pinned files, allowing PDF ID changes."""
-    candidate = REPO / "OR_Submission_GP_FTA_Candidate_20261212"
-    published = candidate / "upload"
+    published = REPO / "OR_Submission_GP_FTA_Candidate_20261212/upload"
     rebuilt = run / "upload"
-    files = ("code_and_data.zip", "manuscript.pdf", "electronic_companion.pdf")
-    checks = (candidate / "SHA256SUMS").read_text().splitlines()
-    require(checks == [f"{digest(published / name)}  {name}" for name in files],
-            "Candidate checksums")
-    require(digest(published / files[0]) == digest(rebuilt / files[0]), "Candidate archive mismatch")
-    pages = 0
-    for name in files[1:]:
-        with fitz.open(published / name) as ref, fitz.open(rebuilt / name) as new:
-            require(ref.get_toc() == new.get_toc(), (name, "bookmarks"))
-            for a, b in zip(ref, new, strict=True):
-                require(a.rect == b.rect and a.get_text() == b.get_text(), (name, a.number, "text"))
-                require(a.get_pixmap().digest == b.get_pixmap().digest, (name, a.number, "render"))
-                normalize = lambda page: [{k:v for k,v in x.items() if k not in ("xref", "id")}
-                                          for x in page.get_links()]
-                require(normalize(a) == normalize(b), (name, a.number, "links"))
-                pages += 1
-    return dict(zip_sha256=digest(rebuilt / files[0]), pages_compared=pages)
+    documents = {name: pdf_differences(published / name, rebuilt / name)
+                 for name in ("manuscript.pdf", "electronic_companion.pdf")}
+    return dict(documents=documents, exact=all(d["exact"] for d in documents.values()),
+                pages_compared=sum(d["pages_compared"] for d in documents.values()))
+
+
+def check_archive_identity(run):
+    ref = REPO / "OR_Submission_GP_FTA_Candidate_20261212/upload/code_and_data.zip"
+    actual = digest(run / "upload/code_and_data.zip")
+    require(digest(ref) == actual, "Candidate archive mismatch")
+    return actual
 
 
 def check_pdf(run):
@@ -98,14 +142,16 @@ def check_pdf(run):
     names = ("manuscript.pdf", "electronic_companion.pdf")
     results = {}
     with fitz.open(source / "main_or.pdf") as full:
-        require(len(full) == 66, "Unexpected page count")
+        starts = [p.number for p in full if "Electronic Companion: Notation" in p.get_text()]
+        require(len(starts) == 1 and starts[0] > 0, "Unexpected companion boundary")
+        lengths = (starts[0], len(full) - starts[0])
         for i, name in enumerate(names):
             counts = Counter()
             with fitz.open(run / "upload" / name) as doc:
-                require(len(doc) == 33 and not doc.metadata["author"], name)
+                require(len(doc) == lengths[i] and not doc.metadata["author"], name)
                 for page in doc:
                     text = page.get_text()
-                    source_page = full[i * 33 + page.number]
+                    source_page = full[i * starts[0] + page.number]
                     require(text == source_page.get_text() and "??" not in text, (name, page.number))
                     require(not STRICT_LEAK_RE.search(text), (name, page.number, "review identifiers"))
                     links = page.get_links()
@@ -116,18 +162,68 @@ def check_pdf(run):
                             counts["uri"] += 1
                             require(link["uri"].startswith("https://"), link)
                         else:
-                            require(kind in (fitz.LINK_GOTO, fitz.LINK_GOTOR) and 0 <= link["page"] < 33, link)
+                            target = 1 - i if kind == fitz.LINK_GOTOR else i
+                            require(kind in (fitz.LINK_GOTO, fitz.LINK_GOTOR) and
+                                    0 <= link["page"] < lengths[target], link)
                             if kind == fitz.LINK_GOTOR:
                                 require(link["file"] == names[1-i], link)
                                 counts["companion_file"] += 1
                             else:
                                 counts["internal"] += 1
-                require(all(1 <= page <= 33 for _, _, page in doc.get_toc()), name)
+                require(all(1 <= page <= lengths[i] for _, _, page in doc.get_toc()), name)
                 results[name] = dict(pages=len(doc), links=counts, bookmarks=len(doc.get_toc()))
     return results
 
 
+def run_checks(root, portable):
+    results, stages = {}, {}
+
+    def check(name, fn):
+        try:
+            value = fn()
+        except Exception as exc:
+            stages[name] = {"status": "FAIL", "reason": str(exc)}
+            return None
+        stages[name] = {"status": "PASS"}
+        return value
+
+    results["candidate_checksums"] = check("candidate_checksums", check_pins)
+    results["archive"] = check("manifest_and_scope", lambda: check_zip(root / "upload/code_and_data.zip"))
+    archive_sha = check("zip_identity", lambda: check_archive_identity(root))
+    results["numbers"] = check("offline_statistics", lambda: check_numbers(root))
+    assets = check("table_and_figure_bytes", lambda: check_assets(root))
+    if results["numbers"] is not None:
+        results["numbers"]["byte_compared"] = assets
+    results["pdf"] = check("split_integrity", lambda: check_pdf(root))
+    results["candidate"] = check("original_pdf_identity", lambda: check_candidate(root))
+    if results["candidate"]:
+        results["candidate"]["zip_sha256"] = archive_sha
+        if not results["candidate"]["exact"]:
+            stages["original_pdf_identity"]["status"] = "FAIL"
+    # Generated format images and font maps can differ even when every page matches.
+    # Record the differences without using environment similarity as proof of PDF identity.
+    def environment():
+        snapshot = layout_env.snapshot(root / "extracted" / PAPER)
+        (root / "layout-current.json").write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
+        return layout_env.compare(snapshot)
+
+    results["environment"] = check("layout_inventory", environment)
+    results["stages"] = stages
+    failures = {name for name, state in stages.items() if state["status"] == "FAIL"}
+    code = 0
+    if failures:
+        only_layout = failures == {"original_pdf_identity"} and results["candidate"] is not None
+        code = 2 if portable and only_layout else 1
+    results["mode"] = "portable" if portable else "strict"
+    results["status"] = ("PASS", "FAIL", "PDF_DIFFERENCES")[code]
+    print(json.dumps(results, indent=2))
+    return code
+
+
 if __name__ == "__main__":
-    root = Path(sys.argv[1]).resolve()
-    print(json.dumps(dict(archive=check_zip(root / "upload/code_and_data.zip"),
-                          numbers=check_numbers(root), pdf=check_pdf(root), candidate=check_candidate(root)), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("--portable", action="store_true",
+                        help="Exit 2 when only the original PDF comparison differs")
+    args = parser.parse_args()
+    sys.exit(run_checks(args.run.resolve(), args.portable))
