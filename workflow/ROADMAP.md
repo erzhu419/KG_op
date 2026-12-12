@@ -20,3 +20,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R3 measurements complete
 
 [Results and charges](03_diagnosis/batch_003_r03_code/results.md) reconcile the grid and external experiments. All roster entries are settled. Total 50.94643 of 60 core hours. Keep the negative transfer outcome and stop scientific execution. The delivery task now includes the rank proof, timing sensitivity, discovery endpoints, actual safeguard triggers and secondary shift analysis. Rebuild and independently compare the manuscript and the sanitized packet.
+
+## R4 local delivery and external review boundary
+
+[Build, independent findings, limitations, resources and decision](03_diagnosis/batch_004_r04_code/results.md). Reviewed payload c10d53d2. Both ZIPs reproduce from clean extraction. A blinded local reviewer found missing plan evidence and checked its correction, including the Study 1 post-access timing amendment. Local delivery is complete. No active jobs or proposed reruns. External review and submission clearance remain open. No external disclosure or branch publication has been made. Any review would need explicit authorization for an isolated anonymous revision and its private destination. The existing research history includes non-review materials. Do not publish it as a shortcut.
