@@ -20,7 +20,7 @@ python3 -B reproduce_all_tables_and_figures.py --verify-only
 
 All validation checks use explicit `ValueError` exceptions (zero Python `assert` statements), so running under `PYTHONOPTIMIZE=1` or `python3 -O` cannot weaken or bypass any gate. Running this command from any clean copy of `replication_package/` executes strictly package-relative, fail-closed checks:
 
-1. Verifies all 19 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
+1. Verifies all 21 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
 2. Recomputes **Table 2** directly from the 48-target Study 2 ID vectors, verifying all **13/13** primary component estimates, $t$-statistics, degrees of freedom (`df = 47` on all 11 paired rows; exact Welch `df` on both interaction rows), and one-sided $p$-values (relative tolerance for tiny $p$-values), all **4** global Holm-adjusted $p$-values, the 10,000-resample target-level bootstrap floor (`4/10,001 = 0.0004`), Welch 95% CIs, and all **4/4** prespecified secondary contrasts (`df = 47`).
 3. Recomputes **Table 3** and **Tables EC.9–EC.10** across all 288 Study 2 evaluation blocks, enforcing exact 10-arm set equality per family before iteration, verifying all **20/20** archive-specific ID $Y_{\mathrm{primary}}$ means, all per-archive ID ($n=48$) and OOD ($n=12$) exact two-sided 95% Clopper–Pearson intervals, fixing intensity means, and `OptSet-Coord-EB+B0` total (`191 GOOD, 0 BAD, 0 AMBIGUOUS, 97 uncertified`).
 4. Audits **Table EC.8** directly against all **6/6** offline calibration diagnostics (`data/stage2_diag/{mmcn_p1,mcnf_b}_archive_{0,1,2}_diag.json`), including offline Archive 2 (`MMCN_P1` Archive 2: `34/60` EB probe improvements).
@@ -35,8 +35,12 @@ All validation checks use explicit `ValueError` exceptions (zero Python `assert`
 replication_package/
 ├── README.md
 ├── reproduce_all_tables_and_figures.py      # Fail-closed verification (zero asserts), table emission & figure generation
+├── verify_calibration.py
+├── verify_first_receipts.py
 ├── generate_figures.py                      # Package-relative vector PDF/PNG generator (Figures 1-3)
 └── data/
+    ├── calibration_indices.json
+    ├── first_receipts.json
     ├── optionc_study2_global_holm_summary.json
     ├── optionc_study2b_mmcn_confirmation_summary.json
     ├── optionc_study2a_mcnf_confirmation_summary.json
@@ -74,3 +78,11 @@ Every negative control below exits non-zero under both ordinary Python and `PYTH
 - Replacing `CS-Cold` with a second `Cold-Start` in `arm_order`;
 - Deleting Archive 1 from `optionc_study2_breakeven_audit.json`;
 - Changing `H_III_1/vs_Cold` `df` from `47` to `1`, or perturbing Study 1 EC.4/EC.5/EC.7 cells (e.g., EC.5 Primary ID `NearestContext-LPComp` 1% count from `287` to `0`).
+
+## 5. Post hoc checks of the two network studies
+
+Run `python3 -O -B verify_first_receipts.py` and `python3 -O -B verify_calibration.py` for the full JSON diagnostics. Both run inside the main verifier. Normal reproduction writes their results to `output_tables/posthoc_checks.json`. The two additional projections link each record to its original file digest in the archived manifest. Checking these digests in the package verifies the links. Only re-export from the unbundled original files checks those bytes. No original model or intermediate solver trajectory is needed here.
+
+The first projection names its columns. It preserves the first certificate, reported wall time, controller stop reason, fixed-variable count and witness retention where recorded. The checker reconstructs all primary scores and all paired target vectors. It distinguishes statistical stopping from a deterministic proof with the controller enabled. It tests the one-unit-in-the-last-place reference inversion with both interval endpoints ordered outwards. The means conditional on both arms succeeding are descriptive and outcome-selected.
+
+Each calibration row gives the network, archive, calibration ordinal, source digest, initial witness index, refined index, recorded service seconds and ordered pairs of probe index and result. Index 15 means the full domain. The checker replays bisection and counts retained queries in descending order of initial index with ordinal tie-breaking. It never consults a withheld result in choosing the next query. The certificate minimum uses all outcomes in hindsight and counts whole records. It gives no time guarantee. Recorded seconds on a subset of tasks are a retrospective accounting exercise. Reordering actual solver calls can change their outputs under deadlines. Archive 2 contributed calibration data only.
