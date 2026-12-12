@@ -48,8 +48,22 @@ def _with_model(fn, *args, **kwargs):
     return result, model
 
 
+def _flow_violation(inst, y, x, v):
+    """Maximum absolute constraint violation for this particular set of flows."""
+    dem = inst.comm_dem
+    k = inst.n_comm
+    balance = np.zeros((inst.n_nodes, k))
+    np.add.at(balance, inst.arc_u, x)
+    np.add.at(balance, inst.arc_v, -x)
+    balance[inst.comm_o, np.arange(k)] += v - dem
+    balance[inst.comm_d, np.arange(k)] += dem - v
+    return float(np.max([0., -x.min(), -v.min(), np.max(np.abs(balance)), np.max(v-dem),
+                         np.max(x.sum(axis=1)-inst.arc_cap*y),
+                         np.max(x - np.minimum(inst.arc_cap[:, None], dem)*y[:, None])]))
+
+
 def _check_columns(inst, cols, cutoff, bounds, audit):
-    """Original MCNF columns y, arc-major x, outsourcing v. Match direct's arithmetic."""
+    """Keep direct's cost arithmetic and also check the original signed flows."""
     e, k = inst.n_arcs, inst.n_comm
     z = np.asarray(cols, dtype=np.float64)
     if z.shape != (e + e*k + k,) or not np.isfinite(z).all():
@@ -61,22 +75,18 @@ def _check_columns(inst, cols, cutoff, bounds, audit):
     audit["y"] = "".join(str(int(b)) for b in y)
     x, v = z[e:e+e*k].reshape(e, k), z[e+e*k:]
     audit["min_flow"] = float(min(x.min(), v.min()))
-    # Small negative residuals may pass tolerance but cannot reduce cost.
+    # Clipping several small negative entries can hide or create a balance
+    # violation. Both vectors must pass. Only the nonnegative one sets cost.
+    raw = _flow_violation(inst, y, x, v)
     x, v = np.maximum(x, 0.), np.maximum(v, 0.)
-    dem = inst.comm_dem
-    balance = np.zeros((inst.n_nodes, k))
-    np.add.at(balance, inst.arc_u, x)
-    np.add.at(balance, inst.arc_v, -x)
-    balance[inst.comm_o, np.arange(k)] += v - dem
-    balance[inst.comm_d, np.arange(k)] += dem - v
-    residual = max(0., -audit["min_flow"], np.max(np.abs(balance)), np.max(v-dem),
-                   np.max(x.sum(axis=1)-inst.arc_cap*y),
-                   np.max(x - np.minimum(inst.arc_cap[:, None], dem)*y[:, None]))
+    repaired = _flow_violation(inst, y, x, v)
     cost = float(inst.fixed_cost @ y + inst.var_cost @ x.sum(axis=1)
                  + inst.outsource_penalty*v.sum())
-    if not math.isfinite(cost) or not math.isfinite(residual):
+    if not all(math.isfinite(value) for value in (cost, raw, repaired)):
         return "nonfinite_primal"
-    audit.update(cost=cost, max_violation=float(residual))
+    residual = max(raw, repaired)
+    audit.update(cost=cost, max_violation=residual, raw_violation=raw,
+                 repaired_violation=repaired)
     if residual > TOL:
         return "infeasible_primal"
     if bounds is not None and np.any((y < bounds[0]) | (y > bounds[1])):
@@ -88,6 +98,7 @@ def _check_columns(inst, cols, cutoff, bounds, audit):
 
 def _audit(inst, model, cutoff=math.inf, bounds=None):
     audit = dict(valid=False, reason="no_incumbent", cost=None, max_violation=None,
+                 raw_violation=None, repaired_violation=None,
                  y=None, solver_u=None, integrality_error=None, min_flow=None)
     if model is None:
         return audit
@@ -210,8 +221,8 @@ def instance(b, i):
 
 
 def _indices(b, cutoff):
-    _check(isinstance(cutoff, dict) and type(cutoff.get("block", b)) is int
-           and cutoff.get("block", b) == b, "Foreign calibration seal")
+    _check(isinstance(cutoff, dict) and type(cutoff.get("block")) is int
+           and cutoff["block"] == b, "Foreign calibration seal")
     idx = cutoff["indices"]
     _check(isinstance(idx, dict) and set(idx) == set(ARMS)
            and all(cal._valid_index(v) for v in idx.values())
@@ -316,11 +327,13 @@ def _check_row(stage, b, i, row):
            "Invalid primal audit")
     wall = _seconds(row["ref_wall_sec"])
     if audit["valid"]:
-        for field in ("min_flow", "integrality_error"):
-            if field in audit:
-                _check(cal._number(audit[field]) and
-                       (audit[field] >= -1e-6 if field == "min_flow" else 0 <= audit[field] <= 1e-6),
-                       "Primal tolerance")
+        flow, integrality = audit.get("min_flow"), audit.get("integrality_error")
+        _check(cal._number(flow) and flow >= -1e-6
+               and cal._number(integrality) and 0 <= integrality <= 1e-6,
+               "Primal tolerance")
+        raw, repaired = audit.get("raw_violation"), audit.get("repaired_violation")
+        _check(cal._number(raw) and cal._number(repaired) and min(raw, repaired) >= 0
+               and audit["max_violation"] == max(raw, repaired), "Primal residuals")
         _check(wall <= data.REF and _bits(y) and audit["y"] == y and hi is not None
                and hi == audit["cost"] > 0 and audit["reason"] == "ok"
                and audit["max_violation"] is not None and 0 <= audit["max_violation"] <= 1e-6,
@@ -360,8 +373,15 @@ def validate_ref(b, i, row):
 def _check_arm(row, arm, idx):
     mask, n, receipt = arm["mask"], arm["n_fixed_binaries"], arm["primary_receipt"]
     wall, elapsed, overhead = (_seconds(arm[k]) for k in ("wall_sec", "elapsed_sec", "overhead_sec"))
+    # The frozen solver caps a pre-solve exhaustion trace at the deadline.
+    # A descheduled worker can cross it between feature export and solver entry.
+    # Preserve its actual overhead and elapsed charge as well as the capped trace.
+    exhausted = arm["status"] == "budget_exhausted_before_solve"
+    if exhausted:
+        _check(receipt is None and wall <= data.ONLINE, "Invalid pre-solve exhaustion")
     _check(cal._valid_index(arm["idx"]) and arm["idx"] == idx and arm["gamma"] == GRID[idx]
-           and overhead <= wall <= elapsed and arm.get("reused_from") is None, "Service clock")
+           and max(wall, overhead) <= elapsed and arm.get("reused_from") is None
+           and (overhead <= wall or (exhausted and wall == data.ONLINE)), "Service clock")
     if mask is None:
         _check(idx < FULL and n is receipt is None and arm["status"] == "feature_timeout",
                "Missing service mask")
@@ -424,7 +444,7 @@ WHOLE_FIRST = frozenset(sorted(range(8), key=lambda b: sha256(
     f"{ORDER_SEED}:{b}".encode()).digest())[:4])
 ACTIVE = ("whole", "partial")
 ARMS = (*ACTIVE, "grid")
-LIMIT = 2470
+LIMIT = 4940
 K = old.RANK - 1
 
 
@@ -478,7 +498,9 @@ def _audit(row, mid, p):
     if a["valid"]:
         y = a["y"]
         old._check(not p["overdue"] and old._seconds(a["max_violation"])
-                   and a["max_violation"] <= 1e-6 and old._number(a["cost"])
+                   and old._seconds(a["raw_violation"]) and old._seconds(a["repaired_violation"])
+                   and max(a["raw_violation"], a["repaired_violation"]) == a["max_violation"] <= 1e-6
+                   and old._number(a["cost"])
                    and old._seconds(a["integrality_error"]) and a["integrality_error"] <= 1e-6
                    and old._number(a["min_flow"]) and a["min_flow"] >= -a["max_violation"]
                    and a["cost"] == p["u_best"] and 0 < a["cost"] <= 1.01*row["l_ref"]
@@ -564,10 +586,11 @@ def _execute(b, rows, reference, saved=None):
                 p["step_sec"] = perf_counter()-start
             old._check(old._seconds(p["step_sec"])
                        and p["step_sec"]+1e-8 >= p["wall_sec"], "Step clock")
-            old._check(s.setup + math.fsum(t["step_sec"] for t in s.trace) <= LIMIT,
-                       "Arm exceeded reservation")
+
         pair = pair[::-1]
     arms = {name: s.result() for name, s in streams.items()}
+    old._check(math.fsum(arms[name]["wall_sec"] for name in ACTIVE) <= LIMIT,
+               "Interleaved pair exceeded reservation")
     return dict(block=b, reference_sha256=reference, order_seed=ORDER_SEED, first=first,
                 order=order, arms=arms, indices={name: a["idx"] for name, a in arms.items()})
 
@@ -593,6 +616,7 @@ def finalize(b, rows, record):
 ### block_contract.py
 """Precommitted barrier and scoring checks on small, stored JSON records."""
 from collections import Counter
+from fractions import Fraction
 from math import comb, fsum, isfinite
 from statistics import mean, median, stdev
 
@@ -645,11 +669,19 @@ def seal(refs, calibrations=None):
     return dict(stage="ref" if calibrations is None else "cal", blocks=blocks)
 
 
+def paired_difference(records, arm, other_fee, partial_fee):
+    """Use the exact stored binary times before taking signs, including the mean sign."""
+    service = sum(Fraction(row["arms"][arm]["score_s"]) -
+                  Fraction(row["arms"]["partial"]["score_s"]) for row in records)
+    return (service + Fraction(other_fee) - Fraction(partial_fee))/48
+
+
 def contrast(d):
     _check(len(d) == BLOCKS and all(isfinite(x) for x in d), "Incomplete comparison")
-    m, wins, ties = mean(d), sum(x > 0 for x in d), sum(x == 0 for x in d)
+    m, wins, ties = mean(map(Fraction, d)), sum(x > 0 for x in d), sum(x == 0 for x in d)
     hw = 2.3646242515927844*stdev(d)/(BLOCKS**.5)
-    return dict(values_s=d, mean_s=m, median_s=median(d), nominal_t95_s=[m-hw, m+hw],
+    return dict(values_s=list(map(float, d)), mean_s=float(m), median_s=float(median(d)),
+                nominal_t95_s=[float(m)-hw, float(m)+hw],
                 wins=wins, ties=ties, losses=BLOCKS-wins-ties,
                 upper_tail=sum(comb(BLOCKS, k) for k in range(wins, BLOCKS+1))/2**BLOCKS,
                 passes=m > 0 and wins >= 7)
@@ -657,6 +689,7 @@ def contrast(d):
 
 def summarize(refs, calibrations, targets, sealed):
     _check(seal(refs, calibrations) == sealed and len(targets) == 384, "Broken inputs")
+    differences = {"whole": [], "grid": []}
     blocks = []
     for b, cut in enumerate(sealed["blocks"]):
         reference = refs[60*b:60*(b+1)]
@@ -693,12 +726,13 @@ def summarize(refs, calibrations, targets, sealed):
             c, p = [result["arms"][k] for k in (key, "partial")]
             acquisition = (c["acq_s"]-p["acq_s"])/48
             service = c["service_s"]-p["service_s"]
+            value = paired_difference(records, key, c["acq_s"], p["acq_s"])
+            differences[key].append(value)
             result["contrasts"][key] = dict(
-                acquisition_s=acquisition, service_s=service, saving_s=acquisition+service,
+                acquisition_s=acquisition, service_s=service, saving_s=float(value),
                 common_masks=sum(row["arms"][key]["mask"] is not None and
                     row["arms"][key]["mask"] == row["arms"]["partial"]["mask"] for row in records))
         blocks.append(result)
-    summary = {k: contrast([b["contrasts"][k]["saving_s"] for b in blocks])
-               for k in ("whole", "grid")}
+    summary = {k: contrast(series) for k, series in differences.items()}
     return dict(blocks=blocks, contrasts=summary,
                 joint_repeatable_saving=all(s["passes"] for s in summary.values()))

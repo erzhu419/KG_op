@@ -468,3 +468,170 @@ def check_restricted_feasible_rcut_detailed(
         "l_best": float(l_best) if math.isfinite(l_best) else None,
         "wall_sec": float(wall),
     }
+
+### optionc_loose_lp_families.py
+def build_mcnf_highs(
+    inst: MCNFInstance,
+    lp_relaxation: bool = False,
+    fixed_y: Optional[np.ndarray] = None,
+    bin_lb_ub: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    extra_aggregate_rows: Optional[List[Tuple[np.ndarray, float, float]]] = None,
+    extra_weighted_rows: Optional[List[Tuple[np.ndarray, np.ndarray, float, float]]] = None,
+    warm_start_col_value: Optional[np.ndarray] = None,
+) -> Tuple[highspy.Highs, Dict[str, Any]]:
+    """Build standard STRONG-FORCING FC-MCNF HiGHS model.
+
+    Column ordering:
+      y_e:      0 .. E-1
+      x_{e,k}:  E .. E + E*K - 1
+      v_k:      E + E*K .. E + E*K + K - 1  (outsourcing slack for complete recourse)
+    """
+    V, E, K = inst.n_nodes, inst.n_arcs, inst.n_comm
+    n_cols = E + E * K + K
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.setOptionValue("threads", 1)
+    h.setOptionValue("random_seed", int(inst.seed % 2147483647))
+
+    inf = highspy.kHighsInf
+    costs = np.zeros(n_cols, dtype=np.float64)
+    lb = np.zeros(n_cols, dtype=np.float64)
+    ub = np.full(n_cols, inf, dtype=np.float64)
+
+    for e in range(E):
+        costs[e] = float(inst.fixed_cost[e])
+        ub[e] = 1.0
+        if fixed_y is not None:
+            v = float(round(float(fixed_y[e])))
+            lb[e] = v
+            ub[e] = v
+        elif bin_lb_ub is not None:
+            lb[e] = float(bin_lb_ub[0][e])
+            ub[e] = float(bin_lb_ub[1][e])
+        for k in range(K):
+            c_idx = E + e * K + k
+            costs[c_idx] = float(inst.var_cost[e])
+            ub[c_idx] = float(min(inst.arc_cap[e], inst.comm_dem[k]))
+    for k in range(K):
+        v_idx = E + E * K + k
+        costs[v_idx] = float(inst.outsource_penalty)
+        ub[v_idx] = float(inst.comm_dem[k])
+
+    h.addCols(
+        n_cols,
+        costs,
+        lb,
+        ub,
+        0,
+        np.array([], dtype=np.int32),
+        np.array([], dtype=np.int32),
+        np.array([], dtype=np.float64),
+    )
+
+    if not lp_relaxation and fixed_y is None:
+        h.changeColsIntegrality(
+            E,
+            np.arange(E, dtype=np.int32),
+            np.full(E, highspy.HighsVarType.kInteger),
+        )
+
+    out_arcs: List[List[int]] = [[] for _ in range(V)]
+    in_arcs: List[List[int]] = [[] for _ in range(V)]
+    for e in range(E):
+        out_arcs[int(inst.arc_u[e])].append(e)
+        in_arcs[int(inst.arc_v[e])].append(e)
+
+    row_lower: List[float] = []
+    row_upper: List[float] = []
+    starts: List[int] = [0]
+    indices: List[int] = []
+    values: List[float] = []
+
+    # 1. Flow conservation per (v, k): sum_{out} x - sum_{in} x + I[v==o_k]*v_k - I[v==d_k]*v_k = rhs
+    for k in range(K):
+        ok, dk, dem_k = int(inst.comm_o[k]), int(inst.comm_d[k]), float(inst.comm_dem[k])
+        v_col = E + E * K + k
+        for node in range(V):
+            cols_r = []
+            vals_r = []
+            for e in out_arcs[node]:
+                cols_r.append(E + e * K + k)
+                vals_r.append(1.0)
+            for e in in_arcs[node]:
+                cols_r.append(E + e * K + k)
+                vals_r.append(-1.0)
+            rhs = 0.0
+            if node == ok:
+                cols_r.append(v_col)
+                vals_r.append(1.0)
+                rhs = dem_k
+            elif node == dk:
+                cols_r.append(v_col)
+                vals_r.append(-1.0)
+                rhs = -dem_k
+            indices.extend(cols_r)
+            values.extend(vals_r)
+            starts.append(len(indices))
+            row_lower.append(rhs)
+            row_upper.append(rhs)
+
+    # 2. Bundle capacity: sum_k x_{ek} - u_e y_e <= 0
+    for e in range(E):
+        cols_r = [E + e * K + k for k in range(K)] + [e]
+        vals_r = [1.0] * K + [-float(inst.arc_cap[e])]
+        indices.extend(cols_r)
+        values.extend(vals_r)
+        starts.append(len(indices))
+        row_lower.append(-inf)
+        row_upper.append(0.0)
+
+    # 3. Standard strong forcing: x_{ek} - min(u_e, d_k) y_e <= 0
+    for e in range(E):
+        for k in range(K):
+            m_ek = float(min(inst.arc_cap[e], inst.comm_dem[k]))
+            indices.extend([E + e * K + k, e])
+            values.extend([1.0, -m_ek])
+            starts.append(len(indices))
+            row_lower.append(-inf)
+            row_upper.append(0.0)
+
+    if extra_aggregate_rows:
+        for bin_idx_arr, r_lo, r_hi in extra_aggregate_rows:
+            for c_i in bin_idx_arr:
+                indices.append(int(c_i))
+                values.append(1.0)
+            starts.append(len(indices))
+            row_lower.append(float(r_lo))
+            row_upper.append(float(r_hi))
+
+    if extra_weighted_rows:
+        for col_idx_arr, coef_arr, r_lo, r_hi in extra_weighted_rows:
+            for c_i, v_i in zip(col_idx_arr, coef_arr):
+                if abs(float(v_i)) > 1e-15:
+                    indices.append(int(c_i))
+                    values.append(float(v_i))
+            starts.append(len(indices))
+            row_lower.append(float(r_lo))
+            row_upper.append(float(r_hi))
+
+    n_rows = len(row_lower)
+    h.addRows(
+        n_rows,
+        np.asarray(row_lower, dtype=np.float64),
+        np.asarray(row_upper, dtype=np.float64),
+        len(indices),
+        np.asarray(starts[:-1], dtype=np.int32),
+        np.asarray(indices, dtype=np.int32),
+        np.asarray(values, dtype=np.float64),
+    )
+
+    if warm_start_col_value is not None and not lp_relaxation and fixed_y is None:
+        ws = np.asarray(warm_start_col_value, dtype=np.float64).ravel()
+        if ws.size == n_cols and np.all(np.isfinite(ws)):
+            sol = highspy.HighsSolution()
+            sol.col_value = ws.tolist()
+            h.setSolution(sol)
+
+    meta = {"n_cols": n_cols, "n_rows": n_rows, "n_bin": E}
+    return h, meta
