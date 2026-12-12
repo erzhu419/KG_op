@@ -48,3 +48,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R9 order choice and recoverable evidence
 
 The user increased the cumulative allowance to 2000 rounds and resumed the existing objective. The old eight-round stopping point is historical. All scientific and disclosure limits remain. See [fixed replies and evidence loss](03_diagnosis/batch_009_r09_code/results.md). Sharing queries caps the charge at posted prices, but the merger loses to both controls over the six old archives. Only one of six supports exact recovery of the recorded cutoff after one arbitrary loss. In the pilot backing up initial witnesses changes the sequential count from 0 to 53 of 60, including 49 untouched records. These analytic and replay findings require independent assessment of the exact updated presentation. They do not supply new calibration replicates.
+
+## R10 pricing and scope
+
+[Price reconciliation, archive verification and allowance](03_diagnosis/batch_010_r10_code/results.md). The measured 21-probe policy saves only 0.070 seconds per job against a whole-record replay. On the common log without overhead the saving is 0.0533 before service and 0.00086 with the two observed service scores. The deterministic factor two for general prices is sharp. Initial backups change the tie criterion. The 60+48 exception has no draws left. A fresh matched three-policy block would reserve 7.739 core-hours against 4.507 left. No jobs were sent or samples drawn. Independent review of the corrected version is separate from journal readiness.

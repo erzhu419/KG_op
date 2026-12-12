@@ -1,0 +1,40 @@
+{
+  "authorized_new_draws_remaining": 0,
+  "hours_by_stage": [
+    44.926026427389836,
+    6.020400554961007,
+    4.546823556032549
+  ],
+  "paid_hours": 55.49325053838339,
+  "remaining_hours": 4.506749461616607,
+  "remaining_whole_core_seconds": 16224,
+  "original_pilot_reserved_s": 31270,
+  "hypothetical": {
+    "calibration_only_s": 15140,
+    "max_whole_targets_at_current_cap": 4,
+    "complete_block_s": 27860,
+    "scenarios": [
+      {
+        "blocks": 1,
+        "calibration_cases": 60,
+        "targets": 48,
+        "reservation_hours": 7.738888888888889,
+        "additional_cap_hours": 3.232139427272281
+      },
+      {
+        "blocks": 5,
+        "calibration_cases": 300,
+        "targets": 240,
+        "reservation_hours": 38.69444444444444,
+        "additional_cap_hours": 34.187694982827836
+      },
+      {
+        "blocks": 8,
+        "calibration_cases": 480,
+        "targets": 384,
+        "reservation_hours": 61.91111111111111,
+        "additional_cap_hours": 57.404361649494504
+      }
+    ]
+  }
+}

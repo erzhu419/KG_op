@@ -1,0 +1,60 @@
+{
+  "reviewed_payload": "5330418a2b170d68eaa47f4701418eae3bc8d001",
+  "reviewed_anonymous_revision": "381af33b1a2b4acadcf293450a582d34483af73e",
+  "reviewed_files": {
+    "main.pdf": "a2bed1c73f1fdac6ff0e241ed9d6510195e7495e72c9757c55e53f9a634bd6c6",
+    "replication_package.zip": "fac39ca7b0a80ff9698b5db6dcbb39ceeb7cd729690339785ebc0770c5e4007d",
+    "manuscript_source.zip": "77a40b6b481982a4bd878ad9217d5f115b9e3a63d4d3ca1765c5ee103af5b3f4"
+  },
+  "verified_reviews": [
+    {
+      "job_id": "577d031f81204ec2",
+      "site": "gemini",
+      "state": "done",
+      "model_label": "Neon 高",
+      "select_effort": "max",
+      "response_chars": 3364,
+      "response_sha256": "521bfcb1ff5af4744e9d098e0a9c9e5db2ccf9702d902022798f5b46bf3a4dee",
+      "delivery_mode": "attach:file_input",
+      "model_downgrade_suspected": false,
+      "refusal_suspected": false,
+      "stream_stalled": false,
+      "attachment_download_failed": false,
+      "commit": "381af33b1a2b4acadcf293450a582d34483af73e",
+      "push_verified": true,
+      "header": true,
+      "response_file": "gem9.md",
+      "attachments": {
+        "main.pdf": "a2bed1c73f1fdac6ff0e241ed9d6510195e7495e72c9757c55e53f9a634bd6c6",
+        "proofs.txt": "8c07c3fc74d87e96db40ec51f417b85c7fd12c994af64205a70e01a8cf914010",
+        "numerical-appendix.txt": "a3c0f257e10f1f5b42568e1030a7d713093de10e9e5474e96d1eb23dcae7f38f"
+      },
+      "editorial_interpretation": "does_not_support_OR_submission"
+    },
+    {
+      "job_id": "bc8dd97289e4425f",
+      "site": "chatgpt",
+      "state": "done",
+      "model_label": "6.3 Astra Pro",
+      "select_effort": "max",
+      "response_chars": 3323,
+      "response_sha256": "9a59aa3df72e17fb08e13e76f897c0c2da012bf1df8aa63bb80b63ac18048562",
+      "delivery_mode": "attach:file_input",
+      "model_downgrade_suspected": false,
+      "refusal_suspected": false,
+      "stream_stalled": false,
+      "attachment_download_failed": false,
+      "commit": "381af33b1a2b4acadcf293450a582d34483af73e",
+      "push_verified": true,
+      "header": true,
+      "response_file": "web_review_bc8dd97289e4425f.md",
+      "attachments": {
+        "main.pdf": "a2bed1c73f1fdac6ff0e241ed9d6510195e7495e72c9757c55e53f9a634bd6c6",
+        "proofs.txt": "8c07c3fc74d87e96db40ec51f417b85c7fd12c994af64205a70e01a8cf914010",
+        "numerical-appendix.txt": "a3c0f257e10f1f5b42568e1030a7d713093de10e9e5474e96d1eb23dcae7f38f"
+      },
+      "editorial_interpretation": "does_not_support_OR_submission"
+    }
+  ],
+  "applies_to_local_revision": false
+}
