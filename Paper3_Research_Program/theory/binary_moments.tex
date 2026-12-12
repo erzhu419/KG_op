@@ -1,0 +1,1136 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=26mm,headheight=14pt,footskip=26pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,booktabs,xcolor,fancyhdr,microtype}
+\definecolor{ink}{HTML}{133555}
+\definecolor{link}{HTML}{105F58}
+\usepackage[colorlinks=true,urlcolor=link,linkcolor=ink,citecolor=link]{hyperref}
+\hypersetup{pdftitle={When do moment relaxations detect an impossible binary subspace?},
+pdfsubject={Sharp thresholds for a cubic objective on binary lines}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textcolor{ink}{Moment relaxations for binary lines}}
+\fancyhead[R]{\small\textcolor{ink}{Research manuscript}}
+\fancyfoot[C]{\thepage}
+\newcommand{\E}{\mathcal L}
+\newcommand{\A}{\mathsf A}
+\newcommand{\M}{\mathsf M}
+\newcommand{\HH}{\mathsf H}
+\newcommand{\F}{\mathbb F}
+\newcommand{\Span}{\operatorname{span}}
+\newcommand{\rk}{\operatorname{rank}}
+\newcommand{\fall}[2]{(#1)_{\underline{#2}}}
+\newcommand{\ind}{\mathcal I}
+\newtheorem{theorem}{Theorem}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{11pt}
+\setlength{\abovedisplayskip}{6pt}
+\setlength{\belowdisplayskip}{6pt}
+\raggedbottom
+\begin{document}
+\thispagestyle{plain}
+\begin{center}
+{\LARGE\bfseries\color{ink}When do moment relaxations detect\\[4pt]an impossible binary subspace?\par}
+\medskip
+{\small Research manuscript \qquad 12 December 2026}
+\end{center}
+\begin{abstract}
+Select $K-1$ nonzero points of $\F_2^d$ to maximize the number of
+triples summing to zero. Attaining the elementary pair bound requires
+the selected points together with zero to form a subspace. For
+$2^m<K<2^{m+1}$ and $d\ge2m+4$ we determine the last levels
+that still admit this bound in three moment relaxations. Nonnegative
+local assignments reach size $m+1$, with one extra level at
+$K=2^{m+1}-1$. Global moment positivity reaches order $m+1$.
+Requiring exact quadratic moments conditional on fixed bits reaches
+$\nu_2(K)$ bits. A common witness gives a ratio tending to $4/3$
+at simultaneous depths asymptotic to $d/2$.
+We bound the loss at the first failing levels and compute it exactly
+for one and two conditional bits. For $K\equiv2\pmod4$ with $K\ge10$, adding order-two matrix positivity preserves this exact value
+while order three strictly lowers it.
+\end{abstract}
+
+\section{The obstruction and the three thresholds}
+Every pair of distinct nonzero vectors $u,v$ completes a unique
+line $\{u,v,u+v\}$. For a selection of $K-1$ points the number of
+contained lines is at most
+\[
+ B_K=\frac{(K-1)(K-2)}6 .
+\]
+Equality forces closure under binary addition after adjoining zero.
+It occurs exactly at powers of two for $K\le 2^d$. For example,
+selecting eleven points gives a pair bound of $55/3$ and a true
+maximum of thirteen. How much consistency is required to detect even
+the impossibility of attaining $55/3$?
+
+The obstruction is arithmetic although the prescribed cardinality
+is integral. A local distribution can treat a small collection of
+points as part of a subspace. A moment matrix must also reconcile
+the linear dependencies across different collections. Finally, an actual
+fixed-size distribution matching every conditional pair can detect a
+divisibility obstruction before either of the other tests. We compare
+these requirements on the same objective.
+
+Write $V=\F_2^d$, $N=2^d$, $P=2^m<K<2P$, $s=K-P$ and $b=\nu_2(K)$.
+Throughout, $K,m,d$ are integers. Unless otherwise stated, $m\ge2$ and $d\ge2m+4$.
+Let $e=\mathbf 1_{\{K=2P-1\}}$. Section 2 defines the levels precisely.
+
+\begin{theorem}\label{thm:main}
+The last levels attaining $B_K$ and the first levels with strictly smaller optimum are given below.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.26}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Test & Last equality & First strict loss\\
+\midrule
+$\A_r$, nonnegative local atoms & $m+1+e$ & $m+2+e$\\
+$\M_t$, global moment matrix of order $t$ & $m+1$ & $m+2$\\
+$\HH_h$, exact quadratic moments given up to $h$ bits & $b$ & $b+1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+A common moment vector attains $B_K$ simultaneously in $\A_{m+1},\M_{m+1},\HH_b$. The extra atom level for $e=1$ is a separate construction.\end{theorem}
+
+Sections 3--7 prove Theorem~\ref{thm:main}. The known integer maximum \cite{sam} and the ratio on a sequence with $s/P\to 1/3$ are
+\[
+ I_K=\frac{P^2+3s^2-3K+2}{6},\qquad
+ B_K/I_K\longrightarrow 4/3 .
+\]
+All three simultaneous depths can grow as $(1/2-o(1))\log_2 N$. The gap survives rounding down $B_K$. For example $K=12$, $d=10$ gives $I_K=13$, $B_K=55/3$ and equality at depths $(4,4,2)$. This is a deterministic family of cubic objectives on the exact cardinality face.
+
+\subsection*{Where the first loss occurs}
+The distinction between losing the pair bound and closing the whole
+integrality gap matters. Write $\Lambda$ for the relaxed objective and
+$\Delta=6(B_K-\Lambda)$. We bound the minimum defect at the first
+strict levels in Section 9. The bounds for local assignments and global
+matrices grow at least as $K^2/\log K$ when $K/P$ stays away from
+both endpoints. Section 10 gives the exact defect $K-1$ for one
+conditional bit at odd $K$ and $(K-1)(K-2)/(K-3)$ for two conditional
+bits at $K\equiv2\pmod4$. Section 11 separates the latter optimum
+from the one obtained after adding matrix positivity of order three.
+Section 12 explains how a single round of integer cuts on a higher
+lift can remove saturation.
+
+\subsection*{Relation to prior work}
+The underlying extremum follows from the binary case of Samotij
+and Sudakov \cite[Theorem 1.5]{sam}. Its role here is to specify
+the integer denominator exactly. The inclusion and intersection
+products for a random subspace at power-of-two sizes are used in
+quantum query lower bounds by Koiran, Nesme and Portier
+\cite[proof of Proposition 1]{knp} and van Apeldoorn and Gribling
+\cite[proof of Lemma 3]{ag}. We use them at intermediate sizes and
+prove the needed positivity and conditional realization properties.
+The matrix argument uses incidence operators on the lattice of
+subspaces, related to the Grassmann scheme \cite{sri,suda}. Symmetry-based
+extensions of moment functionals are a general technique for
+sum-of-squares lower bounds \cite{pot}.
+
+For linear codes, Coregliano, Jeronimo and Jones \cite{codes}
+prove exact recovery by two linear programming hierarchies at a level
+equal to the block length. Here an integral size is fixed in advance
+and the objective counts a departure from subspace closure.
+Densest-subhypergraph gaps for Sherali--Adams and sum of squares
+already occur on random instances \cite{cm,raj}. The question here
+is the exact equality threshold for a deterministic family with one
+line per pair. Gay, Jeronimo and Liu
+\cite[Section 9]{honey} localize quadratic certificates by anchors in a
+forbidden-distance graph. We require an actual conditional distribution
+matching all quadratic moments for every assignment of the fixed bits.
+Our anchor depth counts those bits. Equating it with the order of a
+positive semidefinite constraint would change the test.
+
+\section{Definitions and the integer comparator}
+Use $x_0=1$ and Boolean reduction $x_u^2=x_u$. Write $x_S=\prod_{u\in S}x_u$ and $y_S=\E[x_S]$ for a linear functional with $y_\varnothing=1$. For a tuple the product ignores order. Every degree-$D$ test requires
+\[
+ \sum_{u\in V}\E[x_S x_u]=K y_S\qquad(|S|\le D-1). \tag{1}
+\]
+The objective is $\Lambda=\sum_{\text{lines }L} y_L$. An atom fixes bits with a product of distinct literals $x_u$ or $1-x_u$ on nonzero vectors.
+
+\begin{itemize}
+\setlength{\itemsep}{2pt}
+\item $\A_r$ has $D=r\ge3$ and requires nonnegative values for all atoms through size $r$.
+\item $\M_t$ has $D=2t$, $t\ge2$, and requires $\E[p^2]\ge0$ for all $\deg p\le t$.
+\item $\HH_h$, $h\ge0$, imposes $\A_{\max(3,h+2)}$. For each atom $a$ on up to $h$ points it requires a measure of mass $\E[a]$ on $K$-sets containing zero and obeying the fixed bits. The measure must integrate $x_S$ to $\E[a x_S]$ for $|S|\le2$. Measures for different atoms need only agree through the specified moments.
+\end{itemize}
+Combining tests means that entries of overlapping degrees agree. These definitions avoid competing hierarchy indexing conventions. Each test has a compact feasible region. Atom bounds give bounded coordinates. For $\M_t$ the diagonal is in $[0,1]$ by Boolean reduction and the squares of $x_S,1-x_S$, so all entries are bounded. The conditional measures range over finite simplices with mass at most one.
+
+\textbf{Integer control.} For $A$ containing zero with $|A|=K$, let $R(A)$ count ordered solutions of $u+v=w$ inside $A$. The solutions involving zero number $3K-2$, and each other line contributes six. Complementation gives
+$R(A)+R(V\setminus A)=N^2-3NK+3K^2$.
+Theorem 1.5 of \cite{sam} minimizes the second term on a binary final segment. Here is a direct check of the equivalent maximum.
+
+For a nonzero direction $z$, split $V$ into pairs using the complement whose bit at the highest set bit of $z$ vanishes. In each singly occupied pair move the element to that complement. For each ordered quotient solution, the number of lifts satisfying the one-bit equation stays fixed if a fiber is full or empty. With three singleton roles it becomes one. This holds also when roles repeat because the three entries of a solution are chosen with repetition. Thus $R$ never decreases. A missing smaller integer and a selected larger integer give a strict decrease of the sum of labels by using their xor as direction. Iteration ends at $[0,K)$.
+
+The initial segment has $P$ elements in a subspace and $s$ in its next coset. Solutions use either zero or two entries in that coset, giving $P^2+3s^2$ and the stated $I_K$.
+
+\section{A rank functional}
+For $0\le j\le d$ define
+\[
+ f_j=\prod_{i=0}^{j-1}\frac{K-2^i}{N-2^i},\qquad
+ y_S=f_{\dim\Span(S)} . \tag{2}
+\]
+At $K=2^a$ this is the inclusion probability for a uniform $a$-subspace, by counting independent ordered tuples. The polynomial and related intersection probabilities have precedents in quantum query lower bounds \cite{knp,ag}. We study positivity and obstructions between the powers of two.
+
+If $\dim\Span(S)=j<d$, the left side of (1) equals $2^j f_j+(N-2^j)f_{j+1}=K f_j$. A line and each of its pairs have rank two, so (2) gives $\Lambda=B_K$. To see that this is an upper bound, (1) fixes total unordered nonzero pair mass to $\binom{K-1}2$. For atoms, every pair dominates its line. For a moment matrix, summing the three squared differences of the three pair monomials on a line yields twice the sum of its pair masses less six times its line mass. Both imply $3\Lambda\le\binom{K-1}2$.
+
+\textbf{Restrictions to low-dimensional spaces.} Fix a space $W$ of dimension $w\le d$. For each particular $U\le W$ of dimension $j$ assign the weight
+\[
+ p_{w,j}=
+ \frac{\displaystyle\prod_{i<j}(K-2^i)\prod_{i<w-j}(N-2^iK)}
+ {\displaystyle\prod_{i<w}(N-2^i)} . \tag{3}
+\]
+All product indices start at zero. This is a signed distribution on subspaces of $W$ whose inclusion moments are (2). Indeed $p_{w,w}=f_w$, and direct cancellation gives
+\[
+ p_{w,j}=p_{w+1,j}+2^{w-j}p_{w+1,j+1}\qquad(w<d).
+\]
+The second coefficient counts the ways to extend $U$ by one direction outside $W$ in a fixed one-dimensional enlargement. This proves consistency on restriction and normalization at dimension zero. Restricting to the span of any set gives its prescribed inclusion mass.
+
+For $w\le m+1$ the factors in (3) are nonnegative, since $K>2^m$ and $N/K>2^m$. Hence all bit events inside such a space are realized by actual local random subspaces. This proves $\A_{m+1}$, including all signs, even though (2) need not be nonnegative in high rank.
+
+\textbf{What follows.} The next two sections verify more demanding forms of consistency for (2). Sections 6 and 7 show that no other functional can keep the pair bound above the thresholds, with one extra local level in the exceptional case.
+
+\section{Global positivity through order \texorpdfstring{$m+1$}{m+1}}
+Monomials with the same span give identical rows. Index rows by subspaces, and let $G_t$ be the block on subspaces of dimension exactly $t$, with entry $f_{\dim(X+Y)}$. We prove $G_t\succeq0$ by induction through $t=m+1$, beginning with $G_0=(1)$.
+
+Let $R$ have rows indexed by $(t-1)$-spaces, columns by $t$-spaces and entries indicating inclusion. On a fixed $(t-1)$-space inside a true subspace of size $K$, the number of contained one-dimensional extensions is $K/2^{t-1}-1$. Therefore
+\[
+ R G_t R^\top=(K/2^{t-1}-1)^2G_{t-1} . \tag{4}
+\]
+This identity holds at $K=2^a$ for $0\le a\le d$, including smaller dimensions where the relevant indicators vanish or the extension count is zero. It holds identically since both sides are polynomials of degree at most $2t\le d$. The quadratic form is thus nonnegative on $\operatorname{im}R^\top$.
+
+\textbf{The complementary subspace.} For $0\le j\le t$ let $I_j$ be the inclusion matrix with rows of dimension $j$ and columns of dimension $t$. If $l=\dim(X\cap Y)$ then $(I_j^\top I_j)_{XY}$ counts the $j$-spaces in an $l$-space. Denote this count by $Q(l,j)$. These functions of $l$ form a triangular basis, so there are coefficients $c_j$ with
+\[
+ f_{2t-l}=\sum_{j=0}^t Q(l,j)c_j,\qquad
+ G_t=\sum_{j=0}^t c_j I_j^\top I_j .
+\]
+For $j<t$, summing the rows of $R$ containing a given $j$-space gives $2^{t-j}-1$ times its $I_j$ row. Thus on $\ker R$ the matrix acts as $c_t$ times the identity, and the two spaces have zero cross term.
+
+To evaluate $c_t$, split a $2t$-space as $A\oplus B$ with both parts of dimension $t$. Use the signed weights (3). For a subspace $S\le B$, the mass containing $A+S$ is $f_{t+\dim S}$. Group this mass by the exact intersection $T$ with $B$, necessarily containing $S$. By symmetry, the mass containing $A$ with that exact intersection depends only on the codimension $j$ of $T$ in $B$. When $l=t-\dim S$ there are $Q(l,j)$ choices of $T$ by subspace duality. Triangular uniqueness identifies $c_t$ with the mass for $T=0$, namely
+\[
+ c_t=p_{2t,t}=
+ \frac{\prod_{i<t}(K-2^i)(N-2^iK)}{\prod_{i<2t}(N-2^i)}\ge0.
+\]
+This proves the induction. Finally each lower row of dimension $u<t$ is the sum of its one-dimensional extension rows divided by $K/2^u-1$. The same counting and polynomial argument as in (4) holds against every column of dimension at most $t$. The divisor is nonzero. Applying this to both indices proves full moment positivity.
+
+\section{Conditional quadratic hulls through \texorpdfstring{$b$}{b} anchors}
+Fix any space $W$ of dimension $w\le b$. We realize all its bits and all first and second moments outside it jointly. Sample $U\le W$ using (3), put $j=\dim U$, and select exactly $U$ inside $W$. Outside $W$ use the following choices.
+\begin{enumerate}
+\item From the $N/2^w-1$ nonzero cosets of $W$ choose $K/2^j-1$ uniformly without replacement. This is an integer by $2^w\mid K$ and is feasible since $2^w K\le N$.
+\item In each chosen coset take one uniformly random coset of $U$, independently across chosen cosets.
+\end{enumerate}
+The total size is $K$, including zero. It remains to verify the conditional moments, since the selection need not be closed under addition globally.
+
+For an outside set $S$ of at most two points, put $L=\Span(S)$ and $a=\dim((W+L)/W)$. If $L\cap W$ is not contained in $U$, simultaneous inclusion is impossible under the subspace weights. In the sample this occurs for two points in the same coset differing outside $U$, which also cannot both be chosen. Otherwise the mass in (3) for intersection $U$ and inclusion of $S$ is $p_{w+a,j+a}$. Indeed the subspace in $W+L$ must equal $U+L$. At positive $p_{w,j}$ the required conditional probability is
+\[
+ \frac{p_{w+a,j+a}}{p_{w,j}}=
+ \prod_{i<a}\frac{K-2^{j+i}}{N-2^{w+i}}. \tag{5}
+\]
+For one outside point, or two in the same compatible coset, the actual probability is
+\[
+ \frac{K/2^j-1}{N/2^w-1}\,2^{j-w}=\frac{K-2^j}{N-2^w}.
+\]
+For two distinct outside cosets it is
+\[
+ \frac{(K/2^j-1)(K/2^j-2)}
+ {(N/2^w-1)(N/2^w-2)}\,2^{2(j-w)}
+ =\frac{(K-2^j)(K-2^{j+1})}{(N-2^w)(N-2^{w+1})}.
+\]
+These are precisely (5). Inside points have deterministic bits given $U$. Restriction and summation over $U$ now realize every signed event on up to $b$ anchors with every required quadratic moment. In fact the construction allows any event on the points of a space of rank at most $b$.
+
+The anchored model also requires atom positivity through $\max(3,b+2)$. Since $b\le m-1$ for the nonpowers considered here, Section 3 supplies it. The same moments thus satisfy all three advertised tests simultaneously.
+
+\section{Necessity beyond a single witness}
+Assume an arbitrary feasible functional attains $B_K$. In an atom model each defect $x_u x_v(1-x_{u+v})$ for distinct nonzero $u,v$ then has zero mass. It retains zero mass after fixing more bits within the allowed degree, by nonnegativity and marginalization. In a matrix model each difference $x_u x_v-x_u x_{u+v}$ is a null vector. Both statements follow from the equality conditions of Section 3.
+
+\textbf{Moment matrix.} Suppose $t=m+2$. For an independent set $J$ of size $j\le m+1$ and $0\ne v\in\Span J$, one has
+\[
+ \E[x_J x_v]=y_J . \tag{6}
+\]
+If $v$ is not in $J$, add to it one basis element $u$ used in its representation. This leaves the moment unchanged by pairing the null difference above with $x_{J\setminus\{u\}}$. Repetition reduces to an element of $J$. Average the functional over invertible binary maps, which preserves all constraints and the objective. Let $g_j$ denote the common moment of independent $j$-sets. Equation (1) and (6) imply
+\[
+ (N-2^j)g_{j+1}=(K-2^j)g_j\qquad(0\le j\le m+1).
+\]
+Starting at $g_0=1$ gives $g_{m+2}<0$, contradicting its role as a diagonal entry. This excludes saturation for every feasible matrix at that order.
+
+\textbf{Positive independent anchors.} In an atom model one can find a selected independent set of every size up to $m+1$ provided the degrees are available. Given $J$ of size $j\le m$ with $y_J>0$, at most $2^j y_J$ of the sum in (1) is inside its span by monotonicity. The remaining mass is positive since $K>2^j$. Extend by a point of positive mass outside the span.
+
+\textbf{Quadratic hull.} For $h=b+1$ take $h$ such independent positive anchors. In the measure given their selection, for any anchor $u$ and any $v\ne0,u$ the event that $v$ is present but $u+v$ absent has mass zero. This uses the lifted zero defect on at most $h+2$ variables and only two remaining bits. Including zero handles $v=0,u$. Hence every positive sample is invariant under translation by every anchor and therefore under their span. It must consist of whole cosets of size $2^h$. But $2^h$ does not divide $K$. This rules out $B_K$ already with these positive events.
+
+The same observation explains the limit of the construction in Section 5. Requiring one actual unconditional distribution matching all cubic moments would force addition closure everywhere, which is impossible at every nonpower.
+
+\section{A one-level exception for nonnegative atoms}
+Let $r=m+2$ and suppose $\A_r$ attains the pair bound. For any independent set $J$ with $|J|\le r-2$, selecting $J$ forces every point in its span in the sense of (6). In the reduction of $v$ by a basis element $u$, compare $v$ and $u+v$ on the single space of assignments to $J\cup\{v,u+v\}$. This uses at most $r$ variables. The zero defects from Section 6 in both directions force equal bits when $u$ is present.
+
+Choose a positive independent set $J$ of size $m+1$ as in Section 6. Every sum of a proper subset of $J$ is still forced, since the zero event on that subset and its sum stays zero on extending to $J$ together with the sum. Only the sum of \emph{all} basis vectors might escape. Equation (1) gives
+\[
+ K y_J\ge (2^{m+1}-1)y_J .
+\]
+This proves the ordinary obstruction. One more level also forces the full sum by the first argument, ruling out equality for the exceptional $K$.
+
+\textbf{Attaining the extra level.} Let $K=2^{m+1}-1$ and begin with (2) through degree $r=m+2$. Set the moment of every independent $r$-set and every $r$-circuit to zero. A circuit is a dependent set with all proper subsets independent. No lower moment changes, in particular no objective term since $r\ge4$.
+
+Check (1) at size $r-1$. A dependent set cannot extend to either modified type. An independent set has all its span extensions unchanged except the sum of the entire basis, which creates a circuit. All outside extensions now vanish. Including zero, precisely $2^{m+1}-1=K$ points contribute the common basis mass, as required.
+
+For an unmodified set of size at most $r$, its rank is at most $m+1$ and (3) realizes all its atoms. On a modified set all proper subsets are independent. An atom with $p<r$ positive bits has mass
+\[
+ \sum_{i=0}^{r-p-1}(-1)^i\binom{r-p}{i} f_{p+i}.
+\]
+Consecutive absolute terms have ratio at most $rK/(N-K)<1$ under the dimension hypothesis. The sum is nonnegative, as is the all-positive mass zero. Thus $\A_r$ still attains $B_K$. At $K=7$ the modified four-sets are exactly the four independent points and the four-point zero-sum circuits. This smallest exceptional example falsifies a uniform first loss at $m+2$.
+
+\textbf{Joint constraint.} The extra level disappears in the presence of $\M_{m+1}$. If one common functional attains equality under both tests, the null-vector argument proves (6) for $|J|=m+1$ as well, using a multiplier of degree $m$. Nonnegative atoms of size $m+2$ then make (1) impossible. This explains why separate and simultaneous thresholds must be distinguished.
+
+\section{Scaling and what the gap certifies}
+Put $\theta=s/P$. Direct subtraction gives
+\[
+ B_K-I_K=\frac{s(P-s)}3,\qquad
+ \frac{B_K}{I_K}=\frac{(1+\theta)^2}{1+3\theta^2}+O(P^{-1}) .
+\]
+The limiting expression is maximal at $\theta=1/3$, by
+$4(1+3\theta^2)-3(1+\theta)^2=(1-3\theta)^2$.
+For $m\to\infty$, set $d=2m+4$, $u=\lceil\log_2 m\rceil$ and
+\[
+ K=2^m+2^{m-u}\lfloor 2^u/3\rfloor .
+\]
+For $m\ge3$ this is a nonpower, $\theta\to1/3$, $b\ge m-u$, and $K=\Theta(\sqrt N)$. Thus all three depths are asymptotic to half the binary logarithm of $N$. The additive difference grows quadratically in $K$, so replacing $B_K$ by its integer floor does not change the limiting ratio.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+$K$ & Number selected & $I_K$ & $B_K$ & Last $(r,t,h)$ separately & $\lfloor B_K\rfloor-I_K$\\
+\midrule
+6 &5 &2 & $10/3$ & $(3,3,1)$ & 1\\
+7 &6 &4 & $5$ & $(4,3,0)$ & 1\\
+12 &11 &13 & $55/3$ & $(4,4,2)$ & 5\\
+20 &19 &41 & $57$ & $(5,5,2)$ & 16\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At $K=6$ the pair bound still exceeds the integer optimum after rounding down. We return to its two-anchor value in Section 10.
+\setcounter{equation}{6}
+\section{How far below the pair bound?}
+Throughout the rest of the paper, $\Delta=6(B_K-\Lambda)$ measures the loss in ordered pairs.
+
+Set $j=m+1$, $b=\nu_2(K)$, $h=b+1$, and $e=\mathbf 1_{\{K=2P-1\}}$.
+For nonnegative integers $q$ define
+\[
+ F_q=\prod_{i=0}^{q-1}(K-2^i),\qquad
+ \fall{a}{q}=\prod_{i=0}^{q-1}(a-i).
+\]
+Both empty products equal one. The two combinatorial constants are
+\begin{align*}
+ C_{\A}&=\sum_{\ell=2}^{j-1+e}\binom j\ell(\ell-1)
+        =(j-2)(2^{j-1}-1)+e(j-1),\\
+ C_{\M}&=\sum_{\ell=2}^{j}\binom j\ell(\ell-1)
+        =(j-2)2^{j-1}+1 .
+\end{align*}
+The identities follow from the binomial theorem and its first derivative.
+
+\begin{theorem} Each feasible functional in a row of the following table satisfies
+the indicated inequality under the definitions in Section 2.
+\begin{center}
+\renewcommand{\arraystretch}{1.8}
+\begin{tabular}{@{}llc@{}}
+\toprule
+Test & Level & Lower bound on $\Delta$\\
+\midrule
+Nonnegative atoms & $\A_{j+1+e}$ &
+$\displaystyle\frac{(2^j-1+e-K)F_j}{\fall{K-3}{j-2}\,C_{\A}}$\\[4pt]
+Global moment matrix & $\M_{j+1}$ &
+$\displaystyle\frac{(2^j-K)F_j}{\fall{K-3}{j-2}\,C_{\M}}$\\[4pt]
+Conditional quadratic hulls & $\HH_h$ &
+$\displaystyle\frac{2^{h-1}F_h}{h\,\fall{K-2}{h-1}}$\\[3pt]
+\bottomrule
+\end{tabular}
+\end{center}
+\end{theorem}
+Every numerator is positive. In particular, at $K=2^j-1$ the additional
+atom level changes the first factor from zero to one. The loss in the
+\emph{line objective} is at least one sixth of the displayed bound.
+
+\subsection{Counting extensions}
+
+For $u,v\in V$ set $d_{uv}=x_u x_v(1-x_{u+v})$. This vanishes when either
+index is zero or the two agree. Summing $x_u x_v$ gives mass $K^2$ by
+(1). In $\sum_{u,v}x_u x_v x_{u+v}$ the degenerate pairs have
+mass $3K-2$ and each line occurs six times. Consequently
+\begin{equation}
+ \sum_{u,v\in V}\E[d_{uv}]=K^2-(3K-2)-6\Lambda=\Delta .
+ \label{eq:delta}
+\end{equation}
+All tests at the stated levels give these defects nonnegative mass.
+
+Suppose $g$ is an atom or a product reduced to an atom, and $g x_v=g$
+for $v$ in a set $B$ including zero. Summing over ordered tuples $T$ of
+$a$ distinct points outside $B$ gives
+\begin{equation}
+ \sum_T \E[g x_T]=\fall{K-|B|}{a}\E[g]\qquad(\deg g+a\le D).
+ \label{eq:extend}
+\end{equation}
+Indeed after fixing $i$ entries, the $|B|+i$ excluded points each reproduce
+the current product in (1). At each use below, atom positivity
+also holds through $\deg g+a$, so the right side bounds the sum over
+any subcollection of the tuples.
+
+Let $\ind_q$ be the ordered linearly independent $q$-tuples in $V$ and let
+$M_q=\sum_{J\in\ind_q}y_J$. Then $M_0=1$. For each tuple $J$ at most
+$2^q y_J$ in (1) with $g=x_J$ comes from $\Span J$, since
+$\E[x_J(1-x_v)]\ge0$. Hence $M_{q+1}\ge(K-2^q)M_q$ and $M_q\ge F_q$
+through $q=j$ for the first two tests and through $q=h$ for the third.
+This uses positivity only through the tuple size being reached.
+
+\subsection{Nonnegative atoms}
+For an independent tuple $J$ write
+$D_J(v)=\E[x_J(1-x_v)]$. If $J$ has length $q$, let $v_S$ be the sum
+of the entries with index in $S\subseteq\{1,\ldots,q\}$.
+All $2^q$ sums are distinct, including the empty sum zero.
+For $J\in\ind_j$ and $\eta\in\{0,1\}$, positivity through degree $j+1$
+and (1) give
+\begin{equation}
+ \sum_{2\le |S|\le j-1+\eta} D_J(v_S)
+ \ \ge\ (2^j-1+\eta-K)y_J .
+ \label{eq:shortage}
+\end{equation}
+Indeed the empty and singleton terms vanish. There are $2^j-1+\eta$
+points when these are included, and the sum of their selected masses
+is at most $K y_J$. We use $\eta=e$ for atoms and $\eta=1$ for the matrix.
+
+\textbf{The cost of a prefix.}
+For $J=(v_1,\ldots,v_q)\in\ind_q$, let $a_l=v_1+\cdots+v_l$.
+For $2\le l\le q$ define $J'= (v_2,\ldots,v_q)$ and
+\[
+ C_{J,l}=\E[x_{J'}x_{a_{l-1}}(1-x_{a_l})].
+\]
+The map replacing $v_1$ by $a_{l-1}$ is an invertible change of basis
+on ordered independent tuples. In the resulting tuple the entries
+$a_{l-1},v_l$ give the two positive points of $d_{a_{l-1},v_l}$.
+For fixed values of this ordered pair, the other $q-2$ entries may be
+relaxed to arbitrary distinct points outside $\{0,a_{l-1},v_l\}$.
+Equations \eqref{eq:extend} and \eqref{eq:delta} imply
+\begin{equation}
+ \sum_{J\in\ind_q} C_{J,l}\le \fall{K-3}{q-2}\Delta .
+ \label{eq:charge}
+\end{equation}
+This uses positivity through $q+1$. No extra factor for orderings
+is needed because the two distinguished positions are fixed.
+
+\textbf{Atom proof.}
+Fix an index set $S$ of size $\ell\in[2,j-1+e]$. Reorder the tuple so
+its first $\ell$ entries are those of $S$. First sum out the other $j-\ell$
+entries, dropping independence while retaining distinctness. By
+\eqref{eq:extend},
+\[
+ \sum_{J\in\ind_j}D_J(v_S)
+ \le\fall{K-\ell-1}{j-\ell}\sum_{J\in\ind_\ell}D_J(a_\ell).
+\]
+This requires degree $j+1$. Now for the shorter tuple and $2\le l\le\ell$,
+\[
+ D_J(a_l)\le D_J(a_{l-1})
+       +\E[x_J x_{a_{l-1}}(1-x_{a_l})]
+ \le D_J(a_{l-1})+C_{J,l}.
+\]
+The first inequality splits by the previous bit. The second drops $x_{v_1}$
+while retaining $x_{a_{l-1}}$. Both use at most $\ell+2\le j+1+e$ bits.
+Since $D_J(a_1)=0$, summing and applying \eqref{eq:charge} bounds the
+original sum by $(\ell-1)\fall{K-3}{j-2}\Delta$. Sum over $S$ and use
+\eqref{eq:shortage} and $M_j\ge F_j$ to obtain the first row.
+
+\subsection{Global moment matrix}
+Now $t=j+1$. Write $\|p\|^2=\E[p^2]$ for polynomials of degree at most $t$.
+A square of a difference bounds each step with coefficient one. Keep the full tuple
+$J\in\ind_j$. For a fixed index set of size $2\le\ell\le j$,
+permute the positions so that the requested sum is $a_\ell$.
+For $2\le l\le\ell$ put
+\[
+ p_l=x_J(1-x_{a_l}),\qquad
+ q_l=x_{J'}x_{a_{l-1}}(1-x_{a_l}).
+\]
+Both polynomials have degree at most $j+1$. They are idempotent under
+Boolean reduction, so $\|p_l\|^2=D_J(a_l)$ and $\|q_l\|^2=C_{J,l}$.
+Define $p_1=x_J(1-x_{a_1})=0$. The key identities are
+\[
+ p_l(p_{l-1}+q_l)=p_l,\qquad p_{l-1}q_l=0 .
+\]
+Indeed multiplying by $p_l$ restores the deleted $x_{v_1}$ in $q_l$,
+and the two terms split by the bit $x_{a_{l-1}}$. Their product vanishes
+because it contains both that bit and its complement. Hence
+\[
+ 0\le \|p_l-p_{l-1}-q_l\|^2
+   =D_J(a_{l-1})+C_{J,l}-D_J(a_l).
+\]
+The unsquared polynomial has degree at most $j+1$ and its square is
+within the available degree $2j+2$. In particular no sign assumption
+on atoms of size $j+2$ is needed.
+
+The inequalities telescope from $D_J(a_1)=0$ to give
+\[
+ D_J(a_\ell)\le\sum_{l=2}^{\ell} C_{J,l}.
+\]
+After summing over ordered independent tuples, \eqref{eq:charge} gives
+\[
+ \sum_{J\in\ind_j}D_J(v_S)
+ \le (\ell-1)\fall{K-3}{j-2}\Delta .
+\]
+Here the left side uses the original order. A fixed position permutation
+preserves the tuple sum. Applying \eqref{eq:shortage} with $\eta=1$ yields
+\[
+ (2^j-K)F_j\le (2^j-K)M_j
+ \le C_{\M}\fall{K-3}{j-2}\Delta .
+\]
+This proves the second row, including the case $K=2^j-1$.
+
+\textbf{Where the two proofs differ.}
+The atom argument compares two successive partial sums in a common
+distribution on at most $\ell+2$ bits. At degree $j+1$ it can handle all
+proper subsets of the basis. The last subset requires another bit.
+The matrix argument compares two vectors of degree at most $j+1$ by
+using one fewer original basis entry in the second vector.
+The two terms on the right of the split have zero product. This permits
+the full subset with the same linear factor $\ell-1$. In particular the
+two estimates coincide when $K=2^j-1$.
+
+\subsection{Conditional quadratic hulls}
+Fix $J=(u_1,\ldots,u_h)\in\ind_h$ and integrate against its positive
+anchor measure, of mass $y_J$. In every sample $A$ of this measure count
+\[
+ D(A,J)=\sum_{u\in J}\sum_{v\in V}\mathbf 1_A(v)\bigl(1-\mathbf 1_A(v+u)\bigr).
+\]
+Inside a coset of $\Span J$, these are exactly the edges leaving the
+chosen subset of an $h$-dimensional binary cube, counted once each.
+
+A subset of size $l$ in this cube has at least $\min(l,2^h-l)$ boundary
+edges. To prove this, the claim is immediate in dimension zero.
+Split the cube into halves of size $H=2^{h-1}$ with occupancies $a\ge b'$.
+By induction the two halves and the matching across them give at least
+\[
+ \min(a,H-a)+\min(b',H-b')+a-b'
+\]
+edges. If both occupancies are at most $H/2$ or both at least $H/2$,
+the first two terms already suffice. Otherwise the expression equals
+$H$, which also suffices. Summing over cosets gives at least the distance
+from $K$ to $2^h\mathbb Z$, by rounding each occupancy to the nearer
+endpoint and using the triangle inequality. Since $h=\nu_2(K)+1$, this
+distance is $2^{h-1}$.
+
+The integrand uses only two bits after fixing the anchors. Thus
+\[
+ 2^{h-1}M_h
+ \le \sum_{J\in\ind_h}\sum_{u\in J}\sum_{v\in V}
+       \E[x_J x_v(1-x_{u+v})].
+\]
+Fix the position of $u$, and fix $u,v$ distinct and nonzero, as the
+other terms vanish. The remaining $h-1$ entries can be relaxed to
+distinct points outside $\{0,u\}$. In particular $v$ can itself be one of
+those entries. Apply \eqref{eq:extend} to $d_{uv}$ with $B=\{0,u\}$
+and $a=h-1$. This uses atom positivity through $h+2$. The preceding
+right side is at most $h\fall{K-2}{h-1}\Delta$, proving the last row.
+
+\subsection{Dependence on cardinality}
+For $j=m+1$ we have $F_j\ge K^j(1-P/K)/4$. Indeed the factors left after
+removing $1-P/K$ from $F_j/K^j$ have product at least
+$\prod_{l=1}^m(1-2^{-l})\ge 1/4$, by bounding the product after the first
+factor below by one minus the sum of its deficits. Also $K\ge3\cdot 2^{h-1}$
+since $K$ is a nonpower. Thus $F_h/K^h\ge 1-(2^h-1)/K\ge1/3$.
+
+Fix $0<\varepsilon<1/2$. Along sequences with $K\to\infty$ and
+$1+\varepsilon\le K/P\le2-\varepsilon$, the first two bounds on
+$B_K-\Lambda$ both give $\Omega_\varepsilon(K^2/\log K)$, since
+$C_{\A},C_{\M}=O(Pj)$ and the falling factorials are at most $K^{j-2}$.
+The third bound always gives $B_K-\Lambda\ge K2^{h-1}/(18h)$,
+which is $\Omega(K^2/\log K)$ if $m-b$ stays bounded. For odd $K$ the
+exact third row gives $(K-1)/6$. The theorem bounds the loss from the
+pair bound. The finite bounds can be sharpened further.
+
+\subsection{A stronger finite bound}
+Write a row of the table as $\Delta\ge L F_q/C$, using $q=j,j,h$ in order.
+The proof actually showed $C\Delta\ge L M_q$. For $t\ge2$ set
+\[
+ R_t=\prod_{i=2}^{t-1}(K-2^i+1),\qquad
+ U_1=U_2=0,\qquad U_{t+1}=(K-2^t)U_t+\binom t2 R_t .
+\]
+Take $E=2R_h$ in the third row when $h\ge2$ and take $E=0$ otherwise.
+Then in each row
+\[
+ \boxed{\displaystyle \Delta\ge\frac{L F_q}{C-L U_q-E}.}
+\]
+
+\textbf{Keeping a missing point.}
+For $2\le t\le q$ and tuples of length $t$ and a fixed pair of positions, consider the
+total mass on which both entries are present but their sum is absent,
+and all other entries are present. This mass is at least $R_t\Delta$.
+Start with the two positions, then extend to independent tuples.
+At length $i$, the missing point is in the span. Thus selected mass inside
+the span counts at most $2^i-1$ copies of the current event in the
+cardinality identity. Extension outside the span multiplies the lower
+bound by $K-2^i+1$. This uses atom positivity through size $t+1$.
+
+Now write the exact extension identity
+\[
+ M_{t+1}=(K-2^t)M_t+
+    \sum_{J\in\ind_t}\sum_{v\in\Span J} D_J(v).
+\]
+The pair sums in each tuple are distinct. Keeping only these terms in
+the double sum gives $M_q\ge F_q+U_q\Delta$ by induction.
+All recurrence multipliers are positive up to the required index.
+
+\textbf{The coset containing zero.}
+For $h\ge2$, the cube boundary in Section 9.4 strictly exceeds the smaller
+side size for any nonempty proper subset of a cube except a half-cube
+obtained by fixing one bit. To see this, use the characters $(-1)^{\sum_{i\in S}x_i}$, an orthogonal basis on the cube.
+The graph Laplacian multiplies each by $2|S|$. Applied to the centered
+indicator it gives a boundary of at least twice its squared norm,
+strictly above the smaller size for an unbalanced nontrivial cut.
+Equality in the balanced case requires a linear combination of singleton
+characters. Its square is constant, forcing all cross coefficients to
+vanish. This gives exactly a fixed-bit half-cube.
+
+The zero coset contains zero and every unit vector in anchor coordinates,
+so when the first pair sum is missing its boundary is strictly larger.
+The total boundary has parity $hK$ by degree counting. Both $hK$ and
+$2^{h-1}$ are even. The surplus is at least two, so
+$C\Delta\ge L M_h +2R_h\Delta$. This needs at most $h+2$ bits.
+Combining the bounds proves the formula. The denominator must be positive,
+since an actual selection satisfies the inequality before division with
+$L F_q>0$ and finite nonnegative defect.
+
+\section{Exact losses under one and two anchors}
+The cube estimates including their finite correction are sharp for the first two positive values of $h=b+1$. For this theorem the displayed bounds on $N=2^d$ replace the general dimension restriction, except where explicitly indicated.
+
+\begin{theorem}\label{thm:exact}
+For odd $K\ge5$ and $N\ge 2K$ the minimum $\HH_1$ defect is $K-1$.
+Under the hypotheses of Theorem~\ref{thm:main} this value is unchanged by adding $\A_{m+1}$ and $\M_{m+1}$ simultaneously.
+For $K\equiv2\pmod4$, $K\ge6$ and $N\ge 4(K-2)$, the minimum
+$\HH_2$ defect is $(K-1)(K-2)/(K-3)$, unchanged by adding $\M_2$.
+\end{theorem}
+
+\subsection{One anchor}
+
+Suppose now that $K\ge5$ is odd and $N\ge2K$. Then
+\[
+ \boxed{\displaystyle\max_{\HH_1}\Lambda=\frac{(K-1)(K-3)}{6}.}
+\]
+Indeed, conditional on a selected $u\ne0$, the selected set must leave
+at least one pair $\{v,v+u\}$ partially occupied, since $K$ is odd.
+Summing over $u$ shows
+\[
+ 6(B_K-\Lambda)=\sum_{u,v\in V}\E[x_u x_v(1-x_{u+v})]\ge K-1.
+\]
+The identity counts ordered additions with zero and repeated indices
+removed by Boolean reduction.
+
+\textbf{A matching construction.}
+Use the unscaled normalization and write $X=(K-1)/(N-1)$,
+$z=X(K-2)/(N-2)$. Use these point and pair moments. Assign to lines
+and to the other triples respectively
+\[
+ L=z\frac{K-3}{K-2},\qquad W=\frac{(K-3)z-L}{N-4}.
+\]
+The cardinality identities hold by counting the possible extensions of
+each pair. For an anchor $u$, partition the $N-2$ points outside
+$\{0,u\}$ into pairs with difference $u$.
+\begin{itemize}
+\item With mass $X$, include $u$, choose $(K-3)/2$ whole pairs
+and a singleton from a further pair.
+\item With mass $1-X$, exclude $u$. Take one whole pair with probability
+$(K-1)/(2(N-K))$ and otherwise none. Fill up to $K-1$ nonzero points
+with singletons from separate unused pairs.
+\end{itemize}
+Always include zero and choose uniformly subject to these instructions.
+There is room since $(N-2)/2\ge K-1$. The expected numbers of whole
+pairs equal $(N-2)L/(2X)$ and $(N-2)(z-L)/(2(1-X))$ respectively.
+Thus the within-pair moments match. The one-point and between-pair
+moments follow by symmetry. The total selected count fixes the first moments. Subtracting the within-pair contribution from the total pair count then fixes the remaining pair moments.
+Summing the measures realizes the empty event. Fixing any one bit of a
+three-bit event leaves only two bits, so all required atoms are nonnegative.
+
+\textbf{A simultaneous extension.}
+Under the dimension assumptions of Theorem~\ref{thm:main}, take the invariant rank
+functional of defect zero, feasible for $\mathsf A_{m+1}\cap\mathsf M_{m+1}$.
+Mix in the uniform genuine selection with weight $(K-1)/D_*$, where its
+defect is $D_*=(K-1)(K-2)(N-K)/(N-3)$ by sampling without replacement.
+The weight is in $[0,1]$. Invariant moments through degree three are
+uniquely determined by $K,N$ and the defect, by the four orbits used
+above and the cardinality identities. Hence the mixture has exactly
+the required truncation. The one-anchor measures apply unchanged.
+
+\subsection{The two-anchor obstruction}
+Suppose $K\equiv2\pmod4$, $K\ge6$ and $N\ge4(K-2)$. We prove the upper bound directly in this domain.
+
+Fix two selected anchors $i,j$, let $k=i+j$, and put
+$W=\Span\{i,j\}=\{0,i,j,k\}$. Call points outside $W$ ordinary.
+Color a pair of ordinary points in one coset of $W$ by their sum, which
+is $i$, $j$ or $k$. Each color is a perfect matching of the four points.
+In particular the $i$ and $j$ edges together form a square.
+
+Write $g=K-2=4s$, and in a sample with the two anchors selected put
+$q=x_k$. There are $L=g-1-q$ selected ordinary points. Let $T_{ij}$ be the
+sum of $x_u x_v$ over the ordinary edges of colors $i,j$. If a square
+has $l$ occupied vertices it contributes at most $l$ edges, and at most
+$l-1$ when $1\le l\le3$. Since $L$ is $3$ or $2$ modulo four, at least
+one square is partially occupied. Hence
+\[
+ T_{ij}\le g-2-x_k.
+\]
+Both sides are of degree at most two in the residual bits, so the
+inequality integrates under the measure for $x_i x_j$.
+
+Sum over unordered anchor pairs. By (1) the total pair mass
+is $\binom{K-1}{2}$, and the $x_k$ term contributes $3\Lambda$. A line
+$L_0$ and one extra nonzero point $v\notin L_0$ contribute $y_{L_0\cup\{v\}}$
+to the edge sum three times, once for each choice of a line member as
+the other anchor with $v$. Indeed the other two line members are ordinary
+and sum to that anchor. Conversely every term of the edge sum is obtained
+in this way. The extensions of $L_0$ have total mass $(K-4)y_{L_0}$
+by (1), which counts zero as selected. Therefore
+\[
+ 3(g-2)\Lambda\le(g-2)\binom{K-1}{2}-3\Lambda .
+\]
+Rearranging gives $\Lambda\le B_K(K-4)/(K-3)$ without a symmetry assumption.
+The matching construction in Appendix A realizes all four assignments of each anchor pair and passes the matrix test of order two.
+
+\textbf{Five selected points.} At $K=6$, $N\ge16$, the optimum is $20/9$. Two intersecting lines attain integer value two, and three distinct lines cover at least six points. Thus the remaining ratio is $10/9$ even at this first strict level.
+
+\section{Order three changes the two-anchor optimum}
+Assume the case $K\equiv2\pmod4$ of Theorem~\ref{thm:exact} and put $C=\binom{K-1}{2}$. The symbol $C$ used here counts pairs and is local to this section.
+\begin{theorem}
+
+For $K\equiv2\pmod4$, $K\ge6$ and $N\ge4(K-2)$,
+\[
+\begin{array}{rl}
+ \min_{\HH_2\cap\mathsf M_2}\Delta &= 2C/(K-3),\\[3pt]
+ \min_{\HH_2\cap\mathsf M_3}\Delta &\ge 112C/(51K-125),\\[3pt]
+ \min_{\HH_2\cap\mathsf M_4}\Delta &\ge 16C/(7K-17).
+\end{array}
+\]\end{theorem}
+
+Both lower bounds are strictly
+above it for $K\ge10$. Thus one more matrix order already changes the
+optimum in that range. The inequalities do not determine the new optimum.
+
+\subsection{An upper estimate for an energy}
+Work modulo the Boolean relations and $x_0=1$. Define
+\[
+ r_t=\sum_{a\in V} x_a x_{a+t},\qquad
+ A=\sum_t\E[x_t(K-r_t)^2],\quad B=\sum_t\E[(1-x_t)r_t^2].
+\]
+Both are nonnegative in $\mathsf M_3$, by squaring $x_t(K-r_t)$
+and $(1-x_t)r_t$. Counting additive triples gives
+$\sum_t\E[x_t r_t]=K^2-\Delta$. If $Q$ is the total moment of
+four distinct nonzero points with sum zero, each unordered set counted once,
+\begin{align*}
+ A+B &= \sum_t\E[r_t^2]-K^3+2K\Delta,\\
+ \sum_t\E[r_t^2] &=3K^2-2K+24(\Lambda+Q).
+\end{align*}
+The second sum counts ordered zero-sum quadruples. Repeated entries
+give three pairings with the all-equal case overcounted twice.
+Four distinct entries either include zero and a line or contribute to $Q$.
+
+\subsection{A bound from opposite edges}
+Set $g=K-2$. Condition on two positive anchors $i,j$. Put $w=i+j$
+and $q=x_w$. Outside $\{0,i,j,w\}$ the cosets of its span are squares
+with side directions $i,j$ and diagonal direction $w$.
+In one sample count selected sides $T$ and selected diagonals $D$.
+The number of ordinary selected points is $L=g-1-q$. Since $L$ is
+not divisible by four, some square is partially occupied and
+$T\le L-1$. Let $\sigma=L-1-T$ denote the nonnegative integer slack.
+We claim
+\[
+ D\le (g-2)/2-q+\sigma .
+\]
+For $q=0$ this follows by matching. For $q=1$ the matching bound
+suffices if $\sigma\ge1$. Otherwise only one square is partially occupied,
+since each such square loses at least one side relative to its occupancy.
+It contains two adjacent selected vertices, because $L=2\bmod4$ and
+a diagonal pair loses two sides. Thus only the full squares contribute
+diagonals, giving $(g-4)/2$.
+
+Integrate this inequality and sum over unordered anchor pairs.
+Each term is at most quadratic after conditioning. Anchor mass sums to $C$,
+the $q$ terms give $3\Lambda$, and side terms sum to $3(g-2)\Lambda$.
+Indeed a line extended by one point can be represented by pairing that
+point with any of its three members as anchors. The cardinality identities
+give total extension mass $K-4$ times line mass. The diagonals contribute
+$6Q$ because each of the six pairs in a zero-sum four-set works as anchors.
+Consequently
+\[
+ 6Q\le (g-2)C/2-3\Lambda+S,\qquad
+ S=(g-2)C-3(g-1)\Lambda=-C+(g-1)\Delta/2.
+\]
+Substitution into the two identities of Section 11.1 yields
+\[
+ \boxed{A+B\le(4K-8)\Delta-8C.} \tag{E}
+\]
+Only the positive two-anchor measures were needed. The bound applies
+to the common degree-four part even when additional higher moments
+are present.
+
+\subsection{A cubic polynomial and its square}
+A star on a sum restricts it to ordered distinct nonzero $u,v$.
+Write $w=u+v$, $d_{uv}=x_u x_v(1-x_w)$, $e=x_u x_v x_w$ and
+\[
+ h_a=x_a-x_{a+u}-x_{a+v}+x_{a+w},\qquad
+ P_w=\tfrac14\sum_a h_a^2=K-r_u-r_v+r_w .
+\]
+The last identity uses translation and the cardinality row. Rotating the
+roles gives $P_u,P_v$. We first record three identities, where the sums
+incorporate $\E$,
+\begin{align*}
+ X&=\sum{}^*\E[d_{uv}P_w]=2A+B-K\Delta,\\
+ Y&=\sum{}^*\E[(d_{uw}+d_{vw})P_w]=2(K\Delta-B),\\
+ Z&=\sum{}^*\E[eP_w]=(K-2)\Delta-A .
+\end{align*}
+For the first, sum $d_{uv}$ over $v$ to obtain $x_u(K-r_u)$,
+and over pairs with sum $w$ to obtain $(1-x_w)r_w$.
+The second follows by relabeling since $P_u+P_v=2(K-r_w)$.
+For the third, sum over unrestricted pairs first. The three correlation
+terms have equal sums by relabeling, leaving
+$\sum_t\E[x_t r_t(K-r_t)]=K\Delta-A$. Cases with a zero input
+give zero, while $u=v$ contributes $2\Delta$ in total.
+
+Let $p=x_u x_v-(x_u x_w+x_v x_w)/4$. Boolean reduction gives
+$p^2=d_{uv}+(d_{uw}+d_{vw})/16+e/4$. Apply $\mathsf M_3$
+to $p h_a$ for each $a$ outside $\{0,u,v,w\}$.
+On this omitted coset $h_a=\pm h_0$. Its contribution to $P_w$
+is $h_0^2$, which equals one on each of the three defect events and zero
+when all three bits are one. Thus
+\[
+ 0\le X+\frac{Y}{16}+\frac{Z}{4}-\frac98\Delta,
+ \qquad 14A+7B\ge(5K+13)\Delta .
+\]
+Combining with $B\ge0$ and (E) proves the order-three bound.
+All squared polynomials have degree at most six after expansion.
+Cardinality substitutions use multipliers of degree at most five.
+
+With $\mathsf M_4$ use $d_{uv}h_a$ in place of $p h_a$. Since
+$d_{uv}^2=d_{uv}$, this gives $X\ge\Delta$, or
+$2A+B\ge(K+1)\Delta$. Combining with (E) proves the last row.
+No positivity of arbitrary atoms of degree five or six is assumed.
+
+\textbf{The boundary case $K=6$.}
+At $K=6$, the order-four test also precludes attaining $20/9$.
+Suppose equality held. The sum of nonnegative slacks in Section 11.2
+would vanish. Every positive sample given two selected anchors would
+have just one partially filled ordinary square and no full ones, since
+$L$ is two or three. The two anchors and any other two selected
+points then span a space of dimension at most three. Thus
+$y_I=0$ for every independent four-set $I$. The order-four matrix
+makes $x_I$ a zero column, so every five-set of rank at least four
+has moment zero. The remaining five-sets lie in a binary space of dimension
+three. Deleting two nonzero points from its seven removes five of the seven
+lines, leaving two. Iterating (1) now gives
+\[
+ \sum_{|S|=5}y_S=1,\qquad
+ \Lambda=\sum_{|S|=5} \#\{\text{lines in } S\}\,y_S=2 ,
+\]
+where all sets exclude zero. This contradicts $20/9$ and does not
+use the sign of any five-set moment. The argument leaves the
+order-three case at $K=6$ open.
+
+\section{What changes under integer rounding}
+In this section use $j=b+1$ and the atom relaxation $\A_{j+2}$. Define the defect on unordered pairs by
+
+\[ D=\binom{K-1}{2}-3\Lambda
+ =\sum_{\{u,v\}}\E[x_u x_v(1-x_{u+v})]\ge0 ,
+\]
+over unordered pairs of distinct nonzero points. Declare all lifted moment coordinates integral in the target integer model. One round of Chv\'atal--Gomory cuts excludes $D=0$ on this lift.
+
+Fix a set $J$ of $j$ independent vectors, put $W=\Span J$, take one representative $v$ of each coset of $W$ (zero for $W$ itself), and let $S_J$ sum $y_{J\cup\{v\}}$ over representatives, with $x_0=1$. We claim
+\[
+ 2^j S_J-Ky_J=
+ \sum_{v}\sum_{w\in W}(y_{J\cup\{v\}}-y_{J\cup\{v+w\}})\le2^j D .
+\]
+The identity uses the size equation. Telescope each difference by adding the basis elements of $w$ in fixed order. A step $p\mapsto p+u$ for $u\in J$ costs at most $\E[x_u x_p(1-x_{p+u})]$ by the atom bounds through $j+2$. Steps involving zero cost zero. For each ordered $(u,p)$ the coset determines $v$ and at most $2^{j-1}$ choices of $w$ use $u$. At most two orders charge any unordered defect. This proves the claim.
+
+Since the fractional part of $K/2^j$ is $1/2$, the valid integral-coefficient left side
+\[
+ S_J-\lfloor K/2^j\rfloor y_J-D\le\tfrac12 y_J\le\tfrac12
+\]
+can be rounded down to a right side of zero. If $D=0$, all atom defects vanish, and the coset moments agree exactly by translation in both directions. The rounded row thus forces $y_J=0$. But some independent $J$ has positive mass by the extension argument of Section 6. Applying these rows for all $J$ proves strict loss of the pair bound.
+
+For a quantitative estimate take a maximum-mass representative in each coset. Zero is a maximizer in $W$. Then $S_J\ge Ky_J/2^j$ by averaging. The rounded row gives $D\ge y_J/2$. At independent size $i<j$, outside extensions have total mass at least $(K-2^i)y$ for current mass $y$. Choosing a largest of the $N-2^i$ extensions at every step gives some $y_J\ge f_j$. Thus the full round implies $\Lambda\le B_K-f_j/6$.
+
+For $b\le m-2$ this strictly improves the unrounded value by Theorem~\ref{thm:main}. If $b=m-1$, $K=3\cdot2^{m-1}$ and the underlying atom level already excludes saturation. The result leaves the remaining gap unknown and does not apply automatically to the original cubic formulation. Rounding just the objective can be strictly weaker. For $K=5$, $m=2$ and $b=0$, $\A_3$ attains the integer pair bound $B_K=2$, whereas the cuts above force a strict loss.
+
+\subsection*{Limitations and open questions}
+For any fixed labeling of items by distinct nonzero binary vectors,
+if at most $K-1$ can be chosen then the sum of products over any subfamily of
+lines is bounded by $I_K$. One can pad to $K-1$ selected points and use
+Section 2. The existence of such an inequality does not tell us how to
+find a useful labeling in a sparse objective. No claim about the performance
+of a branch-and-cut algorithm is needed for the comparison.
+
+The first strict levels leave quantitative questions open. It is unknown
+here whether the logarithmic factor in the loss bounds for $\A$ and $\M$
+is necessary. For $\HH_h$ with $h\ge3$ the coset of zero may obstruct
+equality in more ways than a single missing point. Determining its exact cost
+and the interaction with the next matrix order would extend Theorem~\ref{thm:exact}.
+
+\appendix
+\section{Attainment at two anchors}
+We finish the proof of Theorem~\ref{thm:exact}. Throughout this appendix
+$K\equiv2\pmod4$, $K\ge6$, $N\ge4(K-2)$ and $g=K-2=4s$. Here $s$ denotes the number of blocks in $g$, independently of Section 1.
+
+\subsection{Symmetry and normalization}
+Invertible linear maps of $V$ preserve the lines, the constraints and the
+objective. Given a feasible functional we can average its images over
+this finite group. For each anchor event average the pushed measures for
+its inverse images, which is valid because all moment requirements are
+linear. The objective is unchanged. We therefore seek an invariant witness.
+
+The point and pair moments are constant on their respective orbits.
+In the original normalization (1) gives
+\[
+ y_{\{v\}}=\frac{K-1}{N-1},\qquad
+ z=y_{\{u,v\}}=\frac{(K-1)(K-2)}{(N-1)(N-2)}
+ \quad (u,v\ne0,\ u\ne v).
+\]
+In the construction below we work with $\ell=\E/z$. In these units
+each pair has mass one, and the empty set has mass $1/z$.
+
+\subsection{The invariant witness}
+Put $t=N-4$, $r=t/4$ and define
+\[
+ D=\frac1z,\qquad x=\frac{N-2}{g},\qquad
+ a=\frac{g-2}{g-1},\qquad \delta=1-a=\frac1{g-1}.
+\]
+Here $D$ is a scaled mass, and $x$ without a subscript is a scalar.
+Use the following values of $\ell[x_S]$ for sets of nonzero points.
+\begin{center}
+\renewcommand{\arraystretch}{1.36}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Type of $S$ & Scaled mass\\
+\midrule
+Empty set, point, pair & $D,\ x,\ 1$ respectively\\
+Line, other triple & $a,\ b=(g-1-a)/t$ respectively\\
+Four points containing a line & $A=(g-2)a/t$\\
+Four points summing to zero & $B=(g-2-2a)/t$\\
+Four independent points & $C=a(g-3)(g-4)/(t(t-4))$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The four-point types are disjoint and exhaustive. A dependence of four
+distinct nonzero binary vectors has a minimal support of size three or
+four, and two lines cannot share a pair. In each listed type, mapping
+one suitably ordered independent basis to another extends to an invertible
+linear map of $V$, so the classes are orbits.
+
+The empty-set and point equations in (1) follow from
+$(N-1)x=(K-1)D$ and $N-2=g x$. The remaining equations are
+\[
+ a+tb=g-1,\qquad tA=(g-2)a,\qquad
+ 3A+B+(t-4)C=(g-2)b .
+\]
+These follow by substitution. In the last equation, a triple off a line
+has three different pair completions, one fourth point making the sum
+zero, and $t-4$ independent extensions. As there are $(N-1)(N-2)/6$
+lines, the objective after rescaling is $aB_K$.
+
+\textbf{Conditional entries.}
+Fix $i,j,k,W$ as in Section 10.2. For each signed two-bit atom $h$ on $i,j$
+write $p=\ell[h]$, $w=\ell[h x_k]$. Write $U,V_1$ for the scaled moments
+of one ordinary point and its pair with $k$, each multiplied by $h$.
+Write $I,J,Q$ for the corresponding single-edge moments of colors $i,j,k$,
+and $X$ for a pair in distinct ordinary cosets. Expansion of the literals gives
+\begin{center}
+\small
+\setlength{\tabcolsep}{2.4pt}
+\renewcommand{\arraystretch}{1.30}
+\begin{tabular}{@{}c c c c c c c c c@{}}
+\toprule
+Bits & $p$ & $w$ & $U$ & $V_1$ & $I$ & $J$ & $Q$ & $X$\\
+\midrule
+11 & $1$ & $a$ & $b$ & $A$ & $A$ & $A$ & $B$ & $C$\\
+10 & $x-1$ & $1-a$ & $1-b$ & $b-A$ & $a-A$ & $b-A$ & $b-B$ & $b-C$\\
+00 & $D-2x+1$ & $x-2+a$ & $x-2+b$ & $1-2b+A$ & $1-a-b+A$ & $1-a-b+A$ & $1-2b+B$ & $1-2b+C$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Bits 01 exchange $i,j$. For instance, for an ordinary $i$-edge the two
+triples with $i$ and $j$ have masses $a,b$ and the four-set has mass $A$.
+The 00 edge entry is consequently $1-a-b+A$.
+
+\subsection{Realizing the entries by counts}
+There are $r$ ordinary cosets, each of size four, and $r\ge g-1$ since
+$N\ge4g$. Each color occurs on $2r=t/2$ edges. In every construction
+uniformly permute the cosets and independently translate within each
+by a uniform element of $W$. For this purpose identify each coset with
+$W$ using any fixed representative. These operations preserve colors
+and are transitive on ordinary points, on edges of each color and on
+pairs in different ordinary cosets.
+
+For bits $11,10,00$ the residual number of points outside $\{0,i,j\}$
+is respectively $R=g-1,g,g+1$. Each sample must include zero and must
+obey the fixed bits. Include $k$ with mass $w$, and omit it with mass
+$p-w$. Thus the number of ordinary points is $L=R-q$ with $q=x_k$.
+The masses are legitimate. Indeed $0<a<1$, and for 10,
+$p=(N-K)/g>1$ and $w=\delta$. For 00,
+\[
+ p=\frac{(N-K)(N-K-1)}{g(g+1)},\qquad w=x-2+a>0 .
+\]
+To see $p>w$, put $c=N-K=t-g+2\ge3g-2$. Then $w=c/g-\delta$ and
+$(c-1)/(g+1)>1$.
+
+\textbf{Reduction to three edge counts.}
+It suffices to match the total masses of occupied edges of the three
+colors, namely $t(I,J,Q)/2$. Let their sum be $H_0$. Indeed the ordinary
+point mass, the mass of pairs with $k$, and the mass of ordinary pairs
+in different cosets are then determined by
+\[
+ tU=Rp-w,\quad tV_1=(R-1)w,\quad
+ H_0+\frac{t(t-4)}2 X=\binom R2 p-(R-1)w .
+\]
+These identities hold for the target moments by (1) applied
+with the two-bit atom and at most one additional point. They also hold
+in any sampling construction of the stated sizes, by counting. Symmetry
+therefore identifies all required first and second moments.
+
+\textbf{Bits 11.}
+Take $s-1$ full ordinary cosets. With mass $1-a$ omit $k$ and take three
+points from one additional coset. With mass $a$ include $k$ and take one
+edge in an additional coset, choosing its color equally between $i$ and
+$j$. There is room because $r\ge g-1\ge s$. A full coset has two edges
+of each color and a triple has one of each. The first two color totals
+are each $2(s-1)+1-a+a/2=(g-2)a/2$, and the third is
+$2(s-1)+1-a=(g-2-2a)/2$. These are exactly $t(A,A,B)/2$.
+
+\subsection{The other signs}
+Use only single and double occupancies. For $L$ ordinary points choose
+$u$ double cosets and $L-2u$ different single cosets. The admissible range is
+\[
+ \max(0,L-r)\le u\le\lfloor L/2\rfloor.
+\]
+It is nonempty since $L\le g+1\le2r$. For each choice of $q$, consider
+the two policies using respectively the lower and upper endpoints. Write
+$H_{\min},H_{\max}$ for their total internal edge masses, weighting the
+two choices of $q$ by $p-w,w$. Each double coset contributes one edge.
+If $H_{\min}\le H_0\le H_{\max}$, a common mixture of the two policies
+achieves $H_0$. Color each double independently in proportions $I:J:Q$,
+then use the permutations and translations of Section A.3. This gives all
+three target color totals. We verify feasibility for both signs below.
+
+\textbf{Bits 10.}
+The color totals simplify to
+\[
+ \frac t2(I,J,Q)=\left(\frac{gp a}{2},\frac12,\frac{1+a}{2}\right).
+\]
+All are positive. Here $H_{\max}=gp/2-\delta$, so
+\[
+ H_{\max}-H_0=\frac{t-4g+4}{2(g-1)}\ge0 .
+\]
+If $r=g-1$ this difference vanishes. Otherwise $r\ge g$, so $H_{\min}=0$.
+The 01 construction exchanges the first two colors.
+
+\textbf{Bits 00.}
+In this case
+\[
+ \frac t2(I,J,Q)=\frac t2\left(\delta-\frac1t,\delta-\frac1t,1-\frac gt\right),
+ \qquad H_0=\frac{t(1+2\delta)-g-2}{2}.
+\]
+All entries are positive. We have $2H_{\max}=gp=c(c-1)/(g+1)$, whereas
+$2H_0=c(1+2\delta)-2-2\delta$. As $g\ge4$ and $c\ge3g-2$,
+$(c-1)/(g+1)\ge9/5>5/3\ge1+2\delta$. Thus $H_{\max}>H_0$.
+
+Since $r=2^{d-2}-1$ is odd and $g$ is even, either $r\ge g+1$, giving
+$H_{\min}=0$, or $r=g-1$. In the latter case $N=4g$, so
+\[
+ H_{\min}=2p-w,\quad
+ p=\frac{(3g-2)(3g-3)}{g(g+1)}<9,\quad H_0=3g/2+1 .
+\]
+For $g\ge12$, $H_0>18>H_{\min}$. For $g=8$ we have $2p=77/6<13=H_0$.
+For $g=4$ we have $p=9/2$, $w=13/6$ and $H_{\min}=41/6<7=H_0$.
+These exhaust the possibilities because $4$ divides $g$.
+
+\subsection{From the measures to a feasible functional}
+The four nonnegative measures constructed for a fixed pair have the moment
+entries in Section A.2, by the three edge totals and the counting identities.
+Multiply their masses by $z$ to undo the normalization. Products involving
+a fixed bit reduce to a constant times a product on the remaining points,
+so these measures integrate every required monomial through degree two.
+For an atom on one or zero anchors, choose any additional distinct nonzero
+anchors to make two and sum the measures for all assignments of the added
+bits. Linearity gives the required moments.
+
+For a three- or four-bit atom, fix its first two bits as anchors. The
+remaining one or two literals have degree at most two and are pointwise
+nonnegative as a product on the constructed samples. Their integral equals
+the specified atom mass. Atoms of size at most two already have the mass
+of a nonnegative measure. This proves all atom conditions and completes
+the conditional part of the proof.
+
+\subsection{The same optimum with global second moments}
+Let $\mathsf M_2$ require a positive semidefinite matrix indexed by subsets
+of size at most two, with entries $y_{S\cup T}$. We prove that the witness
+above also passes this test. Each singleton column equals the sum of the
+pair columns incident to that point divided by $g$. The constant column
+is the sum of the singleton columns divided by $g+1$. Both statements
+follow from (1), so only the pair block matters.
+
+Use the scaled units of Section A.2. On the set of unordered pairs let
+$P,F,Z$ be the incidence matrices for the two endpoints, the completion
+point, and the containing line, respectively, with pairs indexing columns.
+Write $J$ for the all-ones matrix. The pair block is
+\begin{align*}
+ G={}&CJ+\alpha I+\beta Z^\top Z+(b-C)P^\top P\\
+ &+(A-C)(P^\top F+F^\top P)+(B-C)F^\top F ,\\
+ \alpha={}&1-a-b+2A-B=\delta(1-1/t),\qquad
+ \beta=a-b-2A+2C .
+\end{align*}
+For disjoint pairs the completions coincide exactly in the zero-sum case.
+An endpoint equals the other completion exactly when their union contains
+a line. For pairs meeting at one point, the two cross terms occur together
+on a common line and vanish otherwise. The diagonal evaluates to one.
+This verifies the formula. Both coefficients $\alpha,\beta$ are positive,
+since $b+2A=a(3g-5+1/(g-2))/t$ and $t\ge4g-4$.
+
+The space $U=\operatorname{im}P^\top+\operatorname{im}F^\top$ contains the
+constant vector. It is invariant, as multiplication by $Z^\top Z$ sends
+$P^\top,F^\top$ respectively to $2(P+F)^\top,(P+F)^\top$.
+The restriction to $U^\perp$ is positive by the first two coefficients.
+On $U$, use the singletons $x_i$ and the counts $T_i$ of selected pairs
+completed by $i$. Their sums are constant, respectively $g+1$ and
+$g(g+1)/2$. Put $n=N-1$ and $q_0=(n-1)/2$. Then
+\[
+ \ell[T_i]=q_0,\quad \ell[x_iT_i]=q_0a,\quad
+ \ell[T_i^2]=q_0+q_0(q_0-1)B .
+\]
+The last identity counts different pairs from the same matching.
+Double transitivity gives constant diagonal and off-diagonal in each
+block. The constant direction is positive and orthogonal to contrasts.
+Subtracting off-diagonals from diagonals using the fixed sums gives
+the following block on every unit contrast, with its determinant at right,
+\[
+ \begin{pmatrix}
+ (N-K)/g &(na-g-1)/2\\
+ (na-g-1)/2 &[n(g-2a)-g(g+1)]/4
+ \end{pmatrix},
+ \qquad
+ \frac{n[(3g-4)n-4(g^2-1)]}{4g(g-1)^2}.
+\]
+It is positive definite because $n\ge4g-1$ and $g\ge4$.
+Thus $\HH_2\cap\mathsf M_2$ attains the same exact value.
+
+\begin{thebibliography}{10}
+\small
+\bibitem{cm} E. Chlamt\'a\v c and P. Manurangsi.
+\href{https://arxiv.org/abs/1804.07842}{Sherali--Adams integrality gaps matching the log-density threshold}. arXiv:1804.07842, 2018.
+\bibitem{codes} L. N. Coregliano, F. G. Jeronimo and C. Jones.
+\href{https://doi.org/10.4230/LIPIcs.ITCS.2023.40}{Exact completeness of LP hierarchies for linear codes}. ITCS, article 40, 2023.
+\bibitem{honey} W. Gay, F. G. Jeronimo and L. Liu.
+\href{https://arxiv.org/abs/2608.20287}{The honeycomb framework for code bounds}. arXiv:2608.20287, 2026.
+\bibitem{knp} P. Koiran, V. Nesme and N. Portier.
+\href{https://arxiv.org/abs/quant-ph/0501060}{A quantum lower bound for the query complexity of Simon's problem}. arXiv:quant-ph/0501060, 2005.
+\bibitem{pot} A. Potechin.
+\href{https://arxiv.org/abs/1711.11469}{Sum of squares lower bounds from symmetry and a good story}. arXiv:1711.11469, 2017.
+\bibitem{raj} G. Rajendran.
+\href{https://arxiv.org/abs/2208.04374}{Combinatorial optimization via the sum of squares hierarchy}. arXiv:2208.04374, 2022.
+\bibitem{sam} W. Samotij and B. Sudakov.
+\href{https://arxiv.org/abs/1507.03764}{The number of additive triples in subsets of abelian groups}. arXiv:1507.03764, 2015.
+\bibitem{sri} M. K. Srinivasan.
+\href{https://www.math.iitb.ac.in/~mks/papers/gr.pdf}{The Goldman--Rota identity and the Grassmann scheme}.
+\bibitem{suda} S. Suda and H. Tanaka.
+\href{https://arxiv.org/abs/1304.5466}{A cross-intersection theorem for vector spaces based on semidefinite programming}. arXiv:1304.5466, 2013.
+\bibitem{ag} J. van Apeldoorn and S. Gribling.
+\href{https://arxiv.org/abs/1810.12030}{Simon's problem for linear functions}. arXiv:1810.12030, 2018.
+\end{thebibliography}
+\end{document}
