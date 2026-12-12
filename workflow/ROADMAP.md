@@ -56,3 +56,7 @@ The user increased the cumulative allowance to 2000 rounds and resumed the exist
 ## Decision following R10
 
 [Technical review, remaining limitations and new authority](03_diagnosis/batch_010_r10_code/decision.md). The anonymous revision is reproducible on clean extraction. Neither reviewer supports immediate OR submission. The user approved eight new independent blocks of 60 calibrations and 48 targets on MMCN_P1 archive 0, total cap 117.41 allocated core-hours including all historical charges. No retraining, changes to completed cohorts or journal submission. This supersedes the old numerical cap for the follow-up only.
+
+## R11 sealed design before new draws
+
+[Prospective protocol](../Bidirectional_Meta_Pruner/experiments/BLOCK_PROTOCOL.md) fixes 8 independent 60+48 blocks, the same archive and model digest, 3 independently timed arms, interleaved query streams, uniform verification, and a joint directional assessment. The procedural fallback remains a conservative endpoint, never an exclusion. Block-level gains are paired, and a marginal saving alone cannot establish reliable benefits against both controls. No new draws until independent review of the frozen implementation and successful admission checks. Charge every admitted shard.
