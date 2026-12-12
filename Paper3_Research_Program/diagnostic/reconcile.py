@@ -34,7 +34,10 @@ def slot(blob, manifest, expected, index, trusted):
     valid = not t['wall_timeout'] and t['rc']==0 and 0<cost<=30 and 'invalid' not in r
     if not valid:
         check(r['outcome'] is None,'failed attempt retained a score')
-        return cost, None
+        warm = r['warm_sha']
+        check(warm is None or fingerprint(warm),'malformed failed warm')
+        # Carry partial evidence for agreement only. Never a primal or dual.
+        return cost, r
     check(_same(r['dependency'],VERSIONS) and r['failure'] is None and r['last']=='rescored'
           and r['n_lp']==(80 if mode=='ordered' else 0) and fingerprint(r['warm_sha'])
           and 0<r['last_cpu']<=29.5 and r['last_cpu']<=cost+0.01, 'incomplete receipt')
@@ -60,13 +63,15 @@ def slot(blob, manifest, expected, index, trusted):
 
 def classify(incumbent, results):
     """Only complete receipts are eligible, even if partial LP logs exist."""
-    ok = [r for r in results if r is not None]
     check(len(results)==3, 'missing component')
-    check(len({r['warm_sha'] for r in ok})<=1, 'inconsistent warm starts')
+    recorded = [r for r in results if r is not None]
+    starts = [r['warm_sha'] for r in recorded if r['warm_sha'] is not None]
+    check(all(map(fingerprint,starts)) and len(set(starts))<=1, 'inconsistent warm starts')
+    ok = [r for r in recorded if r['outcome'] is not None]
     outputs = [r['outcome'] for r in ok]
     lower = max([incumbent]+[o['score'] for o in outputs])
     ordered = results[1]
-    high = ordered['outcome']['selection']['integer_upper'] if ordered else None
+    high = ordered['outcome']['selection']['integer_upper'] if ordered and ordered['outcome'] is not None else None
     reported = [o['reported_dual'] for o in outputs if o['reported_dual'] is not None]
     numerical = min(reported) if reported else None
     check(high is None or high>=lower,'inconsistent arithmetic upper')

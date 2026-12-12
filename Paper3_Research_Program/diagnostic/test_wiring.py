@@ -16,7 +16,7 @@ import highspy
 import pyscipopt
 
 import audit_results
-from driver import validate
+from driver import validate, invalid_result
 import identity as it
 from reconcile import classify, timing_cost, slot
 import worker
@@ -103,9 +103,15 @@ class Wiring(unittest.TestCase):
                     self.assertEqual(result['n_lp'],4 if mode=='ordered' else 0)
                     failed = validate(folder,stamp,mode,dict(timing,rc=-27))
                     self.assertIsNone(failed['outcome'])
+                    self.assertEqual(failed['warm_sha'],result['warm_sha'])
+                    invalid = invalid_result(folder,mode,4,ValueError('later error'))
+                    self.assertEqual(invalid['warm_sha'],result['warm_sha'])
+                    self.assertIsNone(invalid['outcome'])
                     (folder/'e001.json').unlink()
                     with self.assertRaises(ValueError):
                         validate(folder,stamp,mode,timing)
+                    (folder/'e000.json').write_bytes(b'{')
+                    self.assertEqual(invalid_result(folder,mode,4,ValueError())['warm_sha'],'malformed')
         with self.assertRaises(ValueError):
             worker.inputs(blob,'0'*64,key)
         with self.assertRaises(ValueError):
@@ -137,10 +143,29 @@ class Wiring(unittest.TestCase):
         m = dict(cases={it.KEYS[0]:h})
         def receipt(out):
             return it.encode(dict(slot=name,array=h,manifest=h,inventory=h,
-                                  timing=t,result=dict(outcome=out)))
+                                  timing=t,result=dict(outcome=out,warm_sha=h)))
         blob = receipt(None)
         inventory = {name:dict(receipt=it.digest(blob),inventory=h)}
-        self.assertEqual(slot(blob,m,h,0,inventory),(29.86,None))
+        cost, failed = slot(blob,m,h,0,inventory)
+        self.assertEqual((cost,failed),(29.86,dict(warm_sha=h,outcome=None)))
+        solved = dict(warm_sha=h,outcome=dict(score=8,reported_dual=8,
+                                             selection=dict(integer_upper=8)))
+        partial = classify(8,[solved,solved,failed])
+        self.assertEqual((partial['status'],partial['complete']),('incomplete',2))
+        self.assertTrue(partial['arithmetic_closed'])
+        self.assertIsNone(classify(8,[solved,failed,solved])['arithmetic_upper'])
+        with self.assertRaisesRegex(ValueError,'inconsistent warm'):
+            classify(8,[solved,solved,dict(failed,warm_sha='c'*64)])
+        for warm in ('malformed',None):
+            blob = it.encode(dict(slot=name,array=h,manifest=h,inventory=h,
+                                  timing=t,result=dict(outcome=None,warm_sha=warm)))
+            inventory[name]['receipt'] = it.digest(blob)
+            if warm is None:
+                _, unstarted = slot(blob,m,h,0,inventory)
+                self.assertEqual(classify(8,[solved,solved,unstarted])['complete'],2)
+            else:
+                with self.assertRaisesRegex(ValueError,'malformed'):
+                    slot(blob,m,h,0,inventory)
         for bad in (dict(user=math.nan),dict(rc=True),dict(system=-1.)):
             with self.assertRaises(ValueError):
                 timing_cost(dict(t,**bad))

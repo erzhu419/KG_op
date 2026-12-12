@@ -63,6 +63,21 @@ def validate(folder, stamp, mode, timing):
     return entry
 
 
+def invalid_result(folder, mode, n, exc):
+    # A later corrupt event, invalid timing or an overrun must not hide
+    # a complete warm record. A malformed first event blocks the case join.
+    warm = None
+    first = folder/'e000.json'
+    if first.exists():
+        try:
+            event = read(first.read_bytes())['event']
+            verify_prefix(mode,n,[event])
+            warm = digest(encode(event))
+        except Exception:
+            warm = 'malformed'
+    return dict(invalid=[type(exc).__name__,str(exc)[:180]],outcome=None,warm_sha=warm)
+
+
 def attempt(index, manifest, expected, input_root):
     key,mode = SLOTS[index]
     name = slot_id(index)
@@ -76,7 +91,7 @@ def attempt(index, manifest, expected, input_root):
         check(0<cost<=30,'child CPU outside reserved range')
         result = validate(folder,stamp,mode,timing)
     except Exception as exc:
-        result = dict(invalid=[type(exc).__name__,str(exc)[:180]],outcome=None)
+        result = invalid_result(folder,mode,int(key.split('_')[1]),exc)
     # Include even failed and partial files in the retained inventory.
     files = {path.name:digest(path.read_bytes()) for path in sorted(folder.iterdir())}
     inventory = encode(files)
