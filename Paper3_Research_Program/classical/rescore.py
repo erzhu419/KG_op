@@ -64,6 +64,7 @@ def run(expected, start, end, workers):
             checks = list(pool.map(run_case, tasks))
     require(all(checks), 'quarantined case(s), inspect every receipt')
     print('SHARD_OK', start, end, flush=True)
+    print('DONE classical rescore', flush=True)
 
 
 if __name__ == '__main__':

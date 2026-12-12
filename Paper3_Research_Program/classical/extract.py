@@ -154,6 +154,7 @@ def stage(log, pieces, target, expected):
     with (target / 'seal.json').open('x') as out:
         json.dump(receipt, out, sort_keys=True)
     print('EXTRACTION_OK', digest(target / 'seal.json'), flush=True)
+    print('DONE classical extraction', flush=True)
 
 
 if __name__ == '__main__':

@@ -114,8 +114,12 @@ class TestArchive(unittest.TestCase):
         rows = {k:'a'*64 for k in ex.WANTED.values()}
         with patch.object(ex, 'manifest', return_value=[0]*80), \
                 patch.object(ex, 'collect', side_effect=lambda _, t: t.mkdir() or rows):
-            with redirect_stdout(io.StringIO()):
+            with redirect_stdout(io.StringIO()) as success:
                 ex.stage(log, self.base, target, ex.digest(log))
+            self.assertTrue(success.getvalue().endswith("DONE classical extraction\n"))
+            with redirect_stdout(io.StringIO()) as failure, self.assertRaises(ValueError):
+                ex.stage(log, self.base, target, 'invalid')
+            self.assertNotIn('DONE', failure.getvalue())
         seal = target/'seal.json'
         self.assertEqual(rs.read_seal(target, ex.digest(seal)), rows)
         with self.assertRaises(ValueError):
@@ -169,6 +173,20 @@ class TestArchive(unittest.TestCase):
             self.assertIn('input changed', (result/'receipt.json').read_text())
         finally:
             os.chdir(previous)
+
+    def test_terminal_marker(self):
+        cases = {key: {} for key in rs.KEYS}
+        with patch.object(rs, 'read_seal', return_value={}), \
+                patch.object(rs, 'parse_reports', return_value=cases), \
+                patch.object(Path, 'mkdir'), \
+                patch.object(rs, 'run_case', side_effect=[True, True, False, True]) as worker:
+            with redirect_stdout(io.StringIO()) as success:
+                rs.run('mock', 0, 2, 1)
+            self.assertTrue(success.getvalue().endswith('DONE classical rescore\n'))
+            with redirect_stdout(io.StringIO()) as failure, self.assertRaises(ValueError):
+                rs.run('mock', 0, 2, 1)
+            self.assertNotIn('DONE', failure.getvalue())
+            self.assertEqual(worker.call_count, 4)
 
     def test_invalid_shard(self):
         for args in ((-1, 1, 1), (0, 0, 1), (1, 2, 2), (0, 13, 1)):
