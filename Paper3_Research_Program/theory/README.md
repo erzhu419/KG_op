@@ -15,6 +15,9 @@ python3 -B check_anchors.py
 python3 -B check_energy.py
 python3 -B check_fano.py
 python3 -B check_cg.py
+python3 -B check_dimension.py
+python3 -B check_dense.py
+python3 -B check_sections.py
 ```
 
 The arithmetic checks use Python 3 and SymPy. Leave assertions enabled. They require no optimizer, data or internet connection.
@@ -27,5 +30,12 @@ The arithmetic checks use Python 3 and SymPy. Leave assertions enabled. They req
 | check_energy.py | Boolean and correlation identities for the order-three obstruction |
 | check_fano.py | Two seven-point Boolean squares and the affine cancellation of unknown masses in Section 11.4 |
 | check_cg.py | Rooted cube-tree identity, averaging and the two-direction refinement in Section 12 |
+| check_dimension.py | Full-rank contradiction, negative kernel direction and sharp matrix dimension |
+| check_dense.py | Complement identities and all five classes of perturbation |
+| check_sections.py | Both anchor signs, their pair orbits, and lifting along linear sections |
 
 These checks guard against algebraic and transcription errors. The mathematical proofs in the manuscript are required for the general results.
+
+## Scope of the dimension results
+
+Theorem 5 gives the exact ambient dimension threshold for the matrix test. Theorem 6 characterizes the dense interval, including the failure at order two when at least two points are missing. Theorem 7 gives necessary and sufficient conditions at one and two anchors and a sufficient condition above that. These results concern one deterministic family. No solver timing or general benchmark claim follows.

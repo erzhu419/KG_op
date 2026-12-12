@@ -1,0 +1,46 @@
+"""Exact scalar checks at the boundaries of the matrix criterion."""
+from fractions import Fraction as F
+from math import prod
+from check_rank import qbin, check
+
+
+def verify(k,d,t,expected):
+    n=1<<d
+    m=k.bit_length()-1
+    check(2**m<k<2**(m+1)<=n and m>=2 and t>=2)
+    f=[F(1)]
+    for j in range(d):
+        f.append(f[-1]*F(k-2**j,n-2**j))
+        check((1<<j)*f[j]+(n-(1<<j))*f[j+1]==k*f[j])
+    if d<2*t:
+        check((n-k)*f[d]!=0)
+        obstruction='full rank'
+    elif t>m+1:
+        check(f[m+2]<0)
+        obstruction='diagonal'
+    else:
+        obstruction='none'
+        for j in range(1,t+1):
+            c=prod((k-2**i)*(n-(k<<i)) for i in range(j))
+            c=F(c,prod(n-2**i for i in range(2*j)))
+            coeffs=[]
+            for ell in range(j+1):
+                coeffs.append(f[2*j-ell]-sum(qbin(ell,h)*v for h,v in enumerate(coeffs)))
+            check(c==coeffs[j])
+            check(qbin(d,j)>qbin(d,j-1))
+            if c<0:
+                check(j==d-m+1)
+                obstruction='kernel'
+                break
+            check(c>0)
+    check(obstruction==expected,k,d,t,obstruction)
+    check((obstruction=='none')==(t<=m+1 and d>=max(2*t,m+t)))
+    print(k,d,t,obstruction)
+
+
+if __name__=='__main__':
+    for row in [(5,3,2,'full rank'),(6,4,2,'none'),(7,6,3,'none'),
+                (12,7,4,'full rank'),(12,8,4,'none'),(12,10,5,'diagonal'),
+                (20,5,2,'kernel'),(20,6,2,'none'),(37,7,3,'kernel'),
+                (37,8,3,'none'),(63,12,6,'none')]:
+        verify(*row)

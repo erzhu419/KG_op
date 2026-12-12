@@ -28,7 +28,7 @@ def check_case(K):
     P = 1 << m
     s = K-P
     b = (K & -K).bit_length()-1
-    d = 2*m+4
+    d = 2*m+2
     N = 1 << d
     check(m>=2 and 0<s<P, "domain")
     f = [F(1)]
@@ -38,7 +38,7 @@ def check_case(K):
     def p(w,j):
         return f[j]*prod(F(N-(K<<i), N-(1<<(j+i))) for i in range(w-j))
 
-    for w in range(2*m+3):
+    for w in range(d):
         check(sum(qbin(w,j)*p(w,j) for j in range(w+1))==1,"total",w)
         for j in range(w+1):
             check(p(w,j)==p(w+1,j)+2**(w-j)*p(w+1,j+1),"restriction",w,j)

@@ -35,9 +35,9 @@ pdfsubject={Sharp thresholds for a cubic objective on binary lines}}
 \end{center}
 \begin{abstract}
 Select $K-1$ nonzero points of $\F_2^d$ to maximize the number of
-triples summing to zero. Attaining the elementary pair bound requires
-the selected points together with zero to form a subspace. For
-$2^m<K<2^{m+1}$ and $d\ge2m+4$ we determine the last levels
+triples summing to zero. An integral selection attains the pair bound only if
+the selected points together with zero form a subspace. For
+$2^m<K<2^{m+1}$ with $m\ge2$ and $d\ge2m+2$ we determine the last levels
 that still admit this bound in three moment relaxations. Nonnegative
 local assignments reach size $m+1$, with one extra level at
 $K=2^{m+1}-1$. Global moment positivity reaches order $m+1$.
@@ -48,6 +48,9 @@ We bound the loss at the first failing levels and compute it exactly
 for one and two conditional bits. For $K\equiv2\pmod4$ with $K\ge6$, order-two matrix positivity preserves the two-bit optimum,
 while order three strictly lowers it. One round of integer cuts on a
 specified lift also incurs a loss independent of the ambient dimension.
+Allowing any $d$ with $2^d>K$, we characterize saturation at every
+matrix order and at one and two conditional bits. When $K>2^{d-1}$ the third matrix order is exact. The second fails whenever at least
+two points are missing.
 \end{abstract}
 
 \section{The obstruction and the three thresholds}
@@ -72,7 +75,7 @@ divisibility obstruction before either of the other tests. We compare
 these requirements on the same objective.
 
 Write $V=\F_2^d$, $N=2^d$, $P=2^m<K<2P$, $s=K-P$ and $b=\nu_2(K)$.
-Throughout, $K,m,d$ are integers. Unless otherwise stated, $m\ge2$ and $d\ge2m+4$.
+Throughout, $K,m,d$ are integers. Unless otherwise stated, $m\ge2$ and $d\ge2m+2$.
 Let $e=\mathbf 1_{\{K=2P-1\}}$. Section 2 defines the levels precisely.
 
 \begin{theorem}\label{thm:main}
@@ -97,7 +100,7 @@ Sections 3--7 prove Theorem~\ref{thm:main}. The known integer maximum \cite{sam,
  I_K=\frac{P^2+3s^2-3K+2}{6},\qquad
  B_K/I_K\longrightarrow 4/3 .
 \]
-All three simultaneous depths can grow as $(1/2-o(1))\log_2 N$. The gap survives rounding down $B_K$. For example $K=12$, $d=10$ gives $I_K=13$, $B_K=55/3$ and equality at depths $(4,4,2)$. This is a deterministic family of cubic objectives on the exact cardinality face.
+All three simultaneous depths can grow as $(1/2-o(1))\log_2 N$. The gap survives rounding down $B_K$. For example $K=12$, $d=8$ gives $I_K=13$, $B_K=55/3$ and equality at depths $(4,4,2)$. This is a deterministic family of cubic objectives on the exact cardinality face.
 
 \subsection*{Where the first loss occurs}
 The distinction between losing the pair bound and closing the whole
@@ -111,6 +114,17 @@ bits at $K\equiv2\pmod4$. Section 11 separates the latter optimum
 from the one obtained after adding matrix positivity of order three.
 Section 12 explains how a single round of integer cuts on a higher
 lift forces a positive defect independent of $d$.
+
+\subsection*{How much space is needed?}
+For fixed $K$, reducing the ambient dimension changes the answer even
+when the pair bound and the integer optimum stay fixed. The construction in Theorem~\ref{thm:main} requires $d\ge2m+2$, and no functional attains the same three
+depths below that dimension. Section~\ref{sec:dimension} proves this by
+showing that saturation forces rank moments after averaging. It also
+identifies a strict separation between orders two and three when more
+than half the space is selected. Section~\ref{sec:anchor-dimension}
+treats conditional moments. Two missing anchors give an obstruction
+that the divisibility test alone cannot detect. For $4\mid K$ the
+exact condition at two anchors is $N\ge3K+1$.
 
 \subsection*{Relation to prior work}
 The underlying extremum follows from the binary case of Samotij
@@ -304,7 +318,8 @@ For an unmodified set of size at most $r$, its rank is at most $m+1$ and (3) rea
 \[
  \sum_{i=0}^{r-p-1}(-1)^i\binom{r-p}{i} f_{p+i}.
 \]
-Consecutive absolute terms have ratio at most $rK/(N-K)<1$ under the dimension hypothesis. The sum is nonnegative, as is the all-positive mass zero. Thus $\A_r$ still attains $B_K$. At $K=7$ the modified four-sets are exactly the four independent points and the four-point zero-sum circuits. This smallest exceptional example falsifies a uniform first loss at $m+2$.
+Consecutive absolute terms have ratio at most
+$rK/(N-K)<(m+2)/(2^{m+1}-1)<1$ under the dimension hypothesis. The sum is nonnegative, as is the all-positive mass zero. Thus $\A_r$ still attains $B_K$. At $K=7$ the modified four-sets are exactly the four independent points and the four-point zero-sum circuits. This smallest exceptional example falsifies a uniform first loss at $m+2$.
 
 \textbf{Joint constraint.} The extra level disappears in the presence of $\M_{m+1}$. If one common functional attains equality under both tests, the null-vector argument proves (6) for $|J|=m+1$ as well, using a multiplier of degree $m$. Nonnegative atoms of size $m+2$ then make (1) impossible. This explains why separate and simultaneous thresholds must be distinguished.
 
@@ -316,7 +331,7 @@ Put $\theta=s/P$. Direct subtraction gives
 \]
 The limiting expression is maximal at $\theta=1/3$, by
 $4(1+3\theta^2)-3(1+\theta)^2=(1-3\theta)^2$.
-For $m\to\infty$, set $d=2m+4$, $u=\lceil\log_2 m\rceil$ and
+For $m\to\infty$, set $d=2m+2$, $u=\lceil\log_2 m\rceil$ and
 \[
  K=2^m+2^{m-u}\lfloor 2^u/3\rfloor .
 \]
@@ -1038,7 +1053,435 @@ original cubic formulation. Merely rounding the pair bound can be weaker.
 For $K=5$ the atom model $\A_3$ attains $B_K=2$, an integer, while
 (G) forces strict loss. No second rounding of (G) is used.
 
-\subsection*{Limitations and open questions}
+\section{A sharp dimension threshold for matrices}
+\label{sec:dimension}
+The ambient dimension in Theorem~\ref{thm:main} is needed even if we
+discard the atom and conditional tests. To see this we first show that
+saturation fixes the entire averaged moment matrix, including entries
+above the diagonal degrees.
+
+\begin{theorem}\label{thm:dimension}
+Let $2^m<K<2^{m+1}\le N=2^d$, $m\ge2$ and $t\ge2$.
+The matrix relaxation $\M_t$ attains $B_K$ if and only if
+\[
+   t\le m+1,\qquad d\ge\max\{2t,m+t\}.
+\]
+Whenever equality is possible the unique invariant functional at equality
+is (2) through degree $2t$. In particular, the least $d$ permitting
+joint attainment at $(r,t,h)=(m+1,m+1,b)$ is $2m+2$.
+\end{theorem}
+
+\begin{proof}
+Suppose a feasible functional attains $B_K$. For distinct nonzero
+$u,v$ put $w=u+v$. By the squared differences in Section~3,
+$x_u(x_v-x_w)$ is a null vector. For a set $J$ of at most $t$ nonzero
+points containing $u,v$, put $T=J\setminus\{u,v\}$. Boolean reduction gives
+\[
+ \E[(x_T x_u(x_v-x_w))^2]
+ =\E[(x_u(x_v-x_w))\,x_T(x_v-x_w)]=0.
+\]
+The second factor on the right has degree at most $t-1$.
+The squared norm is zero even if $w\in T$. Thus the row for $J$ equals
+the row obtained by replacing $v$ by $w$ and removing duplicates.
+This equality also holds for columns.
+
+For any set $S$ of at most $2t$ points, we can put any two designated
+members in one factor of a product $x_S=x_J x_{J'}$ with both degrees
+at most $t$. The row equality therefore allows the same replacement
+in $S$. If the set is dependent, take a minimal dependent subset.
+Adding one of its vectors to another produces a shorter dependence
+or a duplicate. Repetition removes a vector while preserving the span
+and the moment. This reduces any such moment to that of a basis of
+its span. After averaging over invertible binary maps, each basis
+moment depends only on the dimension $j$. By (1) on independent
+sets of size $j<\min(d,2t)$ these moments are $f_j$, starting at $f_0=1$.
+
+If $d<2t$, apply (1) to an entire basis. Every extension has rank $d$,
+so $(N-K)f_d=0$. No numerator in (2) vanishes at a nonpower.
+Thus $d\ge2t$. For $t\ge m+2$ the diagonal on an independent
+$(m+2)$-set would be $f_{m+2}<0$. Hence $t\le m+1$.
+
+Now suppose $d<m+t$. Take $j=d-m+1$, which lies between $2$ and $t$.
+Section~4 gives the eigenvalue
+\[
+ p_{2j,j}=\frac{\prod_{i<j}(K-2^i)(N-2^iK)}{\prod_{i<2j}(N-2^i)}
+\]
+on the kernel of the inclusion matrix from $j$-spaces to
+$(j-1)$-spaces. The ratio of the number of columns to the number of rows
+is $(2^{d-j+1}-1)/(2^j-1)>1$, by counting incident pairs and using
+$d\ge2j$. The kernel is nonzero. Every factor $K-2^i$ is positive.
+Exactly the last factor $N-2^{j-1}K$ is negative, contradicting positivity.
+
+Conversely, under both dimension bounds we have $2^{t-1}<K$
+and $2^{t-1}K<N$. All the coefficients $p_{2j,j}$ needed in
+the induction in Section~4 are positive for $1\le j\le t$.
+The extension identities there only use ranks through $2t\le d$.
+Thus (2) gives a feasible matrix with the required objective.
+For $t=m+1$ the larger dimension bound is $2m+2$.
+Sections~3--5 already give joint attainment there.
+\end{proof}
+
+For $K=12$ this separates two effects. Order four cannot attain the
+pair bound at $N=128$, even though $N>2^3 K$. Rank seven already
+fills the ambient space. At $N=256$ order four and the other two
+tests in Theorem~\ref{thm:main} admit the common value $55/3$.
+
+\subsection*{The dense range}
+In this subsection take $N=2^d\ge8$ and $N/2<K<N$, so that
+$P=N/2$. Put $q=N-K$ and write $z_i=1-x_i$, with $z_0=0$ and
+$z_S=\prod_{i\in S}z_i$.
+
+\begin{theorem}\label{thm:dense}
+The optimum equals $I_K$ at every level of $\A_r$ and $\HH_h$,
+starting at $r=3$ and $h=0$, and at every level $\M_t$ with $t\ge3$.
+In all these cases a feasible functional is optimal exactly when
+$\E[z_L]=0$ for every line $L$. The integer maximizers are precisely
+the complements in $V$ of sum-free $q$-sets.
+At $\M_2$ the optimum equals $I_K$ for $q=1$ and strictly exceeds
+$I_K$ for every $2\le q<N/2$.
+\end{theorem}
+
+\begin{proof}
+Each nonzero point belongs to $(N-2)/2$ lines and each distinct nonzero pair belongs to one.
+Expanding the missing-line products and applying (1) gives
+\[
+ \sum_L \E[z_L]
+ =\frac{(N-1)(N-2)}6-\frac{N-2}2(K-1)+\binom{K-1}2-\Lambda
+ =I_K-\Lambda .
+\]
+Every summand is nonnegative by the three-bit atom test or by
+$\E[z_L]=\E[z_L^2]$ at matrix order at least three. A subset of
+$V\setminus\{0\}$ is sum-free exactly when it contains no line.
+Any $q$ points of $\{i:\xi(i)=1\}$ for a nonzero binary linear form
+$\xi$ are sum-free. This proves attainment and both equality criteria.
+In fact every available $\E[z_S]$ with $S\supseteq L$ also vanishes
+at equality. For atoms this follows by marginalization. For matrices
+$z_L$ is a null vector, so $\E[z_J]=0$ whenever $L\subseteq J$ and
+$|J|\le t$. Each such $z_J$ is itself null and can be paired with
+any monomial of degree at most $t$, covering all $|S|\le2t$.
+This characterizes the optimal face within each test without assuming
+a common distribution for its moments.
+
+\medskip\noindent
+\textbf{Order two.}
+The change to $z$ preserves the degree filtration. In these variables
+(1) requires $\sum_{i\ne0}\E[z_S z_i]=q\E[z_S]$ through $|S|=3$.
+For $q=1$ the sum of all pair moments is $\binom q2=0$.
+They are nonnegative diagonal entries, so all pair rows vanish and
+all missing-line moments are zero.
+
+Assume $2\le q\le P-1$. Use the block $G$ indexed by unordered
+pairs of distinct nonzero points, with $G_{ef}=\E[z_{e\cup f}]$.
+It suffices to check positivity of this block. Indeed the sum of
+pair rows incident to $i$ equals $q-1$ times the singleton row of
+$i$, and the sum of singleton rows equals $q$ times the constant
+row. Both identities follow from the degree-three multipliers
+allowed in (1), and they hold for columns as well.
+
+Begin with the genuine distribution obtained by choosing a uniformly
+random nonzero linear form $\xi$ and then a uniformly random $q$-set
+of missing points in $H_\xi=\{i:\xi(i)=1\}$. Call its pair block
+$G_0$. All missing-line moments vanish. We first establish two
+properties of any $c\in\ker G_0$, writing $c_{ij}=c_{\{i,j\}}$.
+They are
+\[
+ \sum_{j\ne0,i}c_{ij}=0,\qquad c_{ij}=c_{i,i+j}
+ \quad (i,j\ne0,\ i\ne j).
+\]
+Indeed the sum of the pair coefficients on every $q$-subset of
+every $H_\xi$ vanishes, since the expected square of this sum is
+zero. Summing over $q$-subsets shows that the pair sum on $H_\xi$
+and on $H_\xi\setminus\{i\}$ is zero for $i\in H_\xi$. Each pair
+of the respective set occurs equally often and at least once,
+using $2\le q\le P-1$. Subtraction gives
+$\sum_{j\in H_\xi\setminus\{i\}}c_{ij}=0$.
+Averaging over $\xi(i)=1$ gives the first property, since every
+other nonzero point occurs with probability $1/2$. Averaging instead
+over $\xi(i)=\xi(j)=1$ gives
+\[
+ 0=c_{ij}+\tfrac12\sum_{v\notin\Span\{i,j\}}c_{iv},
+\]
+as $i+j$ is excluded. The first property now gives the second.
+Consequently $c$ is constant on the three pairs of each line.
+The sum of $c$ over pairs completed by any given point is zero,
+since it is half the incident sum at that point. The total pair
+sum is also zero.
+
+\medskip\noindent
+\textbf{A perturbation.}
+Keep the moments of degrees zero through two unchanged.
+In the order of the pair-block formula in the appendix, let
+$a,b$ denote increments on a line and on an independent triple.
+Let $A,B,C$ denote increments on a four-set containing a line,
+a four-set summing to zero, and an independent four-set, respectively.
+Multiply all increments by the same $\varepsilon>0$ and use
+\[
+ (a,b,A,B,C)=(4-N,\ 1,\ 3-q,\ 4(q+5-N),\ 4).
+\]
+The class for $C$ is empty at $N=8$. The cardinality equations for
+a pair, a line and an independent triple reduce respectively to
+\[
+ a+(N-4)b=0,\qquad (N-4)A=(q-3)a,\qquad
+ 3A+B+(N-8)C=(q-3)b .
+\]
+For the last equation the three pair sums create lines, the sum
+of all three points creates a zero-sum four-set, and the remaining
+extensions are outside the span. The displayed increments satisfy
+all three equations.
+
+Write the new pair block as $G_0+\varepsilon D$. For
+$c\in\ker G_0$ and $e=\{i,j\}$ put $k=i+j$ and $u=c_e$.
+The sums of $c_f$ over $f$ for which $e\cup f$ has the five
+types above are
+\[
+ (2u,\ -4u,\ -4u,\ -u,\ 6u).
+\]
+Indeed the two touching pairs on the line have value $u$ each.
+The incident sums at $i,j$ give $-4u$ on the other touching pairs.
+Among disjoint pairs creating a line, those containing $k$ sum
+to $-2u$ by the incident sum at $k$. Those completed by $i$ or
+by $j$ sum to $-u$ each, after excluding the touching pair in
+each class. These three classes are disjoint and exhaustive.
+The disjoint pairs completed by $k$ sum to $-u$ after excluding
+$e$. The last value follows from the total pair sum, including
+$c_e=u$. This counting also holds when the last class is empty,
+in which case it forces $u=0$.
+Thus on $\ker G_0$ the operator $D$ acts by the scalar
+\[
+ 2a-4b-4A-B+6C=2N-4>0.
+\]
+Symmetry of $D$ makes the orthogonal complement invariant as
+well. There $G_0$ is positive definite, so for all sufficiently
+small $\varepsilon>0$ the new block is positive semidefinite.
+The perturbation is therefore feasible for $\M_2$.
+It makes each $\E[z_L]=\varepsilon(4-N)<0$, which gives
+$\Lambda>I_K$ by the first identity.
+\end{proof}
+
+\section{Ambient dimension for conditional quadratic moments}
+\label{sec:anchor-dimension}
+
+In this section assume $5\le K<N=2^d$,
+with $K$ not a power of two. The construction of Section~5 selects at
+most one coset of $U$ in each coset of $W$. Two negative anchors show
+why this restriction can cost ambient dimension.
+
+\begin{theorem}\label{thm:anchor-dimension}
+The following conditions are necessary and sufficient for attaining $B_K$.
+\[
+\begin{array}{c|c}
+ \HH_1 & 2\mid K,\quad N\ge 2K\\
+ \HH_2 & 4\mid K,\quad N\ge 3K+1 .
+\end{array}
+\]
+Both criteria are unchanged upon adding $\M_2$.
+For $h\ge2$ a sufficient condition for $\HH_h\cap\M_2$ is
+\[
+ 2^h\mid K,\qquad N\ge 2^{h-2}(3K+1).
+\]
+In each sufficiency assertion the moments are given by (2) through
+all required degrees.
+\end{theorem}
+
+\subsection{The obstruction from two missing points}
+
+At equality all defects $x_u x_v(1-x_{u+v})$ have zero mass and
+retain it on fixing more bits within the available degree. We may
+average over invertible binary maps, carrying the conditional measures
+along. By (1) the nonzero point and distinct nonzero pair moments are
+$f_1,f_2$.
+Given a positive anchor $a$, every sample of positive mass is invariant
+under translation by $a$. Indeed, the two possible disagreements on
+each pair $\{v,v+a\}$ have zero mass by the defects, with the pair
+containing zero handled by the fixed bits. Given a negative anchor $a$,
+at most one point of each such pair is present. Both signs have positive
+mass. Hence $2\mid K$ and $N\ge2K$, with strict inequality in the latter
+condition since $K$ is a nonpower.
+
+In $\HH_2$ fix distinct nonzero anchors $a,b$, write $k=a+b$ and
+$W=\Span\{a,b\}$. Conditioning on both positive has mass $f_2>0$.
+The translation argument now applies to both directions, using at most
+four bits. Every sample is a union of cosets of $W$, so $4\mid K$.
+Every line has moment $f_2$, and (1) on $\{a,b\}$ gives the common
+independent triple moment $f_3$. For $v\notin W$ the double-positive
+measure therefore gives
+\[
+ \E[x_a x_b x_v x_{v+k}]=\E[x_a x_b x_v]=f_3 .
+\]
+
+Condition instead on both anchors negative, an event of mass
+\[
+ \tau=1-2f_1+f_2=\frac{(N-K)(N-K-1)}{(N-1)(N-2)}.
+\]
+Write $q=(f_1-f_2)/\tau=(K-1)/(N-K-1)$ for the conditional probability
+of $k$. No two selected points can differ by $a$ or $b$, again by the
+zero defects. Thus each coset of $W$ contains at most two selected
+points, and any two differ by $k$. Let $D$ count the doubly occupied
+cosets, including $W$ itself. A pair $\{v,v+k\}$ outside $W$ has
+conditional inclusion probability
+\[
+ \frac{f_2-2f_3+f_3}{\tau}
+ =\frac{q(K-2)}{N-4}.
+\]
+The lower bound on $D$ from the number of cosets, and its expectation
+from all the pairs, give
+\[
+ K-N/4\ \le\ \mathbb E[D]
+ =q+\frac{N-4}{2}\frac{q(K-2)}{N-4}=\frac{qK}{2}.
+\]
+Multiplication of the slack by $4(N-K-1)$ gives
+$(N-2K)(N-3K-1)$. Since $N>2K$, this proves necessity.
+
+\subsection{Realizing all signs}
+
+Use (2) through degree four. The assumptions in either row of the
+theorem give $N\ge16$, so (1) holds through this degree. We describe
+normalized laws for the specified anchors and assign each its mass
+from (2). Zero is always selected.
+
+For one anchor $a$, partition the points outside $\{0,a\}$ into pairs
+of difference $a$. On the positive event select $a$ and $K/2-1$
+whole pairs. On the negative event select one point from each of
+$K-1$ distinct pairs. Make all choices uniformly and the choices
+within pairs independently. There is room since $N\ge2K$.
+The point probabilities outside $\{0,a\}$ follow from the total size.
+Within a pair the joint probability is the point probability on the
+positive event and zero on the negative event, as required by the
+line moment $f_2$. All between-pair probabilities are equal, so the
+total number of selected pairs determines them by (1).
+
+For two anchors, the hypotheses imply $K\ge12$. Put $c=N/4-1$, the
+number of cosets outside $W$. We have $c\ge K/2$. All choices of
+cosets are uniform without replacement, and the placements within
+distinct chosen cosets are independent and uniform given their types.
+\begin{itemize}
+\item For $++$ take $W$ and $K/4-1$ whole outside cosets.
+\item For $+-$ take $\{0,a\}$ and a pair of difference $a$ in each of
+$K/2-1$ outside cosets. Interchange $a,b$ for $-+$.
+\item For $--$ take $\eta=x_k$ equal to one with probability $q$ and
+zero otherwise. This leaves $R_\eta=K-1-\eta$ points outside $W$.
+The feasible integer interval for $D$ is
+\[
+ d^-_\eta=\max\{\eta,K-N/4\}\ \le D\le\
+ d^+_\eta=K/2-1+\eta .
+\]
+Indeed, use $D-\eta$ outside cosets with a pair of difference $k$
+and $R_\eta-2(D-\eta)$ further cosets with a singleton.
+Nonnegative counts and their sum being at most $c$ give exactly
+the stated interval, nonempty for both values of $\eta$.
+The mean of the lower endpoint is $K-N/4$ if $K>N/4$ and $q$
+otherwise. It is at most $qK/2$ by the factorization above and
+$K\ge 2$. The mean of the upper endpoint is $K/2-1+q\ge qK/2$.
+Mix the two endpoint policies with a common mixing probability
+for both values of $\eta$ to obtain $\mathbb E[D]=qK/2$.
+\end{itemize}
+
+We verify the moments with the anchors fixed. Inside $W$ the only
+remaining bit is $x_k$, whose probabilities $1,0,0,q$ agree with
+(2) in the order $++,+-,-+,--$. All outside points have equal
+probability, fixed by the size and the mean of $x_k$. For $--$ the joint
+probability of $k$ and any outside point is $q(K-2)/(N-4)$, as
+required by $(f_2-f_3)/\tau$. For the other signs $x_k$ is constant.
+In a single outside coset the $++$ pair probabilities equal the point
+probability. For $+-$ this holds only at difference $a$, and the
+other two differences have probability zero. These are precisely the
+rank moments, since adding the second point to the first creates
+no rank increase in the presence of their difference. Equivalently,
+for $+-$ the numerators are $f_2-f_3,0,0$ at differences $a,b,k$,
+respectively. Interchanging the anchors proves $-+$.
+For $--$ only difference $k$ is possible and its probability is
+\[
+ \frac{\mathbb E[D]-q}{(N-4)/2}=\frac{q(K-2)}{N-4},
+\]
+as computed in the necessity proof. Across distinct outside cosets
+all pairs have a common probability in the construction. Their
+projections are independent in $V/W$, so their prescribed probabilities
+are also constant. Subtraction from the total pair count, fixed by
+(1), proves equality.
+
+Summing the unnormalized measures over omitted signs supplies all
+smaller conditioning events. An atom on at most $h+2$ bits for
+$h=1,2$ is obtained by fixing at most $h$ bits and integrating at most
+two remaining literals. This proves the required atom positivity.
+Thus, for example, $K=20,N=64$ permits equality although $N<4K$,
+whereas $K=12,N=32$ excludes it although $N>2K$.
+
+\subsection{Lifting the two-anchor laws by a linear section}
+
+Suppose $h\ge2$, $2^h\mid K$ and $N\ge 2^{h-2}(3K+1)$. Use (2)
+through degree $h+2$, which is at most $d$ since $K\ge 3\cdot 2^h$.
+Fix an event on at most $h$ anchors. Set aside at most two anchors
+so the remaining ones span a space $W$ of dimension $w\le h-2$.
+Give each $U\le W$, $j=\dim U$, the probability $p_{w,j}$ of (3).
+These weights are positive by the bounds on $K,N$.
+On $V/W$ use the rank functional and two-anchor measures just proved
+for
+\[
+ K'=K/2^j,\qquad N'=N/2^w .
+\]
+Indeed $K'$ is a nonpower divisible by four and
+$N'\ge3K+1\ge3K'+1$. Write $z$ for the quotient bits, with $z_0=1$.
+
+Choose uniformly a linear right inverse $\sigma:V/W\to V/U$ of the
+natural projection. For fixed $U,\sigma$ substitute
+\[
+ x_v=\mathbf 1_{\{v+U=\sigma(v+W)\}}\,z_{v+W}.
+\]
+This selects precisely $U$ inside $W$ and lifts every selected quotient
+point to one coset of $U$. The lifted size is $2^j K'=K$.
+Inside anchors now have deterministic bits. The remaining anchor
+conditions reduce to constants and at most two quotient bits. Merge
+repeated conditions and assign zero measure to any conflict. Use the
+\emph{unnormalized} quotient measure for the resulting event, lift it
+by the substitution, and average over $U,\sigma$. This weighting
+accounts for the probability of the event itself.
+
+For fixed $U,\sigma$ the quotient measure integrates any product of
+at most two substituted bits to the quotient functional applied to
+that product times the substituted anchor event. This also holds for
+a conflict, since the event then reduces to zero. Expand this last
+expression by linearity. Each original monomial $x_S$ has at most
+four points outside $W$. Put $L=\Span(S)$ and
+$a=\dim((W+L)/W)$. All the section constraints for $S$ can hold only
+if $L\cap W\le U$. Under that condition they prescribe a unique
+section on the projected $a$-space. Extending a basis shows that
+their probability is $2^{-(w-j)a}$, since each independent image
+has $2^{w-j}$ possible lifts. Multiplying by the quotient moment gives
+\[
+ 2^{-(w-j)a}\prod_{i<a}\frac{K'-2^i}{N'-2^i}
+ =\prod_{i<a}\frac{K-2^{j+i}}{N-2^{w+i}}
+ =\frac{p_{w+a,j+a}}{p_{w,j}} .
+\]
+For each compatible $U$ the unique subspace of $W+L$ containing $L$
+and meeting $W$ in $U$ is $U+L$. Thus summing over $U$ with weights
+$p_{w,j}$ gives $f_{\dim L}$ by the restriction identity of (3).
+This argument uses the signed identity on $W+L$ and needs positive
+sampling weights only on $W$. By linearity the lifted measures have
+the required event masses and quadratic integrals, independently of
+the choice of anchors set aside. Splitting off up to $h$ literals
+of any atom of size at most $h+2$ proves $\A_{h+2}$ as well.
+
+\subsection{Adding the second moment matrix}
+
+In every construction above $N\ge16$ and $N>2K$. For clarity, index
+the pair block of (2) by two-dimensional spaces, since all pairs
+spanning the same space give identical rows. With $R$ the incidence
+matrix of nonzero points against these spaces and $J$ the all-ones
+matrix, the block is
+\[
+ (f_2-3f_3+2f_4)I+(f_3-f_4)R^\top R+f_4 J .
+\]
+The first two coefficients are $p_{4,2}$ and $f_3(N-K)/(N-8)$,
+both nonnegative. Thus the block is nonnegative on the orthogonal
+complement of the constants. Its row sum is $B_K f_2$ by (1), since
+each two-dimensional space has six ordered bases. This handles the
+constant direction even if $f_4<0$. Restoring all repeated pair rows
+and columns preserves positivity. The singleton rows are sums of
+incident pair rows divided by $K-2$, and the constant row is the sum
+of the singleton rows divided by $K-1$, again by (1). The same holds
+for columns, proving $\M_2$ and completing the theorem.
+
+\section{Limitations and open questions}
 For any fixed labeling of items by distinct nonzero binary vectors,
 if at most $K-1$ can be chosen then the sum of products over any subfamily of
 lines is bounded by $I_K$. One can pad to $K-1$ selected points and use
@@ -1051,6 +1494,8 @@ here whether the logarithmic factor in the loss bounds for $\A$ and $\M$
 is necessary. For $\HH_h$ with $h\ge3$ the coset of zero may obstruct
 equality in more ways than a single missing point. Determining its exact cost
 and the interaction with the next matrix order would extend Theorem~\ref{thm:exact}.
+The sufficient dimension for $h\ge3$ in Theorem~\ref{thm:anchor-dimension}
+has no matching necessity proof here.
 
 \appendix
 \section{Attainment at two anchors}
