@@ -40,3 +40,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R8 prospective comparison complete
 
 [Protocol, decisions, audit and resource closeout](03_diagnosis/batch_008_r08_code/results.md). The one authorized scientific roster is finished. Conditional evidence favors stopping over exhaustive calibration. Replaying whole-record stopping closes most of the gap. There is no authority to repeat this cohort, train or open another one. Journal clearance requires exact-version review. The remaining compute balance is not exhausted.
+
+## R8 review closeout
+
+[Local revision and decision](03_diagnosis/batch_008_r08_code/final_review.md) and [verified review receipts](03_diagnosis/batch_008_r08_code/final_review_receipts.json). Both reviews of 5665d91d advise against OR submission. The local revision bbcb8437 adds the zero-setup price bound, proof sensitivity, paired intervals, and a check of rank evidence under record loss. These are conditional diagnostics on the existing data. No new scientific or external calls were made. The only approved pilot is closed and the eight-round controller is on hold. Further replicated calibration trials would require a new sample and compute decision. No journal sign-off.

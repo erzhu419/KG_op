@@ -1,0 +1,135 @@
+{
+  "local_sha256": {
+    "main.pdf": "5b1ea79b5bf7a5980de938468afe51175a1fedd029627e41ca55d46386933105",
+    "replication_package.zip": "76a612d2550175d5cb3b34544b86f0e46f328869f8655ca81288c458738ecd20",
+    "manuscript_source.zip": "0be5ff3dfe79a48cf2f09ae35ea5812528266d3b59fa3a529c9a17ab37ee3794"
+  },
+  "externally_reviewed": false,
+  "posthoc": {
+    "posthoc_whole_records": {
+      "direct": {
+        "records": [
+          10,
+          17,
+          5
+        ],
+        "calls": 3,
+        "cost_s": 83.77311097458005,
+        "loss_s": 61.302693653541304,
+        "minus_partial_s": 2.639894172005974,
+        "cost_sensitivity": {
+          "absolute_tolerance": 2.9103830456733704e-11,
+          "idx": 9,
+          "records": [
+            10,
+            17,
+            5,
+            23,
+            25,
+            49,
+            4
+          ]
+        }
+      },
+      "full": {
+        "records": [
+          10,
+          17,
+          5,
+          23,
+          25,
+          49,
+          4
+        ],
+        "calls": 26,
+        "cost_s": 32.97012836486101,
+        "loss_s": 58.733005176841594,
+        "minus_partial_s": 0.07020569530626375
+      }
+    },
+    "posthoc_prices": {
+      "common_per_job_s": 52.06863553868607,
+      "global_first_loss_s": {
+        "grid_proxy": 82.06863553868607,
+        "direct": 107.07938042414996,
+        "full": 86.55901797659075,
+        "partial": 82.63285204515947
+      },
+      "first_possible_against_30": {
+        "direct": 165,
+        "full": 114,
+        "partial": 106
+      },
+      "whole_stopping_share": 0.9687580275676702,
+      "shared_service_saving_s": 0.12266116779452811,
+      "partial_vs": {
+        "whole_bisection": {
+          "saving_s": 0.07020569530626138,
+          "nominal_target_95_s": [
+            -0.16610423986080014,
+            0.3065156304733229
+          ]
+        },
+        "grid_proxy": {
+          "saving_s": 0.8946210267022253,
+          "nominal_target_95_s": [
+            -0.1845977566734175,
+            1.9738398100778682
+          ]
+        }
+      }
+    },
+    "posthoc_witness_proxy": {
+      "loss_s": 59.557420508237556,
+      "full": {
+        "saving_s": -2.9790894322407766,
+        "first_horizon": 143,
+        "tie_bad_price_s": -112.99629274755728
+      },
+      "partial": {
+        "saving_s": 0.8946210267022252,
+        "first_horizon": 19,
+        "tie_bad_price_s": 72.94180928170681
+      }
+    },
+    "target_vectors_verified_1pct": 47,
+    "inner_set_certificate": {
+      "full": {
+        "rank": 58,
+        "index": 9,
+        "gamma": 3.3,
+        "ignored_inversions": 1,
+        "single_record_losses_tolerated": 60,
+        "arbitrary_records_withheld": 1,
+        "included_witnesses": 53,
+        "included_exclusions": 102,
+        "upper_at_most": 60,
+        "lower_at_least": 4
+      },
+      "whole": {
+        "rank": 58,
+        "index": 9,
+        "gamma": 3.3,
+        "ignored_inversions": 0,
+        "single_record_losses_tolerated": 57,
+        "arbitrary_records_withheld": 0,
+        "included_witnesses": 13,
+        "included_exclusions": 13,
+        "upper_at_most": 60,
+        "lower_at_least": 3
+      },
+      "partial": {
+        "rank": 58,
+        "index": 9,
+        "gamma": 3.3,
+        "ignored_inversions": 0,
+        "single_record_losses_tolerated": 0,
+        "arbitrary_records_withheld": 0,
+        "included_witnesses": 7,
+        "included_exclusions": 14,
+        "upper_at_most": 58,
+        "lower_at_least": 3
+      }
+    }
+  }
+}
