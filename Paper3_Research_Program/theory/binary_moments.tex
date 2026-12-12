@@ -662,7 +662,7 @@ Color a pair of ordinary points in one coset of $W$ by their sum, which
 is $i$, $j$ or $k$. Each color is a perfect matching of the four points.
 In particular the $i$ and $j$ edges together form a square.
 
-Write $g=K-2=4s$, and in a sample with the two anchors selected put
+Write $g=K-2$, and in a sample with the two anchors selected put
 $q=x_k$. There are $L=g-1-q$ selected ordinary points. Let $T_{ij}$ be the
 sum of $x_u x_v$ over the ordinary edges of colors $i,j$. If a square
 has $l$ occupied vertices it contributes at most $l$ edges, and at most
@@ -771,7 +771,7 @@ Write $w=u+v$, $d_{uv}=x_u x_v(1-x_w)$, $e=x_u x_v x_w$ and
  h_a=x_a-x_{a+u}-x_{a+v}+x_{a+w},\qquad
  P_w=\tfrac14\sum_a h_a^2=K-r_u-r_v+r_w .
 \]
-The last identity uses translation and the cardinality row. Rotating the
+The last equality is understood inside $\E$ after multiplication by any polynomial of degree at most five. Translation reduces it to the cardinality row (1). Rotating the
 roles gives $P_u,P_v$. We first record three identities, where the sums
 incorporate $\E$,
 \begin{align*}
@@ -1088,7 +1088,7 @@ constant vector. It is invariant, as multiplication by $Z^\top Z$ sends
 $P^\top,F^\top$ respectively to $2(P+F)^\top,(P+F)^\top$.
 The restriction to $U^\perp$ is positive by the first two coefficients.
 On $U$, use the singletons $x_i$ and the counts $T_i$ of selected pairs
-completed by $i$. Their sums are constant, respectively $g+1$ and
+completed by $i$. Modulo the cardinality rows their sums are respectively $g+1$ and
 $g(g+1)/2$. Put $n=N-1$ and $q_0=(n-1)/2$. Then
 \[
  \ell[T_i]=q_0,\quad \ell[x_iT_i]=q_0a,\quad
