@@ -114,6 +114,57 @@ def _lookup(row, cells):
     return cell
 
 
+def _core_identity(sv, aud, row):
+    slot = int(row["selected_slot"]) if row["selected_slot"] else None
+    choices = sv["shortlist_policies"]
+    roles = sv["shortlist_roles"]
+    dimension = int(row["policy_dim"])
+    _require(dimension == sv["policy_dim"] == aud["policy_dim"] and dimension > 0
+             and all(len(x) == dimension for x in choices), "Historical policy dimension")
+    _require(len(choices) == len(roles) and choices and choices[0] == sv["primary_policy"]
+             and roles == aud["shortlist_roles"]
+             and slot == sv["selected_slot"] == aud["selected_slot"]
+             and row["selected_role"] == sv["selected_role"] == aud["selected_role"]
+             and (slot is not None) == sv["certified"] == (sv["deployed_policy"] is not None),
+             "Historical nomination mismatch")
+    if slot is not None:
+        _require(0 <= slot < len(choices) and sv["deployed_policy"] == choices[slot]
+                 and roles[slot] == row["selected_role"], "Historical selection mismatch")
+
+
+def _core_metrics(cell, row, aud):
+    """Cross-check raw outcomes against pinned columns before any cache insertion."""
+    n = 8000 if cell.family == GRID else 2000
+    dep, law = aud["deployed_audit"], aud["verif_law_audit"]
+    certified = aud["certified"]
+    _require((dep is not None) == certified and (law is not None) == (certified and cell.family == GRID),
+             "Unexpected deployed or verification-law audit")
+    for key in ("primary_audit", "anchor_audit", "deployed_audit", "verif_law_audit"):
+        val = aud[key]
+        if val is None:
+            continue
+        split = "verification" if key == "verif_law_audit" else "audit"
+        _require(val["audit_split"] == split and val["n_audit_samples"] == n and
+                 type(val["mc_violation_count"]) is int and
+                 val["mc_violation_count"] / n == val["mc_violation_prob"], "Invalid raw audit counts")
+    if certified and aud["selected_slot"] == 0:
+        _require(all(aud["primary_audit"][k] == dep[k] for k in
+                     ("mc_objective_mean", "mc_violation_count", "mc_violation_prob")),
+                 "Primary policy disagrees with its own deployment")
+    op = dep if certified else aud["anchor_audit"]
+    _require(op["mc_objective_mean"] == aud["status_quo_loss"] == float(row["status_quo_loss"]),
+             "Operating cost mismatch")
+    if certified:
+        _require(dep["mc_objective_mean"] == float(row["certified_deployed_mc_obj"])
+                 and dep["mc_violation_prob"] == float(row["deployed_mc_viol_prob"])
+                 and dep["safety_audit_class"] == row["safety_audit_class"], "Invalid deployment metrics")
+    else:
+        _require(not row["certified_deployed_mc_obj"] and not row["deployed_mc_viol_prob"],
+                 "Abstention recorded as deployment")
+    _require(law["mc_violation_prob"] == float(row["verif_law_mc_viol_prob"]) if law else
+             not row["verif_law_mc_viol_prob"], "Verification-law rate mismatch")
+
+
 def _core(index, cells):
     for name, (sha, manifest, count) in META_PINS.items():
         directory = ART / name
@@ -138,6 +189,8 @@ def _core(index, cells):
                      and aud["status_quo_loss"] == float(row["status_quo_loss"])
                      and aud["primary_audit"]["mc_objective_mean"] == float(row["primary_slot0_mc_obj"]),
                      f"Core result mismatch {job}")
+            _core_identity(sv, aud, row)
+            _core_metrics(cell, row, aud)
             anc = aud["anchor_audit"]
             index.anchor(cell, float(row["anchor_mc_obj"]), float(row["anchor_mc_viol_prob"]))
             index.check_anchor(cell, anc["mc_objective_mean"], anc["mc_violation_prob"])
@@ -150,6 +203,12 @@ def _core(index, cells):
                 index.add(cell, sv[role+"_policy"], split, val["mc_objective_mean"], val["mc_violation_prob"], src)
 
 
+def _fac_metrics(stabilize, compact, second):
+    _require(compact["execution_code_sha256"] == c.SEALED and
+             stabilize([t for t, _ in second]) == compact["items"],
+             "FAC receipts differ from pinned compact inputs")
+
+
 def _fac(index, cells):
     b = e._plan_b()
     c.checked(b.__file__, "c2f062bf24a59c276eda29469d6e1a641214bd60f8bd0da51d8690974a1c01c0")
@@ -157,6 +216,11 @@ def _fac(index, cells):
     rev = ART / "v2_or_rev13_exact_pairing_v1"
     first = b._validate_full_stage_with_shas(path, "stage1", rev, c.SEALED)
     second = b._validate_full_stage_with_shas(path, "stage2", rev, c.SEALED, s1_shas=[sha for _, sha in first])
+    from .analysis import COMPACT
+    cpath = path / "plan_b_facsize_compact_inputs.json"
+    compact = json.loads(c.checked(cpath, COMPACT))
+    index.record(cpath, COMPACT)
+    _fac_metrics(b._stabilize, compact, second)
     for stream, (s, ss), (t, ts) in zip(b.build_roster(), first, second, strict=True):
         cell = cells["FACSIZE-Ext", stream["target_idx"], stream["rep_seed"]]
         index.record(b.stage_item_path(path, "stage1", stream), ss)
@@ -172,6 +236,22 @@ def _fac(index, cells):
                 index.add(cell, r["deployed_policy"], "audit", v["sq_loss"], v["deployed_viol"], src)
 
 
+def _fair_choice(search, decision, k):
+    if k:
+        nominee = search["fair_nominees"][k]["policy"]
+    else:
+        _require(len(search["shortlist"]) == 1, "B1b shortlist")
+        nominee = search["shortlist"][0][1]
+    _require(decision["deployed_policy"] == (nominee if decision["certified"] else None),
+             "B1 deployment does not match nominee")
+
+
+def _fair_metrics(row, a):
+    _require(a["deployed_mc_obj"] == a["status_quo_loss"] == float(row["status_quo_loss"])
+             and a["deployed_mc_viol_prob"] == float(row["deployed_mc_viol_prob"])
+             and a["safety_audit_class"] == row["safety_audit_class"], "B1 deployment mismatch")
+
+
 def _fair(index, cells):
     for lane, sha in FAIR.items():
         ledger = ART / B1 / f"{lane}_paired_rows.csv"
@@ -185,12 +265,17 @@ def _fair(index, cells):
             path = stages / (lane+"_audit") / f"{i:03d}.json"
             src = path.relative_to(ART).as_posix()
             vpath = stages / (lane+"_verify") / path.name
-            v, t = index.read(vpath), index.read(path)
+            spath = stages / (lane+"_search") / path.name
+            s, v, t = index.read(spath), index.read(vpath), index.read(path)
+            _require(v["search_receipt_sha256"] == t["search_receipt_sha256"] ==
+                     index.files[spath.relative_to(ART).as_posix()] and s["cell_id"] == v["cell_id"]
+                     and s["idx"] == i and s["execution_code_sha256"] == c.SEALED, "B1 search provenance")
             _require(t["verify_receipt_sha256"] == index.files[vpath.relative_to(ART).as_posix()]
                      and v["execution_code_sha256"] == t["execution_code_sha256"] == c.SEALED
                      and v["cell_id"] == t["cell_id"] and v["idx"] == t["idx"] == i, "B1 provenance")
             for k in (("253", "260") if lane == "b1a" else (None,)):
                 a, r = (t["arms"][k], v["arms"][k]) if k else (t, v)
+                _fair_choice(s, r, k)
                 row = paired.pop((t["cell_id"], a["arm"]))
                 cell = _lookup(row, cells)
                 _require(a["certified"] == r["certified"] == (row["certified"] == "True")
@@ -198,7 +283,7 @@ def _fair(index, cells):
                          and t.get("audit_seed", cell.audit_seed) == cell.audit_seed, "B1 decision")
                 if a["certified"]:
                     x = r["deployed_policy"]
-                    _require(a["deployed_mc_viol_prob"] == float(row["deployed_mc_viol_prob"]), "B1 risk")
+                    _fair_metrics(row, a)
                     index.add(cell, x, "audit", a["deployed_mc_obj"], a["deployed_mc_viol_prob"], src)
                     if cell.family == GRID:
                         _require(a["verif_law_viol_prob"] == float(row["verif_law_viol_prob"]), "B1 Grid law")
@@ -238,8 +323,6 @@ def prepare(directory):
         for path, pin in files.items():
             c.checked(c.ROOT / path, pin)
     c.checked(ART / "v2_or_rev10_or_complete_v1/facsize_prior_default.pkl", c.FAC_PRIOR)
-    c.checked(ART / c.FAC / "plan_b_facsize_compact_inputs.json",
-              "24860b0b723b3bb30ffec3c1ee594ccd9490406bc2b6c86fd03986db16f0e4f1")
     cells = {(x.family, x.index, x.rep_seed): x for group in c.LEDGER for x in c.cells(group)}
     index = Index()
     _core(index, cells)

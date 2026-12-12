@@ -110,3 +110,58 @@ class TestHistory(unittest.TestCase):
             with self.assertRaises(ValueError):
                 h.prepare(self.folder)
         self.assertFalse(any(self.folder.iterdir()))
+
+    def test_pinned_metrics_reject_first_seen_corruption(self):
+        from copy import deepcopy
+        m = h._measure(8000, "audit", 2., .01)
+        a = dict(certified=True, selected_slot=0, primary_audit=m.copy(), deployed_audit=m.copy(),
+                 anchor_audit=m.copy(), verif_law_audit=h._measure(8000, "verification", 2., .03),
+                 status_quo_loss=2.)
+        row = dict(status_quo_loss="2", certified_deployed_mc_obj="2", deployed_mc_viol_prob=".01",
+                   verif_law_mc_viol_prob=".03", safety_audit_class=m["safety_audit_class"])
+        h._core_metrics(self.grid, row, a)
+        for slot, field in (("deployed_audit", "mc_objective_mean"), ("primary_audit", "mc_violation_count"),
+                            ("verif_law_audit", "mc_violation_prob"), ("anchor_audit", "n_audit_samples")):
+            bad = deepcopy(a)
+            bad[slot][field] = 0
+            with self.assertRaises(ValueError):
+                h._core_metrics(self.grid, row, bad)
+        for key in ("deployed_mc_viol_prob", "verif_law_mc_viol_prob", "certified_deployed_mc_obj"):
+            with self.assertRaises(ValueError):
+                h._core_metrics(self.grid, dict(row, **{key: "0"}), a)
+        with self.assertRaisesRegex(ValueError, "own deployment"):
+            h._core_metrics(self.grid, row, dict(a, primary_audit=dict(m, mc_objective_mean=9.)))
+        fair = dict(deployed_mc_obj=2., status_quo_loss=2., deployed_mc_viol_prob=.01,
+                    safety_audit_class=m["safety_audit_class"])
+        h._fair_metrics(row, fair)
+        with self.assertRaises(ValueError):
+            h._fair_metrics(row, dict(fair, deployed_mc_obj=1.))
+
+    def test_fac_precision_and_stale_stage(self):
+        from .earlier import _projection
+        compact = dict(execution_code_sha256=c.SEALED, items=[dict(loss=1.23456789012, parent="sealed")])
+        raw = dict(loss=1.234567890121, parent="sealed")
+        def check(row):
+            h._fac_metrics(lambda x: _projection(x, 12), compact, [(row, "stub")])
+        check(raw)
+        for bad in (dict(raw, loss=1.25), dict(raw, parent="drift")):
+            with self.assertRaises(ValueError):
+                check(bad)
+
+    def test_nominee_and_slot_consistency(self):
+        roles = ["primary", "incumbent"]
+        sv = dict(policy_dim=1, selected_slot=1, selected_role=roles[1], shortlist_roles=roles,
+                  primary_policy=[.1], deployed_policy=[.2], certified=True,
+                  shortlist_policies=[[.1], [.2]])
+        row = dict(policy_dim="1", selected_slot="1", selected_role=roles[1])
+        audit = dict(policy_dim=1, selected_slot=1, selected_role=roles[1], shortlist_roles=roles)
+        h._core_identity(sv, audit, row)
+        for bad in (dict(sv, primary_policy=[.5]), dict(sv, deployed_policy=[.1]), dict(sv, selected_slot=0),
+                    dict(sv, policy_dim=2)):
+            with self.assertRaises(ValueError):
+                h._core_identity(bad, audit, row)
+        search = dict(fair_nominees={"253": dict(policy=[.2])}, shortlist=[("single", [.2])])
+        for k in (None, "253"):
+            h._fair_choice(search, sv, k)
+            with self.assertRaises(ValueError):
+                h._fair_choice(search, dict(sv, deployed_policy=[.3]), k)

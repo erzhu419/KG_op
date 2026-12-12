@@ -433,6 +433,27 @@ def _report(new, history, rosters):
         online=dict(new=_online(new), historical=_online(history)))
 
 
+def _reuse_sources(packets, metadata):
+    """Attribute logical draws by ultimate provenance. A historical hit stays historical."""
+    totals = {name: dict(operating=0, law=0) for name in
+              ("new", "historical", "within_batch", "anchor", "primary")}
+    for packet, meta in zip(packets, metadata, strict=True):
+        refs = iter(meta["audits"])
+        for req in packet["requests"]:
+            src = req["source"]
+            if src in ("cache", "new"):
+                ref = next(refs, None)
+                _require(ref and ref["key"] == req["key"] and ref["hit"] == req["cache_hit"]
+                         and type(ref["historical"]) is bool, "Missing audit origin")
+                if src == "cache":
+                    src = "historical" if ref["historical"] else "within_batch"
+                else:
+                    _require(not ref["historical"], "Historical audit billed as new")
+            totals[src]["law" if req["split"] == "verification" else "operating"] += req["n_eval"]
+        _require(next(refs, None) is None, "Unexpected audit origin")
+    return totals
+
+
 def _completed(store, seal):
     """Read only truth payloads and digest-bound stage metadata, never search payloads."""
     e._scheduled()
@@ -482,7 +503,11 @@ def _completed(store, seal):
              and e._sum([g["logical"] for g in groups.values()]) == logical
              and paid["verification"] == sum(r.verification for r in rows), "Unallocated charges")
     store._live()
-    return rows, dict(stages=fees, logical=logical, physical=paid, groups=groups,
+    sources = _reuse_sources(packets, metadata["truth"])
+    for k in ("operating", "law"):
+        _require(sum(v[k] for v in sources.values()) == logical[k] and sources["new"][k] == paid[k],
+                 "Audit origins do not reconcile")
+    return rows, dict(stages=fees, logical=logical, physical=paid, groups=groups, audit_origins=sources,
                       historical_law_objective_not_retained=omitted)
 
 

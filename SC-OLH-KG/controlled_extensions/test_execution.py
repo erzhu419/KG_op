@@ -315,6 +315,18 @@ class Execution(unittest.TestCase):
         self.assertEqual(self.db.status("source_fit")["claimed"], [0])
         self.assertEqual(self.worker.fits, 1)
 
+    def test_lost_paid_search_has_no_finite_reported_upper(self):
+        self.through("search")
+        self.db._dir("search", 0).rename(self.root / "lost-paid")
+        state = self.db.status("search")
+        self.assertEqual(state["claimed"], [0])
+        self.assertEqual(state["unaccounted"], [0])
+        self.assertIsNone(state["recorded_physical"])
+        self.assertIsNone(state["unresolved_upper"])
+        self.assertIsNone(state["physical_upper"])
+        self.assertEqual(state["known_lower_bound"]["search"], 272)
+        self.assertIsNone(state["unfinished"][0]["recorded_physical"])
+
     def test_audit_key_collision_rejected_before_compute(self):
         path = self.db._dir("truth", 0)
         path.mkdir()
@@ -348,13 +360,30 @@ class SchedulerMetadata(unittest.TestCase):
         with self.assertRaises(ValueError):
             e._validate_indices([1, 4, 1], 784)
 
+    def test_every_cli_requires_scheduling(self):
+        with patch.dict(e.os.environ, {}, clear=True), patch.object(e, "Store") as store:
+            for name in ("init", "describe", "status", "run", "seal", "verify"):
+                argv = [name, "--root", "placeholder"]
+                if name == "init":
+                    argv += ["--historical", "index", "--historical-sha", "sha"]
+                else:
+                    argv += ["--run-sha", "sha", "--stage", "search"]
+                if name in ("describe", "run", "seal"):
+                    argv += ["--parent", "sha"]
+                if name == "verify":
+                    argv += ["--seal", "sha"]
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "scheduleurm"):
+                    e.main(argv)
+            store.assert_not_called()
+            store.create.assert_not_called()
+
     def test_scheduleurm_markers(self):
         env = dict(SCHEDULEURM_TASK_ID="stub", CUDA_VISIBLE_DEVICES="",
-                   OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+                   OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", NUMEXPR_NUM_THREADS="1")
         with patch.dict(e.os.environ, env), patch.object(e.socket, "gethostname", return_value="node006.test"):
             self.assertEqual(e._scheduled(), dict(node="node006", task="stub"))
             for change in ({"SCHEDULEURM_TASK_ID": ""}, {"CUDA_VISIBLE_DEVICES": "1"},
-                           {"OPENBLAS_NUM_THREADS": "2"}):
+                           {"OPENBLAS_NUM_THREADS": "2"}, {"NUMEXPR_NUM_THREADS": "2"}):
                 with patch.dict(e.os.environ, change), self.assertRaises(ValueError):
                     e._scheduled()
 

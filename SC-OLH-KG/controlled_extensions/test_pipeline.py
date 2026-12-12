@@ -103,5 +103,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(report["physical"], dict(search=272, verification=480, operating=10000, law=0))
             self.assertEqual(report["logical"], dict(search=272, verification=480, operating=20000, law=8000))
             self.assertEqual(report["historical_law_objective_not_retained"], 1)
+            self.assertEqual(report["audit_origins"]["historical"], dict(operating=10000, law=8000))
+            self.assertEqual(report["audit_origins"]["new"], dict(operating=10000, law=0))
             self.assertEqual(rows[0].law_prob, .01)
             self.assertEqual(rows[1].telemetry, (60, 60, 60))

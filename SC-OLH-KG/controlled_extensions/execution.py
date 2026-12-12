@@ -35,7 +35,7 @@ from . import stages as s
 CAMPAIGN = c.ROOT / "paper_artifacts/v2_or_controlled_ab_v1"
 ORDER = ("source_fit", *s.ORDER)
 COST = ("search", "verification", "operating", "law")
-THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
 
 
 def _require(condition, message):
@@ -282,7 +282,8 @@ class Attempt:
         raw = (slot / "complete.json").read_bytes()
         meta = json.loads(raw)
         _require(_json(meta["request"]) == _json(req), "Audit request collision")
-        self.refs.append({"key": key, "sha256": _sha(raw), "hit": hit})
+        self.refs.append({"key": key, "sha256": _sha(raw), "hit": hit,
+                          "historical": meta["historical"]})
         return pickle.loads(c.checked(slot / "audit.pkl", meta["sha256"])), hit
 
     def finish(self, payload, counts, fees, reused):
@@ -466,6 +467,8 @@ class Store:
             _require(req["key"] == key and _hash(slot / "audit.pkl") == cache["sha256"]
                      and (slot / "claimed.json").read_bytes() == slot.with_suffix(".started").read_bytes() == witness,
                      "Damaged audit")
+            _require(type(cache["historical"]) is bool and ref["historical"] is cache["historical"],
+                     "Audit origin differs from sealed cache")
             paid = not cache["historical"] and cache["owner"] == path.name
             _require(ref["hit"] == (not paid), "Invalid audit ownership")
             if paid:
@@ -537,16 +540,23 @@ class Store:
 
     def status(self, stage):
         buckets = {"pending": [], "claimed": [], "failed": [], "complete": []}
-        fees, uncertain, unfinished = [], [], []
+        fees, uncertain, unfinished, unknown = [], [], [], []
+        sealed = (self.root / stage / "seal.json").exists()
         for job in self.jobs(stage):
             i = job["index"]
             path = self._dir(stage, i)
             state = ("failed" if (path / "failed.json").exists()
                      else "complete" if (path / "complete.json").exists()
-                     else "claimed" if path.exists() or path.with_suffix(".started").exists()
+                     else "claimed" if sealed or path.exists() or path.with_suffix(".started").exists()
                      else "pending")
             buckets[state].append(i)
             if state != "pending":
+                if not (path / "claimed.json").is_file() or not path.with_suffix(".started").is_file():
+                    unknown.append(i)
+                    unfinished.append(dict(index=i, state=state, recorded_physical=None,
+                                           unresolved_upper=None, pending_request=None, seconds=None,
+                                           error="Missing attempt or claim witness"))
+                    continue
                 meter = Meter.read(path)
                 fees.append(meter.completed)
                 uncertain.append(meter.unresolved)
@@ -560,16 +570,19 @@ class Store:
                                            unresolved_upper=meter.unresolved, pending_request=meter.pending,
                                            seconds=failure.get("seconds"), error=failure.get("kind")))
         return dict(stage=stage, stopped=(self.root / "STOP").exists(), **buckets,
-                    recorded_physical=_sum(fees), unresolved_upper=_sum(uncertain),
-                    physical_upper=_sum(fees + uncertain), unfinished=unfinished,
-                    failed_seconds=sum(r["seconds"] for r in unfinished if r["state"] == "failed"))
+                    unaccounted=unknown, known_lower_bound=_sum(fees),
+                    recorded_physical=None if unknown else _sum(fees),
+                    unresolved_upper=None if unknown else _sum(uncertain),
+                    physical_upper=None if unknown else _sum(fees + uncertain), unfinished=unfinished,
+                    failed_seconds=None if unknown else sum(r["seconds"] for r in unfinished if r["state"] == "failed"))
 
     def describe(self, stage, parent):
         self._live()
         self._parents(stage, parent)
         jobs = self.jobs(stage)
         state = self.status(stage)
-        _require(not state["claimed"] and not state["failed"], "Unfinished attempts require review")
+        _require(not state["claimed"] and not state["failed"] and not state["unaccounted"],
+                 "Unfinished attempts require review")
         return dict(state, jobs=jobs, n_jobs=len(jobs), indices=list(range(len(jobs))),
                     parent=parent, run_sha=self.run_sha)
 
@@ -650,6 +663,7 @@ def main(argv=None):
         if name == "verify":
             p.add_argument("--seal", required=True)
     args = parser.parse_args(argv)
+    _scheduled()
     if args.action == "init":
         report = Store.create(args.root, args.historical, args.historical_sha)
     else:

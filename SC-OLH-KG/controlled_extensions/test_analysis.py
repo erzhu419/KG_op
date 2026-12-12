@@ -56,7 +56,7 @@ def grid_packet():
                   primary_slot0_mc_obj=2., certified_deployed_mc_obj=2., deployed_mc_viol_prob=.01,
                   verif_law_mc_viol_prob=.02, counts=counts.copy(), fees=fees.copy(), requests=reqs, steps=[])
     meta = dict(counts=counts.copy(), fees=fees.copy(),
-                audits=[dict(key=r["key"], hit=r["cache_hit"]) for r in reqs])
+                audits=[dict(key=r["key"], hit=r["cache_hit"], historical=False) for r in reqs])
     return packet, arm, cell, dict(selected=0, certified=True, verification=240), counts, meta, 3.
 
 
@@ -195,6 +195,19 @@ class Analysis(unittest.TestCase):
             seals["source_fit"][0]["parent"] = "changed"
             with self.assertRaisesRegex(ValueError, "Wrong initial"):
                 a._completed(store, "truth")
+
+    def test_ultimate_audit_sources_are_disjoint(self):
+        packet, _, _, _, _, meta, _ = grid_packet()
+        within = a._reuse_sources([packet], [meta])
+        self.assertEqual(within["within_batch"]["operating"], 8000)
+        self.assertEqual(within["new"]["law"], 8000)
+        meta["audits"][0]["historical"] = True
+        old = a._reuse_sources([packet], [meta])
+        self.assertEqual(old["historical"]["operating"], 8000)
+        self.assertEqual(old["within_batch"]["operating"], 0)
+        meta["audits"][1]["historical"] = True
+        with self.assertRaisesRegex(ValueError, "billed"):
+            a._reuse_sources([packet], [meta])
 
     def test_fallback_threshold_differs_from_changed_query(self):
         arm = c.FALLBACK[1]
