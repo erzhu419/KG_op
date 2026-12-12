@@ -20,6 +20,27 @@ def check_bounds(ref, status, upper, lower):
     return l > u
 
 
+def score_envelope(records, omit_inversions=False):
+    """First feasible mask under the conservative reference cutoff, not the best true-gap mask."""
+    bounds = []
+    for _, ref, (initial, final, probes), *_ in records:
+        lo, hi = 0, initial
+        for m, elapsed, status, u, lower in probes:
+            inverted = check_bounds(ref, status, u, lower)
+            if omit_inversions and inverted:
+                # Use independent feasible solutions and exclusions at the actual queried masks.
+                continue
+            if status == "proven_excluded":
+                lo = max(lo, m+1)
+            elif status == "found":
+                hi = min(hi, m)
+        require(0 <= lo <= hi <= initial < len(GRID), "Contradictory mask evidence")
+        require(omit_inversions or hi == final, "Upper envelope changed")
+        bounds.append((lo, hi))
+    low, high = (sorted(vals)[57] for vals in zip(*bounds))
+    return dict(rank58=[GRID[low], GRID[high]], closed=sum(x == y for x, y in bounds))
+
+
 def verify():
     raw = (DATA/"probe_timing.json").read_bytes()
     require(sha256(raw).hexdigest()=="1cd26292e5c180c542e33226d4a63dbcafd5433decaba859dfb2d7f11d5d47f6",
@@ -76,7 +97,16 @@ def verify():
             checked += 1
     require(inversions == {"found": 1, "proven_excluded": 40} and late_lp_exclusions == 4,
             "Numerical or deadline sensitivity changed")
-    return dict(inversions=dict(inversions), late_lp_exclusions=late_lp_exclusions,
+    envelopes = {}
+    for i, expected in enumerate(((2.9, 3.3), (4.4, 5.8), (3.8, 3.8), (1.6, 2.5), (1.9, 3.3), (1.9, 2.9))):
+        subset = rows[60*i:60*(i+1)]
+        full = score_envelope(subset)
+        clean = score_envelope(subset, omit_inversions=True)
+        require(full["rank58"] == clean["rank58"] == list(expected), "Direct score envelope changed")
+        envelopes["_".join(map(str, ids[60*i][:2]))] = dict(all=full, without_inversions=clean)
+    require(sum(f["all"]["closed"] for f in envelopes.values()) == 314 and
+            sum(f["without_inversions"]["closed"] for f in envelopes.values()) == 299, "Closure mismatch")
+    return dict(score_envelope=envelopes, inversions=dict(inversions), late_lp_exclusions=late_lp_exclusions,
                 probes=sum(totals.values()), totals=dict(totals), overdue=dict(delayed),
                 changed_rows=changed, unchanged_ranks=checked)
 

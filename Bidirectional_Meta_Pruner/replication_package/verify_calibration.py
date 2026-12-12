@@ -8,6 +8,7 @@ import math
 DATA = Path(__file__).resolve().parent / "data"
 GRID = (0.4, 0.7, 1.0, 1.3, 1.6, 1.9, 2.2, 2.5, 2.9, 3.3, 3.8, 4.4, 5.0, 5.8, 6.8, math.inf)
 DIGEST = "75b084f3280f22e31095db4d783ae9531718b865e898868f5531ee22bba57b57"
+PADDING_DIGEST = "91f384923da0fef38ae683c194d07ec60bce539829abea5b8cd254d11dabcbbe"
 
 
 def require(test, reason):
@@ -81,6 +82,43 @@ def audit(rows, diag, family, archive, manifest):
                 recorded_s_used=sum(walls[i] for i in used), recorded_s_total=sum(walls))
 
 
+def audit_padding(rows, summary, diag, manifest):
+    """Bound free corrections from order statistics without estimating missing scores."""
+    family, a = rows[0][:2]
+    path = f"study2_confirm_v2p1_{family}/stage2/archive_{a}_loc.pkl"
+    k, n = summary["order_statistic_k"], summary["n_cal"]
+    require((summary["family"],summary["archive"],summary["sha256"],k,n) ==
+            (family,a,manifest[path],58,len(rows)), "Wrong witness order statistic")
+    w = summary["q_hat"]
+    u, z = [r[4] for r in rows], [r[5] for r in rows]
+    full = len(GRID)-1
+    # A non-full initial mask requires a verified witness. Here these account
+    # for every finite score, so the full entries must all be unverified.
+    require(summary["n_infinite"] == u.count(full) and summary["n_finite"] == n-u.count(full)
+            and all(y == full for x,y in zip(u,z) if x == full), "Witness counts changed")
+    require(w == diag["gamma_witness_eb"] and 0 < w < math.inf, "Wrong continuous cutoff")
+    # Retention requires max wrong log odds < g - eps. The stored score adds
+    # 2 eps, with 0 for no errors. Use 3 eps as a conservative envelope for
+    # that difference including binary64 rounding. Rank commutes with rounding
+    # onto the grid, so it suffices to check the endpoints at rank k.
+    eps = 1e-9
+    def grid_index(score):
+        return next(i for i,g in enumerate(GRID) if g-eps > score)
+    b = sorted(u)[k-1]
+    require(min(y-x for x,y in zip(GRID,GRID[1:])) > 3*eps and
+            grid_index(w) == grid_index(max(0.,w-3*eps)) == b, "Padding can change rank")
+    # At most one step per finite row can be free. At the boundary, at
+    # least n-k+1 rows must stay at or above b even after depadding.
+    spare = sum(x >= b for x in u)-(n-k+1)
+    singles = sum(x == b and y == b-1 for x,y in zip(u,z))
+    extra = max(0, singles-spare)
+    large = sum(x-y >= 2 for x,y in zip(u,z))
+    improved = sum(x > y for x,y in zip(u,z))
+    return dict(finite=summary["n_finite"], continuous=w, unpadded_grid=GRID[b],
+                two_or_more_steps=large, extra_by_rank=extra,
+                strict_after_free_correction_bounds=[large+extra, improved])
+
+
 def verify():
     b = (DATA/"calibration_indices.json").read_bytes()
     require(sha256(b).hexdigest() == DIGEST, "Projection changed")
@@ -90,6 +128,10 @@ def verify():
     manifest = dict(s.split()[::-1] for s in raw.decode().splitlines())
     rows = json.loads(b)
     require(len(rows) == 360, "Incomplete calibration packet")
+    raw = (DATA/"witness_padding.json").read_bytes()
+    require(sha256(raw).hexdigest() == PADDING_DIGEST, "Witness summary changed")
+    summaries = json.loads(raw)
+    require(len(summaries) == 6, "Missing witness summaries")
     report = {}
     for j, family in enumerate(("mmcn_p1", "mcnf_b")):
         for a in range(3):
@@ -97,6 +139,7 @@ def verify():
             key = f"{family}_archive_{a}"
             diag = json.loads((DATA/"stage2_diag"/(key+"_diag.json")).read_bytes())
             report[key] = audit(rows[start:start+60], diag, family, a, manifest)
+            report[key]["padding"] = audit_padding(rows[start:start+60], summaries[3*j+a], diag, manifest)
     return report
 
 

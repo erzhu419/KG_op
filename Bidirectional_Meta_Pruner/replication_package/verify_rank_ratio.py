@@ -233,6 +233,47 @@ def audit_prices(chunk, k, timing):
                 prefix_min_probe_s=opt_s)
 
 
+def audit_topology():
+    """Replay the held-out topology with the same ordinals and unit probe prices."""
+    from verify_diagnostics import PACKET_SHA, pinned, digest
+    packet = json.loads(pinned("diagnostics.json", PACKET_SHA))
+    rows, cut = packet["cal"], packet["cutoff"]
+    k = cut["k"]
+    require(len(rows) == cut["n_cal"] == 60 and k == 58
+            and cut["cal_sha256"] == digest(rows, True)
+            and [r["i"] for r in rows] == list(range(len(rows))), "Topology calibration roster")
+    u = [r["idx_wit"] for r in rows]
+    v = [r["best_idx"] for r in rows]
+    paths = [probe_path(x, y, [(p["grid_idx"], p["probe_status"]) for p in row["probes"]])
+             for x, y, row in zip(u, v, rows)]
+    q, used = resolve_rank(u, k, v.__getitem__)
+    trace = []
+
+    def reveal(i, depth):
+        trace.append((i, depth))
+        return paths[i][depth][1:]
+
+    ans, depths = priced_rank(u, k, lambda i, t: t, reveal)
+    opt = certificate_cost(u, v, k, paths)
+    active = [i for i, x in enumerate(u) if x >= q]
+    require(ans == q == cut["idx_wit"] == cut["best_idx"] == 15 and u == v
+            and [(i, x) for i, x in enumerate(u) if x != q] == [(50, 13)],
+            "Topology fallback changed")
+    expected = [(i, t) for t in (1, 2, 3) for i in active] + [(i, 4) for i in used]
+    require(used == [0, 1, 2] and trace == expected and opt == 12, "Topology tie order")
+    whole = [p for i in used for p in rows[i]["probes"]]
+    prefix = [rows[i]["probes"][t-1] for i, t in trace]
+    all_probes = [p for row in rows for p in row["probes"]]
+    require(len(whole) == opt and len(prefix) == sum(depths) == 180 and len(all_probes) == 240,
+            "Topology probe count")
+    return dict(cutoff=q, finite_ordinals=[i for i, x in enumerate(u) if x < q],
+                whole_ordinals=used, prefix_depths=depths, prefix_min=opt,
+                whole_probes=len(whole), prefix_probes=len(prefix), all_probes=len(all_probes),
+                whole_probe_s=sum(p["wall_sec"] for p in whole),
+                prefix_probe_s=sum(p["wall_sec"] for p in prefix),
+                all_probe_s=sum(p["wall_sec"] for p in all_probes))
+
+
 def verify():
     raw = (DATA/"calibration_indices.json").read_bytes()
     probes = (DATA/"probe_timing.json").read_bytes()
@@ -256,7 +297,7 @@ def verify():
         vals.append(dict(realized=str(ratio), fixed_q_worst=str(sharp), worst=str(worst),
                          costs=audit_prices(chunk, 58, timing)))
     return dict(cases=check_small(), price_cases=check_prices(), prefix_cases=check_prefixes(),
-                folds=vals)
+                folds=vals, topology=audit_topology())
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ def main():
     tree = ast.parse((PKG / ENTRY).read_text(encoding='utf-8'))
     files, = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
               and any(isinstance(x, ast.Name) and x.id == 'REQUIRED_FILES' for x in node.targets)]
-    if len(files) != 26:
+    if len(files) != 27:
         raise ValueError('Recheck the data roster')
     create(PKG, 'replication_package',
            [ENTRY, 'README.md', 'generate_figures.py', 'generate_paired_figure.py',

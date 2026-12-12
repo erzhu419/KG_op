@@ -53,6 +53,7 @@ REQUIRED_FILES = [
     "probe_timing.json",
     "sioux_topology.json",
     "calibration_indices.json",
+    "witness_padding.json",
     "first_receipts.json",
     "optionc_study2_global_holm_summary.json",
     "optionc_study2b_mmcn_confirmation_summary.json",
@@ -710,6 +711,9 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
         s1_120 = float(arch_costs["s1_120_refs_sec_exact"])
         s1_60 = float(arch_costs["s1_60_trn_refs_sec_exact"])
         s1b_warm = float(arch_costs["s1b_60_trn_warm_sec_exact"])
+        free_probe_net = (s1_120-s1_60+.5*s2a)/48
+        check_close(round(free_probe_net, 1), [48.0, 51.8][aid], 1e-9,
+                    f"EC.11 a{aid} additional cost per target at zero probe price")
 
         check_close(round(s1_120, 2), a_be["s1_120_refs_sec"], 1e-9, f"a{aid} s1_120")
         check_close(round(s1_60, 2), a_be["s1_60_trn_refs_sec"], 1e-9, f"a{aid} s1_60")

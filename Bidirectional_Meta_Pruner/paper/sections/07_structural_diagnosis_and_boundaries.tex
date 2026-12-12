@@ -22,15 +22,34 @@ The protected EB arm delivered 191 GOOD, no BAD or ambiguous claims and 97 abste
 Changing the marginal risk from $5\%$ to $4.9\%$ moves the calibration rank from 58 to 59. Three of the four deployed EB archives then fix nothing. Under the independent-draw conditions of Theorem~\ref{thm:retention}(b), requiring $95\%$ retention with $95\%$ confidence uses rank 60 and eliminates fixing in all four. No alternative times were measured. At the original rank and equal offline cost, adding $11.49$ seconds per non-global receipt for verification would erase EB's score advantage over retrieval on \texttt{MMCN\_P1} (EC Tables~\ref{ec:tab_receipt_scope} and~\ref{ec:tab_risk_steps}).
 \end{enumerate}
 
-\subsection{Comparator-Specific Projected Service-Score Crossovers}
+\subsection{What Must Be Paid Before Search?}
 
-To audit offline amortization transparently without conflating distinct comparators or resource streams, let $N_{a:b} \coloneqq (C_a - C_b) / (\bar{Y}_b - \bar{Y}_a)$ denote the \emph{projected service-score crossover} in target equivalents for any comparator $b$ with positive mean saving $\bar{Y}_b - \bar{Y}_a > 0$ (calling these projected service-score crossovers rather than CPU recovery counts because $Y_{\mathrm{primary}}$ censors uncertified outcomes at $30$\,s and compares distinct certificate tiers). While reference solves ($120$ sources per archive: $4{,}487$\,s and $4{,}896$\,s on \texttt{MMCN\_P1} Archives~0 and~1) and \texttt{OptSet} calibration probes ($157.2$\,s and $193.5$\,s) are measured per archive, offline neural arc-predictor training ran jointly across three archives ($764.2 / 3 = 254.7$\,s mean per archive covering both \texttt{Equiv} and \texttt{EB}), and recurrent gap-predictor training likewise ran across three archives ($372.0 / 3 = 124.0$\,s covering both \texttt{CS-Cold} and \texttt{CS-WarmLocPred}). Attributing $50\%$ or $100\%$ of joint training therefore represents explicit allocation scenarios, both reported in Electronic Companion Section~\ref{ec:economics} (Table~\ref{ec:tab_breakeven}) for \texttt{OptSet-Coord-EB} and \texttt{CS-WarmLocPred}.
+Let $C_a$ be offline cost in seconds and $\bar Y_a$ the mean service score. Valuing each second equally, a policy $a$ with a positive saving over $b$ crosses over at $(C_a-C_b)/(\bar Y_b-\bar Y_a)$ future targets. This projection assumes the observed means persist. EC Table~\ref{ec:tab_breakeven} allocates half or all of joint training to each policy.
 
-On \texttt{MMCN\_P1}, the cleanest economic result is the incremental payback of Corollary~\ref{cor:optset_loc}'s added calibration probes directly over matched \texttt{Witness-Coord-EB} (which uses the identical reference archive and trained ensemble): the extra $157.2$\,s (Archive~0) and $193.5$\,s (Archive~1) of restricted probing cross over in $26$ whole target equivalents ($25.4$) on Archive~0 and $56$ whole target equivalents ($55.3$) on Archive~1. Against \texttt{Cold-Start} under the 50\% training split, \texttt{OptSet-Coord-EB} crosses over in $18.2$ (Archive~0) and $29.7$ (Archive~1) targets when the reference archive is already sunk from routine operations ($26.4$ and $41.5$ under 100\% joint-training attribution), or $305.5$ and $482.6$ targets including full 120-instance archive construction. Against \texttt{Nearest-Context} when \emph{both} methods bear their own reference construction costs ($120$ vs.\ $60$ training references), \texttt{OptSet-Coord-EB} crosses over in $187.5$ (Archive~0) and $278.6$ (Archive~1) targets ($197.3$ and $291.8$ under 100\% training attribution; versus $363.6$ and $542.2$ if \texttt{OptSet} alone is charged gross cost). By contrast, \texttt{CS-WarmLocPred} requires $1{,}985$ / $1{,}147$ incremental targets ($5{,}539$ / $2{,}984$ full) against \texttt{Cold-Start} under the 50\% split (and $2{,}135$ / $1{,}218$ incremental under 100\% attribution, adding $189.4$\,s per archive). On \texttt{MCNF\_B}, \texttt{OptSet-Coord-EB} yields negative mean savings against \texttt{Cold-Start}, \texttt{Nearest-Context}, and \texttt{CS-WarmLocPred} in both archives, indicating that localization offers no advantage over those baselines on the tested \texttt{MCNF\_B} archives under the $30$\,s service score.
+On the consolidation graph, the incremental offline charges of EB over the continuous witness are $157.2$ and $193.5$ seconds. The observed differences between these two complete policies imply crossovers at 26 and 56 whole targets. Only the first archive covers its added cost in 48 targets. One policy uses a continuous score and the other a grid, so we cannot assign that difference to probing alone.
+
+Against retrieval, suppose each method builds its own archive and EB pays half the training cost. Even if probing were free, the difference in reference and training costs per target would be $(C_{120}-C_{60}+C_{\rm train}/2)/48$, or $48.0$ and $51.8$ seconds. No improvement on a score bounded by 30 can cover either charge. With actual probes the projected crossovers are $187.5$ and $278.6$ targets. On the general network EB already loses to retrieval before offline costs.
+
+\begin{center}
+\centering
+\textbf{Decisions under the observed conditions}\par\smallskip
+\small
+\begin{tabular}{@{}p{.31\linewidth}p{.63\linewidth}@{}}
+\toprule
+Requirement & Consequence in the archived cases \\
+\midrule
+Global proof on delivery & Retrieval retains 69 of 96 consolidation claims. EB retains none.\\
+Nominal marginal risk of 4.9\% & Three of four active EB archives fix no arcs.\\
+Build for 48 future jobs & On consolidation, extra offline cost alone rules out a net gain over retrieval at equal prices.\\
+Reuse an existing archive & At the original 5\% level, EB beats retrieval on consolidation. Retrieval wins on the general network.\\
+Acquire only the cutoff & Partial queries use 102 versus 145 probes over six archives, but 180 versus 12 on the separate topology.\\
+\bottomrule
+\end{tabular}
+\end{center}
 
 \subsection{Three-Regime Empirical Synthesis and Operational Boundaries}
 
-Figure~\ref{fig:fig3}(a) synthesizes all three investigated MILP settings (two older non-MILP pre-expansion micro-diagnostics---chance-constrained simulation residual and 56-dimensional trajectory planning---stopped cleanly at pre-specified gates and are documented in Electronic Companion Section~\ref{ec:boundaries}):
+Figure~\ref{fig:fig3} compares methods within each problem class. The first study times the first claim. The second also charges for failing the reference audit.
 
 \begin{figure}[t]
 \centering
@@ -41,8 +60,11 @@ Figure~\ref{fig:fig3}(a) synthesizes all three investigated MILP settings (two o
 
 \begin{itemize}
 \item \textbf{Tight Native LP Relaxations (Study~1 CFLP; 48-instance diagnostic LP gap $\le 1.30\%$):} For positive $0 < L_0 \le z^\star \le U$ with $g_L = (z^\star - L_0)/z^\star$ and $g_U = (U - z^\star)/z^\star$, certifying gap $r$ requires $g_U \le r - (1+r)g_L$ plus timely arrival of $U$ and $L_0$. Tight relaxations leave ample margin for fast deterministic global proof once an accurate warm start arrives; zero-training equivariant retrieval shows no detected pooled speed difference versus aggregate localization ($5.41$\,s vs.\ $5.14$\,s, $p = 0.442$) while preserving deterministic global guarantees.
-\item \textbf{Loose LP Relaxations with High Binary Uncertainty (Study~2A \texttt{MCNF\_B}; mean reference-relative LP gap $12.08\%$, OOF binary accuracy $76.6\%$--$80.5\%$):} Loose LP relaxations alone are insufficient to favor pre-search localization on our tested benchmarks. Under high binary uncertainty, valid conformal calibration safely fixes only $2.4/60$ arcs on average ($0/48$ BAD per archive); sparse fixing combined with the stricter restricted tolerance $\varepsilon_R = 1/102 \approx 0.98\%$ (which reverts to full-domain $2\%$ on unprotected arms only when zero arcs are fixed) is consistent with restricted solving trailing full-domain \texttt{Nearest-Context} ($23.08$\,s) and \texttt{CS-WarmLocPred} ($23.91$\,s) on the tested archives under the $30$\,s policy---noting explicitly that Study~2 does not causally isolate tolerance, prediction accuracy, demand structure, and topology.
-\item \textbf{Loose LP Relaxations with Predictable Structural Backbones (Study~2B \texttt{MMCN\_P1}; mean reference-relative LP gap $8.42\%$, OOF binary accuracy $93.9\%$--$94.4\%$):} Here full-domain deterministic dual bounds stall, and pre-search \texttt{OptSet-Loc} fixes $68.9/110$ ($62.7\%$) for \texttt{EB} and $73.8/110$ ($67.0\%$) for zero-arc-ID \texttt{Equiv} ($0/48$ BAD per archive for \texttt{EB}, $2/48$ and $0/48$ for \texttt{Equiv}), reducing the service score by $59\%$--$67\%$ over deterministic, retrieval, calibrated-LP, and conformal-stopping baselines and saving $4.85$\,s ($-38.5\%$) in the prespecified secondary contrast against matched single-witness calibration.
+\item \textbf{General network.}
+The reference-relative LP gap averages $12.08\%$ and out-of-fold binary accuracy ranges from $76.6\%$ to $80.5\%$. EB fixes $2.4/60$ arcs on average. When at least one arc is fixed, the tighter restricted tolerance $1/102$ may offset the saving from a smaller domain.
+
+\item \textbf{Consolidation network.}
+The LP gap averages $8.42\%$ and out-of-fold accuracy ranges from $93.9\%$ to $94.4\%$. EB fixes $68.9/110$ arcs on average and the equivariant predictor fixes $73.8/110$. Here the improvement in the service score accompanies earlier discovery. The equivariant arm has the lowest mean score and two BAD claims.
 \end{itemize}
 
 These two selected generators confound topology, demand, predictability, and fixing intensity. The realized fixing rates ($62.7\%$ and $3.9\%$) describe the targets. They cannot serve as advance selection criteria. LP gaps, out-of-fold accuracy, and fixing rates measured on historical tasks could guide a future choice between retrieval and localization. Such a rule still needs independent evaluation.

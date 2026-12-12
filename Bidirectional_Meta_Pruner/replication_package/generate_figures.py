@@ -69,8 +69,9 @@ def save_both(fig: plt.Figure, stem: str, out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = out_dir / f"{stem}.pdf"
     png_path = out_dir / f"{stem}.png"
-    fig.savefig(pdf_path, dpi=300)
-    fig.savefig(png_path, dpi=220)
+    padding = .14 if stem.startswith(("fig3_", "fig4_")) else mpl.rcParams["savefig.pad_inches"]
+    fig.savefig(pdf_path, dpi=300, pad_inches=padding)
+    fig.savefig(png_path, dpi=220, pad_inches=padding)
     plt.close(fig)
     return pdf_path, png_path
 
@@ -276,9 +277,9 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
         for xi, val in zip(pos, values):
             if np.isfinite(val):
                 ax1.text(xi, val+.7, f"{val:.1f}", ha="center", va="bottom",
-                         rotation=90, color=color, size=8.5)
+                         rotation=62, color=color, size=8.6)
             else:
-                ax1.text(xi, 1, "N/A", ha="center", rotation=90, color=C_SLATE)
+                ax1.text(xi, 1, "N/A", ha="center", rotation=62, color=C_SLATE)
     ax1.set_xticks(x, regimes)
     ax1.set_xlim(-.51, 2.51)
     ax1.set_ylim(0, 33)
@@ -328,9 +329,9 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
             ax2.add_patch(mpatches.Rectangle((j, i), 1, 1, facecolor=color, edgecolor="white", lw=1.4))
             ax2.text(j+.5, i+.5, f"{rate:.1f}", va="center", ha="center",
                      color="white" if rate >= 25 else "#182E40", weight="bold" if rate > 5 else "normal")
-    fig.text(.53, .11, "* Worst shift. Bold exceeds 5% (ID level).", size=8.5)
+    fig.text(.53, .116, "* Worst shift. Warm colors and bold > 5%.", size=8.6)
     if max(series[0] for series in (mm_id_bad, mc_id_bad, mm_ood_bad, mc_ood_bad)) == 0:
-        fig.text(.53, .036, "EB+B0   0.0% across all 6 slices", color=C_GREEN, weight="bold")
+        fig.text(.53, .046, "EB+B0   0.0% across all 6 slices", color=C_GREEN, weight="bold")
 
     return save_both(fig, "fig3_three_regime_and_safety", out_dir)
 

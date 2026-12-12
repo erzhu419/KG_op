@@ -125,7 +125,13 @@ def service_sensitivity(blocks):
         audit_slope = (control["non_global_issued"]-eb["non_global_issued"])/96
         # Difference as a function of the three prices, each centred at 30.
         gains = mean(diffs)
-        comparisons[arm] = dict(score_s=gains, execution_s=control["wall_s"]-eb["wall_s"],
+        # Point-mean sensitivity only. The statistical tests always use the original service endpoint.
+        v25 = None
+        if (blocks[0]["network"] == "mmcn_p1" and arm in ("Nearest-Context", "CS-WarmLocPred")):
+            check((control["non_global_issued"], eb["non_global_issued"]) == (0, 95), "Audit counts")
+            v25 = (.75*control["score_s"]-eb["score_s"])*96/95
+            check(round(v25, 3) == (6.663 if arm == "Nearest-Context" else 6.572), "25 percent sensitivity")
+        comparisons[arm] = dict(extra_audit_for_25pct_s=v25, score_s=gains, execution_s=control["wall_s"]-eb["wall_s"],
                                 common_n=len(common), common_s=mean(common) if common else None,
                                 common_contribution_s=sum(common)/96,
                                 other_contribution_s=gains-sum(common)/96, slopes=slopes,

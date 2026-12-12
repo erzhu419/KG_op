@@ -52,9 +52,9 @@ def draw(data, out, pilots):
         ax.set_axisbelow(True)
         ax.grid(axis="y", color="#e1e6ea", linewidth=.55)
         ax.axhline(0, color="#536371", linewidth=.85)
-        for values, (name, color, line, marker) in zip(result[family], styles):
+        for j, (values, (name, color, line, marker)) in enumerate(zip(result[family], styles)):
             ax.plot(range(1, 49), values, color=color, ls=line, lw=1.45, marker=marker,
-                    markevery=(0, 5), markersize=3, label=name)
+                    markevery=(2*j, 6), markersize=3.5, markerfacecolor="white", label=name)
         ax.set_title(title, loc="left", fontsize=9.5, pad=5, fontweight="bold")
         ax.set(xlim=(0, 49), ylim=(-31, 31), xticks=[1, 12, 24, 36, 48],
                yticks=range(-30, 31, 15))
@@ -66,6 +66,6 @@ def draw(data, out, pilots):
     axes[0].set_ylabel("Control − refined (s)", fontsize=9)
     fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=3,
                frameon=False, fontsize=8.9, handlelength=2.4, columnspacing=1.7, borderpad=.08)
-    fig.text(.54, .009, "Rank of paired score difference within each comparison",
+    fig.text(.54, .027, "Rank within each control (equal ranks can represent different targets)",
              ha="center", va="bottom", fontsize=8.9)
     return save_both(fig, "fig4_paired_scores", out)
