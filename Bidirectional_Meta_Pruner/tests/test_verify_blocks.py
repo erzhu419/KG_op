@@ -128,6 +128,12 @@ class VerifyBlocks(unittest.TestCase):
         self.assertEqual([result["contrasts"][k]["wins"] for k in ("whole", "grid")], [4, 3])
         d = result["diagnostics"]
         self.assertEqual(len(d["posthoc_bad_claims"]), 1)
+        diagnostic = d["posthoc_index_sensitivity"]
+        self.assertEqual(diagnostic["blocks"], [0, 2, 4])
+        self.assertEqual([x["hypothetical_index"] for x in diagnostic["rows"]], [11, 5, 12, 6, 2])
+        self.assertEqual(diagnostic["hypothetical_initial_grid"], [12, 11, 15, 12, 15, 15, 15, 12])
+        self.assertEqual(diagnostic["strict_win_ceiling_holding_other_blocks_fixed"],
+                         {"whole": 7, "grid": 6})
         bad = d["posthoc_bad_claims"][0]
         self.assertEqual((bad["block"], bad["i"]), (1, 37))
         self.assertEqual(bad["lower"], bad["upper"])

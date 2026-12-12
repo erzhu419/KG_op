@@ -474,6 +474,35 @@ def bad_claims(data):
     return result
 
 
+def inversion_sensitivity(data, contrasts):
+    """Post hoc index calculation, with no new probe or service outcomes.
+
+    For otherwise rejected finite inversions only, use the two endpoints in
+    increasing order. Apply the old 1% test and padding to the stored vector.
+    This permissive diagnostic does not validate those numerical bounds.
+    """
+    changes = []
+    indices = [row["idx_wit"] for row in data["refs"]]
+    for j, row in enumerate(data["refs"]):
+        hi, lo = row["raw_l_ref"], row["raw_u_ref"]
+        if row["ref_valid"] or hi is None or lo is None or not (0 < lo < hi):
+            continue
+        idx = 15
+        if hi <= 1.01*lo:
+            d = max((w for (w, bit), y in zip(predicted(row["p"]), row["y_ref"])
+                     if bit != y), default=None)
+            pad = 0. if d is None else d+2e-9
+            idx = next((i for i, g in enumerate(GRID[:-1]) if g-1e-9 > pad), 15)
+        indices[j] = idx
+        changes.append(dict(block=row["block"], i=row["i"], hypothetical_index=idx))
+    affected = sorted({r["block"] for r in changes})
+    win_ceiling = {k: sum(b in affected or x > 0
+                          for b, x in enumerate(contrasts[k]["values_s"])) for k in CONTROLS}
+    return dict(rows=changes, blocks=affected,
+                hypothetical_initial_grid=[sorted(indices[i:i+60])[57] for i in range(0, 480, 60)],
+                strict_win_ceiling_holding_other_blocks_fixed=win_ceiling)
+
+
 def diagnostics(data):
     """Descriptive checks on the same records, outside the two primary tests."""
     out = {}
@@ -513,7 +542,10 @@ def verify_file(path=DATA, *, include_diagnostics=False):
     packet = json.loads(gzip.decompress(raw), object_pairs_hook=unique_keys)
     output = verify(packet)
     if include_diagnostics:
-        output["diagnostics"] = diagnostics(packet)
+        audit = output["diagnostics"] = diagnostics(packet)
+        audit["posthoc_index_sensitivity"] = inversion_sensitivity(packet, output["contrasts"])
+        audit["mean_reference_wall_s"] = mean(x["ref_wall_sec"] for x in packet["refs"])
+        audit["mean_shared_per_record_s"] = mean(x["shared_sec"] for x in packet["refs"])
     return output
 
 

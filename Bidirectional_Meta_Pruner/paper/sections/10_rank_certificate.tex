@@ -120,9 +120,9 @@ Hold replies fixed. Number the $m$ records in tie order. Write $d_i$ for the fir
 \[
  W=Dj,\qquad
  P-W=\sum_{i>j}\min(d_i,D-1)
- -\sum_{\substack{i\le j\\d_i<D}}(D-d_i).
+ -\sum_{i\le j}\bigl(D-\min(d_i,D)\bigr).
 \]
-The first sum prices work beyond Whole's last record. The second credits Partial for dropping records as soon as their upper index falls below $F$.
+The first sum prices work beyond Whole's last record. The second credits Partial for dropping records when their upper index falls below $F$. A last-step hit and a complete failure each contribute zero to that credit.
 
 Indeed, the $r$ failures keep the upper rank at $F$. Only a full failure raises a lower endpoint to $F$. Whole needs $j$ complete records, each of depth $D$ by exact halving. Partial cannot stop before depth $D$. It therefore spends $\min(d_i,D-1)$ probes on each record in its first $D-1$ passes. In the final pass it visits just the records $i\le j$ with $d_i\ge D$. Subtraction gives the identity. In particular the excess lies between $(m-j)-(D-1)(j-r)$ and $(D-1)(m-j)$. Both extremes are attainable for procedural replies, by making every finite first hit early (depth one) or late (depth $D$) and using finite hits after $j$.
 

@@ -1451,6 +1451,12 @@ def main() -> None:
                         "fixed_replies": fixed}, indent=2, allow_nan=False) + "\n")
     from verify_blocks import verify_file as verify_new_blocks
     blocks = verify_new_blocks(include_diagnostics=True)
+    pilot_refs = archive["ref"]
+    shared = sum(r["shared_sec"] for r in pilot_refs)/60
+    wall = sum(r["ref_wall_sec"] for r in pilot_refs)/60
+    require(len(pilot_refs) == 60 and all(r["verified_1pct"] for r in pilot_refs)
+            and round(wall, 3) == 41.648 and round(shared, 3) == 41.655, "Pilot time basis")
+    print("  Pilot seconds per reference and mean shared charge per record:", wall, shared)
     block_rows = []
     for block in blocks["blocks"]:
         for key, arm in block["arms"].items():
