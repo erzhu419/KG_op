@@ -32,6 +32,9 @@ class TinyBounds(unittest.TestCase):
         scaled, unit = result['pair_scaled_before_floor'], result['pair_integer_before_floor']
         self.assertLessEqual(best, floor(exact))
         self.assertLessEqual(exact, scaled)
+        k = sum(args[2])
+        for fixed, scale in ((unit,1), (scaled,result['scale'])):
+            self.assertLessEqual(fixed-exact, Fraction(max(0,k-2),2*scale))
         self.assertLessEqual(scaled, unit)
         self.assertLessEqual(unit, result['raw'])
         self.assertLessEqual(scaled, result['root_once'])

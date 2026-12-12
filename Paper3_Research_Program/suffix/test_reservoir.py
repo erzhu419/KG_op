@@ -1,6 +1,6 @@
 """Deterministic arithmetic regressions for the bound, never a scientific sweep."""
 from fractions import Fraction as F
-from itertools import combinations
+from itertools import combinations, product
 from math import comb
 import unittest
 
@@ -72,6 +72,38 @@ class TestSuffix(unittest.TestCase):
                 for t,z in small(u).items():
                     b[t] = b.get(t,0)+p*z
             self.assertEqual(a,b)
+
+    def test_balanced_only_and_asymmetric_cuts(self):
+        # Labels 0..4 are duplicated pair variables, 5 is a constant carrier.
+        def moment(*groups):
+            # Sum of products after identifying equal endpoints.
+            return sum((1, F(1,2), F(3,16), F(1,32))[len(set(t)-{5})]
+                       for t in product(*groups))
+
+        def check(a,b,c):
+            ab,bc,ca = moment(a,b),moment(b,c),moment(c,a)
+            p,r = ab+bc+ca,moment(a,b,c)
+            size = min(6, len(a)+len(b)+len(c))
+            i,j,k = sorted((size//3,(size+1)//3,(size+2)//3))
+            pp,rr = i*j+j*k+i*k,i*j*k
+            self.assertLessEqual(p,pp)
+            self.assertLessEqual(r,rr)
+            self.assertLessEqual(pp*r,rr*p)
+            return ab,bc,ca,r
+
+        # Representative groupings, including empty and unsaturated unions.
+        for groups in (([],[0],[0]),([0],[1],[5]),([0,1],[0],[1,5]),
+                       ([0,0,2],[1],[1,3]),([0,0,1],[2,2],[1,3,4])):
+            check(*groups)
+        a=b=list(range(5))
+        ab,bc,ca,r = check(a,b,[5])
+        self.assertEqual(5*r-6*(bc+ca),F(5,4))
+        self.assertEqual(ab+ca-moment(a)-6,F(1,4))
+        for i in range(7):
+            for j in range(7-i):
+                for k in range(7-i-j):
+                    self.assertLessEqual(5*i*j*k,6*k*(i+j))
+                    self.assertLessEqual(i*(j+k),i+6)
 
     def test_weighted_carrier(self):
         # Fixed six deletions and six additions, in that order. The seven
