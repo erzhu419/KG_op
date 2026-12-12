@@ -2,7 +2,7 @@
 
 We revisited the sealed Study~2 calibration records to ask how much of the offline search was needed to identify the reported cutoff. This post hoc analysis concerns the empirical-Bayes predictor only. In each fold, let $u_i$ be the initial witness index on the common grid and $v_i=\bar m_i$ the final index after the recorded probes in Corollary~\ref{cor:optset_loc}. All $u_i$ are known. A query reveals one complete record, including $v_i$. Before that query, any integer in $[0,u_i]$ is allowed independently for that record. The desired quantity is $q=v_{(k)}$, the $k$th smallest of the $n$ recorded indices. Unresolved probes may leave $v_i$ above the ideal index $m_i^\star$.
 
-This is selection under interval uncertainty \citep{feder2003median,khanna2001functions}. The query policy below is an instance of the interval selection rule of \citet{feder2003median} as described by \citet[Section~3.2.1]{khanna2001functions}. We ask for the cutoff value alone, with zero error, a common lower endpoint, and ties allowed. Each record costs one query regardless of its solution time. For parallel query rounds and the role of interval endpoints, see \citet[Section~5]{erlebach2023round}. We specialize the certificate size and its worst-case ratio to these assumptions.
+This is selection under interval uncertainty \citep{feder2003median,khanna2001functions}. The query policy below is an instance of the interval selection rule of \citet{feder2003median} as described by \citet[Section~3.2.1]{khanna2001functions}. We ask for the cutoff value alone, with zero error, a common lower endpoint, and ties allowed. We start with equally priced records, then allow unequal prices and partial revelation. For parallel query rounds and the role of interval endpoints, see \citet[Section~5]{erlebach2023round}. We specialize the certificate size and its worst-case ratio to these assumptions.
 
 \begin{proposition}[Exact rank certificate]\label{prop:rank_certificate}
 Let $1\le k\le n$. Replace each queried interval by $[v_i,v_i]$. The records determine $q$ exactly when the $k$th smallest lower and upper endpoints agree. With hindsight, the minimum number of queries is $a+b-\min\{a,b,c\}$, where $h=n-k+1$ and
@@ -37,7 +37,7 @@ For the first lower bound, reply zero on all but the last $h$ queries to $A$, wh
 
 For fixed $m\ge h$ but arbitrary initial vectors, the worst ratio is $m/\min(h,m-h+1)$. Indeed at most $m$ queries are needed, and the minimum cost is at least $h$ for a positive answer or $m-h+1$ for zero. Taking all positive upper endpoints equal to one attains both cases. Maximizing over $m$ gives $\max(h,n/h)$.
 
-For $n=60$ and $k=58$, the worst ratio is $20$. The fixed-vector result distinguishes orderings even when the global bound does not. Our replay prioritizes the largest unrevealed $u_i$, breaking ties by increasing calibration ordinal. When the two rank endpoints differ, some unqueried upper endpoint must reach the upper rank. Otherwise at least $h$ revealed values reach it, forcing the lower rank up to it. Thus the chosen interval contains the entire range of possible answers.
+For $n=60$ and $k=58$, the worst ratio is $20$. Take $k=3$, $u=(2,2,2,1)$ and $v=(0,1,1,0)$. After queries 1 and 2 the possible ranks range from 0 to 1. Both remaining intervals cover that range, but querying 3 next attains the sharp ratio $3/2$, whereas querying 4 first gives $4/2$. The deterministic restriction matters. For $n=k=2$ and $u=(1,1)$, a uniformly random order against a fixed completion with maximum one has worst expected ratio $3/2$ instead of 2. Our replay prioritizes the largest unrevealed $u_i$, breaking ties by increasing calibration ordinal. When the two rank endpoints differ, some unqueried upper endpoint must reach the upper rank. Otherwise at least $h$ revealed values reach it, forcing the lower rank up to it. Thus the chosen interval contains the entire range of possible answers.
 
 \begin{table}[htbp]
 \centering
@@ -70,3 +70,45 @@ The policy stops at the first agreement and recovers all six cutoffs using 39 of
 Even a short certificate can include the most expensive records. The seconds in Table~\ref{ec:tab_rank_certificate} sum previously measured durations. A fresh schedule can change parallel execution, timeouts and probe outcomes, so the replay establishes neither an elapsed-time saving nor a revised cost crossover.
 
 Across the initial vectors in the order of Table~\ref{ec:tab_rank_certificate}, the worst ratios from Proposition~\ref{ec:cor_ratio}, maximized over attainable cutoffs, are $7/3$, $9/4$, $8/3$, $13/4$, $2$, and $3$. The realized ratios are $11/8$, $1$, $5/4$, $1$, $4/3$, and $7/4$. Thus a bound based on the observed witness scores can be substantially tighter than $20$ even before any probing.
+
+\subsection{Unequal prices and partial records}\label{ec:priced}
+
+At $n=60$, $k=58$, take $u=(2,1,\ldots,1)$ and $v=(0,1,\ldots,1)$ with prices $(M,1,\ldots,1)$, $M>1$. Descending order pays $M+3$ when three cheap records suffice. We now give a rule whose guarantee is bounded independently of the price spread.
+
+Allow record $i$ with $u_i>0$ to be revealed in at most $D_i$ steps. Its cumulative prices $0=P_i(0)<\cdots<P_i(D_i)$ are known before the first query. Fix the reply sequence for each record independently of the order of access. Each step narrows its current interval $[l_i,r_i]$ until a singleton remains. At any prefix the possible completions are all integer points of the product of current intervals. Whole records have $D_i=1$. Alternatively, one step can be a bisection probe at $z=\lfloor(l_i+r_i-1)/2\rfloor$. A find sets $r_i=z$ and either other outcome sets $l_i=z+1$. Under unrestricted future replies this describes exactly the possible final \emph{recorded} indices, even when a probe is unresolved.
+
+While the endpoint ranks differ, set $U=r_{(k)}$. Among records with $l_i<U\le r_i$ choose the smallest \emph{next cumulative price} $P_i(t_i+1)$, where $t_i$ steps have been taken on $i$. Break ties by largest $r_i$, then smallest ordinal. Purchase just that step.
+
+\begin{proposition}[Cost of recovering the cutoff]\label{prop:priced_rank}
+Suppose $m\ge h$. Sort the $m$ first prices as $w_1\le\cdots\le w_m$, with $C_j=\sum_{i=1}^j w_i$ and $C_0=0$. Put $d=h$ for $q>0$ and $d=m-h+1$ for $q=0$. Relative to the minimum total price of certifying prefixes on the same completion, the rule costs at most
+\[
+\max_{x\in\mathcal X_d}
+ \frac{\sum_{i:u_i>0} \max_{0\le t\le D_i\,:\,P_i(t)\le x}P_i(t)}
+ {C_{d-1}+x},
+\]
+where $\mathcal X_d$ contains all cumulative prices at least $w_d$. For whole records the bound reduces to
+$\max_{d\le j\le m} C_j/(C_{d-1}+w_j)\le m-d+1$.
+Fix the $m$ positive positions and their prices. This whole-record ratio is minimax among deterministic policies over their possible upper endpoints and completions, separately for positive and zero answers. For zero it is sharp for every such endpoint assignment.
+\end{proposition}
+
+\begin{proof}{Proof.}
+An optimal certificate buys a first step on at least $d$ records. A positive rank needs $h$ positive lower endpoints. A zero rank leaves at most $h-1$ positive upper endpoints. If $x$ is the largest individual charge in that certificate, the total is at least $C_{d-1}+x$ and $x\ge w_d$.
+
+At every iteration some eligible record must be revealed further in the certificate than in the current state. Otherwise taking the longer of the two prefixes on each record would leave every eligible interval unchanged. Intervals wholly below $U$ stay below it and those wholly at or above $U$ stay there. At least $h$ upper endpoints would still reach $U$ while fewer than $h$ lower endpoints did, contradicting certification. The cheapest eligible next cumulative price is therefore at most $x$. Summing the largest affordable prefix on each record gives the numerator.
+
+With one step per record, take the last index $j$ at each tied price. The numerator is $C_j$ and $C_j-C_{d-1}\le(j-d+1)w_j$. For the lower bound, fix $j$ and index records by price. Give all positive upper endpoints value one. Call a reply of one a success for the positive-answer case and zero a success for the zero-answer case. Reply successfully on the first $d-1$ indices and on the last record queried among indices $d,\ldots,j$. All others fail. A correct policy must reveal all $d$ successes, so it pays at least $C_j$. Those successes alone certify at cost at most $C_{d-1}+w_j$. The replies define a fixed input for each deterministic policy. For zero the same construction works for arbitrary positive upper endpoints. \Halmos
+\end{proof}
+
+Equal whole-record prices give $m/d$. The uniform upper bound $m-d+1$ is approached as the first $d-1$ prices tend to zero with the rest fixed at one. Proposition~\ref{ec:cor_ratio} uses the actual endpoints, whereas the positive-answer price bound allows them to vary.
+
+For partial records the ratio is at most $m$ since every summand is at most $x$. Compute $R$ by maximizing the prefix bound over both possible values of $d$. With budget $B$, run until agreement or until the next increment would exceed the remaining budget. If the cutoff remains unresolved, every certificate for the realized replies costs more than $B/R$, since continuing the rule would cost more than $B$ in total. The current upper rank still gives a conservative cutoff.
+
+\paragraph{Computing the hindsight minimum.}
+For each record consider its realized prefixes, including the empty one. A prefix ending at $[l,r]$ contributes $\mathbb{I}\{u_i>q\ge r\}$ and $\mathbb{I}\{l\ge q\}$ toward the two quotas $a,b$ in Proposition~\ref{prop:rank_certificate}. Starting at counts $(0,0)$ with cost zero, process one record at a time. For each pair of counts try every prefix, add its contributions and price, cap the counts at $(a,b)$ and retain the least cost per pair. Endpoint agreement is equivalent to meeting both quotas, so the final cost at $(a,b)$ is exact.
+
+\paragraph{Frozen replay.}
+Using one unit per bisection step, the rule recovers the six cutoffs in table order with $23,10,32,7,12,18$ probes, versus hindsight minima $15,10,17,6,8,9$. This gives $102$ probes against $65$ in hindsight and $145$ with whole records. Charging each whole record its maximum bisection depth $\lceil\log_2(u_i+1)\rceil$ instead selects the same 39 records as descending order, at a total charge of 155 against a minimum of 119. These prices are known from the initial witnesses.
+
+Pricing each whole record by its \emph{realized} duration gives hindsight minima in seconds of $69.35,64.10,23.39,109.55,120.12,115.71$, totaling $502.22$ before rounding individual entries. This uses the same time basis as Table~\ref{ec:tab_rank_certificate}.
+
+For partial records we sum only the individual probe durations, excluding record overhead throughout. Matching the 360 record digests and checking each probe index and outcome gives $2{,}216.16$ seconds for all 931 probes and $582.56$ seconds for the 145 selected by descending order. The 102 probes selected at unit price account for $411.37$ seconds. Minimizing those historical seconds over all certifying prefixes gives $296.42$ seconds in hindsight. These durations were unavailable when choosing probes, so the price guarantee does not apply to them. All comparisons condition on having already obtained the initial witnesses and holding each record's replies fixed.

@@ -86,7 +86,7 @@ def make_fig1(out_dir: Path = OUT_DIR) -> tuple[Path, Path]:
     ax1 = fig.add_axes([.078, .255, .404, .645])
     ax2 = fig.add_axes([.542, .02, .456, .9])
     panel_title(fig, .0, "(a) Illustrative search trajectories")
-    panel_title(fig, .54, "(b) Four distinct guarantees")
+    panel_title(fig, .54, "(b) Four distinct questions")
 
     t = np.linspace(0.0, 30.0, 300)
     u_full = 1.0 + 0.14 * np.exp(-0.22 * t) + 0.015 * np.exp(-0.04 * t)
@@ -96,10 +96,10 @@ def make_fig1(out_dir: Path = OUT_DIR) -> tuple[Path, Path]:
 
     ax1.axhline(1.02, color="#666666", linestyle=":", linewidth=1.0, zorder=1)
     ax1.axhline(1.00, color="#222222", linestyle="-", linewidth=0.7, alpha=0.5, zorder=1)
-    ax1.plot(t, u_full, color=C_SLATE, lw=1.5, ls="--", label=r"Full $U$")
-    ax1.plot(t, l_full, color=C_SLATE, lw=1.45, ls=":", label=r"Full $L$")
-    ax1.plot(t, u_loc, color=C_NAVY, lw=1.7, label=r"Localized $U_R$")
-    ax1.plot(t, l_loc, color=C_GREEN, lw=1.25, ls="-.", label=r"Restricted $L_R$")
+    ax1.plot(t, u_full, color=C_SLATE, lw=1.5, ls="--", label=r"Full primal")
+    ax1.plot(t, l_full, color=C_SLATE, lw=1.45, ls=":", label=r"Full bound")
+    ax1.plot(t, u_loc, color=C_NAVY, lw=1.7, label=r"Local primal")
+    ax1.plot(t, l_loc, color=C_GREEN, lw=1.25, ls="-.", label=r"Local bound")
 
     t_disc_loc = float(t[np.argmax(u_loc <= 1.02)])
     t_disc_full = float(t[np.argmax(u_full <= 1.02)])
@@ -122,7 +122,7 @@ def make_fig1(out_dir: Path = OUT_DIR) -> tuple[Path, Path]:
     ax1.set_xticks([0, 5, 10, 15, 20, 25, 30])
     ax1.set_yticks([.90, .95, 1, 1.02, 1.10, 1.15])
     ax1.set_xlabel("Time (s)", labelpad=1.5)
-    ax1.set_ylabel(r"Value relative to $z^\star$", labelpad=1)
+    ax1.set_ylabel(r"Ratio to optimum", labelpad=1)
     ax1.legend(loc="upper center", bbox_to_anchor=(.5, -.196), ncol=2,
                handlelength=2.1, handletextpad=.45, columnspacing=1.1, frameon=False)
 
@@ -135,11 +135,11 @@ def make_fig1(out_dir: Path = OUT_DIR) -> tuple[Path, Path]:
          "Localization changes the search path.\n"
          "Early stopping acts on a fixed path."),
         ("3  Scoped certification", C_GREEN,
-         r"Global proof  $U\leq1.02L_{\mathrm{det}}$." "\n"
-         r"Statistical on ID  $U\leq(1.02/1.01)L_R$."),
+         r"Global proof uses a full-domain bound." "\n"
+         r"A restricted proof relies on retention."),
         ("4  Recovery under shift", C_PURPLE,
          r"Retain the better incumbent from search" "\n"
-         r"and the protected branch, $J_{\rm out}\leq J_{B_0,\rm actual}$."),
+         r"and the protected full-domain branch."),
     ]
     for i, (name, color, body) in enumerate(notes):
         y = .975 - .251*i
@@ -255,10 +255,10 @@ def make_fig3(data_dir: Path = DATA_DIR, out_dir: Path = OUT_DIR) -> tuple[Path,
     fig = plt.figure(figsize=(6.45, 2.84))
     ax1 = fig.add_axes([.053, .20, .423, .594])
     ax2 = fig.add_axes([.692, .20, .308, .594])
-    panel_title(fig, 0, "(a) Mean ID certification time (s)")
+    panel_title(fig, 0, "(a) Mean ID score within study (s)")
     panel_title(fig, .53, "(b) Study 2 invalid certificates (%)")
 
-    regimes = ["CFLP\nLP ≤1.3%", "MCNF_B\nLP 12.1%", "MMCN_P1\nLP 8.4%"]
+    regimes = ["CFLP\nFirst claim", "MCNF_B\nAudited", "MMCN_P1\nAudited"]
     x = np.arange(len(regimes))
     w = .215
 

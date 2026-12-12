@@ -1125,7 +1125,7 @@ def main() -> None:
     folds = audit_calibration()
     receipts = audit_receipts()
     timing, ratio, pilots = audit_timing(), audit_ratio(), audit_pilots()
-    print("  EC.12-13 and transfer, rankings:", timing["unchanged_ranks"], ratio["cases"])
+    print("  EC.12-15 and transfer, rankings:", timing["unchanged_ranks"], ratio["cases"])
     print("  Follow-up paid hours:", pilots["compute"]["extra_h"])
     print("  EB grid and rank sensitivity, records used:", [r["records_used"] for r in folds.values()])
     print("  Study 2 first receipts:", receipts["quality"], receipts["cs_stops"])

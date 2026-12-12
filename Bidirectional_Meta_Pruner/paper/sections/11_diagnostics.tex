@@ -3,9 +3,24 @@
 \subsection{Audit of original receipts and time limits}
 The first-receipt projection contains all 288 Study~2 blocks. Across the ten arms it reproduces 2,048 GOOD, 43 BAD, two AMBIGUOUS, and 787 uncertified outcomes. One reference on the consolidation network has its lower bound one floating-point unit above its upper bound. Sorting those endpoints for both corresponding blocks changes none of the 20 labels. The archived comparisons use the original numerical tolerances. A second calculation with exact inequalities on the recorded values gives the same labels.
 
-On ID blocks the mean primary score includes a 30-second charge for every incorrect, ambiguous, or missing claim. Recorded time in the arm can be shorter. For example, uncalibrated LP thresholding on the consolidation network averages 5.08 seconds of execution but scores 8.27 seconds. The EB policy scores 7.74 seconds and uses 7.75 seconds of execution on its own clock. Against retrieval, EB wins, ties, and loses on $48/0/0$ target averages on this network and $2/15/31$ on the other. Restricting attention to blocks where both deliver GOOD leaves 68 and 35 blocks respectively. Mean retrieval time minus EB time on these subsets is $8.39$ and $-4.08$ seconds. Conditioning on successful delivery changes the comparison population.
+\paragraph{What changes if the customer requires a global proof?}
+Keep all ID executions fixed. Let $Y_G$ equal the first claim time if the original receipt was both deterministic global and GOOD, and 30 otherwise. This sensitivity analysis gives no rejected run another attempt. The original score $Y$ uses the offline reference audit even for statistical or uncalibrated claims. The reference solve (150 seconds requested per target) is outside both scores and the measured arm wall time. A customer cannot infer the audit outcome at issue time from a statistical receipt alone.
 
-Offline, the original probe procedure set a ten-second limit and read the solver's final bounds even when the return was late. Among 2,665 probes over all three rules and all six archives, 41 lower bounds exceeded the corresponding upper bounds by one floating-point unit. Ordering each pair outwards preserves all 661 successes, 1,600 exclusions and 404 unresolved cases. A separate timing check found 407 returns after ten seconds. Of these, 401 were unresolved, five reported exclusion, and one reported success. Exclusion and unresolved outcomes follow the same search branch. We conservatively discarded the late success and its entire subsequent search path. Only one final index changed, from 4 to 7 for the equivariant predictor in the unused third archive of \texttt{MCNF\_B}. All 18 cutoffs were unchanged. This sensitivity check does not identify the exact time at which a late-returning solver found an incumbent.
+On \texttt{MMCN\_P1}, all 95 EB and all 94 equivariant GOOD claims are restricted. Both policies therefore score 30 under $Y_G$, versus 19.115 for retrieval (Table~\ref{ec:tab_receipt_scope}). On \texttt{MCNF\_B} EB has ten GOOD global claims, leaving $Y_G=28.509$ against 23.080 for retrieval. The original comparison and this stricter one answer different service questions.
+
+Retrieval minus EB averages $11.372$ and $-3.397$ seconds on $Y$, and $11.376$ and $-3.397$ seconds on the arm clock, respectively. EB wins, ties and loses on $48/0/0$ and $2/15/31$ target averages. Where both deliver GOOD (68 and 35 blocks), mean first-claim differences are $8.385$ and $-4.080$ seconds. On the consolidation graph these 68 blocks contribute $5.940$ seconds to the overall $11.372$, the others $5.432$. The subset is outcome-selected.
+
+\paragraph{Prices of failed delivery.}
+For each arm let $n_j$ count BAD, AMBIGUOUS and missing outcomes, with losses $c_j$ in seconds. Charge $v$ per non-global receipt ($m$ issued) for any separate audit, and allocate offline cost $C$ across $N$ targets. On fixed ID records the mean loss in score seconds is
+\[
+  \bar Y + \sum_j (c_j-30)n_j/96+vm/96+C/N.
+\]
+At equal offline costs with all $c_j=30$ on \texttt{MMCN\_P1}, retrieval minus EB equals $11.3721-95v/96$. The tie occurs at $v=11.492$ seconds. This additive price does not model whether a new verifier would succeed or fit inside the deadline.
+
+With $v=0$ and equal offline costs on the same graph, changing only the BAD price makes Equiv and EB tie at $70.329$ seconds. With one common price $c$, uncalibrated LP minus EB is $0.527515+11(c-30)/96$, crossing zero at $25.396$. LP ran faster on average and EB won only 12 of 48 target comparisons on $Y$. EB was $2.590$ seconds slower on the 83 jointly GOOD blocks. Neither EB nor retrieval has BAD or ambiguous ID outcomes on either graph. Increasing the missing price above 30 reinforces the observed directions (retrieval minus EB slopes $26/96$ and $-22/96$). These are descriptive price changes at the original deadline.
+
+\paragraph{Offline timing.}
+The original probe procedure requested a ten-second limit and read the solver's final bounds even when the return was late. Among 2,665 probes over all three rules and all six archives, 41 lower bounds exceeded the corresponding upper bounds by one floating-point unit. Ordering each pair outwards preserves all 661 successes, 1,600 exclusions and 404 unresolved cases. A separate timing check found 407 returns after ten seconds. Of these, 401 were unresolved, five reported exclusion, and one reported success. Exclusion and unresolved outcomes follow the same search branch. We conservatively discarded the late success and its entire subsequent search path. Only one final index changed, from 4 to 7 for the equivariant predictor in the unused third archive of \texttt{MCNF\_B}. All 18 cutoffs were unchanged. This sensitivity check does not identify the exact time at which a late-returning solver found an incumbent. For EB, Equiv and LP, respectively, 91/931, 95/962 and 221/772 probes returned late. Total excess was $0.534$, $0.547$ and $1.046$ seconds. Among late returns, median, nearest-rank 95th percentile and maximum excess (milliseconds) were $(4.28,14.97,27.66)$, $(4.14,14.33,56.51)$ and $(3.95,10.11,22.16)$. Offline costs retain actual elapsed times.
 
 \subsection{Single-witness fixing on the common grid}
 We used the same predictor, reference, grid, and proof logic as the EB procedure for all 192 original ID blocks. The continuous witness is rounded upward using the same strict padding used in probing. For each block we reconstructed the original masks from authenticated inputs and checked their fixed counts and witness retention. Original mask vectors were unavailable. We reused 48 refined and four continuous-witness measurements for identical masks. The other 140 masks were solved once with a fresh 30-second clock, including LP, inference and mask checks. All 96 consolidation cases were fresh. Machine load and execution period can differ from the original study. These exploratory comparisons are outside the Holm family.
@@ -28,7 +43,69 @@ Network & Archive & Continuous & Grid & Refined & Mean fixed & GOOD \\
 \end{tabular}
 \end{table}
 
-After averaging archives within target, the refined policy beats the grid witness on all 48 consolidation targets. On \texttt{MCNF\_B} the mean scores are 26.48 versus 27.24 seconds, with 17 wins, 28 ties and three losses. Retrieval still scores 23.08 seconds. The grid witness has no BAD or AMBIGUOUS claims across the two networks. Its 118 missing claims account for much of the difference in scores. The continuous witness remains the more competitive control on the consolidation graph.
+Across the two networks the grid witness had 118 missing claims, no BAD and no AMBIGUOUS. On \texttt{MMCN\_P1} EB wins on all 48 target averages. The $17.788$-second grid-minus-EB difference comprises $12.939$ between gridded and continuous witnesses and $4.848$ between continuous witness and EB (rounding separately). The latter comparison saves $297.45$ and $167.95$ score seconds over 48 targets by archive. Subtracting actual probe costs ($157.22$, $193.50$) gives $+140.23$ and $-25.55$ score seconds at parity pricing. Only the first archive crosses over within 48 targets.
+
+On \texttt{MCNF\_B}, EB wins, ties and loses on $17/28/3$ target averages. The mean grid-minus-EB difference of $0.764$ seconds combines $1.467$ on 44 fresh grid calls in archive~0, $2.190$ on four reused continuous measurements there, and zero by construction on 48 refined measurements in archive~1. New and historical clocks remain confounded. These differences do not isolate the effect of probing. The 33 and 30 index improvements on the consolidation graph use the padded initial index and need not all require a different witness.
+
+\begin{table}[htbp]
+\centering
+\caption{Study~2 ID first claims and clocks per 96 blocks.}\label{ec:tab_receipt_scope}
+\small
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Arm & $\bar Y$ & Wall & $\bar Y_G$ & Global & Restricted & Early & LP & Missing\\
+\midrule
+\multicolumn{9}{l}{\texttt{MMCN\_P1}}\\
+Cold & 20.959 & 20.965 & 20.959 & 64/64 & -- & -- & -- & 32\\
+Retrieval & 19.115 & 19.121 & 19.115 & 69/69 & -- & -- & -- & 27\\
+LP heuristic & 8.271 & 5.084 & 30 & -- & -- & -- & 84/96 & 0\\
+Calibrated LP & 20.968 & 20.975 & 20.968 & 64/64 & -- & -- & -- & 32\\
+CS cold & 21.230 & 21.233 & 21.230 & 64/64 & -- & -- & -- & 32\\
+CS warm & 18.996 & 18.999 & 18.996 & 72/72 & -- & -- & -- & 24\\
+Witness & 12.591 & 12.594 & 30 & -- & 89/89 & -- & -- & 7\\
+EB & 7.743 & 7.745 & 30 & -- & 95/95 & -- & -- & 1\\
+Equiv & 6.903 & 6.417 & 30 & -- & 94/96 & -- & -- & 0\\
+EB+$B_0$ & 12.589 & 12.710 & 28.585 & 6/6 & 89/89 & -- & -- & 1\\
+\midrule
+\multicolumn{9}{l}{\texttt{MCNF\_B}}\\
+Cold & 23.346 & 23.350 & 23.346 & 54/54 & -- & -- & -- & 42\\
+Retrieval & 23.080 & 23.084 & 23.080 & 59/59 & -- & -- & -- & 37\\
+LP heuristic & 17.371 & 16.652 & 30 & -- & -- & -- & 76/82 & 14\\
+Calibrated LP & 23.344 & 23.347 & 23.344 & 54/54 & -- & -- & -- & 42\\
+CS cold & 23.362 & 23.078 & 24.134 & 50/50 & -- & 3/4 & -- & 42\\
+CS warm & 23.912 & 23.914 & 23.912 & 62/62 & -- & -- & -- & 34\\
+Witness & 26.710 & 26.714 & 29.296 & 6/6 & 34/34 & -- & -- & 56\\
+EB & 26.477 & 26.481 & 28.509 & 10/10 & 27/27 & -- & -- & 59\\
+Equiv & 26.644 & 26.649 & 29.620 & 3/3 & 30/30 & -- & -- & 63\\
+EB+$B_0$ & 28.722 & 28.726 & 30 & -- & 24/24 & -- & -- & 72\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize Times are means in seconds. Ratios count GOOD over issued by first receipt type. Dashes denote zero claims. Early denotes a statistical stop, LP an uncalibrated claim. Two LP claims on \texttt{MCNF\_B} are ambiguous. All other issued claims outside GOOD are BAD.
+\end{table}
+
+\subsection{Risk requirements on fixed calibration records}\label{ec:risk_steps}
+The marginal rank is $\lceil61(1-\delta_{\rm cut})\rceil$. Tightening risk from 5\% to 4.9\% advances rank 58 to 59. Three of four deployed EB archives then revert to the full domain (Table~\ref{ec:tab_risk_steps}). The remaining cutoff increases from 3.3 to 4.4. By nesting between the observed 3.3 and continuous 5.321 thresholds it fixes between 46.16 and 80.57 of 110 arcs on average. The archive-conditional 95\% retention requirement at 95\% confidence under Theorem~\ref{thm:retention}(b) uses rank 60. All four deployed archives then revert to the full domain. The alternative ranks have no new timing measurements.
+
+\begin{table}[htbp]
+\centering
+\caption{EB refined cutoffs by rank and sensitivity of rank 58 to restoring a single record to its padded initial index.}\label{ec:tab_risk_steps}
+\small
+\begin{tabular}{@{}lcrrrrl@{}}
+\toprule
+Network & Archive & 57 & 58 & 59 & 60 & Changed cutoff (count)\\
+\midrule
+\texttt{MMCN\_P1} & 0 & 2.9 & 3.3 & 4.4 & $\infty$ & 3.8 (1), 4.4 (4)\\
+& 1 & 4.4 & 5.8 & $\infty$ & $\infty$ & 6.8 (1)\\
+& 2 & 3.8 & 3.8 & 3.8 & 5.0 & None\\
+\texttt{MCNF\_B} & 0 & 2.2 & 2.5 & $\infty$ & $\infty$ & 2.9 (1)\\
+& 1 & 2.9 & 3.3 & $\infty$ & $\infty$ & None\\
+& 2 & 2.9 & 2.9 & 3.3 & $\infty$ & 3.3 (1)\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\footnotesize Each row considers all 60 single-record restorations independently. Archive~2 was calibration only. For the four deployed rows in order, mean fixed counts at rank 58 are $80.56$, $57.29$, $3.81$ and $0.90$. At rank 57 nesting gives lower bounds of $80.56$, $57.29$, $3.81$ and $2.08$, using the continuous witness when tighter. Full-domain cutoffs fix zero arcs.
+\end{table}
 
 \subsection{A separate topology with local recalibration}
 We transferred the frozen three-member equivariant predictor of consolidation archive~0, without arc identifiers or a backbone prior, to the 24 nodes and 76 directed links of Sioux Falls \citep{siouxfalls}. Only endpoints and link lengths come from that network. We generated 26 origin--destination pairs and synthetic economics. This exercise evaluates one new topology under local recalibration. It provides no evidence about observed traffic.
@@ -37,7 +114,7 @@ We held out 24 evaluation tasks from 60 independent calibration tasks. The refer
 
 Failure to verify a witness may reflect a weak lower bound even if a good solution is available. In particular, if $z^\star>1.01L_{\rm ref}$, no feasible solution can satisfy the witness predicate. The observed brackets do not establish this inequality. This pilot cannot distinguish poor model transfer from inadequate reference strength or insufficient search time.
 
-We sealed both cutoffs before evaluating the 24 target draws. An infinite threshold invokes the unrestricted cold solver directly. Thus the three policy labels refer to one measured execution per target. All 24 executions reached the 30-second service limit without a certificate. The mean charged score was 30.00 seconds and elapsed time averaged 30.013 seconds. This result demonstrates failure to deliver under the stated budget. It supplies no comparison between two independently timed restrictions and no evidence of equivalence.
+We sealed both cutoffs before evaluating the 24 target draws. An infinite threshold invokes the unrestricted cold solver directly. Thus the three policy labels refer to one measured execution per target. No arcs were fixed. All 23 available reference vectors were therefore retained, with one unavailable. All 24 executions reached the 30-second service limit without a certificate. The mean charged score was 30.00 seconds and elapsed time averaged 30.013 seconds. This result demonstrates failure to deliver under the stated budget. It supplies no comparison between two independently timed restrictions and no evidence of equivalence.
 
 \paragraph{Resource accounting.}
 The follow-up used 1.7983 allocated core-hours for the grid comparison, 2.9889 for transfer calibration and 1.2332 for transfer evaluation. All 16 shard charges use worker count times elapsed shard time. Resource requests denied before worker launch produced no solver calls or charged shard time. Including the original 44.9260 hours gives 50.9464 of the 60 hours. None of the follow-up results enter the original hypothesis tests.

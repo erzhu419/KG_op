@@ -84,6 +84,95 @@ def receipt(arm, lo, hi, valid, frozen=False):
     check((label, score) == (arm["primary_quality_label"], arm["y_primary"]), "Wrong quality or score")
 
 
+def service_sensitivity(blocks):
+    """Keep each original first receipt. Never resume a rejected run."""
+    check(len(blocks) == 96 and [b["target"] for b in blocks] == list(range(360, 408))*2,
+          "Unpaired ID blocks")
+    kinds = ("deterministic_global", "restricted_conformal", "conformal_early_stop",
+             "uncalibrated_lp_claim", "missing")
+    stats = {}
+    for arm in sorted(blocks[0]["arms"]):
+        runs = [b["arms"][arm] for b in blocks]
+        cross = {k: Counter() for k in kinds}
+        global_cost = []
+        for _, _, first, label, score, _, _ in runs:
+            kind = first[4] if first else "missing"
+            check(label in LABELS and (first is None) == (label == "UNCERTIFIED") and
+                  score == (first[0] if label == "GOOD" else 30), "First claim inconsistent")
+            cross[kind][label] += 1
+            global_cost.append(score if kind == "deterministic_global" else 30.)
+        counts = Counter(x[3] for x in runs)
+        non_global = 96-counts["UNCERTIFIED"]-sum(cross["deterministic_global"].values())
+        stats[arm] = dict(score_s=mean(x[4] for x in runs), wall_s=mean(x[0] for x in runs),
+                          non_global_issued=non_global,
+                          global_only_s=mean(global_cost), quality_by_kind={k: dict(v) for k,v in cross.items()},
+                          counts={k: counts[k] for k in LABELS})
+    comparisons = {}
+    for arm, control in stats.items():
+        if arm == OPT:
+            continue
+        eb = stats[OPT]
+        diffs = [b["arms"][arm][4]-b["arms"][OPT][4] for b in blocks]
+        common = [d for d,b in zip(diffs, blocks)
+                  if b["arms"][arm][3] == b["arms"][OPT][3] == "GOOD"]
+        slopes = {k: (control["counts"][k]-eb["counts"][k])/96 for k in LABELS[1:]}
+        audit_slope = (control["non_global_issued"]-eb["non_global_issued"])/96
+        # Difference as a function of the three prices, each centred at 30.
+        gains = mean(diffs)
+        comparisons[arm] = dict(score_s=gains, execution_s=control["wall_s"]-eb["wall_s"],
+                                common_n=len(common), common_s=mean(common) if common else None,
+                                common_contribution_s=sum(common)/96,
+                                other_contribution_s=gains-sum(common)/96, slopes=slopes,
+                                audit_slope=audit_slope,
+                                break_even_audit=-gains/audit_slope if audit_slope else None,
+                                break_even_bad=30-gains/slopes["BAD"] if slopes["BAD"] else None,
+                                break_even_common=30-gains/sum(slopes.values()) if sum(slopes.values()) else None)
+    return dict(arms=stats, eb_vs=comparisons)
+
+
+def timing_excess():
+    records = json.loads(pinned("probe_timing.json",
+        "1cd26292e5c180c542e33226d4a63dbcafd5433decaba859dfb2d7f11d5d47f6"))
+    result = {}
+    for col, rule in enumerate(("eb", "equiv", "lp"), 2):
+        durations = [p[1] for r in records for p in r[col][2]]
+        late = sorted(t-10 for t in durations if t > 10)
+        result[rule] = dict(probes=len(durations), late=len(late), excess_s=sum(late),
+                            median_s=median(late), p95_s=late[math.ceil(.95*len(late))-1], max_s=max(late))
+    check(sum(x["late"] for x in result.values()) == 407, "Unexpected late returns")
+    return result
+
+
+def rank_sensitivity(rows, grid):
+    """Return bounds only when the relevant ID mask counts were not recorded."""
+    results = {}
+    for offset in range(0, 360, 60):
+        part = rows[offset:offset+60]
+        family, a = part[0][:2]
+        check([r[:3] for r in part] == [[family,a,i] for i in range(60)], "Rank cohort")
+        u, z = ([r[j] for r in part] for j in (4, 5))
+        witness, opt = sorted(u), sorted(z)
+        restored = Counter(sorted(z[:i]+[u[i]]+z[i+1:])[57] for i in range(60))
+        item = dict(initial=witness[56:], refined=opt[56:], restored_58=dict(sorted(restored.items())))
+        if a < 2:
+            arc_count = 110 if family == "mmcn_p1" else 60
+            archive = grid[family]["archives"][a]
+            gamma_w, gamma_o, gamma_g = archive["gamma"]
+            check((GRID[witness[57]], GRID[opt[57]]) == (gamma_g, gamma_o), "ID cutoffs")
+            observed = [(gamma_w, archive["continuous_fixed"]), (gamma_o, archive["opt_fixed"]),
+                        (gamma_g, archive["grid"]["mean_fixed"]), (math.inf, 0.)]
+            intervals = []
+            for idx in opt[56:]:
+                q = math.inf if GRID[idx] is None else GRID[idx]
+                lower = max(v for t,v in observed if t >= q)
+                upper = min([arc_count]+[v for t,v in observed if t <= q])
+                check(0 <= lower <= upper <= arc_count, "Inconsistent nested fixing counts")
+                intervals.append([lower, upper])
+            item["mean_fixed_bounds"] = intervals
+        results[f"{family}_{a}"] = item
+    return results
+
+
 def gridded(rows, manifest):
     history = json.loads(pinned("first_receipts.json",
         "b4511358c8510dce282bd8b683097d9c874d97f30da01485bab80bdf4355ec3f"))
@@ -99,9 +188,12 @@ def gridded(rows, manifest):
             part = rows[offset:offset+48]
             vals = {"opt": [], "grid": [], "continuous": []}
             reused = Counter()
+            by_source = {}
+            old = []
             for t, r in enumerate(part):
                 idx = 72*a+t
                 b = history["blocks"][144*j+idx]
+                old.append(b)
                 expected = (family, a, idx, 360+t, seed+t)
                 check((r["family"], r["archive_id"], r["block_index"], r["item_index"], r["seed"]) ==
                       (b["network"], b["archive"], b["block"], b["target"], b["seed"]) == expected
@@ -133,14 +225,24 @@ def gridded(rows, manifest):
                           (r["wall_sec"], r["primary_receipt"], r["primary_quality_label"],
                            r["y_primary"], n, r["witness_retained"]), "Reused measurement changed")
                 receipt(r, b["l_ref"], b["u_ref"], True, frozen=True)
-                reused[src or ("new" if mask else "timeout")] += 1
+                source = src or ("new" if mask else "timeout")
+                reused[source] += 1
+                by_source.setdefault(source, []).append(r["y_primary"] - o[4])
                 for key, value in zip(vals, (o[4], r["y_primary"], w[4])):
                     vals[key].append(value)
             scores.append(vals)
+            cost = diag["cal_service_wall_sec"]["optset_eb"]
+            check(cost == diag["optset_probe_audit"]["eb"]["total_wall_sec"], "Probe cost mismatch")
             by_arch.append(dict(archive=a, gamma=[gw, go, gg], grid=summarize(part), reuse=dict(reused),
+                                grid_minus_opt_by_source_s={k: mean(v) for k,v in by_source.items()},
+                                continuous_fixed=mean(b["arms"][WIT][5] for b in old),
+                                opt_fixed=mean(b["arms"][OPT][5] for b in old),
+                                probe_cost_s=cost,
+                                net_48_s=sum(vals["continuous"])-sum(vals["opt"])-cost,
                                 **contrasts(vals)))
         pooled = {k: [mean(pair) for pair in zip(scores[0][k], scores[1][k])] for k in scores[0]}
-        report[family] = dict(archives=by_arch, pooled=contrasts(pooled))
+        blocks = [b for b in history["blocks"] if b["network"] == family and b["split"] == "test_id"]
+        report[family] = dict(archives=by_arch, pooled=contrasts(pooled), service=service_sensitivity(blocks))
     return report
 
 
@@ -327,7 +429,11 @@ def check_packet(packet):
                   (lo,hi) == (r["l_ref"], r["u_ref"]) and valid is r["ref_valid"] and
                   r["verified_1pct"] is (valid and y is not None and hi <= 1.01*lo), "Reference mismatch")
     cut = packet["cutoff"]
-    return dict(grid=gridded(packet["grid"],manifest), cal=calibration(packet["cal"],cut,pins),
+    grid = gridded(packet["grid"],manifest)
+    indices = json.loads(pinned("calibration_indices.json",
+        "75b084f3280f22e31095db4d783ae9531718b865e898868f5531ee22bba57b57"))
+    return dict(grid=grid, rank_sensitivity=rank_sensitivity(indices, grid), excess=timing_excess(),
+                cal=calibration(packet["cal"],cut,pins),
                 target=targets(packet["target"],cut), compute=compute(packet["shards"],cut))
 
 
