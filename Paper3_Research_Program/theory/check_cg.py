@@ -14,7 +14,8 @@ for j in (1,2,3):
     # Z coefficients, tagged singleton and unordered-pair moments.
     tree={v:1-deg[v] for v in range(r)}
     tree.update({e:1 for e in edges})
-    coeff=Counter({0:1})
+    coeff=Counter({v:0 for v in range(r)})
+    coeff[0]=1
     for p,q in edges:
         coeff[p]-=1
         coeff[p,q]+=1
