@@ -2,6 +2,7 @@
 import csv, hashlib, json, re, sys, time
 from pathlib import Path
 from zipfile import ZipFile
+from public_records import index_rows, content_digest, CUTS
 
 if not __debug__:
     raise RuntimeError('Assertions required')
@@ -91,11 +92,12 @@ if __name__=='__main__':
     assert list(map(int,sys.argv[4:]))==[0,1,1]
     assert sha(archive.read_bytes())=='dfca470d6fcb6190beee944a1fc2dee0822755cc587399c270201ae9afe82159'
     idx=(logs/'2.json').read_bytes()
-    assert sha(idx)=='d929ec8a8f16bba68b012fc49b3aebb138d4a7d43c477d807a9ec1c997dc0469'
+    index=index_rows(idx)
     with ZipFile(archive) as z:
-        result=list(rows(json.loads(idx)['rows'],logs,root,z))
+        result=list(rows(index,logs,root,z))
+    assert content_digest(result)==CUTS
     elapsed=time.process_time()-before
     data=(json.dumps(dict(cpu_s=elapsed,results=result),separators=(',',':'))+'\n').encode()
     with open('verification.json','xb') as f:
         f.write(data)
-    print('P3PUBLIC cuts',len(result)-1,elapsed,sha(data),flush=True)
+    print('P3PUBLIC cuts',len(result)-1,elapsed,CUTS,sha(data),flush=True)

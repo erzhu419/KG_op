@@ -13,6 +13,20 @@ digests = {'unl.csv':'4392f8a41ca73bef7fdb9fc4f029a257',
            'unl.gourd.csv':'990d2db82b78313913dca7d5d1ac49af',
            'unl-logs.tar.xz':'a8dc2a3e5808be832c8e792cabfff0c1'}
 
+CONTENT = ('afb56086f49d9e89cad261d27a72ba33b1f899efb422564371a30caff9bc2de3',
+           '622e013bf9372c86d20737fbb64cf4bd95445d8b7917ad761a61a2348c1d9322',
+           'd9f56b98b9401e0b1b58b2224f349322a051c54315a2d21613867c2fe9b26a0f')
+CUTS = '6c84e49c1c8005eaf744e516d7d854b3bfe201acb7f809a31d1293e019bfe18f'
+
+def content_digest(rows):
+    canonical = json.dumps(rows,sort_keys=True,separators=(',',':')).encode('utf-8')
+    return hashlib.sha256(canonical).hexdigest()
+
+def index_rows(data):
+    record=json.loads(data)
+    assert record['i']==2 and content_digest(record['rows'])==CONTENT[2]
+    return record['rows']
+
 def check(root, name):
     path = root/name
     assert hashlib.md5(path.read_bytes()).hexdigest() == digests[name]
@@ -67,7 +81,8 @@ def traces(root):
             data = t.extractfile(item).read()
             rec[m[3]] = [len(data),hashlib.sha256(data).hexdigest()]
             if m[3]=='stderr':
-                Path(f'records/{idx}.err').write_bytes(data)
+                with open(f'records/{idx}.err','xb') as output:
+                    output.write(data)
             elif idx in (310,336,1188):
                 lin = {310:2775,336:3041,1188:60323}[idx]
                 rec['probe'] = [lin,data.split(b'\n')[lin-1][:160].decode(errors='replace')]
@@ -77,13 +92,14 @@ def traces(root):
 if __name__=='__main__':
     root = Path(sys.argv[1])
     start,end,workers = map(int,sys.argv[2:])
-    assert 0<=start<end<=1 and workers>0
+    assert 0<=start<end<=3 and workers>0
     Path('records').mkdir(exist_ok=True)
-    for i in range(2+start,2+end):
+    for i in range(start,end):
         before = time.process_time()
         rows = traces(root) if i==2 else extract(root,('unl.csv','scheduling.csv')[i])
+        assert content_digest(rows)==CONTENT[i]
         rec = dict(i=i,rows=rows,cpu_s=time.process_time()-before)
         data = json.dumps(rec,separators=(',',':'))
         with open(f'records/{i}.json','x') as f:
             f.write(data+'\n')
-        print('P3PUBLIC',i,len(rows),rec['cpu_s'],hashlib.sha256((data+'\n').encode()).hexdigest(),flush=True)
+        print('P3PUBLIC',i,len(rows),rec['cpu_s'],CONTENT[i],hashlib.sha256((data+'\n').encode()).hexdigest(),flush=True)
