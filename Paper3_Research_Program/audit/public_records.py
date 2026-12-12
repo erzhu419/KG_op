@@ -25,7 +25,8 @@ def content_digest(rows):
 def index_rows(data):
     record=json.loads(data)
     assert record['i']==2 and content_digest(record['rows'])==CONTENT[2]
-    return record['rows']
+    rows=record['rows']
+    return {k:rows[k] for k in sorted(rows,key=int)}
 
 def check(root, name):
     path = root/name
