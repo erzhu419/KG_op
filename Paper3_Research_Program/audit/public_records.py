@@ -55,7 +55,7 @@ def traces(root):
                 assert idx not in index
                 index[idx] = dict(case=key,program=r['program'],line=it.line_num,exit=r['exit'])
     assert index and set(x['case'] for x in index.values())==set(target.values())
-    with tarfile.open(check(root,'unl-logs.tar.xz'),'r|xz') as t:
+    with tarfile.open(check(root,'unl-logs.tar.xz'),'r|*') as t:
         for item in t:
             m = re.fullmatch(r'(?:\./)?unl/(\d+)/(\d+)/(std(?:out|err))',item.name)
             if not m or int(m[2]) not in index:
@@ -77,9 +77,9 @@ def traces(root):
 if __name__=='__main__':
     root = Path(sys.argv[1])
     start,end,workers = map(int,sys.argv[2:])
-    assert 0<=start<end<=3 and workers>0
+    assert 0<=start<end<=1 and workers>0
     Path('records').mkdir(exist_ok=True)
-    for i in range(start,end):
+    for i in range(2+start,2+end):
         before = time.process_time()
         rows = traces(root) if i==2 else extract(root,('unl.csv','scheduling.csv')[i])
         rec = dict(i=i,rows=rows,cpu_s=time.process_time()-before)
