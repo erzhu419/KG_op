@@ -4,9 +4,9 @@ Three bounded screens were run on public benchmarks. None establishes a solver i
 
 ## 1. RCPSP/max
 
-Source DOI 10.4230/LIPIcs.CP.2026.50, Table 4 and Zenodo DOI 10.5281/zenodo.20044686. Purposive selection of all five UBO200 instances, the first two UBO500 by ID and the only non-unit UBO1000 case in that table. Predeclared metric equals the best slice lower bound minus the largest of Table 4, critical path, resource cliques, lag cliques and associated window bounds. The threshold was valid certificates for all, at least two strictly positive increments spanning two sizes and strictly positive median across eight. The other published lower bound was added after the screen and was never part of the primary contrast.
+Source DOI 10.4230/LIPIcs.CP.2026.50, Table 4 and Zenodo DOI 10.5281/zenodo.20044686. Purposive selection of all five UBO200 instances, the first two UBO500 by ID and the only non-unit UBO1000 case in that table. Predeclared metric equals the best slice lower bound minus the largest of Table 4, critical path, resource cliques, lag cliques and associated window bounds. The threshold was valid certificates for all, at least two strictly positive increments spanning two sizes and strictly positive median across eight. The secondary published comparison including Table 6 was added after the screen and was never part of the primary contrast.
 
-| Case | Table 4 | Path | Resource | Lag clique | Window | Slices | Primary Δ | Other published LB |
+| Case | Table 4 | Path | Resource | Lag clique | Window | Slices | Primary Δ | Secondary published LB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | UBO200 #3 |531|290|614|625|625|625|0|542|
 | UBO200 #4 |583|377|583|600|600|600|0|605|
@@ -21,7 +21,7 @@ The slice improvement sums to 557 versus Table 4 and 25 versus the primary contr
 
 ## 2. Direct support on cubic knapsack instances
 
-Source DOI 10.17632/y28j8mgf8k.1. Twelve DKS instances, eight of size 80 and four size 40 sentinels. Rescoring reproduced 28 objectives and all four sentinel bounds. Comparing published FH values to DP at alpha zero on the eight large instances gave four wins, two ties and two losses. This checked scoring, without running either solver. Each tensor was checked against the full triangle product in both orientations. For a complete binary line family of 2^a-1 points on positive triples, every pair lies in a positive triple and should be adjacent. Only a support larger than k can strengthen the trivial product bound by cardinality alone. The table uses the smallest eligible order. The hard row needed a partition beyond root coloring.
+Source DOI 10.17632/y28j8mgf8k.1. Twelve DKS instances, eight of size 80 and four size 40 sentinels. Rescoring reproduced 28 objectives and all four sentinel bounds. Comparing published FH values to DP at alpha zero on the eight large instances gave four wins, two ties and two losses. This checked scoring, without running either solver. R22 checked the full triangle product in every orientation on the eight size-80 tensors only. The four smaller sentinels had scoring checks only. For a complete binary line family of 2^a-1 points on positive triples, every pair lies in a positive triple and should be adjacent. Only a support larger than k can strengthen the trivial product bound by cardinality alone. The table uses the smallest eligible order. The hard row needed a partition beyond root coloring.
 
 | Density | ID | k | Required points | Root colors | Verified upper bound | Leaves |
 |---|---:|---:|---:|---:|---:|---:|
