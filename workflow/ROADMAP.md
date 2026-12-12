@@ -44,3 +44,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R8 review closeout
 
 [Local revision and decision](03_diagnosis/batch_008_r08_code/final_review.md) and [verified review receipts](03_diagnosis/batch_008_r08_code/final_review_receipts.json). Both reviews of 5665d91d advise against OR submission. The local revision bbcb8437 adds the zero-setup price bound, proof sensitivity, paired intervals, and a check of rank evidence under record loss. These are conditional diagnostics on the existing data. No new scientific or external calls were made. The only approved pilot is closed and the eight-round controller is on hold. Further replicated calibration trials would require a new sample and compute decision. No journal sign-off.
+
+## R9 order choice and recoverable evidence
+
+The user increased the cumulative allowance to 2000 rounds and resumed the existing objective. The old eight-round stopping point is historical. All scientific and disclosure limits remain. See [fixed replies and evidence loss](03_diagnosis/batch_009_r09_code/results.md). Sharing queries caps the charge at posted prices, but the merger loses to both controls over the six old archives. Only one of six supports exact recovery of the recorded cutoff after one arbitrary loss. In the pilot backing up initial witnesses changes the sequential count from 0 to 53 of 60, including 49 untouched records. These analytic and replay findings require independent assessment of the exact updated presentation. They do not supply new calibration replicates.
