@@ -74,6 +74,15 @@ class TestArchive(unittest.TestCase):
                 ex.collect(self.blocks(body), folder, {'real': 'safe'})
             self.assertFalse((folder/'seal.json').exists())
 
+    def test_invalid_end_header(self):
+        for pos in (2048, 2560):
+            raw = bytearray(gzip.decompress(self.body))
+            self.assertFalse(any(raw[pos:]))
+            raw[pos] = 65
+            # Both enclosing compression layers now have good checksums.
+            with self.assertRaises(ValueError):
+                ex.collect(self.blocks(gzip.compress(raw)), self.base/str(pos), {'real':'safe'})
+
     def test_outer_integrity(self):
         encoded = compress(self.body)
         for j, opts in enumerate((dict(wrong=True), dict(crc=0),

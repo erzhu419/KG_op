@@ -109,6 +109,19 @@ class Reader(io.RawIOBase):
         return used
 
 
+class StrictInfo(tarfile.TarInfo):
+    @classmethod
+    def fromtarfile(cls, archive):
+        # TarFile.next normally treats a bad checksum after the first member
+        # like an end block. Accept only the actual all-zero header.
+        try:
+            return super().fromtarfile(archive)
+        except tarfile.EOFHeaderError:
+            raise
+        except tarfile.HeaderError as error:
+            raise ValueError('malformed or absent tar end block') from error
+
+
 def collect(blocks, target, wanted=WANTED):
     """A directory without a seal is unusable. Never extract an archive pathname."""
     target.mkdir(mode=0o700, exist_ok=False)
@@ -116,7 +129,7 @@ def collect(blocks, target, wanted=WANTED):
     raw = Reader(blocks)
     with io.BufferedReader(raw, buffer_size=BLOCK) as compressed, \
             gzip.GzipFile(fileobj=compressed, mode='rb') as stream, \
-            tarfile.open(fileobj=stream, mode='r|', bufsize=BLOCK) as archive:
+            tarfile.open(fileobj=stream, mode='r|', bufsize=BLOCK, tarinfo=StrictInfo) as archive:
         for member in archive:
             if member.name not in wanted:
                 continue
