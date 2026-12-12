@@ -398,6 +398,8 @@ def _check_arm(row, arm, idx):
     _check(cal._valid_index(arm["idx"]) and arm["idx"] == idx and arm["gamma"] == GRID[idx]
            and max(wall, overhead) <= elapsed and arm.get("reused_from") is None
            and (overhead <= wall or (exhausted and wall == data.ONLINE)), "Service clock")
+    # Pre-solve exhaustion uses min(30, elapsed), independent of the
+    # ordinary rounded status limit (which may itself be just below 30).
     limit = arm["normal_wall_limit_sec"]
     if mask is None:
         _check(limit is None and idx < FULL and n is receipt is None and arm["status"] == "feature_timeout",
@@ -406,7 +408,7 @@ def _check_arm(row, arm, idx):
         _check(_bits(mask, ".01") and type(n) is int and n == data.N_ARCS-mask.count(".")
                and (idx != FULL or n == 0) and arm["status"] != "feature_timeout"
                and cal._seconds(limit) and abs(limit-data.ONLINE) <= 1e-6
-               and (wall <= limit or arm["status"] == "Time limit reached (R5-1 restored)"),
+               and (exhausted or wall <= limit or arm["status"] == "Time limit reached (R5-1 restored)"),
                "Invalid mask or deadline")
     _check(arm["witness_retained"] is _kept(mask, row["y_ref"]), "Reference retention")
     if receipt is not None:
