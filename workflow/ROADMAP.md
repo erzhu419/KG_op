@@ -52,3 +52,7 @@ The user increased the cumulative allowance to 2000 rounds and resumed the exist
 ## R10 pricing and scope
 
 [Price reconciliation, archive verification and allowance](03_diagnosis/batch_010_r10_code/results.md). The measured 21-probe policy saves only 0.070 seconds per job against a whole-record replay. On the common log without overhead the saving is 0.0533 before service and 0.00086 with the two observed service scores. The deterministic factor two for general prices is sharp. Initial backups change the tie criterion. The 60+48 exception has no draws left. A fresh matched three-policy block would reserve 7.739 core-hours against 4.507 left. No jobs were sent or samples drawn. Independent review of the corrected version is separate from journal readiness.
+
+## Decision following R10
+
+[Technical review, remaining limitations and new authority](03_diagnosis/batch_010_r10_code/decision.md). The anonymous revision is reproducible on clean extraction. Neither reviewer supports immediate OR submission. The user approved eight new independent blocks of 60 calibrations and 48 targets on MMCN_P1 archive 0, total cap 117.41 allocated core-hours including all historical charges. No retraining, changes to completed cohorts or journal submission. This supersedes the old numerical cap for the follow-up only.
