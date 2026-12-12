@@ -107,6 +107,12 @@ def service_sensitivity(blocks):
                           non_global_issued=non_global,
                           global_only_s=mean(global_cost), quality_by_kind={k: dict(v) for k,v in cross.items()},
                           counts={k: counts[k] for k in LABELS})
+    protected = OPT + "+B0"
+    times = [b["arms"][protected][2][0] for b in blocks if b["arms"][protected][2] and
+             b["arms"][protected][2][4] == "deterministic_global"]
+    if blocks[0]["network"] == "mmcn_p1":
+        check(len(times) == 6 and min(times) > 5, "Saved global proof timing changed")
+    stats[protected]["global_first_after_5s"] = sum(t > 5 for t in times)
     comparisons = {}
     for arm, control in stats.items():
         if arm == OPT:
