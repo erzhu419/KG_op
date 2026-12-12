@@ -171,7 +171,7 @@ Of 51 direct calls reporting optimality, 24 passed. The other 27 exceeded the re
 \paragraph{How well is rank 58 determined?}
 Full and partial bisection reported 53 and 7 witnesses, 103 and 14 exclusions and no late or unresolved replies. We omitted one full exclusion whose lower bound exceeded its incumbent by one floating-point unit. Using the remaining evidence and initial witnesses as in EC Section~\ref{ec:directscore}, 60 and 58 upper endpoints are at most 3.3, and 4 and 3 lower endpoints are at least 3.3. Conditional on valid witnesses and exclusions these counts pin the inner-set rank at 3.3 in both cases. They need not identify the rank for $X_{r_{\rm cut}}$.
 
-The extra probes buy some redundancy. For an interior grid cutoff, let $u$ upper endpoints lie at or below it and $\ell$ lower endpoints at or above it. To retain the rank certificate after replacing any $d$ record intervals by the entire grid, we need $u-d\ge58$ and $\ell-d\ge3$. These conditions suffice by counting. If either fails, removing support on that side opens the corresponding rank bound. The seven-record replay gives $(u,\ell)=(60,3)$. Only loss of one of its three supporting lower bounds opens the rank interval. Full bisection tolerates any single loss. For partial bisection, every record supports at least one tight count. This check withholds even the initial witness of the selected record. It does not estimate failure probabilities or rerun the search.
+The extra probes buy some redundancy. For an interior grid cutoff, let $u$ upper endpoints lie at or below it and $\ell$ lower endpoints at or above it. To retain the rank certificate after replacing any $d$ record intervals by the entire grid, we need $u-d\ge58$ and $\ell-d\ge3$. These conditions suffice by counting. If either fails, removing support on that side opens the corresponding rank bound. The seven-record replay gives $(u,\ell)=(60,3)$. Only loss of one of its three supporting lower bounds opens the rank interval. Full bisection tolerates any single loss. For partial bisection, every record supports at least one tight count. If the initial witnesses survive, partial bisection still determines the cutoff in 53 of 60 cases. Of these, 49 concern untouched records. Among records actually probed, losing just the refinements leaves the cutoff determined in 4 of 11 cases for partial and 4 of 7 for whole-record stopping. These counts do not estimate failure probabilities.
 
 \paragraph{Service and costs.}
 We sealed the three cutoffs before opening 48 new targets. Each received three separately timed 30-second executions in balanced random order (eight of each permutation). We used the original first-proof score and an independent 150-second audit reference. Finite restrictions pay for LP and prediction inside the service clock. The common calibration charge $S=2{,}499.29$ seconds includes references and predictions. For acquisition time $A$ summed over calls and records, the prespecified descriptive loss is $\bar Y+(S+A)/48$. Earlier training is sunk. Import, model load, grading and scheduling do not enter this price. We count worker time including startup and grading separately. The acquisition sum measures compute across workers, not elapsed time until a parallel batch finishes.
@@ -183,3 +183,85 @@ All 144 first receipts were restricted. Direct had 47 GOOD and no BAD claims. Ea
 At observed mean scores and acquisition costs, beating a zero-setup alternative with score at most 30 requires $N>(S+A)/(30-\bar Y)$. The first possible horizons for direct, full and partial are 165, 114 and 106 jobs. A better outside score can delay or prevent payback. With 48 jobs and the global first-proof rule $Y_G$ of EC Section~\ref{ec:prices}, all three score 30 before setup. Losses rise to $107.079$, $86.559$ and $82.633$, versus $82.069$ for the initial grid witness using the direct trace.
 
 At the original scores and fixed means, full and partial bisection first beat the initial grid proxy at 143 and 19 jobs. At 48 jobs a BAD price $c$ reduces each saving by $(c-30)/48$. In the replay, whole-record bisection saves $(215.538-32.970)/(215.538-27.082)=96.88\%$ of the acquisition reduction. Partial saves $0.070$ against that replay and $0.895$ against the proxy. For each comparison we added the fixed acquisition difference per job to each of the 48 paired service differences. Nominal post hoc $95\%$ paired $t_{47}$ intervals are $[-0.166,0.307]$ and $[-0.185,1.974]$ seconds. They describe target variation conditional on one calibration and omit variation across calibration samples and new executions. This pilot used $4.5468$ allocated core-hours in 13 shards, bringing the total to $55.4933$ of 60.
+
+\section{What Can Be Guaranteed Before Choosing a Query Order?}\label{ec:recover}
+
+The comparison of 102 versus 145 probes reverses on the separate topology. It raises two questions. Can a planner limit the cost of choosing the wrong order? How much of the saving survives a requirement to defend the cutoff after losing some of the records? We address both questions on fixed replies. We developed these checks after seeing the reversals and the pilot.
+
+\subsection{Sharing probes between orders}\label{ec:shared}
+
+Use the bisection responses and prices in EC Section~\ref{ec:priced}. Let $W$ finish records in descending order of initial index, and let $P$ use the next cumulative price rule. Both break remaining ties by increasing record ordinal. We can interrupt $W$ between probes, even though on its own it tests for stopping only at the end of a record. Within each record the two orders issue the same sequence of probes.
+
+Give each order a separate clock and let it see only its own replies. Its next request is due at the sum of prices of its previous probes plus the price of that request. Process the earlier request first, giving $W$ priority on ties. Charge each clock in full but buy a shared reply only once. After every purchase check for rank agreement using the longest prefix available on each record. This check can stop the combined procedure before either order would stop alone.
+
+\begin{proposition}[Shared queries]\label{prop:shared}
+Suppose the incremental prices are positive, known and common to both orders. Let $T$ be the smaller of the two separate charges. Let $H$ be the total price of probes common to their two separate prefixes ending by time $T$, including requests due exactly at $T$. The combined procedure recovers the recorded cutoff at a charge of at most $2T-H$.
+
+At unit prices write $U=\max_i u_i$, $s=\#\{i:u_i=U\}$ and $h=n-k+1$. If $U>0$ and $s\ge h$, let $D$ be the number of probes on the all-failure path from $[0,U]$ to $[U,U]$, and put
+\[
+ F=\min\{s-h+1,hD\}.
+\]
+Otherwise put $F=0$. Giving $W$ its first $F$ probes before merging by the original clock readings preserves the bound and weakly reduces the number of distinct probes on every record.
+\end{proposition}
+
+\begin{proof}{Proof.}
+The earlier finishing order supplies a certificate by $T$. The combined intervals can only be narrower. Up to that time the two logical prefixes cost at most $2T$ and their union saves $H$. This also bounds any earlier stop.
+
+For the unit-price modification assume $F>0$. To certify a cutoff below $U$ requires lowering at least $s-h+1$ of the maximal upper endpoints. To certify $U$ requires $h$ lower endpoints reaching $U$, hence $hD$ probes. Neither order can finish before $F$. While both clocks are below $F$, the first probes of $P$ visit distinct maximal records in ordinal order. Indeed, the upper rank stays at $U$ and an untouched maximal record has the lowest next price. The records touched by $W$ are also an initial segment of this same group. Their union therefore touches fewer than $F$ records. This cannot establish a cutoff below $U$. If $D>1$, only $W$ can yet have reached $U$ on any record, and its clock is below $hD$. If $D=1$, even the union touches fewer than $h$ records. Thus the original merge cannot stop before the $F$th request of $W$.
+
+At that request the original merge has processed $F-1$ requests of $P$. Giving $W$ its lead and then catching $P$ up to $F-1$ only permutes this same pair of prefixes. An earlier stop in the modified order uses a subset of their probes. Otherwise both merges continue from identical states. \Halmos
+\end{proof}
+
+\subsection{The price of preserving rank evidence}\label{ec:erasure}
+
+Fix the $n$ positions and the rank $k$. After some purchases, let $[l_i,r_i]\subseteq[0,u_i]$ be the evidence available for record $i$. If a record loses all evidence, restore its interval to $[0,G]$, where $G$ is the last grid index. If the initial upper bound was backed up, restore $[0,u_i]$ instead. We allow any set of at most $d$ such losses, $0\le d\le n$. This models an audit with missing evidence. Removing observations and recalibrating would change the problem.
+
+\begin{proposition}[Rank after evidence loss]\label{prop:erasure}
+Under independent interval completions the smallest and largest possible ranks after loss of complete records are
+\[
+ l_{(k-d)}\quad\text{and}\quad r_{(k+d)},
+\]
+with out-of-range indices padded by $0$ on the left and $G$ on the right. When the initial bounds survive, replace the second endpoint by $\min\{r_{(k+d)},u_{(k)}\}$. The two extremes need not arise from the same losses.
+
+For a fixed desired value $q$ let $f=\#\{i:u_i\le q\}$. To keep the rank equal to $q$ under every allowed loss, buy prefixes supplying at least $a$ new upper endpoints with $r_i\le q<u_i$ and $b$ lower endpoints with $l_i\ge q$, where
+\[
+ a=[k+d-f]_+,\qquad b=(n-k+1+d)\mathbb I\{q>0\}.
+\]
+Set $a=0$ if $q=G$ or if initial bounds survive and $f\ge k$. These quotas are necessary and sufficient.
+\end{proposition}
+
+\begin{proof}{Proof.}
+Erasing the largest $d$ lower endpoints and filling at the minima attains the lower extreme. With no backups, erasing the smallest $d$ upper endpoints and filling at the maxima gives the upper extreme. No other choice can move either rank farther. With backups, at any threshold $z$ let $f_z$ original and $g_z$ current upper endpoints be at most $z$. The smallest remaining count is $g_z-\min(d,g_z-f_z)=\max(f_z,g_z-d)$. Its first crossing of $k$ gives the stated upper extreme. Counting the support needed on either side of $q$ now gives the quotas, with the automatic inequalities at the grid boundaries removed. \Halmos
+\end{proof}
+
+Use the two counts in the prefix recursion of EC Section~\ref{ec:priced}. One prefix can meet both needs. If the two extreme ranks differ even with all recorded replies, no shorter prefixes suffice. With singleton final values $v_i$, an interior cutoff survives one complete loss exactly when $v_{(k-1)}=v_{(k)}=v_{(k+1)}$. Paying for more probes on these same paths cannot make up for a missing tie.
+
+\subsection{Costs on the available paths}\label{ec:replaypanel}
+\begin{table}[htbp]
+\centering
+\caption{Distinct probes on fixed bisection replies and minimum costs of defending the recorded cutoff.}
+\label{ec:tab_shared}
+\footnotesize
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Panel & $W$ & $P$ & Merge & With lead & $H$ & $d=0$ & $d=1$ & Seconds, $d=0\to1$\\
+\midrule
+\texttt{MMCN\_P1} 0 &42&23&37&37&9&15&--& $33.53\to$ --\\
+\texttt{MMCN\_P1} 1 &12&10&12&12&8&10&--& $44.07\to$ --\\
+\texttt{MMCN\_P1} 2 &37&32&48&48&16&17&23& $15.02\to27.97$\\
+\texttt{MCNF\_B} 0 &14&7&12&12&2&6&--& $48.68\to$ --\\
+\texttt{MCNF\_B} 1 &16&12&19&19&5&8&--& $80.07\to$ --\\
+\texttt{MCNF\_B} 2 &24&18&28&28&8&9&--& $75.05\to$ --\\
+Sioux Falls &12&180&20&12&3&12&16& $30.52\to40.72$\\
+Pilot full log &26&21&34&34&8&12&17& $9.68\to24.85$\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\begin{minipage}{.94\linewidth}
+\footnotesize The orders use unit prices. $H$ counts common probes by the earlier finishing time. The last three columns minimize counts and recorded probe seconds separately with hindsight, excluding record overhead. Dashes indicate insufficient evidence even at full depth. The same minima hold here with initial backups.
+\end{minipage}
+\end{table}
+
+The lead is positive only on Sioux Falls, where $s=59$, $U=15$ and $D=4$. The lead attains the 12-probe minimum there. Across the six original archives the combined order uses 156 probes costing a recorded $628.15$ seconds. Both single orders cost less in total. The bound limits the penalty for choosing poorly but does not guarantee a lower mean cost. Table~\ref{ec:tab_shared} uses only the full pilot log to compare orders. Its 21 probes chosen by $P$ account for $30.39$ recorded seconds. The separate sequential execution in Section~\ref{sec:prospective} used $27.05$ seconds in probes and $27.08$ including overhead. No measured duration guided either merger.
+
+For evidence about the reference inner sets, we ignored unresolved probes, inverted bound pairs and replies after ten seconds, while charging every step of a selected prefix. Only consolidation archive~2 and the pilot full log still pin the inner-set rank after one loss, assuming valid remaining witnesses and bounds. The Sioux Falls procedural fallback survives a loss but even the original inner-set rank lies between indices 14 and 15. Retaining initial bounds can narrow the range without closing it. In general-network archive~0 the recorded rank range after a loss shrinks from indices $[6,15]$ to $[6,8]$ with backups.

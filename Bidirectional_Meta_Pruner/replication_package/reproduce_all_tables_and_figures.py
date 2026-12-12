@@ -1363,6 +1363,7 @@ def main() -> None:
     from verify_diagnostics import verify as audit_pilots
     from verify_discovery import verify as audit_discovery
     from verify_shift import verify as audit_shift
+    from verify_fixed_replies import verify as audit_fixed
     from verify_prospective import verify_file as audit_prospective
     prospective = audit_prospective()
     # A post hoc price comparison reuses the measured trace at the same cutoff.
@@ -1432,6 +1433,8 @@ def main() -> None:
     folds = audit_calibration()
     receipts = audit_receipts()
     timing, ratio, pilots = audit_timing(), audit_ratio(), audit_pilots()
+    fixed = audit_fixed()
+    print("  Rank certificates after single losses:", fixed["pilot_single_losses"])
     print("  EC.12-15 and transfer, rankings:", timing["unchanged_ranks"], ratio["cases"])
     print("  Follow-up paid hours:", pilots["compute"]["extra_h"])
     print("  EB grid and rank sensitivity, records used:", [r["records_used"] for r in folds.values()])
@@ -1439,7 +1442,8 @@ def main() -> None:
     if not args.verify_only:
         (OUT_TABLES / "posthoc_checks.json").write_text(
             json.dumps({"discovery": discovery, "shift": shift, "calibration": folds, "first_receipts": receipts,
-                        "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots, "prospective": prospective}, indent=2, allow_nan=False) + "\n")
+                        "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots, "prospective": prospective,
+                        "fixed_replies": fixed}, indent=2, allow_nan=False) + "\n")
     fig_files = regenerate_figures(args.verify_only, pilots)
 
     if args.verify_only:

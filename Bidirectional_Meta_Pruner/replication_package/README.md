@@ -42,6 +42,10 @@ replication_package/
 ├── verify_diagnostics.py
 ├── verify_probe_timing.py
 ├── verify_rank_ratio.py
+├── verify_prospective.py
+├── verify_erasure.py
+├── verify_interleave.py
+├── verify_fixed_replies.py
 ├── generate_paired_figure.py                # Figure 4 from paired scores
 ├── generate_figures.py                      # Package-relative vector PDF/PNG generator (Figures 1-3)
 └── data/
@@ -51,6 +55,8 @@ replication_package/
     ├── discovery.json
     ├── protocols.json
     ├── probe_timing.json
+    ├── prospective.json
+    ├── prospective_protocol.md
     ├── sioux_topology.json
     ├── first_receipts.json
     ├── optionc_study2_global_holm_summary.json
@@ -139,3 +145,11 @@ The reported acquisition charge sums policy times across records. The scheduler 
 In the main script, `prospective.inner_set_certificate` uses only witnesses and ordered exclusion bounds, omitting one inverted bound. It records how many entire records can lose their evidence while the remaining endpoints still determine rank 58. The record count stays at 60. This calculation assumes the remaining primal and dual evidence is valid. The cost sensitivity in `posthoc_whole_records` reports indices only when the direct cutoff changes.
 
 `prospective.posthoc_prices` compares the common charge with the 30-second ceiling, reprices restricted first claims without a second attempt, and gives the earliest horizons that could beat a score of 30 at fixed observed means. No cold search or retrieval was timed on these targets. The nominal paired intervals treat calibration charges as fixed and use 48 target blocks. Both the early whole-record comparison and the initial grid comparison reuse service measurements. The earlier five-policy check distinguishes pooled equal offline prices from the archive-specific cost of an incorrect claim.
+
+### Recovering the rank with incomplete evidence
+
+Run `python3 -B verify_fixed_replies.py` for the eight fixed panels. The main script includes this output in `fixed_replies` in posthoc_checks.json. The panel names follow the EB archive table, then Sioux Falls and the pilot full-bisection calls. Indices 0 through 15 correspond to the original mask grid, with 15 the unrestricted fallback.
+
+- `orders` compares two existing virtual orders and their shared probes under unit prices. The lead is computed entirely from the initial upper indices. The comparison without that lead is `cold_merged`. Durations are summed only after choosing the prefixes. They exclude record overhead. The pilot comparison uses the full bisection log throughout. The independently executed sequential arm contributes only to the separate pilot loss check.
+- `recorded` bounds the procedural result, counting an unresolved probe as a failure. `inner` uses only the original witnesses and ordered, on-time supporting bounds. Unknown replies are paid for but add no evidence. Each calculation shows the baseline, loss of all evidence for any one record, and loss only of refinements with the initial witness copy retained. Positions and ranks never change. The two extremes may come from different losses.
+- Each minimum is computed separately from the available prefixes with hindsight. A null cost means the evidence cannot pin the rank under the specified loss model. Recorded probe seconds do not establish times under rescheduling. The single-loss counts are sensitivities, with no assumed distribution of failures.
