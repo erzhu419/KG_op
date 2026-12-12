@@ -1,0 +1,154 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,booktabs,xcolor,fancyhdr,microtype}
+\definecolor{ink}{HTML}{15375B}
+\definecolor{link}{HTML}{126861}
+\usepackage[colorlinks=true,urlcolor=link,linkcolor=ink,citecolor=link]{hyperref}
+\hypersetup{pdftitle={Recognizing and separating binary line inequalities}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textcolor{ink}{PAPER 3 \enspace / \enspace TECHNICAL NOTE 16}}
+\fancyhead[R]{\small 12 December 2026}
+\fancyfoot[L]{\small Internal research draft \enspace $\cdot$ \enspace Separation and scope}
+\fancyfoot[R]{\thepage}
+\newcommand{\E}{\mathcal L}
+\newcommand{\A}{\mathsf A}
+\newcommand{\M}{\mathsf M}
+\newcommand{\HH}{\mathsf H}
+\newcommand{\F}{\mathbb F}
+\newcommand{\Span}{\operatorname{span}}
+\newcommand{\rk}{\operatorname{rank}}
+\newcommand{\tit}[1]{\section*{\color{ink}#1}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}
+\raggedbottom
+\begin{document}
+{\color{ink}\LARGE\bfseries Recognizing and separating\\[3pt] binary line inequalities\par}
+\medskip
+Suppose at most $k$ items in a specified ground set can be selected. A family $H$ of triples is admissible when its points can be labeled by distinct nonzero binary vectors so every listed triple sums to zero. The dimension is unrestricted, and unlisted triples may also sum to zero. By the extremal result in Note 15, every such family satisfies
+\[
+ \sum_{e\in H} y_e\le I_{k+1},\quad
+ I_K=\big(P^2+3(K-P)^2-3K+2\big)/6,\quad
+ P=2^{\lfloor\log_2 K\rfloor}.
+\]
+Here $y_e$ denotes the product of selected bits, or its relaxed coordinate. The right side follows by padding with unused vectors in a larger space. Take all weights to be nonnegative rational coordinates and keep the ground set fixed.
+
+\tit{1 \quad What can be certified cheaply}
+\textbf{Recognition.} In the binary space with one unit vector per point, quotient by the row span of the triple incidence matrix. Any admissible labeling factors through this quotient. Conversely the quotient gives a labeling provided the unit vectors have distinct nonzero images. Equivalently, the row span contains no word of weight one or two. This is the standard universal embedding construction \cite{ronan}. Extra lines are allowed, so there is no test on words of weight three. Injecting into a specified small dimension would be a different question.
+
+\textbf{A negative certificate.} Two triples in an admissible family cannot share a pair because the pair determines the third label. With missing entries understood as known zero values, every admissible sum is bounded by
+\[
+ U=\tfrac13\sum_{\{i,j\}}\max_{l\ne i,j} y_{ijl},
+\]
+using zero for an empty maximum. Thus $U\le I_{k+1}$ rules out a violation. For a uniform $k$-set on $n$ points, $U=\binom{k}{3}/(n-2)$ when $n\ge3$. The test is for this ground set and right side only.
+
+\textbf{A positive certificate.} Process triples in descending order, keeping a triple when recognition still succeeds. If all positive entries down to a threshold form an admissible family of total mass exceeding $I_{k+1}$, the scan certifies a violation. In the rank construction of Note 15 a line has weight $f_2$ and every other triple has weight $f_3<f_2$. The true lines are recovered without input labels and their sum reaches $U=B_K$. The same conclusion of violation holds under perturbations preserving the strict order between classes and sufficient total line mass.
+
+A naive implementation on $n$ points and $M$ positive triples takes $O(M^2 n^2+Mn^3)$ bit operations for elimination and back substitution up to sorting and arithmetic costs. It is a small reference checker. Inconclusive cases must be returned as unknown.
+\newpage
+\tit{2 \quad A hard separation problem at capacity nine}
+\textbf{Theorem.} Deciding whether a binary line inequality is violated is NP-complete already for $k=9$ and uniform positive entries on a linear triple support. Hardness survives the signed two-bit residual \emph{linear} tests specified in Section 3.
+
+Membership follows from providing a triple list and checking the quotient. Reduce from simple MaxCut \cite{cut} on a graph without isolates with $E\ge1$ edges, $v$ vertices and a target $1\le L\le E$. Use two points $c_i,v_i$ for each vertex, one common point $a$, and two new points $z_e,w_e$ per edge. For edge $e=ij$ introduce
+\[
+ \{c_i,c_j,z_e\},\qquad \{z_e,a,w_e\},\qquad\{v_i,v_j,w_e\}.
+\]
+The full candidate list is linear. The maximum admissible count is exactly $2E+\operatorname{MaxCut}(G)$.
+
+Indeed, use the point names for labels as well. On every edge retaining all three triples, $d_i=v_i+c_i$ satisfies $d_i+d_j=a$. Since $a\ne0$, some linear functional takes $a$ to one. Applying it to all $d_i$ defines one cut containing every fully retained edge. Each other edge contributes at most two triples.
+
+Conversely, for a cut with bits $\sigma_i$, choose independent basis labels $c_i,a,t$. Set
+\[
+ z_e=c_i+c_j,\qquad w_e=z_e+a,\qquad v_i=c_i+t+\sigma_i a.
+\]
+All point labels are nonzero and distinct by their basis supports and simplicity of the graph. The first two triples on each edge are lines. The third is a line exactly for cut edges, giving the reverse inequality.
+
+\textbf{Scaling to a strict violation.} Adjoin $p=100E$ disjoint copies of the 15 nonzero four-bit vectors with their 35 lines. Disjoint components can be placed in direct sum. Thus the optimum count increases by exactly $35p$. Assign every candidate triple the value
+\[
+ w=\frac{8}{2E+L+35p-1/2},
+\]
+and every other triple zero. The number of points and positive entries is linear in the input graph size. Since $I_{10}=8$, strict violation is equivalent to $\operatorname{MaxCut}(G)\ge L$. The half-unit offset handles equality in the graph decision.
+
+By contrast, an unrestricted linear family on nine selected points can contain 12 triples, attained by the lines of the affine plane over $\F_3$. The entire positive support has mass $(3E+35p)w<12$. The ordinary bound using only linearity at capacity nine therefore does not detect these violations. The result concerns a particular inequality family. At fixed capacity, enumerating the integer feasible selections is polynomial.
+\newpage
+
+\tit{3 \quad Which relaxation admits the reduction?}
+Use unit weights and the inequality $\sum_i x_i\le9$. Let $d_i$ now denote the number of candidate triples containing item $i$. For each pair set $z_{ij}=w$ if the pair occurs in a candidate and zero otherwise. Give item $i$ the singleton value
+\[
+ x_i=w\max\{2,(d_i+3)/4\}.
+\]
+We have $\sum_{j\ne i}z_{ij}=2d_iw$ and $\sum_{l\ne i,j}y_{ijl}=z_{ij}$. Each added component has degree seven. Before padding there are $2v+2E+1\le7E$ items and total degree $9E$. Thus
+\[
+ \sum x_i\le w(14E+9E/4+37.5p)<8.7,\quad
+ \max_i x_i\le w\max\{2,(\max(E,7)+3)/4\}<0.01.
+\]
+The three-point atoms are nonnegative. Each triple is bounded by its pairs, one positive bit dominates the two subtracted pair masses, and the sum of any three singleton masses is below one. Consequently the basic product envelopes hold. For ordinary positive-product flower rows $1-y_S\le\sum_T(1-y_T)$ with the sets $T$ covering $S$, at least two nonempty terms suffice by their individual sizes. A single term follows by inclusion monotonicity. This statement is restricted to available nonempty product coordinates.
+
+\textbf{Signed residual tests.} For any atom of at most two bits with mass $a$ and $l$ positive bits, take its unnormalized residual singleton vector. Each coordinate lies in $[0,a]$ by the atom checks. Its sum is at most $(9-l)a$, as follows.
+\begin{itemize}
+\setlength{\itemsep}{1pt}
+\item No positive bit gives sum at most $8.7$, while $9a\ge9(1-0.02)$.
+\item Conditioning positively on $i$ gives $2d_iw\le8x_i$. Two positives $i,j$ give $z_{ij}\le7 z_{ij}$.
+\item With $i$ positive and $j$ negative the sum is $2d_iw-2z_{ij}$. This is at most $8(x_i-z_{ij})$ since $8x_i-2d_iw\ge6w\ge6z_{ij}$.
+\end{itemize}
+After normalization these are exactly the box and capacity conditions for the linear hull of residual unit-weight selections. Integrality follows since two fractional entries allow an exchange and a single fractional entry cannot be tight at integer capacity. Zero-mass cases contribute zero. This verifies the stated conditional linear hulls, including their cover inequalities.
+
+\textbf{A stronger test rejects the reduction.} Fix a positive item in a padding component. Its seven incident triples give seven disjoint neighbor pairs, each of conditional unnormalized mass $w$. No two of those pairs can occur together because every cross-pair conditional mass is zero. A genuine conditional quadratic distribution would therefore require $7w\le x_i=2.5w$, a contradiction. Hardness for that stronger model is open here.
+\newpage
+\tit{4 \quad A rounding control for the growing family}
+We return to Note 15, with $K$ including zero, $b=\nu_2(K)$, $j=b+1$, and exact size. In $\A_{j+2}$ define the defect
+\[
+ D=\binom{K-1}{2}-3\Lambda
+ =\sum_{\{u,v\}}\E[x_u x_v(1-x_{u+v})]\ge0 ,
+\]
+over unordered pairs of distinct nonzero points. Declare all lifted moment coordinates integral in the target integer model. One round of Chv\'atal--Gomory cuts excludes $D=0$ on this lift.
+
+Fix a set $J$ of $j$ independent vectors, put $W=\Span J$, take one representative $v$ of each coset of $W$ (zero for $W$ itself), and let $S_J$ sum $y_{J\cup\{v\}}$ over representatives, with $x_0=1$. We claim
+\[
+ 2^j S_J-Ky_J=
+ \sum_{v}\sum_{w\in W}(y_{J\cup\{v\}}-y_{J\cup\{v+w\}})\le2^j D .
+\]
+The identity uses the size equation. Telescope each difference by adding the basis elements of $w$ in fixed order. A step $p\mapsto p+u$ for $u\in J$ costs at most $\E[x_u x_p(1-x_{p+u})]$ by the atom bounds through $j+2$. Steps involving zero cost zero. For each ordered $(u,p)$ the coset determines $v$ and at most $2^{j-1}$ choices of $w$ use $u$. At most two orders charge any unordered defect. This proves the claim.
+
+Since the fractional part of $K/2^j$ is $1/2$, the valid integral-coefficient left side
+\[
+ S_J-\lfloor K/2^j\rfloor y_J-D\le\tfrac12 y_J\le\tfrac12
+\]
+can be rounded down to a right side of zero. If $D=0$, all atom defects vanish, and the coset moments agree exactly by translation in both directions. The rounded row thus forces $y_J=0$. But some independent $J$ has positive mass by the extension argument of Note 15. Applying these rows for all $J$ proves strict loss of the pair bound.
+
+For a quantitative estimate take a maximum-mass representative in each coset. Zero is a maximizer in $W$. Then $S_J\ge Ky_J/2^j$ by averaging. The rounded row gives $D\ge y_J/2$. At independent size $i<j$, outside extensions have total mass at least $(K-2^i)y$ for current mass $y$. Choosing a largest of the $N-2^i$ extensions at every step gives some $y_J\ge f_j$. Thus the full round implies $\Lambda\le B_K-f_j/6$.
+
+For $b\le m-2$ this strictly improves the unrounded value by Note 15. If $b=m-1$, $K=3\cdot2^{m-1}$ and the underlying atom level already excludes saturation. The result leaves the remaining gap unknown and does not apply automatically to the original cubic formulation. In particular, rounding just the objective is weaker. For a sequence with $K$ even and not divisible by three, $K-1$ is $1$ or $3$ modulo six, so the classical triple packing bound equals $B_K$ \cite{packing}. Such a sequence still has ratio tending to $4/3$. In the sequence in Note 15 choose $a$ equal to $\lfloor 2^u/3\rfloor$ or one more so that $2^u+a$ is nonzero modulo three. Use $K=2^{m-u}(2^u+a)$ for large $m$.
+
+\newpage
+\tit{5 \quad Reproduction and limits}
+Run \texttt{python3 -B -Werror test\_lines.py} in this directory. The reference implementation uses exact rational input. An absent entry is a known zero, so incomplete solver output requires reconstruction before invoking the checker. A returned witness lists triples and labels. The negative verdict uses the upper bound of Section 1, and the remaining cases are unresolved.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Fixture & Expected result & What it checks\\
+\midrule
+Relabeled 15-point rank example & $10/3>2$ & Recovery without labels\\
+Uniform five-set on 15 points & $U=10/13$ & No violated row\\
+Triangle and square gadgets & Reject, accept & Shared cut condition\\
+Four conflicting motifs & Unknown & Greedy incompleteness\\
+Five padding arithmetic checks & Pass & Bounds and strict threshold\\
+Invalid entries & Reject & No float or duplicate keys\\
+\bottomrule
+\end{tabular}
+\end{center}
+For the first fixture the pair mass is $2/21$ and the ordinary triple mass is $1/63$ by (2) of Note 15. It is only a wiring check in dimension four. The second fixture is an actual uniform distribution. In the fourth fixture each of four disjoint copies has weight $0.4$ on $123$ and $0.3$ on each of $124,135$. Keeping the largest precludes both others. The greedy sum is $1.6$ while taking all lighter triples gives $2.4>2$. This last example concerns arbitrary oracle input. It is not asserted feasible for the signed tests of Section 3.
+
+\textbf{What is established.} The quotient test is an existing construction. The result to check for priority is hardness of choosing a violating subfamily, including the stated conditional linear restriction. The growing lower bound, the padding reduction and the rounding countercontrol use different feasible regions. The proofs cannot be combined to claim hard separation after imposing exact conditional quadratic hulls. They give no measured speedup on a published instance. A practical comparison would still require the named strong linearization, native product handling and matched time limits.
+
+\begingroup\small
+\begin{thebibliography}{3}
+\setlength{\itemsep}{4pt}
+\bibitem{ronan} M. A. Ronan. \href{https://doi.org/10.1016/S0195-6698(87)80009-4}{Embeddings and hyperplanes of discrete geometries}. European J. Combin. 8 (1987), 179--185. See also \href{https://cage.ugent.be/~hvm/artikels/127.pdf\#page=17}{Van Maldeghem, Theorem 5.1}.
+\bibitem{cut} M. R. Garey, D. S. Johnson and L. Stockmeyer. \href{https://www.math.ucdavis.edu/~deloera/MISC/LA-BIBLIO/trunk/JohnsonDavid2.pdf}{Some simplified NP-complete graph problems}. Theoret. Comput. Sci. 1 (1976), 237--267.
+\bibitem{packing} \href{https://www.math.mun.ca/rbailey00/papers/packings.pdf\#page=12}{Generalized packing designs}, Table 1. Maximum packings of triples by residue class.
+\end{thebibliography}
+\endgroup
+\end{document}
