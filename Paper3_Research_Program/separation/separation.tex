@@ -71,7 +71,7 @@ All point labels are nonzero and distinct by their basis supports and simplicity
 \]
 and every other triple zero. The number of points and positive entries is linear in the input graph size. Since $I_{10}=8$, strict violation is equivalent to $\operatorname{MaxCut}(G)\ge L$. The half-unit offset handles equality in the graph decision.
 
-By contrast, an unrestricted linear family on nine selected points can contain 12 triples, attained by the lines of the affine plane over $\F_3$. The entire positive support has mass $(3E+35p)w<12$. The ordinary bound using only linearity at capacity nine therefore does not detect these violations. The result concerns a particular inequality family. At fixed capacity, enumerating the integer feasible selections is polynomial.
+By contrast, an unrestricted linear family on nine selected points can contain 12 triples \cite[Table~1]{packing}, attained by the lines of the affine plane over $\F_3$. The entire positive support has mass $(3E+35p)w<12$. The ordinary bound using only linearity at capacity nine therefore does not detect these violations. The result concerns a particular inequality family. At fixed capacity, enumerating the integer feasible selections is polynomial.
 \newpage
 
 \tit{3 \quad Which relaxation admits the reduction?}
@@ -102,11 +102,11 @@ For each point $i$ and sign, require a genuine conditional distribution on remai
 
 \textbf{Proposition.} At capacity nine, with linear positive support, the positive one-bit quadratic tests alone rule out every violation, even with unequal weights.
 
-\emph{Proof.} Fix $i$. The pairs $\{u,v\}$ with $y_{iuv}>0$ are a matching. Two such pairs cannot both be selected in the positive conditional law. Indeed, a cross-pair between them has conditional mass zero by linearity. Thus $\sum_{e\ni i}y_e\le x_i$ and $3\sum_e y_e\le\sum_i x_i\le9$. Every subfamily has mass at most $3<8$.\hfill$\square$
+\emph{Proof.} Fix $i$. The pairs $\{u,v\}$ with $y_{iuv}>0$ are a matching. Two such pairs cannot both be selected in the positive conditional law. Indeed, a cross-pair between them has conditional mass zero by linearity. Thus $\sum_{e\ni i}y_e\le x_i$ and $3\sum_e y_e\le\sum_i x_i\le9$. Every subfamily has mass at most $3<8$. If exactly nine must be selected, each incident sum must also equal $\binom82 x_i$. This contradicts the bound at any positive point, so that class is empty.\hfill$\square$
 
-\textbf{Theorem.} Without linearity and equal positive weights, deciding strict violation remains NP-complete even for \emph{exactly} nine selected points, all signed one-bit quadratic tests and the unconditional quadratic hull.
+\textbf{Theorem.} Dropping both linear support and uniform positive weights, deciding strict violation remains NP-complete even for \emph{exactly} nine selected points, all signed one-bit quadratic tests and the unconditional quadratic hull.
 
-\emph{Proof.} Certificates are as in Section 2. For the restricted language, membership in each required hull is also testable in polynomial time by a rational feasibility LP enumerating sets of size at most nine, since nine is fixed.
+\emph{Proof.} Certificates are as in Section 2. For the restricted language, membership in each required hull is also testable in polynomial time by a rational feasibility LP enumerating the residual sets of exactly $9-\ell$ points for $\ell$ fixed positives.
 
 \textbf{A component with attainable score 12.} Use the 31 nonzero vectors in $\F_2^5$. Give each point mass $x=9/31$, every pair $z=8x/30$, every zero-sum triple $z$ and every other triple $3z/14$. The unconditional lower moments agree with a uniform nine-set. Fixing a point $i$ partitions the other points into 15 pairs $\{u,u+i\}$. For $i$ selected choose four pairs uniformly and take both endpoints. For $i$ absent choose nine pairs uniformly and take a fair independent endpoint from each. These laws have the required residual sizes. The table gives the normalized probabilities.
 \begin{center}
