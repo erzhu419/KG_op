@@ -18,7 +18,7 @@ WHOLE_FIRST = frozenset(sorted(range(8), key=lambda b: sha256(
     f"{ORDER_SEED}:{b}".encode()).digest())[:4])
 ACTIVE = ("whole", "partial")
 ARMS = (*ACTIVE, "grid")
-LIMIT = 2470
+LIMIT = 4940
 K = old.RANK - 1
 
 
@@ -72,7 +72,9 @@ def _audit(row, mid, p):
     if a["valid"]:
         y = a["y"]
         old._check(not p["overdue"] and old._seconds(a["max_violation"])
-                   and a["max_violation"] <= 1e-6 and old._number(a["cost"])
+                   and old._seconds(a["raw_violation"]) and old._seconds(a["repaired_violation"])
+                   and max(a["raw_violation"], a["repaired_violation"]) == a["max_violation"] <= 1e-6
+                   and old._number(a["cost"])
                    and old._seconds(a["integrality_error"]) and a["integrality_error"] <= 1e-6
                    and old._number(a["min_flow"]) and a["min_flow"] >= -a["max_violation"]
                    and a["cost"] == p["u_best"] and 0 < a["cost"] <= 1.01*row["l_ref"]
@@ -158,10 +160,11 @@ def _execute(b, rows, reference, saved=None):
                 p["step_sec"] = perf_counter()-start
             old._check(old._seconds(p["step_sec"])
                        and p["step_sec"]+1e-8 >= p["wall_sec"], "Step clock")
-            old._check(s.setup + math.fsum(t["step_sec"] for t in s.trace) <= LIMIT,
-                       "Arm exceeded reservation")
+
         pair = pair[::-1]
     arms = {name: s.result() for name, s in streams.items()}
+    old._check(math.fsum(arms[name]["wall_sec"] for name in ACTIVE) <= LIMIT,
+               "Interleaved pair exceeded reservation")
     return dict(block=b, reference_sha256=reference, order_seed=ORDER_SEED, first=first,
                 order=order, arms=arms, indices={name: a["idx"] for name, a in arms.items()})
 

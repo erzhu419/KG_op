@@ -1,5 +1,6 @@
 """Precommitted barrier and scoring checks on small, stored JSON records."""
 from collections import Counter
+from fractions import Fraction
 from math import comb, fsum, isfinite
 from statistics import mean, median, stdev
 
@@ -52,11 +53,19 @@ def seal(refs, calibrations=None):
     return dict(stage="ref" if calibrations is None else "cal", blocks=blocks)
 
 
+def paired_difference(records, arm, other_fee, partial_fee):
+    """Use the exact stored binary times before taking signs, including the mean sign."""
+    service = sum(Fraction(row["arms"][arm]["score_s"]) -
+                  Fraction(row["arms"]["partial"]["score_s"]) for row in records)
+    return (service + Fraction(other_fee) - Fraction(partial_fee))/48
+
+
 def contrast(d):
     _check(len(d) == BLOCKS and all(isfinite(x) for x in d), "Incomplete comparison")
-    m, wins, ties = mean(d), sum(x > 0 for x in d), sum(x == 0 for x in d)
+    m, wins, ties = mean(map(Fraction, d)), sum(x > 0 for x in d), sum(x == 0 for x in d)
     hw = 2.3646242515927844*stdev(d)/(BLOCKS**.5)
-    return dict(values_s=d, mean_s=m, median_s=median(d), nominal_t95_s=[m-hw, m+hw],
+    return dict(values_s=list(map(float, d)), mean_s=float(m), median_s=float(median(d)),
+                nominal_t95_s=[float(m)-hw, float(m)+hw],
                 wins=wins, ties=ties, losses=BLOCKS-wins-ties,
                 upper_tail=sum(comb(BLOCKS, k) for k in range(wins, BLOCKS+1))/2**BLOCKS,
                 passes=m > 0 and wins >= 7)
@@ -64,6 +73,7 @@ def contrast(d):
 
 def summarize(refs, calibrations, targets, sealed):
     _check(seal(refs, calibrations) == sealed and len(targets) == 384, "Broken inputs")
+    differences = {"whole": [], "grid": []}
     blocks = []
     for b, cut in enumerate(sealed["blocks"]):
         reference = refs[60*b:60*(b+1)]
@@ -100,12 +110,13 @@ def summarize(refs, calibrations, targets, sealed):
             c, p = [result["arms"][k] for k in (key, "partial")]
             acquisition = (c["acq_s"]-p["acq_s"])/48
             service = c["service_s"]-p["service_s"]
+            value = paired_difference(records, key, c["acq_s"], p["acq_s"])
+            differences[key].append(value)
             result["contrasts"][key] = dict(
-                acquisition_s=acquisition, service_s=service, saving_s=acquisition+service,
+                acquisition_s=acquisition, service_s=service, saving_s=float(value),
                 common_masks=sum(row["arms"][key]["mask"] is not None and
                     row["arms"][key]["mask"] == row["arms"]["partial"]["mask"] for row in records))
         blocks.append(result)
-    summary = {k: contrast([b["contrasts"][k]["saving_s"] for b in blocks])
-               for k in ("whole", "grid")}
+    summary = {k: contrast(series) for k, series in differences.items()}
     return dict(blocks=blocks, contrasts=summary,
                 joint_repeatable_saving=all(s["passes"] for s in summary.values()))

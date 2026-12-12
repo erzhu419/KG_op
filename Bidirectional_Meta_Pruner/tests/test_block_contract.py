@@ -42,6 +42,15 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.contrast([1.]*7)
 
+    def test_exact_tie_before_division(self):
+        rows = [dict(arms=dict(grid=dict(score_s=10.+(i==0)),
+                              partial=dict(score_s=10.))) for i in range(48)]
+        take = c.paired_difference(rows, "grid", 0., 1.)
+        self.assertEqual(take, 0)
+        result = c.contrast([1.]*6+[-1., take])
+        self.assertEqual((result["wins"], result["ties"], result["passes"]), (6, 1, False))
+        json.dumps(result, allow_nan=False)
+
     def test_seal_and_report(self):
         rows, decisions, targets = [], [], []
         for b in range(8):

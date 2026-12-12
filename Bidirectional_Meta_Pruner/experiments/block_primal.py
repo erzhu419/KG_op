@@ -45,8 +45,22 @@ def _with_model(fn, *args, **kwargs):
     return result, model
 
 
+def _flow_violation(inst, y, x, v):
+    """Maximum absolute constraint violation for this particular set of flows."""
+    dem = inst.comm_dem
+    k = inst.n_comm
+    balance = np.zeros((inst.n_nodes, k))
+    np.add.at(balance, inst.arc_u, x)
+    np.add.at(balance, inst.arc_v, -x)
+    balance[inst.comm_o, np.arange(k)] += v - dem
+    balance[inst.comm_d, np.arange(k)] += dem - v
+    return float(np.max([0., -x.min(), -v.min(), np.max(np.abs(balance)), np.max(v-dem),
+                         np.max(x.sum(axis=1)-inst.arc_cap*y),
+                         np.max(x - np.minimum(inst.arc_cap[:, None], dem)*y[:, None])]))
+
+
 def _check_columns(inst, cols, cutoff, bounds, audit):
-    """Original MCNF columns y, arc-major x, outsourcing v. Match direct's arithmetic."""
+    """Keep direct's cost arithmetic and also check the original signed flows."""
     e, k = inst.n_arcs, inst.n_comm
     z = np.asarray(cols, dtype=np.float64)
     if z.shape != (e + e*k + k,) or not np.isfinite(z).all():
@@ -58,22 +72,18 @@ def _check_columns(inst, cols, cutoff, bounds, audit):
     audit["y"] = "".join(str(int(b)) for b in y)
     x, v = z[e:e+e*k].reshape(e, k), z[e+e*k:]
     audit["min_flow"] = float(min(x.min(), v.min()))
-    # Small negative residuals may pass tolerance but cannot reduce cost.
+    # Clipping several small negative entries can hide or create a balance
+    # violation. Both vectors must pass. Only the nonnegative one sets cost.
+    raw = _flow_violation(inst, y, x, v)
     x, v = np.maximum(x, 0.), np.maximum(v, 0.)
-    dem = inst.comm_dem
-    balance = np.zeros((inst.n_nodes, k))
-    np.add.at(balance, inst.arc_u, x)
-    np.add.at(balance, inst.arc_v, -x)
-    balance[inst.comm_o, np.arange(k)] += v - dem
-    balance[inst.comm_d, np.arange(k)] += dem - v
-    residual = max(0., -audit["min_flow"], np.max(np.abs(balance)), np.max(v-dem),
-                   np.max(x.sum(axis=1)-inst.arc_cap*y),
-                   np.max(x - np.minimum(inst.arc_cap[:, None], dem)*y[:, None]))
+    repaired = _flow_violation(inst, y, x, v)
     cost = float(inst.fixed_cost @ y + inst.var_cost @ x.sum(axis=1)
                  + inst.outsource_penalty*v.sum())
-    if not math.isfinite(cost) or not math.isfinite(residual):
+    if not all(math.isfinite(value) for value in (cost, raw, repaired)):
         return "nonfinite_primal"
-    audit.update(cost=cost, max_violation=float(residual))
+    residual = max(raw, repaired)
+    audit.update(cost=cost, max_violation=residual, raw_violation=raw,
+                 repaired_violation=repaired)
     if residual > TOL:
         return "infeasible_primal"
     if bounds is not None and np.any((y < bounds[0]) | (y > bounds[1])):
@@ -85,6 +95,7 @@ def _check_columns(inst, cols, cutoff, bounds, audit):
 
 def _audit(inst, model, cutoff=math.inf, bounds=None):
     audit = dict(valid=False, reason="no_incumbent", cost=None, max_violation=None,
+                 raw_violation=None, repaired_violation=None,
                  y=None, solver_u=None, integrality_error=None, min_flow=None)
     if model is None:
         return audit

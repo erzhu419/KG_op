@@ -46,8 +46,8 @@ def instance(b, i):
 
 
 def _indices(b, cutoff):
-    _check(isinstance(cutoff, dict) and type(cutoff.get("block", b)) is int
-           and cutoff.get("block", b) == b, "Foreign calibration seal")
+    _check(isinstance(cutoff, dict) and type(cutoff.get("block")) is int
+           and cutoff["block"] == b, "Foreign calibration seal")
     idx = cutoff["indices"]
     _check(isinstance(idx, dict) and set(idx) == set(ARMS)
            and all(cal._valid_index(v) for v in idx.values())
@@ -152,11 +152,13 @@ def _check_row(stage, b, i, row):
            "Invalid primal audit")
     wall = _seconds(row["ref_wall_sec"])
     if audit["valid"]:
-        for field in ("min_flow", "integrality_error"):
-            if field in audit:
-                _check(cal._number(audit[field]) and
-                       (audit[field] >= -1e-6 if field == "min_flow" else 0 <= audit[field] <= 1e-6),
-                       "Primal tolerance")
+        flow, integrality = audit.get("min_flow"), audit.get("integrality_error")
+        _check(cal._number(flow) and flow >= -1e-6
+               and cal._number(integrality) and 0 <= integrality <= 1e-6,
+               "Primal tolerance")
+        raw, repaired = audit.get("raw_violation"), audit.get("repaired_violation")
+        _check(cal._number(raw) and cal._number(repaired) and min(raw, repaired) >= 0
+               and audit["max_violation"] == max(raw, repaired), "Primal residuals")
         _check(wall <= data.REF and _bits(y) and audit["y"] == y and hi is not None
                and hi == audit["cost"] > 0 and audit["reason"] == "ok"
                and audit["max_violation"] is not None and 0 <= audit["max_violation"] <= 1e-6,
@@ -196,8 +198,15 @@ def validate_ref(b, i, row):
 def _check_arm(row, arm, idx):
     mask, n, receipt = arm["mask"], arm["n_fixed_binaries"], arm["primary_receipt"]
     wall, elapsed, overhead = (_seconds(arm[k]) for k in ("wall_sec", "elapsed_sec", "overhead_sec"))
+    # The frozen solver caps a pre-solve exhaustion trace at the deadline.
+    # A descheduled worker can cross it between feature export and solver entry.
+    # Preserve its actual overhead and elapsed charge as well as the capped trace.
+    exhausted = arm["status"] == "budget_exhausted_before_solve"
+    if exhausted:
+        _check(receipt is None and wall <= data.ONLINE, "Invalid pre-solve exhaustion")
     _check(cal._valid_index(arm["idx"]) and arm["idx"] == idx and arm["gamma"] == GRID[idx]
-           and overhead <= wall <= elapsed and arm.get("reused_from") is None, "Service clock")
+           and max(wall, overhead) <= elapsed and arm.get("reused_from") is None
+           and (overhead <= wall or (exhausted and wall == data.ONLINE)), "Service clock")
     if mask is None:
         _check(idx < FULL and n is receipt is None and arm["status"] == "feature_timeout",
                "Missing service mask")

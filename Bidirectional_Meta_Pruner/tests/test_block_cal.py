@@ -25,7 +25,7 @@ def reference(i, b=0, initial=15):
                 idx_wit=initial if valid else 15, wall_sec=2., shared_sec=1.5,
                 ref_wall_sec=1., prediction_sec=.1,
                 primal=dict(valid=valid, reason="ok" if valid else "no_solution",
-                            max_violation=0., cost=cost, y=y, solver_u=cost))
+                            min_flow=0., integrality_error=0., raw_violation=0., repaired_violation=0., max_violation=0., cost=cost, y=y, solver_u=cost))
 
 
 class Fake:
@@ -52,7 +52,7 @@ class Fake:
                     solver_probe_status=status,
                     audit=dict(valid=valid, reason="overdue" if self.dt > 10. else
                                ("ok" if valid else "unresolved"), integrality_error=0., min_flow=0.,
-                               cost=cost, max_violation=0., solver_u=cost, y="1"*110 if valid else None))
+                               cost=cost, raw_violation=0., repaired_violation=0., max_violation=0., solver_u=cost, y="1"*110 if valid else None))
 
     def simulate(self, b, rows):
         with patch.object(cal, "_prepare", return_value=(self.instance, self.probe, None)), \
@@ -111,6 +111,14 @@ class BlockCalibration(unittest.TestCase):
                 self.assertEqual(seal["indices"]["partial"], 0 if elapsed == 10. else 3)
                 self.assertEqual(seal["indices"]["whole"], seal["indices"]["partial"])
 
+    def test_joint_charge_includes_late_calls(self):
+        rows = [reference(i, initial=15) for i in range(60)]
+        result = Fake(15, 14.).simulate(0, rows)
+        sealed = cal.finalize(0, rows, result)
+        self.assertGreater(sealed["policy_wall_sec"]["partial"], 2470.)
+        self.assertEqual(sealed["probe_counts"], dict(partial=183, whole=12, grid=0))
+        self.assertLess(sum(sealed["policy_wall_sec"].values()), 4940.)
+
     def test_no_queries(self):
         for initial in (None, 0):
             rows = [reference(i, initial=initial) for i in range(60)]
@@ -125,12 +133,13 @@ class BlockCalibration(unittest.TestCase):
         for edit in (lambda r, t: r["order"].pop(),
                      lambda r, t: r["indices"].update(grid=0),
                      lambda r, t: r["arms"]["grid"].update(wall_sec=.01),
-                     lambda r, t: r["arms"]["whole"].update(setup_sec=2471.),
+                     lambda r, t: r["arms"]["whole"].update(setup_sec=4941.),
                      lambda r, t: t[0].update(turn=1),
                      lambda r, t: t[0].update(i=58),
                      lambda r, t: t[0].update(step_sec=0.),
                      lambda r, t: t[0].update(n_fix=0),
                      lambda r, t: t[0]["audit"].update(max_violation=.01),
+                     lambda r, t: t[0]["audit"].update(raw_violation=.01),
                      lambda r, t: t[0]["audit"].update(integrality_error=.01),
                      lambda r, t: t[0]["audit"].update(min_flow=-.01),
                      lambda r, t: t[0]["audit"].update(y="0"*110),

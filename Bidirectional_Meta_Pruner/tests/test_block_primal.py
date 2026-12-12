@@ -77,8 +77,52 @@ class BlockPrimal(unittest.TestCase):
             errors = direct._check(instance(), p, weights, p >= .5, 24., z+[7.], raw)
             reason = bp._check_columns(instance(), z, 24., None, other)
             self.assertEqual(reason, errors[0] if errors else "ok")
-            for key in ("cost", "max_violation", "min_flow", "y"):
+            for key in ("cost", "min_flow", "y"):
                 self.assertEqual(raw.get(key), other.get(key))
+            if "max_violation" in raw:
+                # Direct checks the repaired balances and the raw minimum.
+                self.assertEqual(raw["max_violation"],
+                                 max(-raw["min_flow"], other["repaired_violation"]))
+                self.assertEqual(other["max_violation"],
+                                 max(other["raw_violation"], other["repaired_violation"]))
+
+    def test_original_and_repaired_balances_must_both_pass(self):
+        # A single unit routed through two parallel arcs, fixed decisions open.
+        inst = instance()
+        inst.n_comm = 1
+        inst.comm_dem = np.array([1.])
+        inst.comm_o, inst.comm_d = np.array([0]), np.array([1])
+        inst.arc_u, inst.arc_v = np.array([0, 0]), np.array([1, 1])
+        p = np.array([.85, .85])
+        weights = np.abs(np.log(p/(1.-p)))
+        for flows, raw, repaired in [
+            ([.9999994, -.0000006, 0.], 1.2e-6, .6e-6),
+            ([.6, .4000012, -.0000006], .6e-6, 1.2e-6),
+        ]:
+            z = [1., 1.] + flows
+            old, new = {}, {}
+            errors = direct._check(inst, p, weights, p >= .5, 30., z+[7.], old)
+            self.assertEqual(errors, [] if repaired <= bp.TOL else ["infeasible_primal"])
+            self.assertEqual(bp._check_columns(inst, z, 30., None, new), "infeasible_primal")
+            self.assertAlmostEqual(new["raw_violation"], raw, places=14)
+            self.assertAlmostEqual(new["repaired_violation"], repaired, places=14)
+            self.assertEqual(new["max_violation"], max(new["raw_violation"],
+                                                       new["repaired_violation"]))
+            self.assertEqual(old["cost"], new["cost"])
+
+    def test_shared_reference_and_probe_reject_hidden_violation(self):
+        h = model()
+        # A small negative outsourcing value hides a deficit after repair.
+        h.getSolution.return_value.col_value[2] = 2.9999994
+        h.getSolution.return_value.col_value[6] = -.0000006
+        tr, audit = reference(h)
+        out, step = probe(h)
+        self.assertEqual(out["solver_probe_status"], "found")
+        self.assertEqual(out["audit"], audit)
+        self.assertGreater(audit["raw_violation"], bp.TOL)
+        self.assertLess(audit["repaired_violation"], bp.TOL)
+        self.assertEqual((tr.u_final, tr.y_final), (math.inf, None))
+        self.assertEqual((out["probe_status"], step), ("unresolved", (1, 1)))
 
     def test_reference_reprices_checked_vector(self):
         h = model()

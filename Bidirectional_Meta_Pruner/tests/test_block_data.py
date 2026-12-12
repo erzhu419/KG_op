@@ -34,7 +34,8 @@ class BlockDataTests(unittest.TestCase):
         self.solve = Mock(side_effect=self.audited)
         self.ref = trace()
         self.audit = dict(valid=True, cost=100., max_violation=0., y="0"*110, reason="ok",
-                          solver_u=100.)
+                          solver_u=100., min_flow=0., integrality_error=0.,
+                          raw_violation=0., repaired_violation=0.)
         self.cutoff = dict(block=5, indices=dict.fromkeys(d.ARMS, 3), k=58)
         self.results = [trace(), trace(), trace()]
         self.generate = Mock(return_value=object())
@@ -74,9 +75,10 @@ class BlockDataTests(unittest.TestCase):
         for b, i in [(-1, 0), (8, 0), (True, 0), (0, True), (0, 60), (1, -1)]:
             with self.assertRaises(ValueError):
                 d.instance(b, i)
-        for cutoff in [dict(self.cutoff, block=6), {}, None, {"indices": {"whole": 3}},
-                       {"indices": dict.fromkeys(d.ARMS, True)},
-                       {"indices": dict(whole=2, partial=3, grid=1)}]:
+        for cutoff in [dict(self.cutoff, block=6), {}, None, {"indices": self.cutoff["indices"]},
+                       dict(self.cutoff, indices={"whole": 3}),
+                       dict(self.cutoff, indices=dict.fromkeys(d.ARMS, True)),
+                       dict(self.cutoff, indices=dict(whole=2, partial=3, grid=1))]:
             self.assertFalse(d.target(5, 0, "/", cutoff)["ok"])
         self.assertFalse(d.target(5, 48, "/", self.cutoff)["ok"])
         self.generate.assert_not_called()
@@ -102,6 +104,24 @@ class BlockDataTests(unittest.TestCase):
                          ("y", "1"*110), ("reason", "no")]:
             with self.assertRaises(ValueError, msg=key):
                 d.validate_ref(7, 59, dict(row, primal=dict(self.audit, **{key: bad})))
+
+        for field in ("integrality_error", "min_flow"):
+            audit = self.audit.copy()
+            del audit[field]
+            with self.assertRaisesRegex(ValueError, "Primal tolerance"):
+                d.validate_ref(7, 59, dict(row, primal=audit))
+
+    def test_raw_and_repaired_residuals(self):
+        row = d.reference(7, 59, "/")
+        for raw, repaired in [(1e-8, 1e-7), (1e-7, 1e-8)]:
+            audit = dict(self.audit, raw_violation=raw, repaired_violation=repaired,
+                         max_violation=1e-7)
+            d.validate_ref(7, 59, dict(row, primal=audit))
+            for mutation in (dict(raw_violation=-1e-8), dict(repaired_violation=-1e-8),
+                             dict(max_violation=1e-8), dict(raw_violation=None),
+                             dict(repaired_violation=None)):
+                with self.assertRaisesRegex(ValueError, "Primal residuals"):
+                    d.validate_ref(7, 59, dict(row, primal=dict(audit, **mutation)))
 
     def test_reference_fallbacks(self):
         for lower, valid, verified in [(98., True, False), (101., False, False),
@@ -144,6 +164,31 @@ class BlockDataTests(unittest.TestCase):
                 self.assertEqual(arm["score_s"], 2.)
                 self.assertEqual(arm["witness_retained"], idx == 15)
                 self.assertEqual(arm["n_fixed_binaries"], int(idx < 15))
+
+    def test_exhausted_between_export_and_solver(self):
+        original = d.data._arm
+
+        def late(*args):
+            arm = original(*args)
+            self.now += 27.01
+            arm.update(status="budget_exhausted_before_solve", primary_receipt=None,
+                       overhead_sec=30.001, wall_sec=30., elapsed_sec=30.01,
+                       u_final=None, l_final=None)
+            return arm
+
+        with patch.object(d.data, "_arm", side_effect=late):
+            row = d.target(5, 0, "/", self.cutoff)
+        d.validate_target(5, 0, row, self.cutoff)
+        arm = row["arms"]["whole"]
+        self.assertEqual((arm["primary_quality_label"], arm["score_s"]), ("UNCERTIFIED", 30.))
+        self.assertEqual((arm["overhead_sec"], arm["wall_sec"], arm["elapsed_sec"]),
+                         (30.001, 30., 30.01))
+        for mutation in (dict(status="Optimal"), dict(wall_sec=29.999), dict(elapsed_sec=30.),
+                         dict(score_s=30.001), dict(primary_receipt={})):
+            bad = deepcopy(row)
+            bad["arms"]["whole"].update(mutation)
+            with self.assertRaises(ValueError):
+                d.validate_target(5, 0, bad, self.cutoff)
 
     def test_grades_and_timeouts(self):
         self.loc.extract_mcnf_predecision_features.side_effect = [
