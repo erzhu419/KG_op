@@ -1,6 +1,6 @@
 # Raw trajectory archive and ledger replay notes
 
-Every table, figure, statistical test, and safety audit reported in the manuscript and Electronic Companion is regenerated directly from the sealed CSV ledgers (`per_run_ledger.csv`, `per_slot_certificates.csv`) and compact JSON readouts included in `code_and_data.zip` with zero simulation calls.
+The sealed run and slot ledgers and compact readouts in `code_and_data.zip` support table and figure generation and the offline checks in `README_REPLICATION.md`. Historical audit receipts summarize checks made on separate raw data. Recomputing those audits from individual draws requires the corresponding original records.
 
 The review supplement contains the compact JSON receipts for the 86-task static prediction study, the 86-task exploratory and 72-task confirmatory direct cross-policy propagation studies, and the 24-state multi-scramble query and `UB-cEI` comparison, as well as all five compact fitted `.pkl` source priors (`SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/prior_default.pkl`). The separate U3 companion archive contains the raw per-job simulation trajectories and verification draw arrays from the 9,796-run historical benchmark. The review supplement includes the historical replay receipt and extraction code.
 

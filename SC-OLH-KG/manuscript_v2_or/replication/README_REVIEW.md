@@ -1,6 +1,6 @@
 # GP-FTA anonymous review supplement
 
-This archive accompanies *Certification-Aligned Search for Chance-Constrained Simulation Optimization*. It includes Python execution snapshots, Lean 4.31.0 proofs and receipts, sealed run and slot CSV ledgers, task- and state-level compact diagnostics, and deterministic table and figure builders. Note the distinction between **(A) zero-simulation deterministic verification** (Sections 1--2 below, which take the bundled sealed per-run CSV ledgers, compact JSON receipts, and all 7 bundled `prior_default.pkl` files as inputs and deterministically regenerate every summary readout JSON, all 29 generated `.tex` tables, all 3 figures, and unit tests with zero simulator calls, and compile the PDFs once the publisher's `informs4.cls` and `informs_Logo.pdf` files are placed in `SC-OLH-KG/manuscript_v2_or/` per Section 4) and **(B) full from-scratch simulation and Lean 4.31.0 replay** (Sections 3--4 below; to re-run `run_rev10_or_complete_study.py` / `run_rev12_exact_audit_study.py` from scratch rather than summarizing the bundled ledgers and receipts, first restore the four-domain historical source `SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/archive.json` logs from the U3 companion archive described in `U3_REPLAY.md`, then execute `PYTHONPATH=SC-OLH-KG:scripts python scripts/run_rev10_or_complete_study.py describe --stage stage0 --out-dir "$rev10_new"`, `worker --stage stage0 --out-dir "$rev10_new" --start 0 --end 6 --workers 1`, and `finish_stage0 --out-dir "$rev10_new"`, which generates the 6 `FACSIZE` source logs and writes `facsize_prior_default.pkl` plus `pretrained_bundles/{*_miso_exact.pkl,*_rgpe_exact.pkl}`).
+This archive accompanies *Certification-Aligned Search for Chance-Constrained Simulation Optimization*. The offline workflow checks the supplied run and slot ledgers, fitted inputs and compact records, reconstructs the comparisons specified below, and regenerates 29 tables and three figures. Some summaries are inputs to these checks. The package omits the raw historical trajectories and individual step traces. See `U3_REPLAY.md` for separate historical materials. Section 4 describes the publisher files required for typesetting and the separate Lean build.
 
 ## Certification-aligned search revision
 
@@ -45,8 +45,18 @@ cmp "$checks/model_b.json" "$study/v2_or_model_b_native_facsize/model_b_compact.
 boundary="$study/v2_or_boundary_one_query_v1"
 python scripts/run_round14_boundary_one_query.py --protocol "$boundary/protocol.json" --output "$checks/boundary.json"
 cmp "$checks/boundary.json" "$boundary/readout.json"
-python verify_plan_b_readouts.py
+python verify_plan_b_readouts.py --output-dir "$checks/plan_b"
+python verify_archive_contrasts.py --output "$checks/archive.json"
+python -m pytest -q test_plan_b_replay.py test_archive_contrasts.py
 ~~~
+
+### Scope of the offline checks
+
+Run Section 1 first to verify the release manifest and install the pinned dependencies. To check just the new contrasts, run the final three commands above from the extracted root with a fresh `checks=$(mktemp -d)`. No simulator, remote inputs or original machine paths are needed.
+
+* The first command regenerates the fair single-slot summary using the historical formatter and draw accounting, with separate checks on the paired statistics. It rebuilds the facility readout and 300 rows of 21 numeric fields from frozen aggregate curves. Run-level summaries supply additional checks. Five values in the facility summary can differ by about 1e-12 due to rounding of the compact inputs. The comparison uses absolute tolerance 2e-12 and relative tolerance 2e-10. The curves do not contain the 48 individual paths.
+* The second command checks the task identities and seeds in two studies, combines the two streams per task and reports paired intervals, Holm adjustments, domain omissions and certification outcomes. Positive cost differences favor the right-hand method. The four transfer comparisons form an exploratory family separate from the planned search contrasts.
+* The release manifest distinguishes the execution snapshot (`fe8df909…`) from the anonymized Python tree (`36feb2e8…`). Deployment helpers were omitted and machine identifiers removed. The internal execution runners retain their original code checks. In particular, their Plan B `summarize` and `describe` entry points require the execution tree. Use the offline commands above in this archive. Never replace an execution digest to make a runner accept a different tree.
 
 The terminal replays fix the existing primary and compare full-$\delta$ single-slot verification across $K \in \{59,\dots,386\}$ (including $K=93$, mean-matched $K=253$ at $389$ vs.\ $389.1$ calls, and worst-case cap $K=380$) to the executed three-slot cascade; `codesigned_single_slot_equal_budget` adds closed-loop single-slot KG co-designed from step $n=0$ for $(K,\delta=0.05)$ at $K \in \{253, 260\}$, `v2_or_plan_b_fair_single_slot_v1` adds fair frozen single-slot re-nominations ($a_0\ge 0.55$, no backup discounting) and safeguarded closed-loop co-designed single-slot KG at $K \in \{253, 260\}$, and `v2_or_plan_b_facsize_diagnostics_v1` adds five-arm `FACSIZE-Ext` acquisition attribution, warm-versus-cold backbone comparisons, and step-level search-stall telemetry (paired against the bundled `v2_or_rev10_or_complete_v1` compact inputs). The native experiment uses the upstream FACSIZE-1 model. See the included study directories `full_delta_terminal_replay`, `equal_budget_single_slot_replay`, `codesigned_single_slot_equal_budget`, `tightened_marginal_kg_baseline`, `v2_or_plan_b_fair_single_slot_v1`, `v2_or_plan_b_facsize_diagnostics_v1`, `v2_or_round14_native`, `v2_or_model_b_matched_pool`, `v2_or_model_b_native_facsize`, and `v2_or_claude14_factorial_v1` under `SC-OLH-KG/paper_artifacts` for their frozen designs, split-specific calls, and compact readouts.
 
@@ -63,7 +73,7 @@ The terminal replays fix the existing primary and compare full-$\delta$ single-s
 
 ## 1. Verify archive contents and regenerate all 29 generated tables and 3 figures
 
-Run from the extracted supplement root on Linux x86_64 with CPython 3.10+. Every generated manuscript and Electronic Companion table (`29` `.tex` tables in `tables/`) and vector figure (`3` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
+Run from the extracted supplement root on Linux x86_64 with CPython 3.10. Every generated manuscript and Electronic Companion table (`29` `.tex` tables in `tables/`) and vector figure (`3` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
 
 ```bash
 python3 verify_review_supplement.py
@@ -224,6 +234,8 @@ python scripts/summarize_eckg_reference_correction.py summarize \
 ```
 
 ## 3. Restore pinned upstream inputs and run full unit tests
+
+Fresh simulation is a distinct workflow requiring the execution environment and additional data. The four historical source logs under `SC-OLH-KG/paper_artifacts/v2_or_u3_confirm_v1/source_bundles/*/archive.json` come from the U3 companion archive. The original stage 0 of `run_rev10_or_complete_study.py` also generated six facility source logs and fitted comparison models. The anonymous bundle supports the saved-result checks above without replaying those stages.
 
 Restore the 2017--2019 compact ENTSO-E OPSD archive from the official release (or pass `--csv` / `--prepared` for a local verified copy), run the complete `v2_or` test suite (including Fisher-whitened `SURE` and `EC-KG` dual-VOI tests), and verify the data loader:
 
