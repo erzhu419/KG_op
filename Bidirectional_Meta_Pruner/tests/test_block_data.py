@@ -165,6 +165,29 @@ class BlockDataTests(unittest.TestCase):
                 self.assertEqual(arm["witness_retained"], idx == 15)
                 self.assertEqual(arm["n_fixed_binaries"], int(idx < 15))
 
+    def test_status_clock_is_absolute_but_receipts_stop_at_thirty(self):
+        self.now = 2.**23 - self.ref.wall_sec
+        late = 30. + 2.**-29
+        self.assertGreater(late, 30. + 1e-9)
+        t = trace(t=late)
+        t.wall_sec = late
+        self.results = [t, trace(), trace()]
+        row = d.target(5, 0, "/", self.cutoff)
+        d.validate_target(5, 0, row, self.cutoff)
+        arm = row["arms"][row["order"][0]]
+        self.assertEqual(arm["normal_wall_limit_sec"], late)
+        self.assertIsNone(arm["primary_receipt"])
+        self.assertEqual(arm["score_s"], 30.)
+        for mutation in (dict(normal_wall_limit_sec=30.+1e-9),
+                         dict(normal_wall_limit_sec=31.),
+                         dict(normal_wall_limit_sec=None)):
+            with self.assertRaises(ValueError):
+                d._check_arm(row, dict(arm, **mutation), arm["idx"])
+        receipt = row["arms"][row["order"][1]]["primary_receipt"]
+        with self.assertRaisesRegex(ValueError, "Invalid first proof"):
+            d._check_arm(row, dict(arm, primary_receipt=dict(receipt, decision_time_sec=late)),
+                         arm["idx"])
+
     def test_exhausted_between_export_and_solver(self):
         original = d.data._arm
 

@@ -82,6 +82,22 @@ def _kept(mask, y):
     return all(a == "." or a == b for a, b in zip(mask, y))
 
 
+def _service(inst, loc, ens, solve, idx):
+    # Reproduce the frozen solver's status clock in the same order of operations.
+    # Save only its duration, not a host timestamp. A receipt must still be <= 30 s.
+    limit = None
+
+    def timed(*args, **kw):
+        nonlocal limit
+        start = float(kw["arm_start_monotonic"])
+        limit = ((start + float(kw["time_limit"])) + 1e-9) - start
+        return solve(*args, **kw)
+
+    arm = data._arm(inst, loc, ens, timed, idx)
+    arm["normal_wall_limit_sec"] = limit
+    return arm
+
+
 def _run(stage, b, i, base, cutoff=None):
     tick = time.perf_counter()
     row = dict(stage=stage, block=b, i=i, ok=False, model_sha256=MODEL_SHA)
@@ -108,7 +124,7 @@ def _run(stage, b, i, base, cutoff=None):
             row["audit_sec"] = time.perf_counter()-start
             arms = row["arms"] = {}
             for key in row["order"]:
-                arms[key] = data._arm(inst, loc, ens, service, row["indices"][key])
+                arms[key] = _service(inst, loc, ens, service, row["indices"][key])
             # All three policies must have returned before any grading.
             for arm in arms.values():
                 label, score = protocol._score(row, arm["primary_receipt"])
@@ -207,13 +223,15 @@ def _check_arm(row, arm, idx):
     _check(cal._valid_index(arm["idx"]) and arm["idx"] == idx and arm["gamma"] == GRID[idx]
            and max(wall, overhead) <= elapsed and arm.get("reused_from") is None
            and (overhead <= wall or (exhausted and wall == data.ONLINE)), "Service clock")
+    limit = arm["normal_wall_limit_sec"]
     if mask is None:
-        _check(idx < FULL and n is receipt is None and arm["status"] == "feature_timeout",
+        _check(limit is None and idx < FULL and n is receipt is None and arm["status"] == "feature_timeout",
                "Missing service mask")
     else:
         _check(_bits(mask, ".01") and type(n) is int and n == data.N_ARCS-mask.count(".")
                and (idx != FULL or n == 0) and arm["status"] != "feature_timeout"
-               and (wall <= data.ONLINE+1e-9 or arm["status"] == "Time limit reached (R5-1 restored)"),
+               and cal._seconds(limit) and abs(limit-data.ONLINE) <= 1e-6
+               and (wall <= limit or arm["status"] == "Time limit reached (R5-1 restored)"),
                "Invalid mask or deadline")
     _check(arm["witness_retained"] is _kept(mask, row["y_ref"]), "Reference retention")
     if receipt is not None:

@@ -65,7 +65,7 @@ class ContractTests(unittest.TestCase):
                 arm = dict(idx=0, gamma=.4, mask="."*110, n_fixed_binaries=0,
                            primary_receipt=None, primary_quality_label="UNCERTIFIED",
                            wall_sec=1., elapsed_sec=1., overhead_sec=.1, witness_retained=True,
-                           status="mock", score_s=30.)
+                           status="mock", score_s=30., normal_wall_limit_sec=30.+1e-9)
                 t = reference(i, b=b, initial=0)
                 t.update(stage="target", seed=45100000+1000*b+i, order=order,
                          indices=cut["indices"], cutoff_sha256=c._digest(cut), wall_sec=5.,

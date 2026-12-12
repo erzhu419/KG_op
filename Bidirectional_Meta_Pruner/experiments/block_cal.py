@@ -63,11 +63,11 @@ def _audit(row, mid, p):
         old._check(p["u_best"] is None and
                    p["raw_status"] == ("proven_excluded" if excluded else "unresolved"),
                    "Rejected probe evidence")
-    fixed = {}
-    for i, v in enumerate(row["p"]):
-        q = min(.999, max(.001, v))
-        if abs(math.log(q/(1-q))) >= old.GRID[mid] - 1e-9:
-            fixed[i] = "1" if q >= .5 else "0"
+    # Match the vector logarithm used by the actual export at a grid boundary.
+    import numpy as np
+    q = np.clip(np.asarray(row["p"], dtype=np.float64).ravel(), .001, 1.-.001)
+    selected = np.abs(np.log(q/(1.-q))) >= old.GRID[mid] - 1e-9
+    fixed = {i: "1" if q[i] >= .5 else "0" for i in np.flatnonzero(selected)}
     old._check(p["n_fix"] == len(fixed), "Probe mask")
     if a["valid"]:
         y = a["y"]
