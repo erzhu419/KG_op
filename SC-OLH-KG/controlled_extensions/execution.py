@@ -577,6 +577,10 @@ class Store:
         _validate_indices(indices, len(self.jobs(stage)))
         if recovery_sha is not None:
             self._recovery(stage, parent, indices, recovery_sha)
+            state = self.status(stage)
+            _require(not (state["claimed"] or state["failed"] or state["unaccounted"])
+                     and set(indices) == set(state["pending"]), "Reconcile stale recovery authorization")
+            self._claim_recovery(stage, indices, recovery_sha, 0, len(indices))
         else:
             state = self.status(stage)
             if set(indices).intersection(state["pending"]):
@@ -625,6 +629,15 @@ class Store:
                 raise
         return dict(stage=stage, completed=completed, reused=reused, **owner)
 
+    def _claim_recovery(self, stage, indices, digest, start, end):
+        # Check this shard only. Sibling shards can be running concurrently.
+        for i in indices[start:end]:
+            path = self._dir(stage, i)
+            _require(not path.exists() and not path.with_suffix(".started").exists(),
+                     "Recovery slice already claimed")
+        witness = self.root / stage / f"admission-{digest}-{start}-{end}.json"
+        _new(witness, _json(dict(owner=_scheduled(), indices=indices[start:end])))
+
     def batch(self, stage, parent, indices, start, end, workers, *, recovery_sha=None):
         owner = _scheduled()
         self._live()
@@ -638,6 +651,8 @@ class Store:
             self._recovery(stage, parent, indices, recovery_sha)
         _validate_indices(indices, size)
         parts = _partition(indices, start, end, workers)
+        if recovery_sha is not None:
+            self._claim_recovery(stage, indices, recovery_sha, start, end)
         if len(parts) == 1:
             return self._run(stage, parent, parts[0], recovery_sha)
         # No model or decoded truth index is passed to the worker pool.

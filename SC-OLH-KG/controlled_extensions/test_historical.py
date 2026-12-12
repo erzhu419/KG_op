@@ -33,6 +33,23 @@ class TestHistory(unittest.TestCase):
         self.assertEqual(i.records[k]["value"]["mc_objective_mean"], 3.5)
         self.assertFalse(i.records[k]["value"]["objective_not_retained"])
 
+    def test_only_objective_providers_can_corroborate_a_grid_law_cost(self):
+        for additional in (False, True):
+            index = h.Index()
+            for i, (src, value) in enumerate([("core", 999.), ("fair", None), ("other", 999.)]):
+                if not additional and src == "other":
+                    break
+                path = h.ART / (src + "_decision")
+                index.record(path, str(2*i)*64)
+                index.files[src] = str(2*i+1)*64
+                index.bind(src, [path], src, chain=src == "fair")
+                index.add(self.grid, [.2], "verification", value, .01, src)
+            self.assertEqual(index.finalize(), 0)
+            entry = next(iter(index.records.values()))
+            self.assertEqual(entry["value"]["mc_objective_mean"], 999. if additional else None)
+            self.assertEqual(entry["value"]["objective_not_retained"], not additional)
+            self.assertFalse(entry["provenance"][1]["provides_objective"])
+
     def test_conflicts(self):
         for x, p, source in [(3.1,.01,"old"), (3.,.02,"old"), (3.,.01,"other"),
                              (None,.01,"old"), (3.,.00101,"old"), (float("nan"),.01,"old")]:

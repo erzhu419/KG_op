@@ -25,7 +25,7 @@ print("SOURCE", c.source_digest(), flush=True)
 modules = ["controlled_extensions.test_" + n for n in sys.argv[2:]]
 suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
-sys.exit(0 if result.wasSuccessful() and result.testsRun >= 112 and not result.skipped else 1)
+sys.exit(0 if result.wasSuccessful() and result.testsRun >= 114 and not result.skipped else 1)
 """
 
 

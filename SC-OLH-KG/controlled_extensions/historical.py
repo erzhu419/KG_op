@@ -84,22 +84,28 @@ class Index:
         blocked = 0
         for item in self.records.values():
             evidence = []
-            independent = set()
+            independent, objectives = set(), set()
             for src in item["sources"]:
                 link = self.bindings[src]
                 digests = {p: self.files[p] for p in link["parents"]}
                 _require(digests and src not in digests, "Missing historical decision")
+                retained = src in item.get("objective_sources", ())
                 if link["independent"]:
                     # A repeated projection or copied decision is not a second observation.
-                    independent.add((next(iter(digests.values())), self.files[src]))
+                    pair = (next(iter(digests.values())), self.files[src])
+                    independent.add(pair)
+                    if retained:
+                        objectives.add(pair)
                 evidence.append(dict(source=src, audit_sha=self.files[src], parent_sha=digests,
                                      schema=link["schema"], chain=link["chain"],
-                                     independent=link["independent"]))
+                                     independent=link["independent"], provides_objective=retained))
             distinct = len({x for x, _ in independent}) > 1 and len({y for _, y in independent}) > 1
             chain = any(row["chain"] for row in evidence)
             item["provenance"] = evidence
             item["quarantined"] = not (chain or distinct or item.get("independent_primary"))
-            if item["request"]["split"] == "verification" and not distinct:
+            objective_ok = (any(row["chain"] and row["provides_objective"] for row in evidence) or
+                            (len({x for x, _ in objectives}) > 1 and len({y for _, y in objectives}) > 1))
+            if item["request"]["split"] == "verification" and not objective_ok:
                 # B1 proves the law risk, but does not retain its objective.
                 # A lone older objective cannot acquire B1's stronger provenance.
                 item["value"].update(mc_objective_mean=None, objective_not_retained=True)
@@ -167,6 +173,9 @@ class Index:
         if objective is not None:
             _require(prev["mc_objective_mean"] in (None, objective), f"Conflicting cost {source}")
             item["value"] = val
+            providers = item.setdefault("objective_sources", [])
+            if source not in providers:
+                providers.append(source)
         if source not in item["sources"]:
             item["sources"].append(source)
 

@@ -349,6 +349,27 @@ class Execution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
             self.db.verify("search", receipt["seal"])
 
+    def test_recovery_cannot_start_before_checking_the_last_assigned_claim(self):
+        parent = self.through("source_fit")["seal"]
+        self.db.run("search", parent, [1])
+        evidence = self.root.parent / "exits.json"
+        task = dict(task="stub", signature="fixture", state="done", exit_code=0)
+        evidence.write_bytes(e._json(dict(run=self.sha, parent=parent, stage="search",
+                                          indices=[2, 0], tasks=[task])))
+        proof = self.db.describe("search", parent, exits=evidence, exits_sha=e._hash(evidence))
+        digest = proof["recovery_sha"]
+        interrupted = self.db._dir("search", 0)
+        interrupted.mkdir()
+        e.Attempt(interrupted, self.root, {})
+        with self.assertRaisesRegex(ValueError, "stale recovery"):
+            self.db.run("search", parent, [2, 0], recovery_sha=digest)
+        env = dict(SCHEDULEURM_CPU_TOTAL_ITEMS="2", SCHEDULEURM_CPU_SHARD_START="0",
+                   SCHEDULEURM_CPU_SHARD_END="2", SCHEDULEURM_CPU_WORKERS="1")
+        with patch.dict(e.os.environ, env), self.assertRaisesRegex(ValueError, "already claimed"):
+            self.db.batch("search", parent, [2, 0], 0, 2, 1, recovery_sha=digest)
+        self.assertFalse(self.db._dir("search", 2).exists())
+        self.assertEqual(self.worker.searches, 1)
+
     def test_reopening_store_checks_opaque_history_before_paid_work(self):
         with patch.object(e, "_open_history", side_effect=ValueError("history digest mismatch")):
             with self.assertRaisesRegex(ValueError, "history digest"):
