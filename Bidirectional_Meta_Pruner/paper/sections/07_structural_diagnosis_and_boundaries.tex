@@ -19,22 +19,23 @@ On \texttt{MMCN\_P1} ID the two EB archives each have $0/48$ BAD (95\% interval 
 The protected EB arm delivered 191 GOOD, no BAD or ambiguous claims and 97 abstentions in 288 blocks. Among the three shifted consolidation cases with an unprotected BAD claim, the protected rule suppressed issuance twice under corridor surge and issued a global proof at $4.02$\,s once under cost shift. All six deterministic global first proofs for this arm on consolidation ID arrived after five seconds. They used the saved full-domain bound with a later incumbent. The five-second reservation raised the ID score from $7.74$ to $12.59$\,s on this network. On \texttt{MCNF\_B} ID it delivered only $24/96$ GOOD ($28.72$\,s).
 
 \item \textbf{Risk and verification cost.}
-Changing the marginal risk from $5\%$ to $4.9\%$ moves the calibration rank from 58 to 59. Three of the four deployed EB archives then fix nothing. Under the independent-draw conditions of Theorem~\ref{thm:retention}(b), requiring $95\%$ retention with $95\%$ confidence uses rank 60 and eliminates fixing in all four. No alternative times were measured. At the original rank and equal offline cost, adding $11.49$ seconds per non-global receipt for verification would erase EB's score advantage over retrieval on \texttt{MMCN\_P1} (EC Tables~\ref{ec:tab_receipt_scope} and~\ref{ec:tab_risk_steps}).
+Changing the marginal risk from $5\%$ to $4.9\%$ moves the calibration rank from 58 to 59. Three of the four deployed EB archives then fix nothing. Under the independent-draw conditions of Theorem~\ref{thm:retention}(b), requiring $95\%$ retention with $95\%$ confidence uses rank 60 and eliminates fixing in all four. No alternative times were measured. At the original rank and equal offline cost, adding $11.49$ seconds per non-global receipt for verification would erase EB's score advantage over retrieval on \texttt{MMCN\_P1} (EC Section~\ref{ec:prices} and Table~\ref{ec:tab_risk_steps}).
 \end{enumerate}
 
 \subsection{What Must Be Paid Before Search?}
 
-Let $C_a$ be offline cost in seconds and $\bar Y_a$ the mean service score. Valuing each second equally, a policy $a$ with a positive saving over $b$ crosses over at $(C_a-C_b)/(\bar Y_b-\bar Y_a)$ future targets. This projection assumes the observed means persist. EC Table~\ref{ec:tab_breakeven} allocates half or all of joint training to each policy.
+Let $C_a$ denote offline cost in seconds. Value offline and service seconds equally and hold mean scores fixed. If $\bar Y_a<\bar Y_b$ and $C_a\le C_b$, policy $a$ beats $b$ at every positive horizon. For the same score advantage with $C_a>C_b$, the tie occurs at $(C_a-C_b)/(\bar Y_b-\bar Y_a)$ jobs. EC Table~\ref{ec:tab_breakeven} considers half or all of joint training.
 
-On the consolidation graph, the incremental offline charges of EB over the continuous witness are $157.2$ and $193.5$ seconds. The observed differences between these two complete policies imply crossovers at 26 and 56 whole targets. Only the first archive covers its added cost in 48 targets. One policy uses a continuous score and the other a grid, so we cannot assign that difference to probing alone.
+On consolidation, EB costs $157.2$ and $193.5$ seconds more upfront than the continuous witness. EB first pays off against it at 26 and 56 jobs in archives~0 and~1. Only the first recovers the cost within 48 jobs. The two policies also differ in grid use, so the saving cannot be attributed to probes alone.
 
-Consider cold search, retrieval and EB on the consolidation graph at $5\%$ marginal risk, with no audit surcharge. Cold search pays no setup cost. Retrieval buys 60 references. EB buys 120 and pays half the joint training cost plus calibration. Even with free probes, the extra cost over retrieval across 48 jobs is $48.0$ and $51.8$ seconds per job, more than the entire 30-second score range.
+At $5\%$ marginal risk and no audit surcharge, cold search pays no setup cost. Retrieval buys 60 references. EB buys 120 and pays half the joint training cost plus calibration. Even with free probes its extra cost over retrieval for 48 jobs is $48.0$ and $51.8$ seconds per job, exceeding the entire 30-second score range. With actual probe costs, EB overtakes retrieval at $187.5$ and $278.6$ jobs, before retrieval overtakes cold search at $924.7$ and $2{,}134.0$. Retrieval is never cheapest among these three when building from scratch.
 
-With actual probe costs, EB overtakes retrieval at $187.5$ and $278.6$ targets, before retrieval can overtake cold search at $924.7$ and $2{,}134.0$. Thus retrieval is never cheapest among these three. The preferred policy switches directly from cold search to EB. If we also admit the equivariant variant at the same training share, the first switch in archive~0 is unchanged. In archive~1 the switch is to that variant at job 410. These are projections for each archive, not estimates of an optimal lifetime for a new archive.
+Add the equivariant variant and continuous witness at the same training share. For a new build the switch from cold search is still to EB at 306 jobs in archive~0, but to Equiv at 410 in archive~1, where EB never wins. At 48 jobs the cheapest of five in both archives is cold search with no references, retrieval with the first 60 prepaid, and Equiv with all 120 prepaid. In this last case Equiv costs $11.009$ and $15.539$ seconds per job. In archive~1 even the continuous witness beats EB ($16.335$ versus $16.867$).
 
-\begin{center}
+\par\addvspace{7pt}
+\noindent\begin{minipage}{\linewidth}
 \centering
-\textbf{Service requirements and three-policy choices}\par\smallskip
+\textbf{Service requirements and choices among cold search, retrieval and EB}\par\smallskip
 \small
 \begin{tabular}{@{}p{.31\linewidth}p{.63\linewidth}@{}}
 \toprule
@@ -43,11 +44,11 @@ Requirement & Consequence in the archived cases \\
 Global proof on delivery & Retrieval delivers in 69 of 96 consolidation blocks. EB delivers in none.\\
 Nominal marginal risk of 4.9\% & Three of four active EB archives fix no arcs.\\
 Consolidation, new build & Cold search wins for 48 jobs. EB first beats both alternatives at 306 jobs (archive~0) or 483 (archive~1).\\
-Only references sunk & On consolidation, retrieval wins until EB first beats it at 22 jobs (archive~0) or 34 (archive~1). On the general network EB loses even without setup costs.\\
+All 120 references sunk & On consolidation, EB overtakes retrieval at 22 jobs (archive~0) or 34 (archive~1). On the general network EB loses even without setup costs.\\
 Acquire only the cutoff & Partial queries use 102 versus 145 probes over six archives, but 180 versus 12 on the separate topology.\\
 \bottomrule
 \end{tabular}
-\end{center}
+\end{minipage}\par\addvspace{7pt}
 
 \subsection{Three-Regime Empirical Synthesis and Operational Boundaries}
 
@@ -79,3 +80,48 @@ Figure~\ref{fig:fig4} compares the distributions of paired differences. On the c
 \caption{Paired primary scores on the original ID targets. Positive values favor the refined EB policy. We averaged the two archives within each target, then sorted the 48 differences for each control separately. Equal ranks need not represent the same target. The exploratory grid control combines fresh timings with reused measurements for matching masks.}
 \label{fig:fig4}
 \end{figure}
+
+\subsection{Does selective calibration pay on new instances?}\label{sec:prospective}
+
+We returned to the favorable consolidation graph with its first trained EB predictor, 60 fresh calibration cases and 48 fresh targets. We fixed the comparison before drawing the cases. Each policy could spend up to 40 seconds per calibration record. After sealing the cutoffs, we ran all three policies separately on each target in balanced random order. The loss adds calibration seconds per target to the first-claim score. All policies pay the same $2{,}499.29$ seconds for references and predictions. Training is already paid for.
+
+\par\addvspace{7pt}
+\noindent\begin{minipage}{\linewidth}
+\centering
+\small
+\renewcommand{\arraystretch}{1.18}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Acquisition & Cutoff & Calls & Cost (s) & Mean $Y$ & Loss & GOOD / BAD \\
+\midrule
+Direct score MILP & 4.4 & 60 & 1,200.52 & 7.49 & 84.57 & 47 / 0\\
+Full bisection & 3.3 & 156 & 215.54 & 5.98 & 62.54 & 46 / 1\\
+Sequential probes & 3.3 & 21 & 27.08 & 6.03 & 58.66 & 46 / 1\\
+\bottomrule
+\end{tabular}
+\end{minipage}\par\addvspace{7pt}
+In addition to the counts shown, each row has one ambiguous claim. Cost sums the policy's acquisition times, excluding the common charge. Both bisections fixed the same arcs to the same values on all 48 targets and received identical audit grades. Sequential probing touched only 11 calibration records. It saved $188.46$ seconds in acquisition over full bisection. This saving more than offset the $0.052$ second higher mean service score.
+
+Of the $25.91$ seconds per target saved over direct minimization, $24.45$ came from acquisition. The difference in cutoffs is numerically fragile. Recomputed costs disqualified 27 direct candidates by at most $1.19\times10^{-10}$. Counting those candidates would make all three cutoffs equal (EC Section~\ref{ec:prospective}). The direct method's measured acquisition charge alone would still leave it behind even with instantaneous, error-free service.
+
+A cheaper comparison matters. The initial gridded witness already gave 4.4. Reusing the direct policy's service trace at that cutoff and removing its acquisition cost gives $59.56$ seconds per target. Against this post hoc estimate, sequential probes save only $0.895$ seconds and full bisection loses $2.979$. Raising the loss for an incorrect claim from 30 to $72.94$ seconds would erase the sequential saving. This estimate shares an execution trace. We did not time a fourth arm.
+
+\paragraph{How much of the saving requires partial queries?}
+The primary controls processed all 60 records. A planner who needs only the cutoff can also stop after reading a few \emph{whole} records. We applied the descending initial-index rule to the saved replies and charged the recorded times of the selected records. This calculation uses no unobserved answer to decide what to read. It preserves the measured service score of each policy at its recovered cutoff.
+
+\par\addvspace{7pt}
+\noindent\begin{minipage}{\linewidth}
+\centering
+\small
+\renewcommand{\arraystretch}{1.18}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Fixed-reply calculation & Records & Solver calls & Acquisition (s) & Loss (s)\\
+\midrule
+Direct with whole-record stopping & 3 & 3 & 83.77 & 61.30\\
+Bisection with whole-record stopping & 7 & 26 & 32.97 & 58.73\\
+\bottomrule
+\end{tabular}
+\end{minipage}\par\addvspace{7pt}
+
+These projections narrow the sequential advantage to $2.64$ and $0.070$ seconds per job, respectively. The second difference is too small to support a choice on timing grounds. It compares a replay with an independent execution. The larger measured gain over exhaustive calibration is consistent with a benefit from stopping on this sample. It does not establish that interleaving individual probes is essential.

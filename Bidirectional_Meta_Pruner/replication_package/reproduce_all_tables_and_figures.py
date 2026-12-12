@@ -48,6 +48,8 @@ EXPECTED_MANIFEST_SHA256 = "51042150103b46ade40d85f88f7fe2c41d825ef191ef1607aeaf
 
 REQUIRED_FILES = [
     "protocols.json",
+    "prospective.json",
+    "prospective_protocol.md",
     "diagnostics.json",
     "discovery.json",
     "probe_timing.json",
@@ -197,6 +199,8 @@ def check_required_files_and_manifest() -> None:
     missing = [rel for rel in REQUIRED_FILES if not (DATA / rel).is_file()]
     require(not missing, f"Missing required files in data/: {missing}")
 
+    require(hashlib.sha256((DATA / "prospective_protocol.md").read_bytes()).hexdigest() ==
+            "d9c7c990dd9ffb7ae688bf5f73ec088534edfe1d01287a71e6a5485c5933d963", "Prospective protocol excerpt")
     raw = (DATA / "protocols.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == "3413f0d0224d1e060934e0e5ba011e829173b2e9840230a11893db1ec8205b77",
             "Internal protocol extracts changed")
@@ -808,11 +812,54 @@ def verify_table_ec11_unrounded_breakeven(verify_only: bool) -> None:
                 values = losses(math.floor(n)+j, 0, paid)
                 require(all(values[winner] < z for i,z in enumerate(values) if i != winner),
                         "Adjacent integer horizons")
+        # Exact integer intervals of strict minimum total loss C + N*Y.
+        # Distinct slopes and no ties at integer switch points in these two archives.
+        labels = ("cold", "retrieval", "eb", "equiv", "witness")
+        means = [y_cold, y_nn, y_eb, y_eq, y_wit]
+        setup = [0., s1_60, c_eb, c_eq, s1_120+.5*s2a]
+        require(len(set(means)) == len(labels) and s1_120 > s1_60, "Five-policy inputs")
+        detail = {}
+        for count, sunk in ((0, 0.), (60, s1_60), (120, s1_120)):
+            fees = [max(0., c-sunk) for c in setup]
+            losses48 = [y+c/48 for y,c in zip(means, fees)]
+            intervals = []
+            for name, rate, fee, loss in zip(labels, means, fees, losses48):
+                detail[f"loss48_{name}_sunk{count}_s"] = loss
+                lower = max([0.] + [(fee-c)/(y-rate) for y,c in zip(means, fees) if y > rate])
+                upper = min([math.inf] + [(c-fee)/(rate-y) for y,c in zip(means, fees) if y < rate])
+                start = math.floor(lower)+1
+                if start < upper:
+                    intervals.append((start, upper, name))
+            intervals.sort()
+            require(intervals[0][0] == 1 and intervals[-1][1] == math.inf and
+                    all(math.ceil(a[1]) == b[0] for a,b in zip(intervals, intervals[1:])),
+                    "Nonunique integer horizon")
+            path = " ".join(f"{k}={name}" for k,_,name in intervals)
+            expected = {0: ("1=cold 306=eb", "1=cold 410=equiv"),
+                        60: ("1=retrieval 188=eb", "1=retrieval 234=equiv"),
+                        120: ("1=retrieval 19=witness 23=equiv 82=eb",
+                              "1=retrieval 21=witness 42=equiv")}
+            require(path == expected[count][aid], "Five-policy switches")
+            detail[f"five_first_jobs_sunk{count}"] = path
+            top = labels[losses48.index(min(losses48))]
+            require(top == {0:"cold", 60:"retrieval", 120:"equiv"}[count], "48-job decision")
+            detail[f"five_winner48_sunk{count}"] = top
+
+        # To win at any integer horizon retrieval must win at the first whole
+        # N above n_rc. Each rival considered here has higher setup cost.
+        rates = [rho, audited_count("OptSet-Coord-Equiv")/48, audited_count("Witness-Coord-EB")/48]
+        require(all(c > s1_60 for c in setup[2:]) and min(rates) > 0, "Audit-price inputs")
+        for kind, n in (("real", n_rc), ("integer", math.floor(n_rc)+1)):
+            limits = [(y_nn-y-(c-s1_60)/n)/r for y,c,r in zip(means[2:], setup[2:], rates)]
+            detail[f"three_audit_boundary_{kind}_s"] = limits[0]
+            detail[f"five_audit_boundary_{kind}_s"] = max(limits)
+            require(round(max(limits), 3) == [10.461 if kind == "real" else 10.462, 10.350][aid],
+                    "Five-policy audit fee threshold")
         choices.append(dict(archive=aid, cold_s=y_cold, retrieval_s=y_nn, eb_s=y_eb,
                             setup_retrieval_s=s1_60, setup_eb_s=c_eb, eb_no_references_s=inc,
                             n_retrieval_cold=n_rc, n_eb_retrieval=n_er, n_eb_cold=n_ec,
                             n_eb_retrieval_prepaid_references=n_sunk, n_equiv_cold=n_qc,
-                            eb_audits_per_job=rho, continuous_audit_price_boundary_s=v_star))
+                            eb_audits_per_job=rho, continuous_audit_price_boundary_s=v_star, **detail))
 
         sw = y_wit - mm_id["OptSet-Coord-EB"]["y_primary_mean_s"]
         probes_payback = float(cal["optset_eb"]) / sw
@@ -1173,6 +1220,44 @@ def main() -> None:
     from verify_diagnostics import verify as audit_pilots
     from verify_discovery import verify as audit_discovery
     from verify_shift import verify as audit_shift
+    from verify_prospective import verify_file as audit_prospective
+    prospective = audit_prospective()
+    # A post hoc price comparison reuses the measured trace at the same cutoff.
+    # There is no separately timed fourth policy.
+    roles, pilot = prospective["arms"], prospective["calibration"]
+    require(pilot["initial_idx"] == roles["direct"]["idx"] == 11, "Common initial mask policy")
+    proxy_loss = roles["direct"]["score_s"] + pilot["shared_s"]/48
+    compare = dict(loss_s=proxy_loss)
+    for k, switch in (("full", 143), ("partial", 19)):
+        saving = roles["direct"]["score_s"] - roles[k]["score_s"]
+        extra_bad = roles[k]["quality"]["BAD"] - roles["direct"]["quality"]["BAD"]
+        require(saving > 0 and extra_bad == 1 and
+                math.floor(roles[k]["policy_s"]/saving)+1 == switch, "Witness comparison")
+        delta = proxy_loss - roles[k]["loss_s"]
+        compare[k] = dict(saving_s=delta, first_horizon=switch,
+                          tie_bad_price_s=30+48*delta/extra_bad)
+    check_close(round(compare["partial"]["tie_bad_price_s"], 2), 72.94, 1e-8,
+                "Extra incorrect claim at fixed common cutoff")
+    prospective["posthoc_witness_proxy"] = compare
+    from verify_calibration import resolve_rank
+    archive = load_json("prospective.json")
+    initial = [row["idx_wit"] for row in archive["ref"]]
+    replay = {}
+    for method, count in (("direct", 3), ("full", 7)):
+        items = [b[method] for b in archive["paired"]]
+        q, read = resolve_rank(initial, 58, lambda i: items[i]["idx"])
+        require(q == roles[method]["idx"] and len(read) == count, "Recovered cutoff")
+        cost = math.fsum(items[i]["wall_sec"] for i in read)
+        calls = sum(len(items[i]["probes"]) for i in read) if method == "full" else len(read)
+        loss = roles[method]["score_s"]+(pilot["shared_s"]+cost)/48
+        replay[method] = dict(records=read, calls=calls, cost_s=cost, loss_s=loss,
+                              minus_partial_s=loss-roles["partial"]["loss_s"])
+    require(replay["full"]["calls"] == 26 and
+            round(replay["full"]["minus_partial_s"], 3) == .070, "Whole-value sensitivity")
+    prospective["posthoc_whole_records"] = replay
+
+    print("  Prospective acquisition and service, 60 calibration and 48 new targets:", compare)
+
     discovery, shift = audit_discovery(), audit_shift()
     print("  Study 2 discovery times and Study 1 shift:", discovery["n_times"], shift["status"])
     folds = audit_calibration()
@@ -1185,7 +1270,7 @@ def main() -> None:
     if not args.verify_only:
         (OUT_TABLES / "posthoc_checks.json").write_text(
             json.dumps({"discovery": discovery, "shift": shift, "calibration": folds, "first_receipts": receipts,
-                        "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots}, indent=2, allow_nan=False) + "\n")
+                        "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots, "prospective": prospective}, indent=2, allow_nan=False) + "\n")
     fig_files = regenerate_figures(args.verify_only, pilots)
 
     if args.verify_only:
