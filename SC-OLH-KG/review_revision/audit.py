@@ -66,6 +66,30 @@ def check_numbers(run):
     return dict(**results, b2_rounding=diffs, byte_compared=files)
 
 
+def check_candidate(run):
+    """Compare the rebuild to the three pinned files, allowing PDF ID changes."""
+    candidate = REPO / "OR_Submission_GP_FTA_Candidate_20261212"
+    published = candidate / "upload"
+    rebuilt = run / "upload"
+    files = ("code_and_data.zip", "manuscript.pdf", "electronic_companion.pdf")
+    checks = (candidate / "SHA256SUMS").read_text().splitlines()
+    require(checks == [f"{digest(published / name)}  {name}" for name in files],
+            "Candidate checksums")
+    require(digest(published / files[0]) == digest(rebuilt / files[0]), "Candidate archive mismatch")
+    pages = 0
+    for name in files[1:]:
+        with fitz.open(published / name) as ref, fitz.open(rebuilt / name) as new:
+            require(ref.get_toc() == new.get_toc(), (name, "bookmarks"))
+            for a, b in zip(ref, new, strict=True):
+                require(a.rect == b.rect and a.get_text() == b.get_text(), (name, a.number, "text"))
+                require(a.get_pixmap().digest == b.get_pixmap().digest, (name, a.number, "render"))
+                normalize = lambda page: [{k:v for k,v in x.items() if k not in ("xref", "id")}
+                                          for x in page.get_links()]
+                require(normalize(a) == normalize(b), (name, a.number, "links"))
+                pages += 1
+    return dict(zip_sha256=digest(rebuilt / files[0]), pages_compared=pages)
+
+
 def check_pdf(run):
     source = run / "extracted" / PAPER
     log = (source / "main_or.log").read_text(errors="replace")
@@ -106,4 +130,4 @@ def check_pdf(run):
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
     print(json.dumps(dict(archive=check_zip(root / "upload/code_and_data.zip"),
-                          numbers=check_numbers(root), pdf=check_pdf(root)), indent=2))
+                          numbers=check_numbers(root), pdf=check_pdf(root), candidate=check_candidate(root)), indent=2))
