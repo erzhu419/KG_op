@@ -1,5 +1,5 @@
 """Small contract checks without access to the trajectories."""
-from public_records import index_rows, content_digest, CONTENT
+from public_records import index_rows, content_digest, CONTENT, string_keys
 import json, sys
 from pathlib import Path
 
@@ -9,6 +9,7 @@ if not __debug__:
 data=Path(sys.argv[1]).read_bytes()
 rows=index_rows(data)
 assert len(rows)==32
+assert content_digest(string_keys({int(k):v for k,v in rows.items()}))==CONTENT[2]
 assert content_digest(rows)==CONTENT[2]
 rec=json.loads(data)
 rec['cpu_s']=rec['cpu_s']+1.0

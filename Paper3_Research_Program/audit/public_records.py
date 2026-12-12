@@ -87,7 +87,10 @@ def traces(root):
                 lin = {310:2775,336:3041,1188:60323}[idx]
                 rec['probe'] = [lin,data.split(b'\n')[lin-1][:160].decode(errors='replace')]
     assert all('stderr' in r and 'stdout' in r for r in index.values())
-    return index
+    return string_keys(index)
+
+def string_keys(index):
+    return {str(k): v for k,v in index.items()}
 
 if __name__=='__main__':
     root = Path(sys.argv[1])
