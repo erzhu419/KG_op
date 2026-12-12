@@ -1,0 +1,122 @@
+[
+  {
+    "both": 153,
+    "left": "Unary36",
+    "left_only": 7,
+    "neither": 8,
+    "right": "ColdInit-MetaPrior-SURE-ECKG",
+    "right_only": 4,
+    "task_net": [
+      1,
+      2,
+      76,
+      7,
+      0
+    ]
+  },
+  {
+    "both": 148,
+    "left": "NoWhitening",
+    "left_only": 8,
+    "neither": 7,
+    "right": "ColdInit-MetaPrior-SURE-ECKG",
+    "right_only": 9,
+    "task_net": [
+      2,
+      5,
+      71,
+      8,
+      0
+    ]
+  },
+  {
+    "both": 148,
+    "left": "NoPruning",
+    "left_only": 12,
+    "neither": 3,
+    "right": "ColdInit-MetaPrior-SURE-ECKG",
+    "right_only": 9,
+    "task_net": [
+      1,
+      6,
+      69,
+      9,
+      1
+    ]
+  },
+  {
+    "both": 150,
+    "left": "NoLowpass",
+    "left_only": 7,
+    "neither": 8,
+    "right": "ColdInit-MetaPrior-SURE-ECKG",
+    "right_only": 7,
+    "task_net": [
+      2,
+      3,
+      74,
+      7,
+      0
+    ]
+  },
+  {
+    "both": 46,
+    "left": "SingleSlotKG-Trace",
+    "left_only": 1,
+    "neither": 0,
+    "right": "SingleSharedFallback-Trace",
+    "right_only": 1,
+    "task_net": [
+      0,
+      1,
+      22,
+      1,
+      0
+    ]
+  },
+  {
+    "both": 46,
+    "left": "SingleSharedFallback-Trace",
+    "left_only": 1,
+    "neither": 0,
+    "right": "CascadeKG-Trace",
+    "right_only": 1,
+    "task_net": [
+      0,
+      1,
+      22,
+      1,
+      0
+    ]
+  },
+  {
+    "both": 46,
+    "left": "SingleSlotKG-ColdTarget",
+    "left_only": 1,
+    "neither": 0,
+    "right": "SingleSharedFallback-ColdTarget",
+    "right_only": 1,
+    "task_net": [
+      0,
+      1,
+      22,
+      1,
+      0
+    ]
+  },
+  {
+    "both": 47,
+    "left": "SingleSharedFallback-ColdTarget",
+    "left_only": 0,
+    "neither": 0,
+    "right": "CascadeKG-ColdTarget",
+    "right_only": 1,
+    "task_net": [
+      0,
+      1,
+      23,
+      0,
+      0
+    ]
+  }
+]

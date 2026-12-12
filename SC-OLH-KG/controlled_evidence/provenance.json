@@ -1,0 +1,163 @@
+{
+  "historical_keys": 5752,
+  "quarantined": 4607,
+  "requested_nonanchor": 1133,
+  "historical_hits": 40,
+  "blocked": 8,
+  "affected": 7,
+  "historical_files": 15,
+  "metadata_files_checked": 86,
+  "historical_digest_hits": 0,
+  "new_audit_draws": 0,
+  "cost_tests_performed": 0,
+  "support": [
+    {
+      "domain": "Traffic_Ingolstadt",
+      "arm": "NoWhitening",
+      "split": "audit",
+      "requested_for": [
+        "primary"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_metaprior_opsd_confirm_v1",
+      "old_role": [
+        "ColdInit-MetaPrior-SURE-ECKG/primary_policy"
+      ],
+      "audit_contains_vector": false,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 1
+    },
+    {
+      "domain": "Traffic_Ingolstadt",
+      "arm": "NoLowpass",
+      "split": "audit",
+      "requested_for": [
+        "primary"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_eckg_sure_confirm_v1",
+      "old_role": [
+        "GP-FTA-LOO-ECKG/primary_policy"
+      ],
+      "audit_contains_vector": false,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 2
+    },
+    {
+      "domain": "FACSIZE-Ext",
+      "arm": "SingleSharedFallback-Trace",
+      "split": "audit",
+      "requested_for": [
+        "deployed"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_rev13_exact_pairing_v1",
+      "old_role": [
+        "GP-FTA-Lite"
+      ],
+      "audit_contains_vector": false,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 3
+    },
+    {
+      "domain": "FACSIZE-Ext",
+      "arm": "SingleSharedFallback-Trace",
+      "split": "audit",
+      "requested_for": [
+        "deployed",
+        "primary"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_rev10_or_complete_v1",
+      "old_role": [
+        "GP-FTA-FeasibleKG"
+      ],
+      "audit_contains_vector": true,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 4
+    },
+    {
+      "domain": "OPSD_EuroGrid",
+      "arm": "NoLowpass",
+      "split": "verification",
+      "requested_for": [
+        "law"
+      ],
+      "draws": 8000,
+      "archive": "v2_or_rev10_or_complete_v1",
+      "old_role": [
+        "UB24-PsiGP-cKG-3Slot"
+      ],
+      "audit_contains_vector": true,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 5
+    },
+    {
+      "domain": "FACSIZE-Ext",
+      "arm": "SingleSharedFallback-Trace",
+      "split": "audit",
+      "requested_for": [
+        "deployed",
+        "primary"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_rev13_exact_pairing_v1",
+      "old_role": [
+        "GP-FTA-Lite"
+      ],
+      "audit_contains_vector": false,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 6
+    },
+    {
+      "domain": "Traffic_Ingolstadt",
+      "arm": "Unary36",
+      "split": "audit",
+      "requested_for": [
+        "deployed"
+      ],
+      "draws": 2000,
+      "archive": "v2_or_metaprior_opsd_confirm_v1",
+      "old_role": [
+        "ColdPsi-TargetGP-ECKG/primary_policy",
+        "ColdPsi-TargetGP-ECKG/deployed_policy"
+      ],
+      "audit_contains_vector": false,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 7
+    },
+    {
+      "domain": "OPSD_EuroGrid",
+      "arm": "NoLowpass",
+      "split": "audit",
+      "requested_for": [
+        "deployed",
+        "primary"
+      ],
+      "draws": 8000,
+      "archive": "v2_or_rev10_or_complete_v1",
+      "old_role": [
+        "UB24-PsiGP-cKG-3Slot"
+      ],
+      "audit_contains_vector": true,
+      "projection_contains_vector": false,
+      "has_parent_hash": false,
+      "sources": 1,
+      "conflict_group": 5
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+\pdftrailerid{}
+\pdfinfoomitdate=1
+\pdfsuppressptexinfo=15
+\documentclass[11pt,a4paper]{article}
+\usepackage[top=23mm,bottom=21mm,left=22mm,right=22mm,headheight=14pt,headsep=8mm,footskip=11mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[scale=.94]{sourcesanspro}
+\usepackage{microtype,booktabs,xcolor,fancyhdr,graphicx}
+\definecolor{ink}{HTML}{142F3A}
+\definecolor{accent}{HTML}{00695E}
+\definecolor{muted}{HTML}{455F69}
+\definecolor{line}{HTML}{A3BEBB}
+\renewcommand{\headrulewidth}{0pt}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\footnotesize\color{accent}PAPER 1\quad / \quad SUPPLEMENTARY DIAGNOSTICS}
+\fancyhead[R]{\sffamily\footnotesize\color{muted}Certification-aligned search}
+\fancyfoot[L]{\sffamily\footnotesize\color{muted}13 December 2026\quad\textbullet\quad Verification complete\quad\textbullet\quad Independent audits on hold}
+\fancyfoot[R]{\sffamily\bfseries\color{accent}\thepage\ / 3}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\newcommand{\heading}[2]{{\sffamily\color{accent}\bfseries\small #1\par}\vspace{1pt}{\sffamily\bfseries\color{ink}\fontsize{23}{26}\selectfont #2\par}\vspace{2pt}}
+\newcommand{\sub}[1]{\par\vspace{5pt}{\sffamily\bfseries\large\color{accent}#1\par}\nobreak}
+\newcommand{\note}[1]{{\sffamily\small\color{muted}#1\par}}
+\newcommand{\capline}[1]{\par\vspace{5pt}{\sffamily\bfseries\color{ink}#1\par}\vspace{-1pt}}
+\newenvironment{data}[1]{\par\begingroup\small\sffamily\setlength{\tabcolsep}{3pt}\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule}{\bottomrule\end{tabular*}\par\endgroup}
+\newcommand{\pairheader}{& \multicolumn{4}{c}{Paired streams} & \multicolumn{3}{c}{Tasks by certificate count}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-8}
+Left / right & Both & Left only & Right only & Neither & Left higher & Equal & Right higher\\\midrule}
+\input{tables}
+\begin{document}
+\color{ink}\raggedbottom
+\heading{01\quad STRUCTURAL ABLATIONS}{Which streams receive a certificate?}
+We varied one design choice at a time in a cold-start eligible-cascade knowledge gradient (EC-KG) search. Across four domains, the full prior and the variant without low-pass screening each obtained 157 certificates in 172 streams. They disagreed on 14 streams. The small differences in totals conceal changes in which streams received a certificate.
+
+\sub{Design and scope}
+The panel revisits 24 inventory, 24 queueing, 24 traffic and 14 electricity-market tasks. Each task has two matched streams. All seven arms use the same 86 tasks. All arms use the same search budget and the same terminal rule with up to three slots. A certificate means that a candidate passed the specified binomial verification procedure. The risk limit is 5\%, and the overall testing budget is 5\% per stream. If no candidate passes, the algorithm abstains and uses the task anchor. Operating cost and risk still require independent audit.
+
+\capline{Table 1.\quad Certificates by domain and calls used for verification}
+\begin{data}{lrrrrrrr}
+Prior & Inventory & Queueing & Traffic & Grid & Certified & Abstained & Calls\\
+& /48 & /48 & /48 & /28 & /172 & /172 & \\\midrule
+\tabstructure
+\end{data}
+\note{The full prior, weak-coefficient arm and target-only Gaussian process (GP) are historical references. The last two provide context. Each row covers the same tasks and streams.}
+
+Unary36 removes the 16 cross-products from the 52-column dictionary. NoWhitening replaces spectral whitening with diagonal scaling. NoPruning keeps all directions that survive filtering and whitening. NoLowpass removes the graph roughness screen. Each change can affect downstream rank, shrinkage or residual features. The comparisons concern these complete configurations.
+
+\capline{Table 2.\quad Paired certification outcomes relative to the full prior}
+\begin{data}{lrrrrrrr}
+\pairheader
+\tabpaired
+\end{data}
+\note{The named variant is on the left and the full prior is on the right. The first four columns count 172 matched streams. The final three compare each task's certificate totals over its two streams, giving 86 tasks per row.}
+
+For example, NoPruning and the full prior agreed on 148 certifications and three abstentions. Only NoPruning passed on 12 streams and only the full prior passed on nine. Neither these counts nor the direction of the difference ranks the methods on deployment cost.
+\newpage
+\heading{02\quad FACILITY SIZING}{How often does fallback change the query?}
+On 24 facility networks with two streams each, the shared fallback changed the selected query on 611 of 2,880 warm-start decisions (21.2\%) and 953 of 2,880 cold-start decisions (33.1\%). In every triggered decision, the exact policy vector and its rounded model key also changed relative to the raw selection at that same state.
+
+\sub{Three search rules, one terminal procedure}
+S0 uses the original single-slot acquisition score. S1 keeps that score and candidate order but uses the cascade fallback when the maximum raw score is at most $10^{-14}$. C uses the cascade score and its own trigger. All three arms retain the same terminal nomination and verification procedure with up to three slots. Warm starts use the archived source prior and adaptive template release. Cold starts use a target-only model and local candidates.
+
+\capline{Table 3.\quad Query decisions, certification outcomes and verification calls}
+\begin{data}{llrrrrrr}
+Start & Arm & Small score & Fallback & Changed policy & Certified & Abstained & Calls\\
+\midrule
+\tabfac
+\end{data}
+\note{Each row covers 48 streams and 60 query decisions per stream. A dash marks a change count unavailable in the historical records. Small-score counts use each arm's own score. Only S1 was newly run.}
+
+S1 compares its final query with the raw maximizer before fallback. S0 and C can visit different states and can trigger on different steps. Consequently, the 611 and 953 changes measure an intervention within S1. They do not count cross-arm differences between entire trajectories.
+
+\capline{Table 4.\quad Paired certification outcomes within each initialization}
+\begin{data}{lrrrrrrr}
+\pairheader
+\tabswitch
+\end{data}
+\note{Each row contains 48 paired streams and 24 paired networks. Equal task totals can arise even when the two streams disagree.}
+
+Both S0 and S1 certified 47 streams in each initialization. In each case, one stream passed only under S0 and one only under S1. S1 used 1,304 more verification calls than S0 with warm starts and 792 more with cold starts. These differences measure verification effort. The deployment-cost comparisons S0 minus S1 and S1 minus C remain open. The latter comparison also changes scoring and screening, so it cannot isolate a single mechanism.
+\newpage
+\heading{03\quad AUDIT PROVENANCE}{Why the cost comparisons remain open}
+Eight historical requests across seven new streams lacked sufficient evidence linking a particular policy to the original audit. The protocol checks all requests before any new audit draws. It therefore stopped the entire audit stage. We retained the complete cohort and all online charges.
+
+\capline{Table 5.\quad New calls and separate historical reference coverage}
+\begin{data}{lrrrrrrr}
+Panel & New & Historical & Search & Verification & Online & Certified & Abstained\\\midrule
+\tabfees
+\end{data}
+\note{New and historical count streams. Charges and certification columns refer only to new streams. The 708 historical references used 270,688 online calls in their original studies. Those calls were not charged again.}
+
+We reused nine of the 16 source models and fitted seven from existing archives, with zero new source simulations. Search used 136 calls per stream. Verification used 112, 240 or 380 calls on 92, 564 and 128 streams, respectively. The total of 300,928 online calls stayed below the 404,544 ceiling. New independent audit draws were zero against a ceiling of 5,376,000.
+
+\sub{Tracing the eight requests}
+Of 5,752 historical audit keys, 4,607 required stronger evidence. The 784 new streams requested 1,133 distinct non-anchor keys. Forty matched historical records, including eight in quarantine. One grid stream accounts for two keys because it requires both operating and verification distributions.
+
+\capline{Table 6.\quad Historical keys without sufficient linkage}
+\begin{data}{llrrrr}
+Domain & Earlier study & Keys & Operating & Verification law & Vector in audit file\\\midrule
+\tabheld
+\end{data}
+\note{The last column counts keys whose full policy vector appears in the raw audit file. Every row lacks a contemporaneous decision-file digest in the audit record.}
+
+Each of the eight keys has a single historical source and lacks an independent witness. The three Revision 10 keys have exact vectors in the raw audit records. The historical compact exports omit those vectors. The traffic and Revision 13 audit records omit them as well. A check of 86 historical metadata files found none of the 15 relevant raw file digests. A digest computed today can establish current file identity but cannot by itself establish the historical link.
+
+\sub{Implications for the paper}
+The planned endpoint averages paired deployment-cost differences over two streams per task, including anchor cost after abstention. The structure panel uses domain-specific anchor standard deviations and the facility panel uses native costs. Both families of four two-sided paired tests with Holm adjustment at 0.05 remain unevaluated. No cost or operating-risk comparison follows from the certification counts. Existing results in the main paper retain their original scope.
+\end{document}
