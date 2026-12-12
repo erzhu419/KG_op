@@ -31,7 +31,7 @@ pdfsubject={Sharp thresholds for a cubic objective on binary lines}}
 \begin{center}
 {\LARGE\bfseries\color{ink}When do moment relaxations detect\\[4pt]an impossible binary subspace?\par}
 \medskip
-{\small Research manuscript \qquad 12 December 2026}
+{\small Research manuscript \qquad 13 December 2026}
 \end{center}
 \begin{abstract}
 Select $K-1$ nonzero points of $\F_2^d$ to maximize the number of
@@ -138,7 +138,9 @@ prove the needed positivity and conditional realization properties.
 The matrix argument uses incidence operators on the lattice of
 subspaces, related to the Grassmann scheme \cite{sri,suda}. Symmetry-based
 extensions of moment functionals are a general technique for
-sum-of-squares lower bounds \cite{pot}.
+sum-of-squares lower bounds \cite{pot}. There is a direct relation
+to the triangle problem in \cite{potit}. Section~\ref{sec:dimension}
+identifies the additional edge equalities imposed here.
 
 For linear codes, Coregliano, Jeronimo and Jones \cite{codes}
 prove exact recovery by two linear programming hierarchies at a level
@@ -258,6 +260,11 @@ on $\ker R$ is also
 by Suda and Tanaka \cite[Lemma 3.2]{suda}. This is the same value
 as $p_{2t,t}$ by the Gaussian product formula. Our use of this
 coefficient at nonpower sizes relies on the signed identity (3).
+One could also interpolate the quadratic form on $\ker R$.
+Both sides have degree at most $2t$ in $K$ and the $d+1$ powers
+$2^k$ suffice. For $k<t$ the block vanishes, and for $k>d-t$ its
+restriction to this kernel vanishes by \cite[Lemma 3.1]{suda}.
+The product has the same zeros.
 Other coefficients need not be nonnegative.
 For instance $K=7,d=8,t=3$ gives $c_2=f_4-3f_5+2f_6=p_{6,4}<0$
 by (3) and the triangular system. Only $c_t$ acts on $\ker R$.
@@ -1135,6 +1142,51 @@ pair bound at $N=128$, even though $N>2^3 K$. Rank seven already
 fills the ambient space. At $N=256$ order four and the other two
 tests in Theorem~\ref{thm:main} admit the common value $55/3$.
 
+\subsection*{A restricted triangle problem}
+The pair bound has a second interpretation. Consider the triangle
+equations of Potechin \cite[Theorems 3--4]{potit} on $N$ vertices
+at density $\rho=(N-K)/(N-1)$. With $q=N-K$, Goodman's lower bound
+on the triangle count is $G=Nq(2q-N)/6$. For unrestricted graph
+variables Potechin proves a sum-of-squares lower bound against
+refuting equality in this bound. The parameter counting parts in
+that result is $N/K$.
+
+Now label the vertices by $V$ and require equal edge variables at
+equal differences. Eliminate these linear equations by writing
+$e_{uv}=1-x_{u+v}$ for $u\ne v$. The edge count is
+$(N/2)\sum_{i\ne0}(1-x_i)$, so the prescribed density imposes
+precisely (1), with all its permitted multipliers. Write $T$ for
+the triangle polynomial and $L(x)=\sum_{\text{lines }L}x_L$.
+Each triangle gives a line of three differences. For each line the
+four-element span has $N/4$ cosets with four such triangles per coset.
+Consequently
+\[
+ T=N\sum_{\text{lines }L}\prod_{i\in L}(1-x_i),\qquad
+ T-G=N(B_K-L(x))
+\]
+where the second identity uses the cardinality equations to replace
+the linear and quadratic sums. Indeed each nonzero point occurs on
+$(N-2)/2$ lines and each pair occurs once.
+
+For the degree-$2t$ moment test, even imposing $T=G$ with every
+multiplier of degree at most $2t-3$ gives precisely the feasibility
+threshold of Theorem~\ref{thm:dimension}. Necessity uses the constant
+multiplier. Conversely take the rank moments at any permitted level.
+After multiplication by $x_S$, $|S|\le2t-3$, a line monomial has
+the same moment as any of its pair monomials, since both span the
+same space even after adjoining $S$. Sum over pairs and use (1)
+twice to obtain $\E[x_S L(x)]=B_K y_S$. The same degree budget
+justifies the complementary expansion for $T$. This proves
+sufficiency by linearity.
+
+On the sequence in Section~8 the last feasible even degree after
+substitution is $2m+2$. For unrestricted edge variables
+the lower bound of \cite[Theorem 4]{potit} on the degree needed
+for refutation grows as $\min(N/K,K)=\Theta(\sqrt N)$.
+The distinction is the added equalities between different edges.
+Permutation symmetry of an unrestricted functional alone does not
+impose these equalities on its moments.
+
 \subsection*{The dense range}
 In this subsection take $N=2^d\ge8$ and $N/2<K<N$, so that
 $P=N/2$. Put $q=N-K$ and write $z_i=1-x_i$, with $z_0=0$ and
@@ -1767,6 +1819,8 @@ Thus $\HH_2\cap\mathsf M_2$ attains the same exact value.
 \href{https://doi.org/10.2307/3212481}{An upper bound for the probability of a union}. Journal of Applied Probability 13(3), 597--603, 1976.
 \bibitem{knp} P. Koiran, V. Nesme and N. Portier.
 \href{https://arxiv.org/abs/quant-ph/0501060}{A quantum lower bound for the query complexity of Simon's problem}. arXiv:quant-ph/0501060, 2005.
+\bibitem{potit} A. Potechin.
+\href{https://doi.org/10.4230/LIPIcs.ITCS.2019.61}{Sum of Squares Lower Bounds from Symmetry and a Good Story}. ITCS 2019, 61:1--61:20.
 \bibitem{pot} A. Potechin.
 \href{https://arxiv.org/abs/1711.11469}{Sum of squares lower bounds from symmetry and a good story}. arXiv:1711.11469, 2017.
 \bibitem{raj} G. Rajendran.

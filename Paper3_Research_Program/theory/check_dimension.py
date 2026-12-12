@@ -39,6 +39,18 @@ def verify(k,d,t,expected):
 
 
 if __name__=='__main__':
+    from itertools import combinations
+    from math import comb
+    for n,k in [(8,5),(8,6),(8,7),(16,6),(16,12)]:
+        q=n-k
+        rho=F(q,n-1)
+        good=comb(n,3)-n*(n-1)*(1-rho)*((1+2*rho)*n-2-2*rho)/6
+        check(good==F(n*q*(2*q-n),6))
+        for selected in [set(range(k)),{0,*range(n-k+1,n)}]:
+            tri=sum(all(i^j not in selected for i,j in combinations(t,2))
+                    for t in combinations(range(n),3))
+            lines=sum((a^b)==c for a,b,c in combinations(sorted(selected-{0}),3))
+            check(tri-good==n*(F(comb(k-1,2),3)-lines))
     # Normalization against the known Grassmann incidence coefficient.
     for d,k,j in [(4,2,2),(6,3,2),(7,5,2),(8,5,3),(8,4,4)]:
         n=1<<d
