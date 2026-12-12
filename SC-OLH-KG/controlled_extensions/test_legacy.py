@@ -30,7 +30,7 @@ class Legacy(TestCase):
         self.index = historical.Index()
         self.index.files["paid"] = "a"*64
         for cell in (GRID, DES):
-            self.index.anchor(cell, ANCHOR, .05)
+            self.index.anchor(cell, ANCHOR, .05, [.9])
 
     def value(self, cell, x=.1, split="audit"):
         key = h.audit_request(cell, [x], split)["key"]
@@ -93,6 +93,9 @@ class Legacy(TestCase):
         row = dict(audit, task_id=GRID.task_id, certified="True", total_calls="389", K="253")
         h._baseline(self.index, GRID, 4, row, search, decision, audit, "paid")
         self.assertTrue(self.value(GRID, split="verification")["objective_not_retained"])
+        for change in (dict(audit_seed=0), dict(verif_law_audit_calls=0), dict(audit_split="verification")):
+            with self.assertRaises(ValueError):
+                h._baseline(self.index, GRID, 4, row, search, decision, dict(audit, **change), "paid")
         for bad in (dict(decision, idx=0), dict(decision, deployed_policy=None), dict(decision, cell_id="x"),
                     dict(decision, deployed_policy=[.2])):
             with self.assertRaises(ValueError):
@@ -115,17 +118,26 @@ class Legacy(TestCase):
             h._deployment(self.index, DES, x, dict(audit, status_quo_loss=0.), "paid")
 
     def test_round14_reuse_keeps_full_precision(self):
-        def submit(loss, origin, decision):
-            data = dict(audit_source=origin, anchor_obj=h._projection(ANCHOR, 12), anchor_viol=.05,
+        def submit(loss, origin, decision, law_draws=None):
+            op, vl = 8000 if origin == "fresh" else 0, 8000 if origin in ("fresh", "original anchor") else 0
+            data = dict(attempted=dict(search=0, audit=0, verification=0), audit_source=origin, anchor_obj=h._projection(ANCHOR, 12), anchor_viol=.05,
                         audit_seed=GRID.audit_seed, audit_samples_per_policy=8000, sq_loss=loss,
                         operating_viol=.05, verif_viol=.02)
-            row = dict(certified="True", scale_anchor=ANCHOR, status_quo_loss=loss, operating_violation=.05,
+            row = dict(originally_metered_audit="0", originally_metered_verification_law_audit="0",
+                       new_audit_calls=str(op), new_verification_law_audit_calls=str(vl if law_draws is None else law_draws),
+                       certified="True", scale_anchor=ANCHOR, status_quo_loss=loss, operating_violation=.05,
                        audit_source=origin, verification_law_violation=.02)
             h._round14(self.index, GRID, row, decision, data, "paid")
 
         submit(LOSS, "fresh", _deployed())
         submit(h._projection(LOSS, 12), "prior-task/arm", _deployed())
         self.assertEqual(self.value(GRID)["mc_objective_mean"], LOSS)
+        for x in (.5, .9-1e-13):
+            with self.assertRaisesRegex(ValueError, "different policy"):
+                submit(h._projection(ANCHOR, 12), "original anchor", _deployed(x))
+        with self.assertRaisesRegex(ValueError, "audit counters"):
+            submit(h._projection(ANCHOR, 12), "original anchor", _deployed(.9), law_draws=0)
+        self.assertEqual(len(self.index.records), 2)
         submit(h._projection(ANCHOR, 12), "original anchor", _deployed(.9))
         self.assertEqual(self.value(GRID, .9)["mc_objective_mean"], ANCHOR)
         with self.assertRaises(ValueError):

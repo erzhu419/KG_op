@@ -131,16 +131,38 @@ class Wiring(unittest.TestCase):
             self.assertIsNot(hooks["verify_and_deploy_shortlist"], a.kg.verify_and_deploy_shortlist)
 
     def test_fac_context_with_stubs(self):
+        model = a.kg.TemperedHierarchicalHVDModel
+        candidates = [[.25], [.75]]
         fake = SimpleNamespace(run_tls_olh_kg=a.kg.run_tls_olh_kg,
-                               generate_dynamic_candidate_pool=lambda *args: ("cand", "exp"),
+                               generate_dynamic_candidate_pool=lambda *args: (candidates, "exp"),
                                score_gate_power_vkg=lambda *args, **kw: [0., 0.])
-        def fallback(pred, model, cands, exps, **kw):
-            self.assertEqual((pred, model, cands, exps), ("pred", "model", "cand", "exp"))
+        def fallback(pred, scorer, cands, exps, **kw):
+            self.assertEqual((pred, scorer, cands, exps), ("pred", model, candidates, "exp"))
             self.assertEqual(kw, dict(alpha=.05, batch_reps=2, status_quo_obj=1.))
             return [0., 1.]
         trace = []
         hooks = a._bind(a._engine, kg=fake, _fallback=fallback)(True, trace).__globals__
-        hooks["generate_dynamic_candidate_pool"]("problem", "model", "prior", "rng")
+        hooks["generate_dynamic_candidate_pool"]("problem", model, "prior", "rng")
         scores = hooks["score_gate_power_vkg"]("pred", common_target_screen=False,
                                                 alpha=.05, batch_reps=2, status_quo_obj=1.)
         self.assertEqual((scores.argmax(), trace[0]["raw_query"], trace[0]["chosen_query"]), (1, 0, 1))
+        self.assertNotEqual(trace[0]["raw_policy_sha"], trace[0]["chosen_policy_sha"])
+
+    def test_duplicate_candidate_at_cutoff_retains_frozen_mask_order(self):
+        # The last matching model key is masked. The stub supplies the resulting
+        # Stage A vector without scoring or reconstructing a real posterior.
+        from .worker import step_changes
+        model = a.kg.TemperedHierarchicalHVDModel
+        candidates = [[.25], [.75], [.75]]
+        fake = SimpleNamespace(run_tls_olh_kg=a.kg.run_tls_olh_kg,
+                               generate_dynamic_candidate_pool=lambda *args: (candidates, []),
+                               score_gate_power_vkg=lambda *args, **kw: [0., 0., 1e-14])
+        trace = []
+        score = lambda *args, **kw: [0., 1e-9, 0.]
+        hooks = a._bind(a._engine, kg=fake, _fallback=score)(True, trace).__globals__
+        hooks["generate_dynamic_candidate_pool"]("stub", model)
+        for offset, expected in ((0., (True, False, False)), (1e-10, (True, True, False))):
+            candidates[2][0] = .75 + offset
+            scores = hooks["score_gate_power_vkg"]("stub", common_target_screen=False)
+            self.assertEqual((scores.argmax(), trace[-1]["raw_query"], trace[-1]["chosen_query"]), (1, 2, 1))
+            self.assertEqual(step_changes(trace[-1]), expected)

@@ -123,6 +123,7 @@ class Execution(unittest.TestCase):
             patch.object(e, "CAMPAIGN", self.root.parent),
             patch.object(e, "_plan_b", return_value=object()),
             patch.object(e, "_open_history", return_value=HistoryStub()),
+            patch.object(e, "_check_requests"),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -143,6 +144,26 @@ class Execution(unittest.TestCase):
             parent = result["seal"]
             if stage == last:
                 return result
+
+    def truth_parent(self):
+        parent = self.through("verification")["seal"]
+        self.db.describe("truth", parent)
+        return parent
+
+    def test_truth_requires_successful_global_request_check(self):
+        parent = self.through("verification")["seal"]
+        with patch.object(e, "_check_requests", side_effect=ValueError("quarantined")) as preflight:
+            with self.assertRaisesRegex(ValueError, "quarantined"):
+                self.db.describe("truth", parent)
+            preflight.assert_called_once_with(self.db, parent)
+        with self.assertRaisesRegex(ValueError, "truth preflight"):
+            self.db.run("truth", parent, [0])
+        self.assertEqual(self.worker.audit_draws, 0)
+        self.assertFalse(self.db._dir("truth", 0).exists())
+        self.db.describe("truth", parent)
+        (self.root / "truth/ready.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "truth preflight"):
+            self.db.run("truth", parent, [0])
 
     def test_full_barriers_and_shared_audit_cache(self):
         report = self.through("truth")
@@ -170,6 +191,7 @@ class Execution(unittest.TestCase):
         state = self.db.status("search")
         self.assertEqual((state["failed"], state["pending"], state["stopped"]), ([0], [1, 2], True))
         self.assertEqual(state["recorded_physical"]["search"], 12)
+        self.assertEqual(state["physical_upper"]["search"], 136)
         with self.assertRaises(ValueError):
             self.db.run("search", source, [0])
         with self.assertRaises(ValueError):
@@ -177,7 +199,7 @@ class Execution(unittest.TestCase):
         self.assertEqual(self.worker.searches, 1)
 
     def test_grid_failure_retains_known_draws_and_unresolved_upper(self):
-        parent = self.through("verification")["seal"]
+        parent = self.truth_parent()
         def interrupted(*args, meter, **kw):
             meter.intent("operating", 8000)
             meter.outcome("operating", 8000, completed=8000, attempted=8000)
@@ -188,8 +210,9 @@ class Execution(unittest.TestCase):
             self.db.run("truth", parent, [0])
         state = self.db.status("truth")
         self.assertEqual(state["recorded_physical"], e._sum([dict(operating=8000)]))
-        self.assertEqual(state["unresolved_upper"], e._sum([dict(law=8000)]))
-        self.assertEqual(state["physical_upper"], e._sum([dict(operating=8000, law=8000)]))
+        self.assertEqual(state["journal_unresolved"], e._sum([dict(law=8000)]))
+        self.assertEqual(state["unresolved_upper"], e._sum([dict(operating=8000, law=8000)]))
+        self.assertEqual(state["physical_upper"], e._sum([dict(operating=16000, law=8000)]))
         self.assertEqual(state["unfinished"][0]["error"], "RuntimeError")
         self.assertGreaterEqual(state["failed_seconds"], 0)
         self.assertEqual(state["unfinished"][0]["seconds"], state["failed_seconds"])
@@ -207,18 +230,39 @@ class Execution(unittest.TestCase):
         state = self.db.status("verification")
         self.assertEqual(state["claimed"], [0])
         self.assertEqual(state["recorded_physical"]["verification"], 112)
-        self.assertEqual(state["unresolved_upper"]["verification"], 128)
-        self.assertEqual(state["physical_upper"]["verification"], 240)
+        self.assertEqual(state["journal_unresolved"]["verification"], 128)
+        self.assertEqual(state["unresolved_upper"]["verification"], 268)
+        self.assertEqual(state["physical_upper"]["verification"], 380)
         self.assertIsNone(state["unfinished"][0]["seconds"])
         with self.assertRaises(ValueError):
             attempt.finish({}, {}, {"verification": 112}, False)
         attempt.meter.outcome("verification", 128, 8, 24)
         state = self.db.status("verification")
         self.assertEqual(state["recorded_physical"]["verification"], 120)
-        self.assertEqual(state["unresolved_upper"]["verification"], 16)
-        self.assertEqual(state["physical_upper"]["verification"], 136)
+        self.assertEqual(state["journal_unresolved"]["verification"], 16)
+        self.assertEqual(state["unresolved_upper"]["verification"], 260)
+        self.assertEqual(state["physical_upper"]["verification"], 380)
         with self.assertRaises(ValueError):
             attempt.finish({}, {}, {"verification": 120}, False)
+
+    def test_contiguous_surviving_prefix_cannot_release_remaining_budget(self):
+        path = self.db._dir("verification", 0)
+        path.mkdir()
+        meter = e.Attempt(path, self.root, {}).meter
+        meter.intent("verification", 112)
+        meter.outcome("verification", 112, 112, 112)
+        meter.intent("verification", 128)
+        # The second request may have reached the simulator before the suffix vanished.
+        (path / "fee-0002.json").unlink()
+        for status in ("claimed", "failed"):
+            if status == "failed":
+                e._new(path / "failed.json", e._json(dict(kind="Interrupted", seconds=1)))
+            state = self.db.status("verification")
+            self.assertEqual(state[status], [0])
+            self.assertEqual(state["known_lower_bound"]["verification"], 112)
+            self.assertEqual(state["journal_unresolved"]["verification"], 0)
+            self.assertEqual(state["unfinished"][0]["unresolved_upper"]["verification"], 268)
+            self.assertEqual(state["physical_upper"]["verification"], 380)
 
     def test_bad_or_duplicate_outcomes_and_missing_log(self):
         meter = e.Meter()
@@ -249,6 +293,67 @@ class Execution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Existing claim"):
             self.db.run("source_fit", self.sha, [1])
         self.assertEqual(self.worker.fits, 1)
+
+    def test_direct_sparse_recovery_cannot_step_around_a_lost_worker(self):
+        directory = self.db._dir("source_fit", 0)
+        directory.mkdir()
+        e.Attempt(directory, self.root, {})
+        with self.assertRaisesRegex(ValueError, "Reconcile"):
+            self.db.run("source_fit", self.sha, [1])
+        with self.assertRaisesRegex(ValueError, "Unfinished"):
+            self.db.describe("source_fit", self.sha)
+        with self.assertRaisesRegex(ValueError, "recovery digest"):
+            self.db.batch("source_fit", self.sha, [1], 0, 1, 1)
+        with self.assertRaisesRegex(ValueError, "recovery-sha"):
+            e.main(["run", "--root", str(self.root), "--run-sha", self.sha,
+                    "--stage", "source_fit", "--parent", self.sha, "--indices", "1"])
+        self.assertFalse(self.db._dir("source_fit", 1).exists())
+        # An ordinary concurrent shard keeps its independent scheduler allocation.
+        env = dict(SCHEDULEURM_CPU_TOTAL_ITEMS="2", SCHEDULEURM_CPU_SHARD_START="1",
+                   SCHEDULEURM_CPU_SHARD_END="2", SCHEDULEURM_CPU_WORKERS="1")
+        with patch.dict(e.os.environ, env):
+            self.assertEqual(self.db.batch("source_fit", self.sha, None, 1, 2, 1)["completed"], [1])
+
+    def test_sparse_recovery_binds_complete_exits_and_ordered_original_indices(self):
+        parent = self.through("source_fit")["seal"]
+        self.db.run("search", parent, [1])
+        evidence = self.root.parent / "exits.json"
+        task = dict(task="stub", signature="fixture", state="done", exit_code=0)
+        def authorize(jobs, record):
+            evidence.write_bytes(e._json(dict(run=self.sha, parent=parent, stage="search",
+                                               indices=jobs, tasks=[record])))
+            return self.db.describe("search", parent, exits=evidence, exits_sha=e._hash(evidence))
+        for jobs, record in (([2], task), ([2,0,1], task), ([2,0], dict(task, task="missing")),
+                             ([2,0], dict(task, exit_code=1)), ([2,0], dict(task, state="running"))):
+            with self.subTest(record=record, jobs=jobs), self.assertRaises(ValueError):
+                authorize(jobs, record)
+        report = authorize([2, 0], task)
+        digest = report["recovery_sha"]
+        self.assertEqual(report["recovery_indices"], [2, 0])
+        with self.assertRaisesRegex(ValueError, "order"):
+            self.db.run("search", parent, [0, 2], recovery_sha=digest)
+        with self.assertRaisesRegex(ValueError, "sparse"):
+            self.db.batch("search", parent, None, 0, 3, 1)
+        for start, i in enumerate([2, 0]):
+            env = dict(SCHEDULEURM_CPU_TOTAL_ITEMS="2", SCHEDULEURM_CPU_SHARD_START=str(start),
+                       SCHEDULEURM_CPU_SHARD_END=str(start+1), SCHEDULEURM_CPU_WORKERS="1")
+            with patch.dict(e.os.environ, env):
+                result = self.db.batch("search", parent, [2, 0], start, start+1, 1, recovery_sha=digest)
+            self.assertEqual(result["completed"], [i])
+            claim = json.loads((self.db._dir("search", i) / "claimed.json").read_bytes())
+            self.assertEqual(claim["recovery_sha"], digest)
+        receipt = self.db.seal("search", parent)
+        self.assertEqual(receipt["physical"]["search"], 408)
+        self.assertEqual(self.worker.searches, 3)
+        (self.root / "search" / f"recovery-{digest}.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            self.db.verify("search", receipt["seal"])
+
+    def test_reopening_store_checks_opaque_history_before_paid_work(self):
+        with patch.object(e, "_open_history", side_effect=ValueError("history digest mismatch")):
+            with self.assertRaisesRegex(ValueError, "history digest"):
+                e.Store(self.root, self.sha)
+        self.assertEqual(self.worker.searches, 0)
 
     def test_hashes_and_order(self):
         with self.assertRaises(FileNotFoundError):
@@ -334,6 +439,64 @@ class Execution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "audit key"):
             attempt.resolve(HistoryStub(), {"key": "0"*64, "policy": [.1]},
                             lambda: self.fail("unexpected attempt"))
+
+    def seed_cache(self, owner, *, historical=False, run=None):
+        req = dict(split="audit", n_eval=8000, policy=[.1], task_id="grid")
+        key = req["key"] = e._sha(e._json(req))
+        slot = self.root / "audits" / key
+        slot.mkdir()
+        claim = dict(run=run or self.sha, owner=owner, request=req)
+        e._new(slot / "claimed.json", e._json(claim))
+        e.os.link(slot / "claimed.json", slot.with_suffix(".started"))
+        sha = e._new(slot / "audit.pkl", e.pickle.dumps({"tag":"stale"}, protocol=5))
+        e._new(slot / "complete.json", e._json(dict(claim, sha256=sha, historical=historical,
+                                                    event=None if historical else 0)))
+
+    def test_unowned_restored_cache_cannot_seal_as_all_hits(self):
+        parent = self.truth_parent()
+        self.seed_cache("9999")
+        self.db.run("truth", parent, [0, 1, 2])
+        with self.assertRaisesRegex(ValueError, "outside requesting roster"):
+            self.db.seal("truth", parent)
+        self.assertFalse((self.root / "truth/seal.json").exists())
+
+    def test_historical_cache_must_have_a_verified_source(self):
+        parent = self.truth_parent()
+        self.seed_cache("0000", historical=True)
+        self.db.run("truth", parent, [0, 1, 2])
+        with self.assertRaisesRegex(ValueError, "historical audit"):
+            self.db.seal("truth", parent)
+
+    def test_cache_from_another_run_refused_before_use(self):
+        parent = self.truth_parent()
+        self.seed_cache("0000", run="f"*64)
+        with self.assertRaisesRegex(ValueError, "request collision"):
+            self.db.run("truth", parent, [0])
+        self.assertEqual(self.worker.audit_draws, 0)
+
+    def test_truth_verifier_requires_exact_cache_and_witness_set(self):
+        report = self.through("truth")
+        slot = self.root / "audits" / ("a"*64)
+        slot.mkdir()
+        with self.assertRaisesRegex(ValueError, "Orphan"):
+            self.db.verify("truth", report["seal"])
+        slot.rmdir()
+        slot.with_suffix(".started").touch()
+        with self.assertRaisesRegex(ValueError, "Orphan"):
+            self.db.verify("truth", report["seal"])
+
+    def test_paid_cache_must_match_its_exact_fee_pair(self):
+        parent = self.truth_parent()
+        self.db.run("truth", parent, [0, 1, 2])
+        item = self.db._dir("truth", 2) / "complete.json"
+        meta = json.loads(item.read_bytes())
+        ref, = meta["audits"]
+        cache = self.root / "audits" / ref["key"] / "complete.json"
+        cache.write_bytes(e._json(dict(json.loads(cache.read_bytes()), event=2)))
+        ref["sha256"] = e._hash(cache)
+        item.write_bytes(e._json(meta))
+        with self.assertRaisesRegex(ValueError, "journal request"):
+            self.db.seal("truth", parent)
 
     def test_local_run_refused_before_claim(self):
         self.owner.stop()

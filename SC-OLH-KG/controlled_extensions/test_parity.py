@@ -32,15 +32,20 @@ def _cascade(pred, view, *args, return_diagnostics=False, **kwargs):
 def _select(scores, fallback):
     hit = bool(scores.max() <= 1e-14)
     used = fallback() if hit else scores
-    return used, dict(fallback=hit, chosen_query=int(used.argmax()))
+    return used, dict(fallback=hit, chosen_query=int(used.argmax()),
+                      raw_max=float(scores.max()), raw_query=int(scores.argmax()))
+
+
+def fake_backend():
+    kg = Stub(NominalTrajectoryExposure=Stub, JointPosteriorPrediction=Stub,
+              SufficientStatsRecord=Stub, TemperedHierarchicalHVDModel=Stub(_policy_key=None),
+              score_gate_power_vkg=_single, score_eligible_cascade_kg=_cascade)
+    return Stub(kg=kg, _fallback=_fallback, select_single=_select, c=Stub(SEALED="stub"))
 
 
 class Parity(unittest.TestCase):
     def setUp(self):
-        kg = Stub(NominalTrajectoryExposure=Stub, JointPosteriorPrediction=Stub,
-                  SufficientStatsRecord=Stub, TemperedHierarchicalHVDModel=Stub(_policy_key=None),
-                  score_gate_power_vkg=_single, score_eligible_cascade_kg=_cascade)
-        self.backend = Stub(kg=kg, _fallback=_fallback, select_single=_select, c=Stub(SEALED="stub"))
+        self.backend = fake_backend()
         with_backend = patch.object(parity, "_backend", return_value=self.backend)
         schedule = patch.object(parity, "_scheduled", return_value={"node": "stub"})
         self.load = with_backend.start()
@@ -64,6 +69,19 @@ class Parity(unittest.TestCase):
         self.assertEqual(cases["zero_innovation_revisit"]["chosen_query"], 2)
         self.assertFalse(cases["positive"]["single"]["fallback"])
         self.assertTrue(cases["positive"]["admission"]["fallback"])
+
+    def test_opaque_evidence_cannot_replace_numeric_proof(self):
+        cases = parity.run()["cases"]
+        parity.validate_cases(cases)
+        for k, v in [("selected", [0., 0., 1.]), ("raw_max", 1.), ("chosen_query", 1),
+                     ("stage_a", [float("nan")] * 3), ("cascade_returned", [1., 0., 0.])]:
+            altered = json.loads(json.dumps(cases))
+            altered["positive"]["admission"][k] = v
+            with self.assertRaises(ValueError):
+                parity.validate_cases(altered)
+        cases["no_eligible"] = {}
+        with self.assertRaises(ValueError):
+            parity.validate_cases(cases)
 
     def test_detect_direct_substitution(self):
         self.backend._fallback = _cascade

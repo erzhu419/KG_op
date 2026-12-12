@@ -109,15 +109,15 @@ def _steps(arm, steps):
         _require(steps == [], "Unexpected fallback steps")
         return None
     _require(len(steps) == 60, "Incomplete fallback steps")
-    triggers = changes = 0
+    from .worker import step_changes
+    triggers = index_changes = policy_changes = model_changes = 0
     for item in steps:
-        raw, used = item["raw_query"], item["chosen_query"]
-        triggered = _finite(item["raw_max"]) <= 1e-14
-        _require(all(type(i) is int and 0 <= i < 160 for i in (raw, used))
-                 and item["fallback"] is triggered and (triggered or raw == used), "Bad fallback trace")
-        triggers += triggered
-        changes += raw != used
-    return triggers, triggers, changes
+        index, policy, model = step_changes(item)
+        triggers += item["fallback"]
+        index_changes += index
+        policy_changes += policy
+        model_changes += model
+    return triggers, triggers, index_changes, policy_changes, model_changes
 
 
 def _audit(audit, n, split, *, historical=False):
@@ -138,7 +138,7 @@ def _audit(audit, n, split, *, historical=False):
     return obj, prob
 
 
-def _new(packet, arm, cell, verification, truth, meta, seconds, *, historical_law=False):
+def _new(packet, arm, cell, verification, truth, meta, seconds, request_keys, *, historical_law=False):
     """Cross-check the decoded truth payload with the sealed compact records."""
     certified, slot = verification["certified"], verification["selected"]
     _require((packet["arm"], packet["cell"], packet["stage"]) == (arm, cell, "truth")
@@ -157,7 +157,8 @@ def _new(packet, arm, cell, verification, truth, meta, seconds, *, historical_la
         _require(law is not None and packet["requests"][-1]["source"] == "cache",
                  "Missing historical verification-law cache hit")
     law_prob = _audit(law, n, "verification", historical=historical_law)[1] if law is not None else None
-    _require((slot != 0 or primary == operating)
+    _require(packet["anchor_audit"].get("request_key") == request_keys["anchor"]
+             and (slot != 0 or (primary == operating and request_keys["primary"] == request_keys["deployed"]))
              and (packet["status_quo_loss"], packet["operating_viol_prob"]) == operating
              and (packet["anchor_mc_obj"], packet["anchor_mc_viol_prob"]) == anchor
              and packet["primary_slot0_mc_obj"] == primary[0]
@@ -174,17 +175,19 @@ def _new(packet, arm, cell, verification, truth, meta, seconds, *, historical_la
     refs, charges = [], dict(operating=0, law=0)
     for r in packet["requests"]:
         alt = r["split"] == "verification"
-        body = {k: v for k, v in r.items() if k not in ("role", "source", "cache_hit", "key")}
+        expected = request_keys["law" if alt else r["role"]]
+        body = {k: v for k, v in r.items() if k not in ("role", "source", "cache_hit", "key", "evaluated_key")}
         _require((r["family"], r["index"], r["task_id"], r["fingerprint"], r["n_eval"], r["seed"])
                  == (cell.family, cell.index, cell.task_id, cell.fingerprint, n, cell.audit_seed + 500009*alt)
-                 and e._sha(e._json(body)) == r["key"] and r["source"] in ("new", "cache", "primary", "anchor")
+                 and e._sha(e._json(body)) == r["key"] == r["evaluated_key"] == expected
+                 and r["source"] in ("new", "cache", "anchor")
+                 and (r["source"] == "anchor") == (expected == request_keys["anchor"])
                  and r["cache_hit"] is (r["source"] != "new"), "Audit identity or fee mismatch")
         if r["source"] in ("cache", "new"):
             refs.append((r["key"], r["cache_hit"]))
         else:
-            paired = anchor if r["source"] == "anchor" else primary
-            _require(not alt and paired == (primary if r["role"] == "primary" else operating)
-                     and (r["source"] != "primary" or r["role"] == "deployed"), "Bad audit reuse")
+            _require(not alt and anchor == (primary if r["role"] == "primary" else operating),
+                     "Bad audit reuse")
         if not r["cache_hit"]:
             charges["law" if alt else "operating"] += n
     _require(refs == [(r["key"], r["hit"]) for r in meta["audits"]]
@@ -217,7 +220,7 @@ def _old(row, cell, fac_item):
                  "Plan B ledger or trace discrepancy")
         result = Observation(cell, arm, run["sq_loss"], run["anchor_obj"], run["anchor_viol"],
                              run["operating_viol"], None, slot, calls, run["wall_time_sec"], loss,
-                             (small, triggered, None))
+                             (small, triggered, None, None, None))
         label = run["safety_audit_class"]
     else:
         _require(row["execution_code_sha256"] == c.SEALED and row["manifest_sha256"] == c.MANIFEST
@@ -260,9 +263,42 @@ def _history(rosters):
             if cohort == c.META:
                 # The sealed Grid counter includes both distributions.
                 audited += int(r["audit_calls_used"])
-    return rows, dict(meta_reference_policy_audit_counter=audited,
-                      plan_b_full_five_arm_audits_including_anchors=sum(i["audit_calls_used"] for i in compact.values()),
-                      plan_b_four_reference_audit_allocation=None)
+    return rows, _historical_charges(path, audited, sum(i["audit_calls_used"] for i in compact.values()))
+
+
+META_CHARGES = "95f2e1103221126cddcbc11b12ab9818b4c2769df9e483559d991692b9e68eec"
+FAC_CHARGES = "d34b6f5bea5be91d6c39b5584aee3328031f402541dbc1ecce7c54f40033b57d"
+
+
+def _historical_charges(path, selected, fac_total):
+    """Historical scopes overlap. Never bill an attempt counter on top of an audit."""
+    meta = json.loads(c.checked(path / c.META / "compact_summary.json", META_CHARGES))
+    fac = json.loads(c.checked(path / c.FAC / "summary.json", FAC_CHARGES))
+    _require(meta["execution_code_sha256"] == fac["execution_code_sha256"] == c.SEALED
+             and meta["per_run_ledger_csv_sha256"] == c.LEDGER[c.META]
+             and fac["ledger_csv_sha256"] == c.LEDGER[c.FAC], "Mismatched fee summary")
+    cost = meta["call_accounting"]
+    attempts = meta["stage_attempt_fees"]
+    _require(cost["anchor_audit_calls_used"] == 256000 and
+             cost["policy_audit_calls_used"] == 5198000 and 0 <= selected <= cost["policy_audit_calls_used"]
+             and fac["fees"]["audit_calls"] == fac_total == 542000, "Mismatched historical expenditure")
+    _require(set(attempts) == {"source_archive", "search_and_verify", "audit_anchors", "audit_and_summarize"}
+             and all(not record["unfinished_attempts"] for record in attempts.values())
+             and attempts["audit_anchors"]["attempted_calls_recorded"]["audit"] == 144000,
+             "Unreconciled historical attempts")
+    return dict(
+        meta_reference_policy_audit_counter=selected,
+        meta_all_arm_policy_audits=cost["policy_audit_calls_used"],
+        meta_shared_anchor_audits=cost["anchor_audit_calls_used"],
+        meta_all_arm_call_accounting=cost,
+        meta_all_arm_attempts=attempts,
+        plan_b_full_five_arm_audits_including_anchors=fac_total,
+        plan_b_full_five_arm_charges=fac["fees"],
+        plan_b_four_reference_audit_allocation=None,
+        plan_b_attempts=fac.get("stage_attempt_fees"),
+        accounting_scope=("Historical only. Selected META counters are a subset of all-arm counters. "
+                          "Attempt logs overlap the physical calls and omit Grid draws. "
+                          "No per-attempt FACSIZE history in the frozen summary. Null means unknown."))
 
 
 def _source_charges():
@@ -309,12 +345,23 @@ def _statistics(x):
     n = len(x)
     _require(n >= 2 and all(math.isfinite(v) for v in x), "Invalid task contrasts")
     mean, se = stats.mean(x), stats.stdev(x)/math.sqrt(n)
-    # Plan B's relative tolerance for a constant vector preserves scale invariance.
+    # Retain Plan B's relative constant flag, but do not assign p=0 to a
+    # degenerate t test. Reserve a conservative Holm slot without a t interval.
     constant = max(x)-min(x) <= 1e-12 * max(map(abs, x))
-    half = 0. if constant else float(t.ppf(.975, n-1)) * se
-    p = float(mean == 0) if constant else float(2*t.sf(abs(mean)/se, n-1))
     w, l = sum(d > 1e-12 for d in x), sum(d < -1e-12 for d in x)
-    return dict(tasks=n, mean=mean, se=se, ci95=[mean-half, mean+half], p_two_sided=p,
+    reason = None
+    if constant:
+        reason = "constant_or_near_constant"
+    elif w+l == 0:
+        reason = "all_ties"
+    elif se == 0:
+        reason = "zero_standard_error"
+    if reason:
+        ci, p = None, 1.
+    else:
+        half = float(t.ppf(.975, n-1)) * se
+        ci, p = [mean-half, mean+half], float(2*t.sf(abs(mean)/se, n-1))
+    return dict(tasks=n, mean=mean, se=se, ci95=ci, p_two_sided=p, inference_withheld=reason,
                 constant=constant, right_wins_losses_ties=[w, l, n-w-l])
 
 
@@ -389,9 +436,11 @@ def _arm(rows):
                   abstention_rate=len(abstained)/len(rows), operating=_safety(rows), deployed=_safety(deployed),
                   abstention_anchors=_safety(abstained), verification_law=_safety(deployed, "law_prob"))
     if rows[0].cell.family == FAC:
-        small, triggered, changed = zip(*(r.telemetry for r in rows))
+        small, triggered, changed, policy, model = zip(*(r.telemetry for r in rows), strict=True)
         result["steps"] = dict(total=len(rows)*60, small_score=sum(small), fallback=sum(triggered),
-                               changed_query=None if None in changed else sum(changed))
+                               changed_query=None if None in changed else sum(changed),
+                               changed_policy=None if None in policy else sum(policy),
+                               changed_model_key=None if None in model else sum(model))
     return result
 
 
@@ -418,9 +467,11 @@ def _report(new, history, rosters):
             "Left minus right operating cost. Positive favors right. Unresolved does not imply equivalence.",
             "Two paired streams averaged within task. Each task gets equal weight. W/L/T tolerance 1e-12.",
             "Pointwise paired t intervals. Separate Holm families of four at 0.05. Domains are descriptive.",
+            "Relative range <= 1e-12, zero SE or all ties reserve p=1 with no t interval or favored arm.",
             "Structure uses domain sample SDs of unique task anchors. Weak and target arms are descriptive.",
             "FACSIZE uses native costs at Plan B 12 significant digits. The 8-decimal CSV check is sensitivity only.",
-            "S1 minus C retains scoring, screening and path differences. Trigger and index change are distinct.",
+            "S1 minus C retains scoring, screening and path differences. Fallback, index changes (changed_query), "
+            "exact policy changes and rounded model key changes are counted separately.",
             "Operating audits include anchors after abstention. Exact binomial intervals apply per audit.",
             "Cost effects do not establish safety. Reused audits and repeated streams are not independent draws.",
             "Worker seconds are summed durations. New online times include separate stage overheads.",
@@ -455,7 +506,8 @@ def _reuse_sources(packets, metadata):
 
 
 def _completed(store, seal):
-    """Read only truth payloads and digest-bound stage metadata, never search payloads."""
+    """Read sealed decisions and truth, never search payloads or fitted models."""
+    from .worker import verified_keys
     e._scheduled()
     store._live()
     packets = list(store.verified_truth(seal))
@@ -478,6 +530,13 @@ def _completed(store, seal):
     rows = []
     omitted = 0
     for i, ((arm, cell), packet) in enumerate(zip(store.pairs, packets, strict=True)):
+        decision = records["verification"][i]
+        saved = store._input("verification", i, decision)
+        request_keys = verified_keys(cell, arm, saved)
+        expected_counts = {k: decision[k] for k in ("verification", "certified", "selected")}
+        expected_counts["passed"] = tuple(decision["passed"])
+        _require(saved["counts"] == expected_counts and saved["steps"] == packet["steps"],
+                 "Sealed verification payload disagrees with receipt or trace")
         elapsed = math.fsum(metadata[s][i]["seconds"] for s in ("search", "terminal", "verification"))
         truth_meta = metadata["truth"][i]
         law = packet["verification_law_audit"]
@@ -489,8 +548,8 @@ def _completed(store, seal):
             _require(ref["hit"] is True and cache["historical"] is True
                      and cache["request"]["split"] == "verification", "Law omission lacks historical receipt")
             omitted += 1
-        rows.append(_new(packet, arm, cell, records["verification"][i], records["truth"][i],
-                         truth_meta, elapsed, historical_law=missing))
+        rows.append(_new(packet, arm, cell, decision, records["truth"][i],
+                         truth_meta, elapsed, request_keys, historical_law=missing))
     paid = e._sum([stage["physical"] for stage in fees.values()])
     logical = e._sum([stage["logical"] for stage in fees.values()])
     groups = {}

@@ -11,6 +11,7 @@ import io
 from . import contract as c, execution as e
 from .earlier import ART, GRID, _match, _pinned, _projection
 from .execution import _require
+from .historical import _audit_evidence, _counts
 from .worker import audit_request
 
 
@@ -64,6 +65,7 @@ def _add(index, cell, x, objective, operating, law, source):
 
 
 def _deployment(index, cell, decision, audit, source):
+    _audit_evidence(cell, audit)
     # Stage identities and truth_used change when the second receipt is written.
     shared = (decision.keys() & audit.keys()) - {"job_id", "truth_used"}
     _match(audit, **{k: decision[k] for k in shared})
@@ -73,6 +75,7 @@ def _deployment(index, cell, decision, audit, source):
         index.check_anchor(cell, obj, risk)
         _match(audit, verif_pool_viol_prob=None)
         return
+    index.check_alias(cell, x)
     _require(audit.get("deployed_viol_prob", risk) == risk, "Inconsistent deployed risk")
     _add(index, cell, x, obj, risk, audit["verif_pool_viol_prob"], source)
 
@@ -129,10 +132,13 @@ def _panels(index, cells, revision):
         key = job["sv_job_id" if rev7 else "replay_job_id"]
         desc = pending.pop(key)
         cell = cells[_key(desc)]
-        first = index.read(s1 / "items" / (key + ".json"))
+        decision_path = s1 / "items" / (key + ".json")
+        first = index.read(decision_path)
         path = s2 / "items" / (job["job_id"] + ".json")
         last = index.read(path)
         source = path.relative_to(ART).as_posix()
+        index.bind(source, [decision_path], f"Rev{revision}:manifest_derived_counts_seed_no_parent_hash")
+        _audit_evidence(cell, last)
         for item in (first, last):
             _match(item, family=cell.family, target_task_idx=cell.index, rep_seed=cell.rep_seed)
         _match(first, job_id=key, seed=cell.seed, truth_used=False)
@@ -150,6 +156,7 @@ def _panels(index, cells, revision):
 
 
 def _baseline(index, cell, i, row, search, decision, audit, source):
+    _audit_evidence(cell, audit)
     arm = row["arm"]
     label = f"{cell.family}_t{cell.index:02d}_s{cell.rep_seed}_{arm}"
     certified = row["certified"] == "True"
@@ -171,6 +178,12 @@ def _baseline(index, cell, i, row, search, decision, audit, source):
     _match(decision, verification_calls=int(row["total_calls"])-136)
     _match(audit, status_quo_loss=float(row["status_quo_loss"]), audit_calls=_n(cell) if certified else 0,
            safety_audit_class=row["safety_audit_class"])
+    # Both producers omit law draw counts. The locked paired row, task manifest
+    # and explicit operating count are evidence of the design, not of the
+    # missing counter. Require independent corroboration before reusing it.
+    for name in ("verif_law_audit_calls", "verif_law_calls"):
+        if name in audit:
+            _counts(audit, **{name: _n(cell) if certified and cell.family == GRID else 0})
     x = _policy(decision, certified)
     if x is None:
         _match(audit, deployed_mc_obj=None, deployed_mc_viol_prob=None, verif_law_viol_prob=None,
@@ -194,7 +207,10 @@ def _baselines(index, cells):
             path = base / "stages/audit" / name
             search = index.read(base / "stages/search" / name)
             decision = index.read(base / "stages/verification" / name)
-            _baseline(index, cells[key], i, row, search, decision, index.read(path), path.relative_to(ART).as_posix())
+            src = path.relative_to(ART).as_posix()
+            index.bind(src, [base / "stages/verification" / name, base / "stages/search" / name],
+                       f"{directory}:paired_row_manifest_seed_no_law_counter_no_parent_hash")
+            _baseline(index, cells[key], i, row, search, decision, index.read(path), src)
         _require(len(roster) == 2*len(cells), "Incomplete codesigned or marginal baseline")
 
 
@@ -206,6 +222,17 @@ def _round14(index, cell, row, decision, audit, source):
            anchor_obj=_projection(anchor, 12), sq_loss=float(row["status_quo_loss"]),
            operating_viol=float(row["operating_violation"]), audit_source=row["audit_source"])
     origin = audit["audit_source"]
+    _audit_evidence(cell, audit)
+    attempted = audit["attempted"]
+    _counts(attempted, search=0, audit=int(row["originally_metered_audit"]),
+            verification=int(row["originally_metered_verification_law_audit"]))
+    # The sealed Grid path bypassed the old counter. Only the reconciled
+    # ledger can witness those charges (including a separately audited anchor).
+    op = _n(cell) if origin == "fresh" else 0
+    vl = _n(cell) if x is not None and cell.family == GRID and origin in ("original anchor", "fresh") else 0
+    _require(int(row["new_audit_calls"]) == op and int(row["new_verification_law_audit_calls"]) == vl
+             and ((attempted["audit"], attempted["verification"]) == (op, vl)
+                  or (cell.family == GRID and not any(attempted.values()))), "Round14 audit counters")
     if x is None:
         _match(audit, audit_source="original anchor", sq_loss=audit["anchor_obj"],
                operating_viol=audit["anchor_viol"], verif_viol=None)
@@ -214,9 +241,15 @@ def _round14(index, cell, row, decision, audit, source):
     obj, risk = audit["sq_loss"], audit["operating_viol"]
     law = audit["verif_viol"] if cell.family == GRID else None
     if origin == "original anchor":
+        index.check_alias(cell, x, require_anchor=True)
         _match(audit, sq_loss=audit["anchor_obj"], operating_viol=audit["anchor_viol"])
         obj = anchor
-    elif origin != "fresh":
+    elif origin == "fresh":
+        index.check_alias(cell, x)
+        _require(audit_request(cell, x, "audit")["key"] !=
+                 audit_request(cell, index.anchor_policy(cell), "audit")["key"],
+                 "Fresh Round14 policy equals anchor")
+    else:
         # Rev14 copied some costs from Rev12's 12-significant-digit summary.
         # An identical sealed policy must already have a full-precision source.
         prior = index.records[audit_request(cell, x, "audit")["key"]]["value"]
@@ -250,7 +283,12 @@ def _factorial(index, cells):
                    target_idx=cell.index, rep_seed=cell.rep_seed, cell_seed=cell.seed,
                    representation=rep, truth_used=stage == "audit", source_sha256=receipt["original_runner_sha256"])
         _match(decision, seed=cell.seed, method_name=row["method_name"], selected_role=row["role"])
-        _round14(index, cell, row, decision, audit, path.relative_to(ART).as_posix())
+        src = path.relative_to(ART).as_posix()
+        original = row["audit_source"] in ("fresh", "original anchor")
+        index.bind(src, [R14 / "search" / path.name, R14 / "per_run_ledger.csv"],
+                   "Round14:ledger_counts_raw_seed_original_anchor_verified" if original
+                   else "Round14:copied_prior_no_new_draws", independent=original)
+        _round14(index, cell, row, decision, audit, src)
     _require(not pending, "Incomplete Rev14 factorial")
 
 

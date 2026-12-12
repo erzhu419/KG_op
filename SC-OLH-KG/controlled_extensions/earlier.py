@@ -8,6 +8,7 @@ omit policy vectors, and Rev12/13 round their published floats to 12 digits.
 from . import contract as c
 from . import execution as e
 from .execution import _require
+from .historical import _audit_evidence
 
 ART = c.ROOT / "paper_artifacts"
 GRID = "OPSD_EuroGrid"
@@ -67,6 +68,7 @@ def _targets(index):
 
 
 def _stream(cell, first, last, revision, targets):
+    _audit_evidence(cell, last)
     common = dict(target_idx=cell.index, task_id=cell.task_id, rep_seed=cell.rep_seed)
     _match(first, **common, cell_seed=cell.seed)
     _match(last, **common)
@@ -105,6 +107,9 @@ def _add(index, cell, run, audit, source, revision):
         index.check_anchor(cell, audit["sq_loss"], audit["operating_viol"])
         return
     _match(audit, operating_viol=audit["deployed_viol"])
+    _audit_evidence(cell, audit)
+    if cell.family != FAC:
+        index.check_alias(cell, policy)
     index.add(cell, policy, "audit", audit["sq_loss"], audit["deployed_viol"], source)
     if cell.family == GRID:
         # These studies retained only violation probability under the
@@ -167,7 +172,8 @@ def extend(index, cells):
                 _require(cell in wanted, f"Unexpected {job['job_id']}")
                 wanted.remove(cell)
                 first_id = job["s1_job_id"]
-                first = index.read(s1 / "items" / f"{first_id}.json")
+                parents = [s1 / "items" / f"{first_id}.json"]
+                first = index.read(parents[0])
                 path = s2 / "items" / f"{job['job_id']}.json"
                 last = index.read(path)
                 _require(_projection(last, rev) == published, f"Compact outcome mismatch {path}")
@@ -185,9 +191,12 @@ def extend(index, cells):
                 elif cell.family == GRID and rev in (10, 12):
                     key = (last["opsd_drift_hardened"]["job_id"] if rev == 10 else
                            f"s1_opsddh12_t{cell.index:02d}_s{cell.rep_seed}")
-                    drift = index.read(s1 / "items" / f"{key}.json")
+                    parents.append(s1 / "items" / f"{key}.json")
+                    drift = index.read(parents[-1])
                     for row in (jobs[key], drift):
                         _match(row, job_id=key, task_id=cell.task_id, target_idx=cell.index,
                                rep_seed=cell.rep_seed, cell_seed=cell.seed)
-                _join(index, cell, first, last, path.relative_to(ART).as_posix(), rev, drift)
+                source = path.relative_to(ART).as_posix()
+                index.bind(source, parents, f"Rev{rev}:pinned_compact_manifest_design_no_parent_hash")
+                _join(index, cell, first, last, source, rev, drift)
         _require(not wanted, f"Incomplete Rev{rev} comparison roster")

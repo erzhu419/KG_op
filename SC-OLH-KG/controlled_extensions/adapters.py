@@ -1,5 +1,6 @@
 """Local function bindings for a future sealed worker. No runner or file writes."""
 
+import hashlib
 import inspect
 import json
 import pickle
@@ -131,6 +132,17 @@ def select_single(scores, stage_a):
                       fallback=triggered, chosen_query=int(used.argmax()))
 
 
+def _query_ids(model, candidates, diag):
+    """Keep the immutable candidate order, including duplicate vectors and rounded keys."""
+    result = {}
+    for role in ("raw", "chosen"):
+        x = np.asarray(candidates[diag[role+"_query"]], dtype=float)
+        exact = json.dumps(x.tolist(), separators=(",", ":"), allow_nan=False).encode()
+        result[role+"_policy_sha"] = hashlib.sha256(exact).hexdigest()
+        result[role+"_model_sha"] = hashlib.sha256(model._policy_key(x)).hexdigest()
+    return result
+
+
 # With no outer fantasies, slot_ptr has width zero and every contender is skipped.
 # Frozen EC-KG then returns its masked Stage A tie-break (diagnostics must be off).
 _fallback = _bind(kg.score_eligible_cascade_kg, _ECKG_OUTER_32=kg._ECKG_OUTER_32[:0])
@@ -158,6 +170,9 @@ def _engine(shared, steps):
                 raise ValueError("Unexpected Single branch")
             raw = kg.score_gate_power_vkg(pred, common_target_screen=False, **kw)
             used, diag = select_single(raw, lambda: stage_a(pred, *context, **kw))
+            if len(used) != len(context[1]):
+                raise ValueError("Single scores and candidates disagree")
+            diag.update(_query_ids(context[0], context[1], diag))
             steps.append(diag)
             return used
 

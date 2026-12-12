@@ -7,7 +7,9 @@ From the sealed SC-OLH-KG, use python -B -m controlled_extensions.execution
   verify --root DIR --run-sha SHA --stage STAGE --seal SHA
 For run use --start {start} --end {end} --workers {workers} in submit-cpu-batch.
 The half-open slice indexes the complete stage, or the supplied --indices 0,1,...
-list of original job IDs. A scheduled serial worker can also take --indices alone.
+list of original job IDs. A sparse dispatch (including a serial one) requires
+--recovery-sha from a scheduled describe --exits FILE --exits-sha SHA after
+the controller has checked that all preceding scheduler tasks exited cleanly.
 The first parent is run_sha, then use each independently retained
 seal. A failed or interrupted claim requires reconciliation outside this CLI.
 Only load trusted, private worker artifacts. Digests provide integrity, not
@@ -140,6 +142,11 @@ def _open_history(path, digest):
     return Historical(path, digest)
 
 
+def _check_requests(store, parent):
+    from .historical import check_requests
+    check_requests(store, parent)
+
+
 def _receipt(row):
     return s.Receipt(**{**row, "cell": c.Cell(**row["cell"]), "passed": tuple(row["passed"])})
 
@@ -156,6 +163,21 @@ def _sum(items):
 def _check_delta(delta):
     _require(delta.keys() <= set(COST) and all(type(n) is int and n >= 0 for n in delta.values()),
              "Non-integer or unknown fees")
+
+
+def _reserve(job, meter):
+    """The surviving prefix of an interrupted journal cannot prove tail integrity."""
+    cap = _sum([])
+    if job["stage"] == "search":
+        cap["search"] = 136
+    elif job["stage"] == "verification":
+        cap["verification"] = 380
+    elif job["stage"] == "truth":
+        grid = job["family"] == "OPSD_EuroGrid"
+        cap.update(operating=16000 if grid else 4000, law=8000 if grid else 0)
+    remaining = {k: cap[k] - meter.completed[k] for k in COST}
+    _require(all(remaining[k] >= meter.unresolved[k] for k in COST), "Fee log exceeds stage limits")
+    return remaining
 
 
 def _validate_indices(indices, size):
@@ -242,6 +264,7 @@ class Attempt:
 
     def __init__(self, path, root, identity):
         self.path, self.root = path, root
+        self.run = identity.get("run")
         self.meter, self.refs = Meter(path), []
         self.start = time.monotonic()
         _new(path / "claimed.json", _json(dict(identity, started_ns=time.time_ns())))
@@ -252,6 +275,7 @@ class Attempt:
     def resolve(self, historical, req, compute):
         key = req["key"]
         _require(key == _sha(_json({k: v for k, v in req.items() if k != "key"})), "Invalid audit key")
+        _require(s.SHA.fullmatch(self.run or ""), "Missing audit run digest")
         slot = self.root / "audits" / key
         before = self.meter.settled()
         try:
@@ -266,22 +290,23 @@ class Attempt:
             hit = True
         else:
             owner = self.path.name
-            _new(slot / "claimed.json", _json({"owner": owner, "request": req}))
+            _new(slot / "claimed.json", _json({"run": self.run, "owner": owner, "request": req}))
             os.link(slot / "claimed.json", slot.with_suffix(".started"))
             value = historical.audit(req)
             hit = value is not None
+            event = None if hit else len(self.meter.events)
             if not hit:
                 value = compute()
                 field = "law" if req["split"] == "verification" else "operating"
                 before[field] += req["n_eval"]
             # Other shards may consume the cache as soon as complete.json appears.
             _require(self.meter.settled() == before, "Physical audit meter mismatch")
-            metadata = {"request": req, "owner": owner, "historical": hit,
+            metadata = {"run": self.run, "request": req, "owner": owner, "historical": hit, "event": event,
                         "sha256": _new(slot / "audit.pkl", pickle.dumps(value, protocol=5))}
             _new(slot / "complete.json", _json(metadata))
         raw = (slot / "complete.json").read_bytes()
         meta = json.loads(raw)
-        _require(_json(meta["request"]) == _json(req), "Audit request collision")
+        _require(meta["run"] == self.run and _json(meta["request"]) == _json(req), "Audit request collision")
         self.refs.append({"key": key, "sha256": _sha(raw), "hit": hit,
                           "historical": meta["historical"]})
         return pickle.loads(c.checked(slot / "audit.pkl", meta["sha256"])), hit
@@ -346,11 +371,10 @@ class Store:
         self.models = [(arm, family) for family in c.ARCHIVES for arm in c.STRUCTURE]
         self.pairs = [(arm, cell) for group, arms in ((c.META, c.STRUCTURE), (c.FAC, c.FALLBACK))
                       for cell in self.rosters[group] for arm in arms]
-        self._historical = None
+        # Check the opaque index digest once per opened store, before any paid stage.
+        self._historical = _open_history(self.index, self.index_sha)
 
     def historical(self):
-        if self._historical is None:
-            self._historical = _open_history(self.index, self.index_sha)
         return self._historical
 
     def jobs(self, stage):
@@ -438,6 +462,9 @@ class Store:
         c.checked(path.with_suffix(".started"), meta["claim"])
         _require((claim["job"], claim["parent"], claim["run"]) == (job, parent, self.run_sha),
                  "Claim mismatch")
+        if claim["recovery_sha"] is not None:
+            approval = self._recovery_plan(stage, parent, claim["recovery_sha"])
+            _require(i in approval["indices"], "Claim outside approved recovery roster")
         _require(_hash(path / "payload.pkl") == meta["payload"], "Damaged result")
         meter = Meter.read(path)
         _require(meta["events"] == _sha(_json(meter.events)) and meta["fees"] == meter.settled(),
@@ -457,34 +484,112 @@ class Store:
             s._counts(rec, None if stage == "search" else _receipt(parents[i]))
             row = asdict(rec)
             billed.update(search=rec.search, verification=rec.verification)
+        event = 0
         for ref in meta["audits"]:
             key = ref["key"]
             _require(stage == "truth" and s.SHA.fullmatch(key), "Misplaced audit")
             slot = self.root / "audits" / key
             cache = json.loads(c.checked(slot / "complete.json", ref["sha256"]))
             req = cache["request"]
-            witness = _json({"owner": cache["owner"], "request": req})
-            _require(req["key"] == key and _hash(slot / "audit.pkl") == cache["sha256"]
+            witness = _json({"run": self.run_sha, "owner": cache["owner"], "request": req})
+            _require(cache["run"] == self.run_sha and req["key"] == key
+                     and _sha(_json({k: v for k, v in req.items() if k != "key"})) == key
+                     and _hash(slot / "audit.pkl") == cache["sha256"]
                      and (slot / "claimed.json").read_bytes() == slot.with_suffix(".started").read_bytes() == witness,
                      "Damaged audit")
             _require(type(cache["historical"]) is bool and ref["historical"] is cache["historical"],
                      "Audit origin differs from sealed cache")
             paid = not cache["historical"] and cache["owner"] == path.name
-            _require(ref["hit"] == (not paid), "Invalid audit ownership")
+            _require(ref["hit"] is (not paid), "Invalid audit ownership")
             if paid:
                 bucket = "law" if req["split"] == "verification" else "operating"
-                billed[bucket] += req["n_eval"]
+                n = req["n_eval"]
+                _require(type(cache["event"]) is int and cache["event"] == event and
+                         meter.events[event:event+2] == [
+                             dict(intent=bucket, n=n), dict(outcome=bucket, n=n, completed=n, attempted=n)],
+                         "Paid audit must match exactly one journal request")
+                event += 2
+                billed[bucket] += n
+        if stage == "truth":
+            _require(event == len(meter.events), "Unreferenced audit charge")
         _require(billed == meta["fees"] and
                  all(n <= row.get(k, 0) for k, n in billed.items()), "Inconsistent physical charges")
         return row, meta
 
+    def _audit_owners(self, metadata):
+        """At the truth barrier reconcile the entire shared cache against all claims."""
+        refs = {}
+        for i, meta in enumerate(metadata):
+            for ref in meta["audits"]:
+                refs.setdefault(ref["key"], []).append((f"{i:04d}", ref))
+        root = self.root / "audits"
+        _require({p.name for p in root.iterdir()} == set(refs) | {k+".started" for k in refs},
+                 "Orphan or missing audit slot or witness")
+        for key, requests in refs.items():
+            slot = root / key
+            digest = requests[0][1]["sha256"]
+            cache = json.loads(c.checked(slot / "complete.json", digest))
+            owner = cache["owner"]
+            _require(all(r["sha256"] == digest for _, r in requests)
+                     and sum(i == owner for i, _ in requests) == 1, "Audit owner outside requesting roster")
+            source = self.historical().audit(cache["request"])
+            payers = [i for i, r in requests if not r["hit"]]
+            if cache["historical"]:
+                _require(source is not None and not payers and cache["event"] is None
+                         and _sha(pickle.dumps(source, protocol=5)) == cache["sha256"],
+                         "Unverified historical audit or duplicate payment")
+            else:
+                _require(source is None and payers == [owner], "Missing or duplicate audit payment")
+
     def _live(self):
         _require(not (self.root / "STOP").exists(), "Campaign stopped. Review retained attempts")
 
-    def run(self, stage, parent, indices):
+    def _truth_barrier(self, parent, *, publish=False):
+        marker = self.root / "truth" / "ready.json"
+        body = _json(dict(run=self.run_sha, verification=parent, historical=self.index_sha))
+        if publish:
+            _scheduled()
+            _check_requests(self, parent)
+            _publish(marker, body)
+        _require(marker.is_file() and marker.read_bytes() == body, "Missing or changed truth preflight")
+
+    def _recovery_plan(self, stage, parent, digest):
+        _require(s.SHA.fullmatch(digest or ""), "Sparse execution requires a recovery digest")
+        plan = json.loads(c.checked(self.root / stage / f"recovery-{digest}.json", digest))
+        _require((plan["run"], plan["stage"], plan["parent"]) == (self.run_sha, stage, parent),
+                 "Wrong recovery plan")
+        return plan
+
+    def _recovery(self, stage, parent, indices, digest):
+        plan = self._recovery_plan(stage, parent, digest)
+        prior = plan["completed"]
+        _require(plan["indices"] == indices, "Wrong recovery index order")
+        _require(set(prior) == {str(i) for i in set(range(len(self.jobs(stage)))) - set(indices)},
+                 "Wrong recovery coverage")
+        for i, sha in prior.items():
+            _require(_hash(self._dir(stage, int(i)) / "complete.json") == sha,
+                     "Previous receipt changed after reconciliation")
+
+    def run(self, stage, parent, indices, *, recovery_sha=None):
+        """Serial entry. A partial stage needs controller reconciliation to add work."""
+        _scheduled()
+        self._live()
+        _validate_indices(indices, len(self.jobs(stage)))
+        if recovery_sha is not None:
+            self._recovery(stage, parent, indices, recovery_sha)
+        else:
+            state = self.status(stage)
+            if set(indices).intersection(state["pending"]):
+                _require(not (state["complete"] or state["claimed"] or state["failed"]),
+                         "Reconcile existing claims before sparse recovery")
+        return self._run(stage, parent, indices, recovery_sha)
+
+    def _run(self, stage, parent, indices, recovery_sha):
         owner = _scheduled()
         self._live()
         parents = self._parents(stage, parent)
+        if stage == "truth":
+            self._truth_barrier(parent)
         jobs = self.jobs(stage)
         _validate_indices(indices, len(jobs))
         completed, reused = [], []
@@ -502,7 +607,8 @@ class Store:
             path.mkdir()  # Exclusive claim; a concurrent duplicate cannot enter the worker.
             started = time.monotonic()
             try:
-                attempt = Attempt(path, self.root, dict(owner, run=self.run_sha, parent=parent, job=jobs[i]))
+                attempt = Attempt(path, self.root, dict(owner, run=self.run_sha, parent=parent, job=jobs[i],
+                                                         recovery_sha=recovery_sha))
                 attempt.finish(*self._invoke(stage, i, parents, attempt))
                 self._check(jobs[i], parent, parents)
                 completed.append(i)
@@ -519,28 +625,33 @@ class Store:
                 raise
         return dict(stage=stage, completed=completed, reused=reused, **owner)
 
-    def batch(self, stage, parent, indices, start, end, workers):
+    def batch(self, stage, parent, indices, start, end, workers, *, recovery_sha=None):
         owner = _scheduled()
         self._live()
         self._parents(stage, parent)
         size = len(self.jobs(stage))
         if indices is None:
+            _require(recovery_sha is None and not any((self.root / stage).glob("recovery-*.json")),
+                     "Use the authorized sparse dispatch")
             indices = list(range(size))
+        else:
+            self._recovery(stage, parent, indices, recovery_sha)
         _validate_indices(indices, size)
         parts = _partition(indices, start, end, workers)
         if len(parts) == 1:
-            return self.run(stage, parent, parts[0])
-        # The coordinator never imports or serializes a prior, solver or truth cache.
+            return self._run(stage, parent, parts[0], recovery_sha)
+        # No model or decoded truth index is passed to the worker pool.
         from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(max_workers=len(parts)) as pool:
-            futures = [pool.submit(_shard, self.root, self.run_sha, stage, parent, part) for part in parts]
+            futures = [pool.submit(_shard, self.root, self.run_sha, stage, parent, part, recovery_sha)
+                       for part in parts]
             results = [f.result() for f in futures]
         return dict(stage=stage, workers=len(parts), **owner, **{
             key: sorted(i for result in results for i in result[key]) for key in ("completed", "reused")})
 
     def status(self, stage):
         buckets = {"pending": [], "claimed": [], "failed": [], "complete": []}
-        fees, uncertain, unfinished, unknown = [], [], [], []
+        fees, uncertain, logged, unfinished, unknown = [], [], [], [], []
         sealed = (self.root / stage / "seal.json").exists()
         for job in self.jobs(stage):
             i = job["index"]
@@ -554,37 +665,73 @@ class Store:
                 if not (path / "claimed.json").is_file() or not path.with_suffix(".started").is_file():
                     unknown.append(i)
                     unfinished.append(dict(index=i, state=state, recorded_physical=None,
-                                           unresolved_upper=None, pending_request=None, seconds=None,
+                                           unresolved_upper=None, journal_unresolved=None,
+                                           pending_request=None, seconds=None,
                                            error="Missing attempt or claim witness"))
                     continue
                 meter = Meter.read(path)
                 fees.append(meter.completed)
-                uncertain.append(meter.unresolved)
+                logged.append(meter.unresolved)
                 if state == "complete":
                     meta = json.loads((path / "complete.json").read_bytes())
                     _require(meta["fees"] == meter.settled() and meta["events"] == _sha(_json(meter.events)),
                              "Damaged fee log")
                 else:
                     failure = json.loads((path / "failed.json").read_bytes()) if state == "failed" else {}
+                    remaining = _reserve(job, meter)
+                    uncertain.append(remaining)
                     unfinished.append(dict(index=i, state=state, recorded_physical=meter.completed,
-                                           unresolved_upper=meter.unresolved, pending_request=meter.pending,
+                                           unresolved_upper=remaining, journal_unresolved=meter.unresolved,
+                                           pending_request=meter.pending,
                                            seconds=failure.get("seconds"), error=failure.get("kind")))
         return dict(stage=stage, stopped=(self.root / "STOP").exists(), **buckets,
                     unaccounted=unknown, known_lower_bound=_sum(fees),
                     recorded_physical=None if unknown else _sum(fees),
+                    journal_unresolved=None if unknown else _sum(logged),
                     unresolved_upper=None if unknown else _sum(uncertain),
                     physical_upper=None if unknown else _sum(fees + uncertain), unfinished=unfinished,
                     failed_seconds=None if unknown else sum(r["seconds"] for r in unfinished if r["state"] == "failed"))
 
-    def describe(self, stage, parent):
+    def describe(self, stage, parent, *, exits=None, exits_sha=None):
         self._live()
-        self._parents(stage, parent)
+        parents = self._parents(stage, parent)
         jobs = self.jobs(stage)
         state = self.status(stage)
         _require(not state["claimed"] and not state["failed"] and not state["unaccounted"],
                  "Unfinished attempts require review")
-        return dict(state, jobs=jobs, n_jobs=len(jobs), indices=list(range(len(jobs))),
-                    parent=parent, run_sha=self.run_sha)
+        if stage == "truth":
+            self._truth_barrier(parent, publish=True)
+        report = dict(state, jobs=jobs, n_jobs=len(jobs), indices=list(range(len(jobs))),
+                      parent=parent, run_sha=self.run_sha)
+        if exits is not None or exits_sha is not None:
+            # The trusted controller authenticates the scheduler receipts and the
+            # complete task census before invoking this single scheduled operation.
+            _scheduled()
+            _require(exits is not None and s.SHA.fullmatch(exits_sha or "") and state["pending"],
+                     "Supply the approved scheduler exit file and digest for missing work")
+            proof = json.loads(c.checked(Path(exits), exits_sha))
+            indices = proof["indices"]
+            _validate_indices(indices, len(jobs))
+            _require((proof["run"], proof["stage"], proof["parent"]) == (self.run_sha, stage, parent)
+                     and set(indices) == set(state["pending"]), "Wrong scheduler scope or pending indices")
+            tasks = proof["tasks"]
+            ids = {r["task"] for r in tasks}
+            _require(tasks and len(ids) == len(tasks) and
+                     all(r["task"] and r["signature"] and r["state"] == "done"
+                         and type(r["exit_code"]) is int and r["exit_code"] == 0 for r in tasks),
+                     "Every scheduler exit must be successful")
+            completed = {}
+            for i in state["complete"]:
+                row, _ = self._check(jobs[i], parent, parents)
+                claim = json.loads((self._dir(stage, i) / "claimed.json").read_bytes())
+                _require(claim["task"] in ids, "Missing scheduler exit for completed item")
+                completed[str(i)] = row["output"]
+            plan = _json(dict(run=self.run_sha, stage=stage, parent=parent, indices=indices,
+                              completed=completed, tasks=tasks, exits_sha=exits_sha))
+            digest = _sha(plan)
+            _publish(self.root / stage / f"recovery-{digest}.json", plan)
+            report.update(recovery_sha=digest, recovery_indices=indices)
+        return report
 
     def _review(self, target, *, parent=None, expected=None):
         """Rehash every job in the whole prefix. Only a successful seal publishes."""
@@ -601,6 +748,9 @@ class Store:
             _require({p.name for p in root.iterdir() if p.is_dir()} == {f"{j['index']:04d}" for j in jobs},
                      f"Missing or unexpected {stage} claims")
             rows, metadata = zip(*(self._check(job, prev, previous) for job in jobs))
+            if stage == "truth":
+                self._truth_barrier(prev)
+                self._audit_owners(metadata)
             seal = _digest(rows)
             if stage == "source_fit":
                 source = seal
@@ -638,8 +788,8 @@ class Store:
             yield self._input("truth", i, row)
 
 
-def _shard(root, run_sha, stage, parent, indices):
-    return Store(root, run_sha).run(stage, parent, indices)
+def _shard(root, run_sha, stage, parent, indices, recovery_sha):
+    return Store(root, run_sha)._run(stage, parent, indices, recovery_sha)
 
 
 def main(argv=None):
@@ -656,8 +806,12 @@ def main(argv=None):
         p.add_argument("--stage", required=True, choices=ORDER)
         if name in ("describe", "run", "seal"):
             p.add_argument("--parent", required=True)
+        if name == "describe":
+            p.add_argument("--exits", type=Path)
+            p.add_argument("--exits-sha")
         if name == "run":
             p.add_argument("--indices")
+            p.add_argument("--recovery-sha")
             for flag in ("start", "end", "workers"):
                 p.add_argument("--" + flag, type=int)
         if name == "verify":
@@ -668,13 +822,17 @@ def main(argv=None):
         report = Store.create(args.root, args.historical, args.historical_sha)
     else:
         store = Store(args.root, args.run_sha)
-        if args.action == "run":
+        if args.action == "describe":
+            report = store.describe(args.stage, args.parent, exits=args.exits, exits_sha=args.exits_sha)
+        elif args.action == "run":
             indices = None if args.indices is None else [int(i) for i in args.indices.split(",")]
+            _require((indices is None) == (args.recovery_sha is None),
+                     "Pair --indices with --recovery-sha")
             bounds = args.start, args.end, args.workers
             if all(n is not None for n in bounds):
-                report = store.batch(args.stage, args.parent, indices, *bounds)
+                report = store.batch(args.stage, args.parent, indices, *bounds, recovery_sha=args.recovery_sha)
             elif indices and all(n is None for n in bounds):
-                report = store.run(args.stage, args.parent, indices)
+                report = store.run(args.stage, args.parent, indices, recovery_sha=args.recovery_sha)
             else:
                 parser.error("run needs --indices or all of --start --end --workers")
         elif args.action == "verify":

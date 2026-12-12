@@ -34,11 +34,16 @@ class Journal:
         raise AssertionError("Journaled batches must not also use the legacy fee callback")
 
 
+def _step(i):
+    return dict(raw_max=0., raw_query=0, fallback=True, chosen_query=i,
+                raw_policy_sha='0'*64, raw_model_sha='0'*64,
+                chosen_policy_sha=str(i)*64, chosen_model_sha=str(i)*64)
+
+
 def _stub_search(cell, arm, **kwargs):
     # The worker privately binds this name to its metered engine wrapper.
     inputs, _ = _engine(False, [])(Stub(search_calls=0))
-    return inputs, ([dict(raw_max=0., raw_query=0, fallback=True, chosen_query=i % 3)
-                     for i in range(60)] if arm in c.FALLBACK else [])
+    return inputs, ([_step(i % 3) for i in range(60)] if arm in c.FALLBACK else [])
 
 
 def _engine(*args):
@@ -76,6 +81,9 @@ class Wiring(unittest.TestCase):
 
     def meter(self, **delta):
         self.charges.append(delta)
+
+    def anchor_receipt(self, cell=GRID):
+        return dict(ANCHOR, request_key=w.audit_request(cell, self.anchor, "audit")["key"])
 
     def problem_stub(self, cell, plan_b):
         p = Stub(search_calls=0, verification_calls=0, audit_calls=0, attempted_calls={},
@@ -123,6 +131,7 @@ class Wiring(unittest.TestCase):
                 w.fit_control(arm, GRID.family)
 
     def test_grid_guard_and_cached_audit(self):
+        self.anchor = POINTS[0]
         out = self.through_verification()
         self.assertEqual(out["counts"], dict(verification=240, certified=True, selected=1, passed=(True, True)))
         cache = {}
@@ -133,14 +142,13 @@ class Wiring(unittest.TestCase):
             cache[req["key"]] = compute()
             return cache[req["key"]], False
 
-        self.anchor = POINTS[0]
-        report = w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=resolve, meter=self.meter)
+        report = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=resolve, meter=self.meter)
         self.assertEqual(report["counts"], dict(operating=16000, law=8000))
         self.assertEqual(report["steps"], [])
         self.assertEqual(report["fees"]["operating"], 8000)
         self.assertEqual(report["requests"][0]["source"], "anchor")
         self.assertEqual(self.requests, [("audit", 301, 8000), ("verification", 500310, 8000)])
-        cached = w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=resolve, meter=self.meter)
+        cached = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=resolve, meter=self.meter)
         self.assertEqual(sum(cached["fees"].values()), 0)
         self.assertEqual(report["counts"], cached["counts"])
         self.assertEqual(self.charges, [dict(search=136), dict(verification=240), dict(operating=8000),
@@ -149,21 +157,60 @@ class Wiring(unittest.TestCase):
     def test_abstention_reuses_anchor(self):
         self.verdict = _verification((False, False, False), None)
         out = self.through_verification()
-        result = w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=lambda r, f: (f(), False))
+        result = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (f(), False))
         self.assertEqual(result["counts"], dict(operating=8000, law=0))
         self.assertEqual(result["status_quo_loss"], 4.)
         self.assertEqual(result["operating_viol_prob"], .2)
         self.assertIsNone(result["deployed_audit"])
         self.assertEqual(self.requests, [("audit", 301, 8000)])
 
+    def test_near_anchor_costs_a_distinct_operating_audit(self):
+        self.anchor = POINTS[0]+1e-11
+        self.verdict = _verification((False, False, False), None)
+        out = self.through_verification()
+        result = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (f(), False))
+        req, = result["requests"]
+        self.assertEqual(req["source"], "new")
+        self.assertNotEqual(req["key"], out["request_keys"]["anchor"])
+        self.assertEqual(req["evaluated_key"], out["request_keys"]["primary"])
+        self.assertEqual(result["fees"]["operating"], 8000)
+        self.assertEqual(result["status_quo_loss"], ANCHOR["mc_objective_mean"])
+
+    def test_near_primary_winner_charged_exact_operating_and_law(self):
+        midpoint = np.array([.400005, .4000005])
+        points = (midpoint-2e-11, midpoint+2e-11, POINTS[2])
+        self.assertTrue(np.allclose(points[0], points[1], atol=1e-10, rtol=0.))
+        for places in (5, 6):
+            self.assertFalse(np.array_equal(np.round(points[0], places), np.round(points[1], places)))
+        self.verdict.shortlist_policies = points
+        self.verdict.primary_policy, self.verdict.deployed_policy = points[:2]
+        with patch(__name__+".POINTS", points):
+            out = self.through_verification()
+        result = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (f(), False))
+        expected = [out["request_keys"][r] for r in ("primary", "deployed", "law")]
+        self.assertEqual(len(set(expected)), 3)
+        self.assertEqual([r["key"] for r in result["requests"]], expected)
+        self.assertEqual([r["evaluated_key"] for r in result["requests"]], expected)
+        self.assertEqual([r["policy"] for r in result["requests"][1:]], [points[1].tolist()]*2)
+        self.assertEqual(result["fees"], dict(search=0, verification=0, operating=16000, law=8000))
+
+    def test_anchor_and_verified_policy_drift_rejected_before_draw(self):
+        out = self.through_verification()
+        refuse = lambda *_: self.fail("audit dispatched on mismatched identity")
+        with self.assertRaisesRegex(ValueError, "Anchor audit identity"):
+            w.truth(GRID, ARM, out, None, anchor=dict(self.anchor_receipt(), request_key="0"*64), resolve=refuse)
+        out["request_keys"]["primary"] = "1"*64
+        with self.assertRaisesRegex(ValueError, "differs from verification"):
+            w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=refuse)
+        self.assertEqual(self.requests, [])
+
     def test_fac_tie_reuses_primary(self):
         self.verdict = _verification((True, True), 0, means=(2., 2., 9.))
         arm = c.FALLBACK[1]
         out = self.through_verification(FAC, arm)
-        report = w.truth(FAC, arm, out, None, anchor=ANCHOR, resolve=lambda r, f: (f(), False))
+        report = w.truth(FAC, arm, out, None, anchor=self.anchor_receipt(FAC), resolve=lambda r, f: (f(), False))
         self.assertIs(report["primary_audit"], report["deployed_audit"])
-        self.assertEqual(report["steps"], [dict(raw_max=0., raw_query=0, fallback=True, chosen_query=i % 3)
-                                            for i in range(60)])
+        self.assertEqual(report["steps"], [_step(i % 3) for i in range(60)])
         self.assertEqual(self.requests, [("audit", 302, 2000)])
         self.assertEqual(report["counts"], dict(operating=2000, law=0))
 
@@ -194,14 +241,14 @@ class Wiring(unittest.TestCase):
         out = self.through_verification()
         for bad in (dict(ANCHOR, audit_split="verification"), dict(ANCHOR, n_audit_samples=1)):
             with self.assertRaises(ValueError):
-                w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=lambda r, f: (bad, True))
+                w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (bad, True))
         missing = dict(mc_objective_mean=None, mc_violation_prob=.018, objective_not_retained=True)
         law = w.audit_request(GRID, POINTS[1], "verification")
         self.assertEqual(w._validated_audit(missing, law, cache_hit=True), missing)
         for request, hit, flagged in ((law, False, True), (req, True, True), (law, True, False)):
             with self.assertRaises(ValueError):
                 w._validated_audit(dict(missing, objective_not_retained=flagged), request, cache_hit=hit)
-        result = w.truth(GRID, ARM, out, None, anchor=ANCHOR,
+        result = w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(),
                          resolve=lambda r, f: (missing if r["split"] == "verification" else ANCHOR, True))
         self.assertEqual(result["verif_law_mc_viol_prob"], .018)
         self.assertEqual(sum(result["fees"].values()), 0)
@@ -231,13 +278,13 @@ class Wiring(unittest.TestCase):
         self.verdict = _verification((True, True), 1)
         out = self.through_verification()
         with self.assertRaises(ValueError):
-            w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=lambda r, f: (ANCHOR, False))
+            w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (ANCHOR, False))
         self.assertEqual(self.requests, [])
 
     def test_refuse_repeated_cache_miss(self):
         out = self.through_verification()
         with self.assertRaises(RuntimeError):
-            w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=lambda r, f: (f(), f()), meter=self.meter)
+            w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda r, f: (f(), f()), meter=self.meter)
         self.assertEqual(self.requests, [("audit", 301, 8000)])
         self.assertEqual(self.charges[-1], dict(operating=8000))
 
@@ -294,8 +341,8 @@ class Wiring(unittest.TestCase):
 
     def test_journal_sealed_grid_failure_leaves_law_block_unresolved(self):
         journal = Journal()
-        out = self.through_verification()
         self.anchor = POINTS[0]
+        out = self.through_verification()
         p = self.problem_stub(GRID, None)
         operating = p.audit_ground_truth
         def audit(x, **kwargs):
@@ -304,7 +351,7 @@ class Wiring(unittest.TestCase):
             return operating(x, **kwargs)
         p.audit_ground_truth = audit
         with patch.object(w, "_problem", return_value=p), self.assertRaises(OSError):
-            w.truth(GRID, ARM, out, None, anchor=ANCHOR, resolve=lambda req, f: (f(), False), meter=journal)
+            w.truth(GRID, ARM, out, None, anchor=self.anchor_receipt(), resolve=lambda req, f: (f(), False), meter=journal)
         self.assertEqual(journal.log, [
             ("intent", "operating", 8000), ("outcome", "operating", 8000, 8000, 8000),
             ("intent", "law", 8000), ("outcome", "law", 8000, 0, 8000)])
@@ -323,7 +370,7 @@ class Wiring(unittest.TestCase):
                 return ANCHOR, True
             return compute(), False
         with patch.object(w, "_problem", return_value=p), self.assertRaisesRegex(RuntimeError, "failed operating"):
-            w.truth(FAC, arm, out, None, anchor=ANCHOR, resolve=resolve, meter=journal)
+            w.truth(FAC, arm, out, None, anchor=self.anchor_receipt(FAC), resolve=resolve, meter=journal)
         self.assertEqual(journal.log, [
             ("intent", "operating", 2000), ("outcome", "operating", 2000, 0, 2000)])
 

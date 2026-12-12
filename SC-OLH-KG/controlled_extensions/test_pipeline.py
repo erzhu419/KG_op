@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from . import analysis, contract as c, execution as e, historical as h, worker as w
 from .test_execution import ModelStub
-from .test_worker import GRID, FAC, POINTS, ROLES, _verification
+from .test_worker import GRID, FAC, POINTS, ROLES, _verification, _step
 
 
 class CounterStub:
@@ -48,7 +48,7 @@ def _fake_engine(shared, steps):
         for i in range(68):
             p.simulate_replications(POINTS[i % 3], 2, None, split="search")
         if shared:
-            steps.extend(dict(raw_max=0., raw_query=0, chosen_query=1, fallback=True) for _ in range(60))
+            steps.extend(_step(1) for _ in range(60))
         records = [Stub(n_reps=n, x_norm=x) for x, n in zip(POINTS, (130, 2, 4))]
         return dict(initial_records=records, candidate_pool=POINTS, alpha=.05,
                     nomination_mode="cascade_bellman_3slot")
@@ -67,14 +67,17 @@ class Pipeline(unittest.TestCase):
             root = Path(tmp)
             index = h.Index()
             index.files["earlier"] = "a"*64
+            index.files["decision"] = "b"*64
+            index.bind("earlier", [h.ART / "decision"], "synthetic", chain=True)
             for cell in (GRID, FAC):
-                index.anchor(cell, 3., .2)
+                index.anchor(cell, 3., .2, CounterStub().domain_heuristic_anchor())
                 index.add(cell, POINTS[0], "audit", 1., .04, "earlier")
             index.add(GRID, POINTS[1], "verification", None, .01, "earlier")
+            self.assertEqual(index.finalize(), 0)
             doc = root / "history/historical.json"
             doc.parent.mkdir()
             digest = e._new(doc.with_name("audit-index.json"), e._json(vars(index)))
-            meta = dict(anchors=2, keys=3, files=1, truth_sha=digest)
+            meta = dict(anchors=2, keys=3, files=2, truth_sha=digest)
             pin = e._new(doc, e._json(meta))
             rosters = {c.META: (GRID,), c.FAC: (FAC,)}
             for obj, name, value in (
@@ -93,6 +96,12 @@ class Pipeline(unittest.TestCase):
             db = e.Store(root/"run", run)
             parent = run
             for stage in e.ORDER:
+                if stage == "truth":
+                    h.check_requests(db, parent)
+                    key = w.audit_request(GRID, POINTS[1], "verification")["key"]
+                    with patch.dict(db.historical()._outcomes()["records"][key], quarantined=True):
+                        with self.assertRaisesRegex(ValueError, "quarantined"):
+                            h.check_requests(db, parent)
                 jobs = db.describe(stage, parent)["pending"]
                 db.run(stage, parent, jobs)
                 parent = db.seal(stage, parent)["seal"]
@@ -106,4 +115,4 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(report["audit_origins"]["historical"], dict(operating=10000, law=8000))
             self.assertEqual(report["audit_origins"]["new"], dict(operating=10000, law=0))
             self.assertEqual(rows[0].law_prob, .01)
-            self.assertEqual(rows[1].telemetry, (60, 60, 60))
+            self.assertEqual(rows[1].telemetry, (60, 60, 60, 60, 60))

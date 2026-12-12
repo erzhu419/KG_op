@@ -14,7 +14,7 @@ from .check_sealed_wiring import extract_python, PROSPECTIVE, REFEREE
 PRIVATE = {"data/external/opsd_time_series_extended_v2.npz",
            "paper_artifacts/v2_or_rev10_or_complete_v1/facsize_prior_default.pkl"}
 MODULES = ("wiring", "stages", "worker", "execution", "parity", "historical", "earlier",
-           "legacy", "analysis", "pipeline")
+           "legacy", "analysis", "pipeline", "cost_scope")
 RUN = """
 import os, sys, unittest
 sys.path.insert(0, os.getcwd())
@@ -25,7 +25,7 @@ print("SOURCE", c.source_digest(), flush=True)
 modules = ["controlled_extensions.test_" + n for n in sys.argv[2:]]
 suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
-sys.exit(0 if result.wasSuccessful() and result.testsRun >= 86 and not result.skipped else 1)
+sys.exit(0 if result.wasSuccessful() and result.testsRun >= 112 and not result.skipped else 1)
 """
 
 

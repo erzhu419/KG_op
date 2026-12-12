@@ -20,6 +20,10 @@ class Index:
         if (obj, prob) != (5., .08):
             raise ValueError("Wrong anchor")
 
+    def check_alias(self, cell, policy):
+        if policy == [.9999999999999]:
+            raise ValueError("Approximate historical alias")
+
     def add(self, *args):
         self.results.append(args)
 

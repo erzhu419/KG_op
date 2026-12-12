@@ -108,3 +108,45 @@ def run():
     }
     return dict(status="complete", owner=owner, v2_or=a.c.SEALED, cases=cases,
                 simulation_calls=0, fits=0, direct_scores_are_unconditional_fallback=False)
+
+
+def validate_cases(cases):
+    """Independently recheck the numerical witness, including the fallback cutoff."""
+    if set(cases) != {"zero_innovation_revisit", "all_zero", "positive", "no_eligible"}:
+        raise ValueError("Incomplete parity cases")
+    if set(cases["positive"]) != {"single", "admission"}:
+        raise ValueError("Incomplete positive parity cases")
+    for name, observed, row in (
+        ("zero_innovation_revisit", 2, cases["zero_innovation_revisit"]),
+        ("all_zero", 3, cases["all_zero"]),
+        ("positive_single", 2, cases["positive"]["single"]),
+        ("positive_admission", 2, cases["positive"]["admission"]),
+        ("no_eligible", 0, cases["no_eligible"]),
+    ):
+        fields = ("single", "cascade_raw", "cascade_returned", "stage_a", "selected")
+        if not isinstance(row, dict) or not set(fields) <= row.keys():
+            raise ValueError(f"Missing parity vectors for {name}")
+        values = [np.asarray(row[field], dtype=float) for field in fields]
+        if any(v.shape != (3,) or not np.isfinite(v).all() for v in values):
+            raise ValueError(f"Invalid parity vector for {name}")
+        single, raw, direct, fallback, selected = values
+        triggered = bool(single.max() <= 1e-14)
+        valid = (row.get("fallback") is triggered and
+                 row.get("raw_max") == float(single.max()) and
+                 row.get("raw_query") == int(single.argmax()) and
+                 row.get("chosen_query") == int(selected.argmax()) and
+                 np.array_equal(selected, fallback if triggered else single) and
+                 np.all(fallback[:observed] == 0.))
+        if name == "no_eligible":
+            valid &= not triggered and all(np.array_equal(single, v) for v in (raw, direct, fallback))
+        elif name in ("zero_innovation_revisit", "all_zero"):
+            valid &= triggered and raw.max() <= 1e-14 and np.array_equal(direct, fallback)
+            valid &= not np.any(selected) if observed == 3 else selected[2] > 0.
+        elif name == "positive_single":
+            valid &= not triggered and selected.argmax() == 2
+        else:
+            valid &= (triggered and raw[2] > 1e-14 and np.array_equal(direct, raw)
+                      and not np.array_equal(direct, fallback)
+                      and np.isclose(fallback[2], 5.024e-10, rtol=1e-12, atol=0.))
+        if not valid:
+            raise ValueError(f"Inconsistent numerical parity for {name}")

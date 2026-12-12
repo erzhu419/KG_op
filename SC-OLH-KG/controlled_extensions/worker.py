@@ -33,6 +33,19 @@ def _check(cell, arm, previous=None, stage=None):
         raise ValueError("Wrong parent stage, task or control")
 
 
+def step_changes(row):
+    """Distinguish candidate order, exact normalized policy and model grouping."""
+    index, policy, model = (row[f"raw_{field}"] != row[f"chosen_{field}"]
+                            for field in ("query", "policy_sha", "model_sha"))
+    if (not math.isfinite(row["raw_max"]) or row["fallback"] is not (row["raw_max"] <= 1e-14)
+            or any(type(row[k]) is not int or not 0 <= row[k] < 160 for k in ("raw_query", "chosen_query"))
+            or any(not stages.SHA.fullmatch(row[f"{role}_{field}_sha"])
+                   for role in ("raw", "chosen") for field in ("policy", "model"))
+            or (index and not row["fallback"]) or (policy and not index) or (model and not policy)):
+        raise ValueError("Inconsistent Single fallback telemetry")
+    return index, policy, model
+
+
 def _packet(cell, arm, stage, counts, previous=None, physical=None, **fields):
     # Check the draw and stopping rules here. The executor fills the actual
     # parent and output digests only after serializing the complete artifact.
@@ -44,10 +57,7 @@ def _packet(cell, arm, stage, counts, previous=None, physical=None, **fields):
     if type(steps) is not list or len(steps) != (60 if arm in c.FALLBACK else 0):
         raise ValueError("Incomplete or unexpected Single fallback trace")
     for row in steps:
-        if (not math.isfinite(row["raw_max"]) or row["fallback"] is not (row["raw_max"] <= 1e-14)
-                or any(type(row[k]) is not int or row[k] < 0 for k in ("raw_query", "chosen_query"))
-                or (not row["fallback"] and row["raw_query"] != row["chosen_query"])):
-            raise ValueError("Inconsistent Single fallback telemetry")
+        step_changes(row)
     fees = physical if physical is not None else counts
     billed = {k: fees.get(k, 0) for k in ("search", "verification", "operating", "law")}
     return dict(cell=cell, arm=arm, stage=stage, counts=counts, fees=billed, steps=steps, **fields)
@@ -239,7 +249,9 @@ def verify(cell, arm, nomination, plan_b, *, meter=None):
     counts = _decision(receipt, shortlist)
     if (problem.search_calls, problem.verification_calls, problem.audit_calls) != (0, counts["verification"], 0):
         raise ValueError("Physical verification meter mismatch")
-    return _packet(cell, arm, "verification", counts, nomination, receipt=receipt)
+    anchor = _policy(problem.domain_heuristic_anchor()).tolist()
+    return _packet(cell, arm, "verification", counts, nomination, receipt=receipt,
+                   anchor_policy=anchor, request_keys=_request_keys(cell, receipt, anchor))
 
 
 def audit_request(cell, policy, split):
@@ -253,6 +265,39 @@ def audit_request(cell, policy, split):
                 seed=cell.audit_seed + (500_009 if split == "verification" else 0))
     encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return dict(body, key=hashlib.sha256(encoded).hexdigest())
+
+
+def _request_keys(cell, receipt, anchor):
+    """Seal requests from actual nomination vectors before any truth is read."""
+    def key(x, split="audit"):
+        return audit_request(cell, x, split)["key"]
+
+    keys = {"anchor": key(anchor), "primary": key(receipt.shortlist_policies[0])}
+    if key(receipt.primary_policy) != keys["primary"]:
+        raise ValueError("Wrong primary audit policy")
+    if receipt.certified:
+        chosen = receipt.shortlist_policies[receipt.selected_slot]
+        keys["deployed"] = key(chosen)
+        if key(receipt.deployed_policy) != keys["deployed"]:
+            raise ValueError("Wrong deployment audit policy")
+        if cell.family == "OPSD_EuroGrid":
+            keys["law"] = key(chosen, "verification")
+    return keys
+
+
+def verified_keys(cell, arm, verification):
+    """Independently recheck the sealed verification payload at truth and reduction."""
+    receipt = verification["receipt"]
+    shortlist = tuple(zip(receipt.shortlist_roles, receipt.shortlist_policies, strict=True))
+    if ((verification["stage"], verification["cell"], verification["arm"]) != ("verification", cell, arm)
+            or verification["counts"] != _decision(receipt, shortlist)):
+        raise ValueError("Verification handoff mismatch")
+    stages._counts(stages.Receipt(arm, cell, "verification", "", "", "pending", **verification["counts"]),
+                   stages.Receipt(arm, cell, "terminal", "", "", "pending", **_nomination_counts(shortlist)))
+    keys = _request_keys(cell, receipt, verification["anchor_policy"])
+    if keys != verification["request_keys"]:
+        raise ValueError("Audit identity differs from verification")
+    return keys
 
 
 def _validated_audit(value, request, *, cache_hit=False):
@@ -276,14 +321,12 @@ def truth(cell, arm, verification, plan_b, *, anchor, resolve, meter=None):
     """
     _check(cell, arm, verification, "verification")
     receipt = verification["receipt"]
-    shortlist = tuple(zip(receipt.shortlist_roles, receipt.shortlist_policies, strict=True))
-    if verification["counts"] != _decision(receipt, shortlist):
-        raise ValueError("Verification handoff mismatch")
-    stages._counts(stages.Receipt(arm, cell, "verification", "", "", "pending", **verification["counts"]),
-                   stages.Receipt(arm, cell, "terminal", "", "", "pending", **_nomination_counts(shortlist)))
+    keys = verified_keys(cell, arm, verification)
     problem = _problem(cell, plan_b)
     x0 = problem.domain_heuristic_anchor()
     req0 = audit_request(cell, x0, "audit")
+    if not (req0["key"] == keys["anchor"] == anchor.get("request_key")):
+        raise ValueError("Anchor audit identity mismatch")
     anchor = _validated_audit(anchor, req0)
     n = req0["n_eval"]
     counts = dict(operating=n if receipt.selected_slot in (None, 0) else 2*n,
@@ -295,10 +338,15 @@ def truth(cell, arm, verification, plan_b, *, anchor, resolve, meter=None):
     def audit(role, x, split="audit"):
         req = audit_request(cell, x, split)
         bucket = "operating" if split == "audit" else "law"
-        if split == "audit" and np.allclose(x, x0, atol=1e-10, rtol=0.):
-            requests.append(dict(req0, role=role, cache_hit=True, source="anchor"))
+        expected = keys[role if split == "audit" else "law"]
+        if req["key"] != expected:
+            raise ValueError("Requested audit differs from verification")
+        if req["key"] == req0["key"]:
+            requests.append(dict(req, role=role, cache_hit=True, source="anchor",
+                                 evaluated_key=anchor["request_key"]))
             return anchor
         used = False
+        evaluated_key = None
 
         def compute():
             nonlocal used
@@ -310,6 +358,10 @@ def truth(cell, arm, verification, plan_b, *, anchor, resolve, meter=None):
             journal = _journal(meter)
 
             def invoke():
+                nonlocal evaluated_key
+                evaluated_key = audit_request(cell, x, split)["key"]
+                if evaluated_key != expected:
+                    raise ValueError("Policy changed before audit")
                 return problem.audit_ground_truth(x, n_eval=n, seed=req["seed"], split=split)
 
             try:
@@ -324,19 +376,23 @@ def truth(cell, arm, verification, plan_b, *, anchor, resolve, meter=None):
                 raise ValueError("Wrong physical audit count")
             return _validated_audit(result, req)
 
-        value, hit = resolve(dict(req, policy=req["policy"].copy()), compute)
+        submitted = dict(req, policy=req["policy"].copy())
+        value, hit = resolve(submitted, compute)
+        if submitted != req or audit_request(cell, x, split)["key"] != expected:
+            raise ValueError("Audit request changed during resolution")
         if type(hit) is not bool or hit == used:
             raise ValueError("Contradictory audit reuse")
-        requests.append(dict(req, role=role, cache_hit=hit, source="cache" if hit else "new"))
+        # On cache hits the resolver verifies the persisted request against
+        # submitted and binds its digest to the execution receipt.
+        requests.append(dict(req, role=role, cache_hit=hit, source="cache" if hit else "new",
+                             evaluated_key=submitted["key"] if hit else evaluated_key))
         return _validated_audit(value, req, cache_hit=hit)
 
     primary = audit("primary", receipt.primary_policy)
     deployed = law = None
     if receipt.certified:
-        if np.allclose(receipt.deployed_policy, receipt.primary_policy, atol=1e-10, rtol=0.):
+        if keys["deployed"] == keys["primary"]:
             deployed = primary
-            if receipt.selected_slot != 0:
-                requests.append(dict(requests[0], role="deployed", cache_hit=True, source="primary"))
         else:
             deployed = audit("deployed", receipt.deployed_policy)
         if counts["law"]:

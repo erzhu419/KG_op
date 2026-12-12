@@ -6,6 +6,8 @@ from unittest.mock import Mock, patch
 import unittest
 
 from . import analysis as a
+from . import worker as w
+from .test_worker import POINTS, _verification, _step
 
 c, e = a.c, a.e
 
@@ -30,8 +32,9 @@ def fixture():
                     loss = anchor + unit * (cell.index + (1 if cell.rep_seed == 3 else -1))
                 else:
                     loss = anchor
+                changes = 1 if arm in arms else None
                 row = a.Observation(cell, arm, loss, anchor, .01, .01, None, 0, 112, .5,
-                                    loss if fac else None, (1, 1, 1 if arm in arms else None) if fac else None)
+                                    loss if fac else None, (1, 1, changes, changes, changes) if fac else None)
                 (new if arm in arms else old).append(row)
     return new, old, rosters
 
@@ -40,16 +43,19 @@ def grid_packet():
     cell, arm = cells(a.GRID)[0], c.STRUCTURE[0]
     def request(split, hit):
         body = dict(family=cell.family, index=cell.index, task_id=cell.task_id, fingerprint="",
-                    policy=[.5], split=split, seed=cell.audit_seed+(500009 if split == "verification" else 0),
+                    policy=POINTS[0].tolist(), split=split, seed=cell.audit_seed+(500009 if split == "verification" else 0),
                     n_eval=8000)
+        key = e._sha(e._json(body))
         return dict(body, role="primary" if split == "audit" else "deployed", cache_hit=hit,
-                    key=e._sha(e._json(body)), source="cache" if hit else "new")
+                    key=key, evaluated_key=key, source="cache" if hit else "new")
     reqs = [request("audit", True), request("verification", False)]
+    keys = dict(primary=reqs[0]["key"], deployed=reqs[0]["key"], law=reqs[1]["key"],
+                anchor=w.audit_request(cell, [.7, .2], "audit")["key"])
     audit = dict(mc_objective_mean=2., mc_violation_prob=.01)
     counts = dict(operating=8000, law=8000)
     fees = dict(operating=0, law=8000, search=0, verification=0)
     packet = dict(cell=cell, arm=arm, stage="truth", certified=True, selected_slot=0,
-                  anchor_audit=dict(mc_objective_mean=4., mc_violation_prob=.2),
+                  anchor_audit=dict(mc_objective_mean=4., mc_violation_prob=.2, request_key=keys["anchor"]),
                   primary_audit=audit.copy(), deployed_audit=audit.copy(),
                   verification_law_audit=dict(mc_objective_mean=3., mc_violation_prob=.02),
                   status_quo_loss=2., operating_viol_prob=.01, anchor_mc_obj=4., anchor_mc_viol_prob=.2,
@@ -57,7 +63,8 @@ def grid_packet():
                   verif_law_mc_viol_prob=.02, counts=counts.copy(), fees=fees.copy(), requests=reqs, steps=[])
     meta = dict(counts=counts.copy(), fees=fees.copy(),
                 audits=[dict(key=r["key"], hit=r["cache_hit"], historical=False) for r in reqs])
-    return packet, arm, cell, dict(selected=0, certified=True, verification=240), counts, meta, 3.
+    decision = dict(selected=0, certified=True, verification=240, passed=(True, True))
+    return packet, arm, cell, decision, counts, meta, 3., keys
 
 
 class Analysis(unittest.TestCase):
@@ -75,10 +82,14 @@ class Analysis(unittest.TestCase):
         for group in ("contrasts", "csv_sensitivity"):
             tests = report["facsize"][group]
             self.assertEqual(len(tests), 4)
-            self.assertTrue(all(t["mean"] == 1 and t["favored"] == t["right"] for t in tests))
+            self.assertTrue(all(t["mean"] == 1 and t["favored"] is None
+                                and t["inference_withheld"] and t["p_holm_4"] == 1 for t in tests))
         for branch in report["facsize"]["decomposition"].values():
             self.assertEqual((branch["s0_minus_c"], branch["max_task_error"]), (2, 0))
         self.assertEqual(report["arms"][c.FALLBACK[0]]["steps"]["changed_query"], 4)
+        self.assertEqual(report["arms"][c.FALLBACK[0]]["steps"]["changed_policy"], 4)
+        self.assertEqual(report["arms"][c.FALLBACK[0]]["steps"]["changed_model_key"], 4)
+        self.assertIsNone(report["arms"][c.FAC_REFERENCES[0]]["steps"]["changed_policy"])
         self.assertIsNone(report["arms"][c.FAC_REFERENCES[0]]["steps"]["changed_query"])
         self.assertEqual(report["online"]["new"]["total"], len(new)*248)
 
@@ -112,6 +123,19 @@ class Analysis(unittest.TestCase):
         self.assertEqual([t["favored"] for t in tests], [None, "l", None, "r"])
         with self.assertRaises(ValueError):
             a._holm(tests[:3])
+
+    def test_constant_and_all_tied_contrasts_keep_their_holm_slots(self):
+        panels = [[5e-13]*24, [2., 2.+1e-13]*12, [0., 5e-13]*12, [-1., -2.]*12]
+        tests = [dict(a._statistics(vector), left="l", right="r") for vector in panels]
+        a._holm(tests)
+        for item in tests[:3]:
+            self.assertTrue(item["inference_withheld"])
+            self.assertIsNone(item["ci95"])
+            self.assertEqual((item["p_two_sided"], item["p_holm_4"], item["favored"]), (1., 1., None))
+        self.assertEqual(tests[0]["right_wins_losses_ties"], [0, 0, 24])
+        self.assertEqual(tests[2]["inference_withheld"], "all_ties")
+        self.assertEqual(tests[3]["favored"], "l")
+        self.assertEqual(tests[3]["p_holm_4"], 4*tests[3]["p_two_sided"])
 
     def test_anchors_and_exact_intervals(self):
         row = fixture()[0][0]
@@ -148,6 +172,20 @@ class Analysis(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "billing"):
             a._new(*args)
 
+    def test_self_consistent_alien_request_rejected_against_verification(self):
+        for i in (0, 1):
+            args = grid_packet()
+            req = args[0]["requests"][i]
+            other = w.audit_request(args[2], POINTS[0] + 1e-11, req["split"])
+            req.update(other, evaluated_key=other["key"])
+            args[5]["audits"][i]["key"] = other["key"]
+            with self.assertRaisesRegex(ValueError, "Audit identity"):
+                a._new(*args)
+        args = grid_packet()
+        args[0]["requests"][0]["evaluated_key"] = "a"*64
+        with self.assertRaisesRegex(ValueError, "Audit identity"):
+            a._new(*args)
+
     def test_only_historical_grid_law_may_omit_objective(self):
         args = grid_packet()
         packet, meta = args[0], args[5]
@@ -170,9 +208,12 @@ class Analysis(unittest.TestCase):
             a._new(*args, historical_law=True)
 
     def test_one_sealed_stream_stage_costs_and_lineage(self):
-        packet, arm, cell, decision, counts, truth_meta, _ = grid_packet()
+        packet, arm, cell, decision, counts, truth_meta, _, keys = grid_packet()
         store = Mock(run_sha="run", pairs=[(arm, cell)])
         store.verified_truth.return_value = [packet]
+        saved = dict(arm=arm, cell=cell, stage="verification", receipt=_verification((True, True), 0, (1., 2.)),
+                     counts=decision, steps=[], anchor_policy=[.7, .2], request_keys=keys)
+        store._input.return_value = saved
         stages = dict(source_fit={}, search=dict(search=136), terminal={}, verification=decision, truth=counts)
         seals, meta = {}, {}
         parent = store.run_sha
@@ -192,12 +233,16 @@ class Analysis(unittest.TestCase):
             self.assertEqual(charges["physical"], dict(search=136, verification=240, operating=0, law=8000))
             self.assertEqual(charges["groups"]["structure"]["physical"], charges["physical"])
             self.assertEqual(charges["groups"]["facsize"]["streams"], 0)
+            store._input.assert_called_once_with("verification", 0, seals["verification"][0])
+            saved["anchor_policy"] = [.7, .20000000001]
+            with self.assertRaisesRegex(ValueError, "differs from verification"):
+                a._completed(store, "truth")
             seals["source_fit"][0]["parent"] = "changed"
             with self.assertRaisesRegex(ValueError, "Wrong initial"):
                 a._completed(store, "truth")
 
     def test_ultimate_audit_sources_are_disjoint(self):
-        packet, _, _, _, _, meta, _ = grid_packet()
+        packet, _, _, _, _, meta, _, _ = grid_packet()
         within = a._reuse_sources([packet], [meta])
         self.assertEqual(within["within_batch"]["operating"], 8000)
         self.assertEqual(within["new"]["law"], 8000)
@@ -211,11 +256,15 @@ class Analysis(unittest.TestCase):
 
     def test_fallback_threshold_differs_from_changed_query(self):
         arm = c.FALLBACK[1]
-        quiet = dict(raw_query=1, raw_max=.3, fallback=False, chosen_query=1)
+        quiet = dict(_step(0), raw_max=.3, fallback=False)
         low = dict(quiet, raw_max=1e-14, fallback=True)
-        steps = [quiet]*58 + [low, dict(low, chosen_query=3)]
-        self.assertEqual(a._steps(arm, steps), (2, 2, 1))
+        duplicate = dict(low, chosen_query=3)
+        same_rounded = dict(duplicate, chosen_policy_sha="b"*64)
+        steps = [quiet]*56 + [low, duplicate, same_rounded, _step(1)]
+        self.assertEqual(a._steps(arm, steps), (4, 4, 3, 2, 1))
         for bad in (steps[:-1], steps[1:]+[dict(quiet, chosen_query=3)],
+                    steps[1:]+[dict(low, chosen_policy_sha="a"*64)],
+                    steps[1:]+[dict(duplicate, chosen_model_sha="b"*64)],
                     steps[1:]+[dict(low, fallback=False)], steps[1:]+[dict(low, chosen_query=160)]):
             with self.assertRaises(ValueError):
                 a._steps(arm, bad)
