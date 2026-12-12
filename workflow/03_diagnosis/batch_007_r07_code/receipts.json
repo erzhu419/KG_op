@@ -1,0 +1,71 @@
+[
+  {
+    "job_id": "6af4545364474c83",
+    "site": "chatgpt",
+    "state": "done",
+    "model_label": "6.3 Astra Pro",
+    "select_effort": "max",
+    "response_chars": 3674,
+    "response_sha256": "576a81bfb2e66d6a8c0283cfc6b73d6bb42999c731f74a5a1d83c0ee35009eab",
+    "delivery_mode": "attach:file_input",
+    "model_downgrade_suspected": false,
+    "refusal_suspected": false,
+    "stream_stalled": false,
+    "attachment_download_failed": false,
+    "commit": "f56aa956dc77a0829a1b4205d90a9cbd67d35449",
+    "push_verified": true,
+    "header": true,
+    "response_file": "web_review_6af4545364474c83.md",
+    "attachments": {
+      "main.pdf": "93b7696e1eca7b311e1e9f0cf1b2ec588ead6730f839134b78a008b6de8471c1",
+      "proofs.txt": "040d2ab136ce7115c7d8ea25d4a5a5e04dae98ccecc234e36ba51f978d85fd32",
+      "numerical-appendix.txt": "88b13358cfc92fd07b5ea64873dbe3b11481cd2b5a99c4438f931abbb2982e90"
+    }
+  },
+  {
+    "job_id": "3f800dd4718e47e7",
+    "site": "gemini",
+    "state": "done",
+    "model_label": "Neon \u9ad8",
+    "select_effort": "max",
+    "response_chars": 4948,
+    "response_sha256": "cfa0949486ee5504d55c9c7256f81fcc0f9b3294c64b94144263483c47ef708d",
+    "delivery_mode": "attach:file_input",
+    "model_downgrade_suspected": false,
+    "refusal_suspected": false,
+    "stream_stalled": false,
+    "attachment_download_failed": false,
+    "commit": "f56aa956dc77a0829a1b4205d90a9cbd67d35449",
+    "push_verified": true,
+    "header": true,
+    "response_file": "gem5.md",
+    "attachments": {
+      "main.pdf": "93b7696e1eca7b311e1e9f0cf1b2ec588ead6730f839134b78a008b6de8471c1",
+      "page-images.pdf": "7c43b51fe495495c4661ce5ec4d67acd37e65929a5c2762486ea00312b49bd30"
+    }
+  },
+  {
+    "job_id": "ee50c97c7f0f4b44",
+    "site": "gemini",
+    "state": "done",
+    "model_label": "Neon \u9ad8",
+    "select_effort": "max",
+    "response_chars": 1123,
+    "response_sha256": "0d16dd3e6bce94326f27073359239822378f63c2abc24593dc1b47868c0b5aaa",
+    "delivery_mode": "attach:file_input",
+    "model_downgrade_suspected": false,
+    "refusal_suspected": false,
+    "stream_stalled": false,
+    "attachment_download_failed": false,
+    "commit": "f56aa956dc77a0829a1b4205d90a9cbd67d35449",
+    "push_verified": true,
+    "header": true,
+    "response_file": "vis1.md",
+    "attachments": {
+      "pages-01-06.jpg": "349c677298d5198a9e03de191fcdbcaf8a066472898dec0c07c52f38b3675e31",
+      "pages-07-12.jpg": "882c5e4ffd8632ac462cdcaf745883ddd40700f2cb67269fbd4b14cb0ebf1ad6",
+      "pages-13-18.jpg": "c678973a2707343d7f3590cb76cd758468b9886800ca4da201bbb8f72bafb55c"
+    },
+    "rendered_from": "93b7696e1eca7b311e1e9f0cf1b2ec588ead6730f839134b78a008b6de8471c1"
+  }
+]

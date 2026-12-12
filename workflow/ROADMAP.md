@@ -32,3 +32,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R6 decision boundaries
 
 [Two specialized passes, two negative overall decisions, evidence-based changes and remaining risks](03_diagnosis/batch_006_r06_code/results.md). The revised manuscript narrows the claims to decisions on these tested services. Recheck the cost and evidence boundaries on f56aa956. Preserve any rejection. The fixed trials did not compare prospective querying against direct score optimization.
+
+## R7 price corrections and a new user decision
+
+[Costs, review evidence and scope](03_diagnosis/batch_007_r07_code/results.md). Version 23dc3eef needs a check of the new choices. On 13 Dec 2026 the user explicitly authorized one prospective pilot outside the previous freeze. Only MMCN_P1, one existing archive, 60 new calibration cases and 48 new ID targets, at most 8.70 additional allocated core hours. The older no-new-cohort statement still applies to all other work. Use independent clocks, original scoring and no retraining or opportunistic repeats. Reassess the evidence before any interpretation.
