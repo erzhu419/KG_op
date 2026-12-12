@@ -113,5 +113,27 @@ Pricing each whole record by its \emph{realized} duration gives hindsight minima
 
 For partial records we sum only the individual probe durations, excluding record overhead throughout. Matching the 360 record digests and checking each probe index and outcome gives $2{,}216.16$ seconds for all 931 probes and $582.56$ seconds for the 145 selected by descending order. The 102 probes selected at unit price account for $411.37$ seconds. Minimizing those historical seconds over all certifying prefixes gives $296.42$ seconds in hindsight. These durations were unavailable when choosing probes, so the price guarantee does not apply to them. All comparisons condition on having already obtained the initial witnesses and holding each record's replies fixed.
 
+\paragraph{Why the ordering can reverse.}\label{ec:misscost}
+This post hoc calculation allows some records to be resolved at initialization. Consider a grid of $2^D$ indices with last index $F=2^D-1$, $D\ge2$. Let $v$ intervals already equal $[F,F]$, let $m$ equal $[0,F]$ and let the rest end below $F$. Suppose $1\le r=n-k+1-v\le m$. In both orders break ties among these $m$ records by their original position. Whole finishes each selected record by bisection. Partial gives priority to the smallest current depth among intervals containing the upper rank strictly above their lower endpoint, as in the eight-block experiment.
+
+Hold replies fixed. Number the $m$ records in tie order. Write $d_i$ for the first depth at which record $i$ supplies a witness, or $\infty$ if all $D$ probes fail. Suppose at least $r$ records fail throughout and the $r$th such record has position $j$. For the numbers of probes $W$ and $P$,
+\[
+ W=Dj,\qquad
+ P-W=\sum_{i>j}\min(d_i,D-1)
+ -\sum_{\substack{i\le j\\d_i<D}}(D-d_i).
+\]
+The first sum prices work beyond Whole's last record. The second credits Partial for dropping records as soon as their upper index falls below $F$.
+
+Indeed, the $r$ failures keep the upper rank at $F$. Only a full failure raises a lower endpoint to $F$. Whole needs $j$ complete records, each of depth $D$ by exact halving. Partial cannot stop before depth $D$. It therefore spends $\min(d_i,D-1)$ probes on each record in its first $D-1$ passes. In the final pass it visits just the records $i\le j$ with $d_i\ge D$. Subtraction gives the identity. In particular the excess lies between $(m-j)-(D-1)(j-r)$ and $(D-1)(m-j)$. Both extremes are attainable for procedural replies, by making every finite first hit early (depth one) or late (depth $D$) and using finite hits after $j$.
+
+Consequently the sharp range at given $m,r$ is
+\[
+\frac{m+(D-1)r}{Dm}\ \le\ \frac{P}{W}\ \le\
+\frac{(D-1)m+r}{Dr}.
+\]
+Divide the preceding bounds by $Dj$ and add one. The lower extreme occurs at $j=m$ with the first $m-r$ records hitting immediately. The upper occurs at $j=r$ when all fail. Thus on these paths Whole costs less than $D$ times Partial, whereas the reverse factor can grow with $m/r$. This is a count at unit prices and imposes no such bound on elapsed time.
+
+When neither stream obtains a hit on \emph{any probe it buys}, we can count each independently without specifying unobserved replies. Whole takes $Dr$ probes and Partial takes $(D-1)m+r$. If $v\ge n-k+1$, neither needs to start. The last index alone does not imply the no-hit formula. For $D=4$, $m=4$, $r=3$, let the first record hit immediately and all others fail throughout. Then $W=16$ and $P=13$ even though the cutoff remains 15. These counts concern procedural stops. An unresolved query can count as a miss without proving infeasibility.
+
 \paragraph{A reversal on the held-out topology.}\label{ec:rank_reversal}
 In the Sioux Falls pilot, record 50 (zero-based) has $u_i=v_i=13$ and all 59 others have $u_i=v_i=15$, the full-domain index. The upper rank stays at 15, so record 50 is never eligible. On each eligible record the first three probes at indices $7,11,13$ return no witness and raise the lower endpoint to 14. The fourth probe at 14 also returns no witness, raising the endpoint to 15. This is a bound on the recorded outcome even for unresolved probes. Thus three completed records are necessary and sufficient for rank 58. Descending order completes records 0, 1 and 2 with the minimum 12 probes. The unit-price prefix rule spreads its first three steps per record over all 59 before taking a fourth step on those same three records. It spends $3\times59+3=180$ probes, 15 times the minimum. The two selections account for $35.84$ and $399.10$ seconds of the $960.21$ seconds recorded for all 240 probes, respectively, excluding record overhead. The rule spends 168 probes on records that contribute nothing to the final lower rank.

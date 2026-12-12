@@ -18,7 +18,8 @@ Audits all packaged inputs strictly fail-closed using explicit ValueError checks
     (Table 1 Panels A & B + 144-target recomputed p=0.4419, Table EC.3 all 10 arms incl.
     N_BE_full, Table EC.4 all 8 archives, Table EC.5 all 8 rows, Table EC.6 all 8 rows incl.
     Ep.0 cert rates, and Table EC.7 all 4 CFLP grids);
-  - Emits 9 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
+  - Reconstructs the two paired contrasts in eight new calibration blocks.
+  - Emits 10 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
     generate 4 PDF and 4 PNG files in `output_figures/`.
 
 Pass `--verify-only` in strictly read-only environments to execute every check in memory
@@ -50,6 +51,8 @@ REQUIRED_FILES = [
     "protocols.json",
     "prospective.json",
     "prospective_protocol.md",
+    "block_protocol.md",
+    "blocks.json.gz",
     "diagnostics.json",
     "discovery.json",
     "probe_timing.json",
@@ -201,6 +204,8 @@ def check_required_files_and_manifest() -> None:
 
     require(hashlib.sha256((DATA / "prospective_protocol.md").read_bytes()).hexdigest() ==
             "d9c7c990dd9ffb7ae688bf5f73ec088534edfe1d01287a71e6a5485c5933d963", "Prospective protocol excerpt")
+    require(hashlib.sha256((DATA / "block_protocol.md").read_bytes()).hexdigest() ==
+            "8461b2f64238ca751734e41611d3d3e4bbdefeab4a5f97a3ad5948c853bc28dd", "Eight-block protocol")
     raw = (DATA / "protocols.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == "3413f0d0224d1e060934e0e5ba011e829173b2e9840230a11893db1ec8205b77",
             "Internal protocol extracts changed")
@@ -1444,6 +1449,29 @@ def main() -> None:
             json.dumps({"discovery": discovery, "shift": shift, "calibration": folds, "first_receipts": receipts,
                         "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots, "prospective": prospective,
                         "fixed_replies": fixed}, indent=2, allow_nan=False) + "\n")
+    from verify_blocks import verify_file as verify_new_blocks
+    blocks = verify_new_blocks(include_diagnostics=True)
+    block_rows = []
+    for block in blocks["blocks"]:
+        for key, arm in block["arms"].items():
+            dif = block["contrasts"].get(key, {})
+            row = dict(block=block["block"], policy=key, shared_per_target_s=block["shared_per_target_s"],
+                       idx=arm["idx"], calls=arm["calls"], acquisition_per_target_s=arm["acq_s"]/48,
+                       service_s=arm["service_s"], loss_s=arm["loss_s"], masks=arm["masks"],
+                       retained=arm["retained"], checked=arm["checked"],
+                       good=arm["quality"].get("GOOD", 0), bad=arm["quality"].get("BAD", 0),
+                       ambiguous=arm["quality"].get("AMBIGUOUS", 0),
+                       uncertified=arm["quality"].get("UNCERTIFIED", 0),
+                       acquisition_minus_partial_s=dif.get("acquisition_s"),
+                       service_minus_partial_s=dif.get("service_s"),
+                       total_minus_partial_s=dif.get("saving_s"),
+                       common_masks_with_partial=dif.get("common_masks"))
+            block_rows.append(row)
+    write_csv("table_eight_blocks.csv", list(block_rows[0]), block_rows, args.verify_only)
+    if not args.verify_only:
+        (OUT_TABLES / "block_checks.json").write_text(
+            json.dumps(blocks, indent=2, allow_nan=False) + "\n")
+    print("  Eight-block replay verified. Both contrasts pass:", blocks["joint_repeatable_saving"])
     fig_files = regenerate_figures(args.verify_only, pilots)
 
     if args.verify_only:
@@ -1456,7 +1484,7 @@ def main() -> None:
         )
     else:
         tbl_files = sorted(OUT_TABLES.glob("*.csv"))
-        require(len(tbl_files) == 9, f"Expected 9 CSV tables, got {len(tbl_files)}")
+        require(len(tbl_files) == 10, f"Expected 10 CSV tables, got {len(tbl_files)}")
         print(
             f"\nALL FAIL-CLOSED REPLICATION CHECKS PASSED: "
             f"{len(tbl_files)} CSV tables emitted to output_tables/, "

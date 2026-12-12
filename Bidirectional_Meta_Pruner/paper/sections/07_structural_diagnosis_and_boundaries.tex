@@ -84,7 +84,7 @@ Figure~\ref{fig:fig4} compares the distributions of paired differences. On the c
 
 \subsection{Does selective calibration pay on new instances?}\label{sec:prospective}
 
-We kept the first trained EB predictor on the favorable consolidation graph. We fixed the three policies in Exhibit~\ref{ex:pilot} before drawing 60 calibration cases and 48 targets. Each policy could spend 40 seconds per record. After sealing the cutoffs we timed all three separately in balanced random order.
+For a pilot we kept the first trained EB predictor on the favorable consolidation graph. We fixed the three policies in Exhibit~\ref{ex:pilot} before drawing 60 calibration cases and 48 targets. Each policy could spend 40 seconds per record. After sealing the cutoffs we timed all three separately in balanced random order.
 
 \paragraph{Should the planner buy calibration?}
 At equal prices, references and predictions alone cost $S/48=2{,}499.29/48=52.07$ seconds per job. Even free acquisition and service cannot beat a zero-setup policy capped at 30 seconds. Cold search qualifies, as does retrieval with prepaid training references and no further setup. This bound uses the original penalty without surcharges. We did not time either policy here.
@@ -93,7 +93,7 @@ At equal prices, references and predictions alone cost $S/48=2{,}499.29/48=52.07
 \noindent\begin{minipage}{\linewidth}
 \centering
 \refstepcounter{decisionexhibit}\label{ex:pilot}
-\textbf{Exhibit \thedecisionexhibit. Measured policies on 48 new targets, times in seconds}\par\smallskip
+\textbf{Exhibit \thedecisionexhibit. Pilot policies on 48 targets, times in seconds}\par\smallskip
 \small
 \renewcommand{\arraystretch}{1.18}
 \begin{tabular}{@{}lrrrrrr@{}}
@@ -110,26 +110,29 @@ Each policy had one ambiguous claim. Loss is mean $Y$ plus $(S+\text{Cost})/48$.
 
 Acquisition accounted for $24.45$ of the $25.91$ seconds saved per job over direct minimization. Direct used no inward cost margin and rechecked the primal vector. Bisection used the solver's incumbent cost. Of 51 direct calls reporting optimality, 27 failed the cost check by 1 to 65 floating-point units. The cutoff of 4.4 depends on those choices (EC Section~\ref{ec:prospective}). With acquisition costs fixed, even free service would leave direct behind.
 
-The initial grid witness also gave 4.4. Using the direct service trace with free acquisition gives $59.56$ seconds per job. Sequential probes save $0.895$ (nominal $95\%$ interval $[-0.185,1.974]$). Full bisection loses $2.979$. The sequential saving vanishes at a BAD price of about $72.94$ and reverses under a global first-proof rule without a restart. All 144 first claims were restricted. We timed neither the grid nor the continuous witness separately.
+The initial grid witness also gave 4.4. Using the direct service trace with free acquisition gives $59.56$ seconds per job. Sequential probes save $0.895$ (nominal $95\%$ interval $[-0.185,1.974]$). Full bisection loses $2.979$. The sequential saving vanishes at a BAD price of about $72.94$ and reverses under a global first-proof rule without a restart. All 144 first claims were restricted. Neither witness was timed separately in the pilot.
 
-\paragraph{How much of the saving requires partial queries?}
-Exhibit~\ref{ex:stopping} replays whole records in descending order of initial index until the revealed replies determine the cutoff. We charge only those records and reuse each policy's service trace at that cutoff.
+\paragraph{Does it pay to stop within a record?}
+In the pilot, stopping between records in a replay captured $96.88\%$ of the acquisition saving. This left $0.070$ seconds per job after service (nominal $95\%$ interval $[-0.166,0.307]$). We therefore measured both simpler alternatives on eight new calibration draws with the same predictor. Whole completes a record before checking the rank. Partial checks after each probe. Grid buys no probes. We interleaved the two searches and applied the same primal checks. Each block had 60 calibration cases and 48 fresh targets. All three policies ran separately, even at equal cutoffs.
 
 \par\addvspace{7pt}
 \noindent\begin{minipage}{\linewidth}
 \centering
 \refstepcounter{decisionexhibit}\label{ex:stopping}
-\textbf{Exhibit \thedecisionexhibit. Projected costs of stopping between records}\par\smallskip
+\textbf{Exhibit \thedecisionexhibit. Measured savings from Partial over eight calibrations}\par\smallskip
 \small
 \renewcommand{\arraystretch}{1.18}
-\begin{tabular}{@{}lrrrr@{}}
+\begin{tabular}{@{}lrrrrrrr@{}}
 \toprule
-Fixed-reply calculation & Records & Solver calls & Acquisition (s) & Loss (s)\\
+Control & Acq. & Service & Mean & Median & $95\%$ interval & W/T/L & $p$\\
 \midrule
-Direct with whole-record stopping & 3 & 3 & 83.77 & 61.30\\
-Bisection with whole-record stopping & 7 & 26 & 32.97 & 58.73\\
+Whole & $-0.494$ & 0.026 & $-0.467$ & $-0.077$ & $[-1.584,0.649]$ & 4/0/4 & 0.637\\
+Grid & $-1.850$ & 1.123 & $-0.728$ & $-1.689$ & $[-3.172,1.717]$ & 3/0/5 & 0.855\\
 \bottomrule
 \end{tabular}
 \end{minipage}\par\addvspace{7pt}
+Differences are control minus Partial in seconds per job. The first two columns decompose the mean. The interval is a nominal paired $t_7$ interval. Wins, ties and losses count calibration blocks. The one-sided sign test counts ties as nonwins.
 
-Stopping between records captures $96.88\%$ of the acquisition saving. Sequential probes save another $0.123$ seconds per job before service and $0.070$ after it (nominal $95\%$ interval $[-0.166,0.307]$). Using one log and excluding overhead gives a saving of $0.053$ (EC Section~\ref{ec:replaypanel}). After loss of one record, full, whole and sequential still pin rank 58 in 60, 57 and 0 of 60 cases. With initial witnesses backed up the counts are 60, 57 and 53 (EC Section~\ref{ec:prospective}).
+Our rule required a positive mean saving and at least seven strict wins against each control. Neither comparison passed (Exhibit~\ref{ex:stopping}). Whole and Partial chose identical cutoffs. Partial used 123 probes to Whole's 127 but paid 189.56 seconds more. In five blocks all policies reverted to full search. Partial explored more records before finishing any and spent 79 probes to Whole's 40 there (EC Sections~\ref{ec:misscost} and~\ref{ec:blocks}). Initial setup alone exceeded 30 seconds per job in every block.
+
+The only incorrect claim under each policy occurred on the same target. All scored 30 seconds, yet Grid's objective exceeded the reference by $3.84\%$ versus $125.75\%$ for the two tighter masks. Their restricted lower bound exceeded twice Grid's incumbent cost. The penalty conceals the size of the error.

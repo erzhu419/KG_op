@@ -20,14 +20,15 @@ python3 -B reproduce_all_tables_and_figures.py --verify-only
 
 All validation checks use explicit exceptions (zero Python `assert` statements), so running under `PYTHONOPTIMIZE=1` or `python3 -O` cannot weaken or bypass any gate. Running this command from any clean copy of `replication_package/` executes strictly package-relative, fail-closed checks:
 
-1. Verifies all 29 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
+1. Verifies all 31 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
 2. Recomputes **Table 2** directly from the 48-target Study 2 ID vectors, verifying all **13/13** primary component estimates, $t$-statistics, degrees of freedom (`df = 47` on all 11 paired rows; exact Welch `df` on both interaction rows), and one-sided $p$-values (relative tolerance for tiny $p$-values), all **4** global Holm-adjusted $p$-values, the 10,000-resample target-level bootstrap floor (`4/10,001 = 0.0004`), Welch 95% CIs, and all **4/4** prespecified secondary contrasts (`df = 47`).
 3. Recomputes **Table 3** and **Tables EC.9–EC.10** across all 288 Study 2 evaluation blocks, enforcing exact 10-arm set equality per family before iteration, verifying all **20/20** archive-specific ID $Y_{\mathrm{primary}}$ means, all per-archive ID ($n=48$) and OOD ($n=12$) exact two-sided 95% Clopper–Pearson intervals, fixing intensity means, and `OptSet-Coord-EB+B0` total (`191 GOOD, 0 BAD, 0 AMBIGUOUS, 97 uncertified`).
 4. Audits **Table EC.8** directly against all **6/6** offline calibration diagnostics (`data/stage2_diag/{mmcn_p1,mcnf_b}_archive_{0,1,2}_diag.json`), including offline Archive 2 (`MMCN_P1` Archive 2: `34/60` EB probe improvements).
 5. Writes table_policy_horizons.csv for consolidation under half training allocation. It checks the first integer horizons with and without reference costs, the change if Equiv is available, and the continuous three-way tie under an added charge per non-global proof. Recomputes **Table EC.11** over exact archive set `{0, 1}` (both 50% and 100% training attribution for `OptSet-Coord-EB` and `CS-WarmLocPred`, plus `OptSet-Coord-Equiv`, `Witness-Coord-EB`, and `OptSet-EB` probes vs. `Witness` `25.4 / 55.3` targets) from unrounded IEEE-754 per-archive ID means and exact offline cost scalars (`data/study2_per_archive_id_means.json` + `stage2_diag/*.json`).
 6. Independently sums all **229** sanitized individual compute receipts (`data/study2_receipts_229.json`), cross-checks them against both embedded family receipt arrays and `data/study2_receipt_summary.json` (`28.09552 h` pre-target, `16.83051 h` confirmation-phase, `44.92603 h` paid total, `35.32481 h` completed item-wall, and every stage subtotal).
 7. Audits **Study 1** cell-by-cell under explicit `[COPIED SEALED SUMMARY CHECK]` tagging: **Table 1** (all 6 Panel A confirmatory rows + all 4 Panel B exploratory rows + direct 144-target recomputation of `Agg-Loc (YA)` vs. `Nearest-Context` $p = 0.4419$), **Table EC.3** (all 10 arms × Primary & Mixed including `N_BE_full`), **Table EC.4** (all 8 archives × 8 columns), **Table EC.5** (all 8 cell × arm rows including `Nearest-Context` 287/288 and 284/288), **Table EC.6** (all 8 rows including Ep. 0 certification rates), and **Table EC.7** (all 4 CFLP grids G1–G4 across all displayed columns).
-8. Writes **9** reproduced CSV tables to `output_tables/` and lazily invokes `generate_figures.py` to generate **4** vector PDFs and **4** PNGs (`fig1_localization_vs_stopping`, `fig2_study2_contrasts_and_arms`, `fig3_three_regime_and_safety`, `fig4_paired_scores`) in `output_figures/`.
+8. Replays the eight subsequent calibration blocks and the two paired tests.
+9. Writes **10** reproduced CSV tables to `output_tables/` and lazily invokes `generate_figures.py` to generate **4** vector PDFs and **4** PNGs (`fig1_localization_vs_stopping`, `fig2_study2_contrasts_and_arms`, `fig3_three_regime_and_safety`, `fig4_paired_scores`) in `output_figures/`.
 
 ## 2. Package Contents
 
@@ -43,6 +44,7 @@ replication_package/
 ├── verify_probe_timing.py
 ├── verify_rank_ratio.py
 ├── verify_prospective.py
+├── verify_blocks.py
 ├── verify_erasure.py
 ├── verify_interleave.py
 ├── verify_fixed_replies.py
@@ -55,6 +57,8 @@ replication_package/
     ├── discovery.json
     ├── protocols.json
     ├── probe_timing.json
+    ├── blocks.json.gz
+    ├── block_protocol.md
     ├── prospective.json
     ├── prospective_protocol.md
     ├── sioux_topology.json
@@ -109,7 +113,7 @@ Each calibration row gives the network, archive, calibration ordinal, source dig
 
 ## Additional diagnostics and their limits
 
-The anonymous package includes 29 frozen data inputs. The main command also emits `output_tables/posthoc_checks.json`. The verification-only mode runs the same calculations without writing files. For the corresponding numerical sections run the modules directly with Python 3.10 or newer. The shift audit also needs SciPy.
+The anonymous package includes 31 frozen data inputs. The main command also emits `output_tables/posthoc_checks.json`. The verification-only mode runs the same calculations without writing files. For the corresponding numerical sections run the modules directly with Python 3.10 or newer. The shift audit also needs SciPy.
 
 - `verify_shift.py` uses the two sealed Study 1 summaries for the prespecified secondary spatial shift margins. The paired intervals and one-sided target bounds were chosen after the experiment. Each arm found an acceptable solution in 576 of 576 runs. Global proofs total 104 for the dynamic arm and 576 for cold search.
 - `verify_discovery.py` checks both discovery times for 10 arms in each of 288 blocks against 40 ID vectors and 120 split means. All 20 ID discovery integrals use pooled blocks. We check the original 0.01-second trapezoids against the archived values and integrate the empirical steps exactly as a sensitivity analysis. Only two of the 24 MMCN corridor blocks triggered the safeguard. Neither delivered a certificate. The additional certified block had no trigger.
@@ -154,3 +158,15 @@ Run `python3 -B verify_fixed_replies.py` for the eight fixed panels. The main sc
 - In `pilot_contrasts` both orders draw probe prices from that full log, excluding overhead. Savings per job are whole minus sequential, first at a common service score, then adding the observed full minus sequential score difference. Neither value measures a fresh execution of whole-record stopping. The separate sequential trace supplies its own probe time, total time and support counts for the rank certificate.
 - `recorded` bounds the procedural result, counting an unresolved probe as a failure. `inner` uses only the original witnesses and ordered, on-time supporting bounds. Unknown replies are paid for but add no evidence. Each calculation shows the baseline, loss of all evidence for any one record, and loss only of refinements with the initial witness copy retained. Positions and ranks never change. The two extremes may come from different losses.
 - Each minimum is computed separately from the available prefixes with hindsight. A null cost means the evidence cannot pin the rank under the specified loss model. Recorded probe seconds do not establish times under rescheduling. The single-loss counts are sensitivities, with no assumed distribution of failures.
+
+## Eight new calibration blocks
+
+The pilot above is separate. The protocol in `data/block_protocol.md` was fixed internally after the pilot and before any of these new draws. It conditions on one selected network and the original predictor. Whole finishes a record before retesting the rank. Partial retests after each probe. Grid pays for the same initial reference and prediction but buys no probes. All three service scores are measured separately, including equal cutoffs.
+
+Run `python3 -B verify_blocks.py` to check the compressed packet digest, 480 reference summaries, eight pairs of calibration streams, 384 target triples, first claims, validity labels, masks, retained reference vectors and shard charges. The main command also emits `output_tables/block_checks.json` and `output_tables/table_eight_blocks.csv`. Costs are seconds per target except for block totals labeled as such in the protocol and the resource ledger in hours. In the JSON, `shared_s` and `acq_s` are block totals. Resource charges include the grading runs. The policy loss excludes grading. An empty difference cell in the CSV denotes the baseline Partial.
+
+Positive control-minus-Partial values favor Partial. The primary comparison uses eight calibration draws, each with 48 subsequent targets. At least seven strict wins and a positive mean are required separately against both controls. Ties count as nonwins. The intervals are nominal paired t intervals with seven degrees of freedom. A shared timing environment may induce dependence. The rule does not test a population mean, equivalence or the probability of beating both controls on the same draw.
+
+This is a replay of compact measurements. The verifier checks primal residual summaries, ordered queries and seal identities. It cannot independently reconstruct original flow vectors, lower bounds, target predictions, missing earlier solver events, execution chronology or wall times. Unrestricted fallback is timed when selected. There is no separate cold comparator spanning all eight blocks. The diagnostics include matched BAD counts and a post hoc check of the no-hit formula for the recorded paths.
+
+The diagnostic fields also report the recorded objective values, restricted bounds and reference disagreements on each BAD target. They measure severity under the stored bounds. The primary loss still charges every BAD claim 30 seconds.

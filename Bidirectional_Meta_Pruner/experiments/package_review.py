@@ -44,14 +44,14 @@ def main():
     tree = ast.parse((PKG / ENTRY).read_text(encoding='utf-8'))
     files, = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
               and any(isinstance(x, ast.Name) and x.id == 'REQUIRED_FILES' for x in node.targets)]
-    if len(files) != 29:
+    if len(files) != 31:
         raise ValueError('Recheck the data roster')
     create(PKG, 'replication_package',
            [ENTRY, 'README.md', 'generate_figures.py', 'generate_paired_figure.py',
             'verify_calibration.py', 'verify_first_receipts.py', 'verify_rank_ratio.py',
             'verify_probe_timing.py', 'verify_diagnostics.py', 'verify_discovery.py',
             'verify_shift.py', 'verify_prospective.py', 'verify_interleave.py',
-            'verify_erasure.py', 'verify_fixed_replies.py'] + ['data/' + x for x in files])
+            'verify_erasure.py', 'verify_fixed_replies.py', 'verify_blocks.py'] + ['data/' + x for x in files])
     master = (PAPER / 'main.tex').read_text(encoding='utf-8')
     sections = [s + '.tex' for s in re.findall(r'\\input\{(sections/[\w]+)\}', master)]
     figures = [fig for path in sections for fig in re.findall(

@@ -151,7 +151,7 @@ We sealed both cutoffs before accessing 24 independent targets. Both infinite cu
 \paragraph{Resource accounting.}
 The grid comparison and transfer calibration and evaluation cost 1.7983, 2.9889 and 1.2332 core-hours respectively across 16 shards (workers times elapsed seconds, converted to hours). Denied requests launched no workers and incurred no charges. Including the original 44.9260 gives 50.9464 of 60 hours. These diagnostics do not enter the original tests.
 
-\subsection{A prospective comparison on the consolidation network}\label{ec:prospective}
+\subsection{Pilot comparison on the consolidation network}\label{ec:prospective}
 
 We chose the more favorable of the two networks after Study~2 and took its first deployed EB predictor. Before accessing new draws, we fixed a comparison of three ways to determine a cutoff. The original tests remain closed. This pilot conditions on one predictor, one calibration sample and one run of each acquisition procedure.
 
@@ -182,7 +182,113 @@ All 144 first receipts were restricted. Direct had 47 GOOD and no BAD claims. Ea
 \paragraph{Which price changes the decision?}
 At observed mean scores and acquisition costs, beating a zero-setup alternative with score at most 30 requires $N>(S+A)/(30-\bar Y)$. The first possible horizons for direct, full and partial are 165, 114 and 106 jobs. A better outside score can delay or prevent payback. With 48 jobs and the global first-proof rule $Y_G$ of EC Section~\ref{ec:prices}, all three score 30 before setup. Losses rise to $107.079$, $86.559$ and $82.633$, versus $82.069$ for the initial grid witness using the direct trace.
 
+For the replay we visited records in descending order of initial index. We charged only completed records and reused the original service trace at the resulting cutoff. Stopping Direct after three calls cost 83.77 seconds and gave a projected loss of 61.30. Stopping bisection after seven records (26 calls) cost 32.97 seconds and gave a projected loss of 58.73.
+
 At the original scores and fixed means, full and partial bisection first beat the initial grid proxy at 143 and 19 jobs. At 48 jobs a BAD price $c$ reduces each saving by $(c-30)/48$. In the replay, whole-record bisection saves $(215.538-32.970)/(215.538-27.082)=96.88\%$ of the acquisition reduction. Partial saves $0.070$ against that replay and $0.895$ against the proxy. For each comparison we added the fixed acquisition difference per job to each of the 48 paired service differences. Nominal post hoc $95\%$ paired $t_{47}$ intervals are $[-0.166,0.307]$ and $[-0.185,1.974]$ seconds. They describe target variation conditional on one calibration and omit variation across calibration samples and new executions. This pilot used $4.5468$ allocated core-hours in 13 shards, bringing the total to $55.4933$ of 60.
+
+\subsection{Eight fresh calibrations on the selected graph}\label{ec:blocks}
+
+\paragraph{What changed after the pilot?}
+The pilot timed Full on all 60 records, then estimated what would happen if it stopped between records. It also estimated Grid using a service trace from Direct. Here Whole stops between records in real time and Grid has its own service runs. Partial retests the rank after each probe. Direct and Full are absent. We fixed this separate protocol internally before drawing any of these cases. Its only population is the original in-distribution consolidation generator with the first EB predictor. The choice of graph and predictor reflects earlier observations.
+
+Each of eight blocks consists of 60 new calibration instances and 48 new targets. We sealed all 480 initial records before calibration and all eight sets of cutoffs before opening targets. Policies in a block share the same reference bounds, predictions and padded witness indices. Grid uses their 58th order statistic as is. Whole buys bisections in descending order of initial index, breaking ties by record number. Partial selects the shallowest record spanning the current upper rank, then the largest upper endpoint, then the smallest record number. Both test the rank before starting. Whole finishes the selected record even if the rank is determined partway through it. Neither stream can see the other's replies.
+
+\paragraph{Evidence and prices.}
+For each calibration reference, probe and target grading reference we check binary integrality, balance, capacities, outsourcing and any imposed mask. We require residuals no larger than $10^{-6}$ with rounded binaries both before and after clipping tiny negative continuous entries to zero. We price the repaired vector and require $U\le 1.01L_{\rm ref}$ without any outward tolerance to promote a calibration witness. Rechecking feasibility to numerical tolerance does not yield an exact mathematical certificate. The solver requests aim to leave 0.75 seconds out of 150 for references and 0.05 out of ten for probes. A returned primal vector must pass checks within the outer clock, including when it arrives inside the margin. The reference lower bound retains the original internal cutoff. A late or inconclusive probe is paid for and moves the procedural search to the right. It does not certify exclusion.
+
+We alternate the priority of the two streams at each paired step on one worker, with Whole first in four blocks and Partial first in the others. The surviving stream finishes alone. Each pays its own startup, decisions, instance reconstruction and fresh calls. For service we balance the six orders within each block, eight occurrences each. Even equal cutoffs get separate runs. The original 30-second first-claim rule applies. We grade after all three services and never use a grading reference in the online decision. The primal rechecks described above do not reconstruct online flows.
+
+For policy $j$ on block $b$ the loss in seconds per job is
+\[
+ L_{bj}=\bar Y_{bj}+(S_b+A_{bj})/48 .
+\]
+Here $S_b$ covers all initial references, features, predictions and witness indexing. $A_{bj}$ is incremental acquisition, zero for Grid. Training is sunk. Model loading, process launch, grading and queueing are outside this price. Allocated worker time includes startup and grading. Compare $S_b/48$ with the 30-second ceiling for a zero-setup policy.
+
+\paragraph{Two comparisons with eight paired units.}
+For each control $j$ use $D_{bj}=L_{bj}-L_{b,\mathrm{Partial}}$. The shared cost cancels. To classify strict wins we add the unrounded recorded scores and acquisition totals as exact binary fractions, then divide by 48. The pilot contributes no observation. For each comparison we require a positive sample mean and at least seven strict wins. A tie is a nonwin. With independent identically distributed blocks the one-sided tail for $w$ wins under a win probability at most $1/2$ is bounded by $\sum_{i=w}^8 {8\choose i}/256$. The bound for seven wins is $9/256$. Requiring both comparisons to pass controls rejection when either component null holds. The two winning sets may differ. This rule establishes neither a positive population mean nor a majority probability of beating both controls on the same draw. The paired $t_7$ intervals are nominal. Common hardware conditions can correlate timings across blocks.
+
+\paragraph{What the eight blocks cost.}
+The panels use W for Whole, P for Partial and G for Grid. Cutoffs are indices from zero to 15, where 15 leaves all arcs free. Calls count probes, and $A$ is total acquisition time in seconds for the entire block. Grid buys zero probes. The last two columns count verified $1\%$ reference vectors among 60 calibration and 48 target instances.
+
+\par\addvspace{7pt}\noindent\begin{minipage}{\linewidth}\centering\small
+\begin{tabular}{@{}rrrrrrrrrrr@{}}
+\toprule
+& & \multicolumn{3}{c}{Index} & \multicolumn{2}{c}{Calls} & \multicolumn{2}{c}{$A$ (s)} & \multicolumn{2}{c}{Verified}\\
+\cmidrule(lr){3-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(l){10-11}
+Block & $S/48$ & W & P & G & W & P & W & P & Cal. & Target\\
+\midrule
+0 & 70.721 & 15 & 15 & 15 & 4 & 7 & 36.676 & 57.428 & 56 & 45\\
+1 & 71.244 & 9 & 9 & 11 & 19 & 11 & 70.979 & 25.970 & 58 & 47\\
+2 & 73.449 & 15 & 15 & 15 & 4 & 19 & 37.258 & 153.521 & 52 & 41\\
+3 & 71.463 & 10 & 10 & 12 & 24 & 13 & 54.941 & 28.008 & 59 & 46\\
+4 & 86.418 & 15 & 15 & 15 & 8 & 26 & 74.117 & 195.933 & 51 & 47\\
+5 & 80.157 & 15 & 15 & 15 & 12 & 12 & 107.142 & 107.345 & 57 & 44\\
+6 & 81.092 & 15 & 15 & 15 & 12 & 15 & 104.878 & 127.330 & 56 & 45\\
+7 & 67.814 & 9 & 9 & 12 & 44 & 20 & 35.019 & 15.036 & 60 & 46\\
+\bottomrule
+\end{tabular}
+\end{minipage}\par\addvspace{7pt}
+
+Service scores, total losses and savings are in seconds per job. Differences use unrounded values. A positive saving favors Partial.
+
+\par\addvspace{7pt}\noindent\begin{minipage}{\linewidth}\centering\small
+\begin{tabular}{@{}rrrrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Mean service score} & \multicolumn{3}{c}{Total loss} & \multicolumn{2}{c}{Saving}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-9}
+Block & W & P & G & W & P & G & W$-$P & G$-$P\\
+\midrule
+0 & 25.407 & 25.383 & 25.462 & 96.892 & 97.301 & 96.183 & $-0.409$ & $-1.118$\\
+1 & 6.800 & 6.796 & 8.328 & 79.523 & 78.581 & 79.572 & 0.942 & 0.991\\
+2 & 25.731 & 25.744 & 25.740 & 99.956 & 102.392 & 99.189 & $-2.436$ & $-3.203$\\
+3 & 8.689 & 8.692 & 11.757 & 81.297 & 80.739 & 83.220 & 0.558 & 2.481\\
+4 & 24.789 & 24.815 & 24.757 & 112.751 & 115.315 & 111.175 & $-2.564$ & $-4.140$\\
+5 & 23.514 & 23.255 & 23.230 & 105.903 & 105.648 & 103.387 & 0.255 & $-2.261$\\
+6 & 26.564 & 26.517 & 26.557 & 109.841 & 110.261 & 107.649 & $-0.421$ & $-2.613$\\
+7 & 6.928 & 7.009 & 11.364 & 75.472 & 75.136 & 79.178 & 0.336 & 4.042\\
+\bottomrule
+\end{tabular}
+\end{minipage}\par\addvspace{7pt}
+
+The four counts in each service cell are GOOD, BAD, ambiguous and uncertified. The last three columns count the target reference vectors compatible with the deployed mask among all pairs with both available. Compatibility alone does not imply that the reference was verified within $1\%$.
+
+\par\addvspace{7pt}\noindent\begin{minipage}{\linewidth}\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Service outcomes} & \multicolumn{3}{c}{Compatible / checked}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Block & W & P & G & W & P & G\\
+\midrule
+0 & 23/0/1/24 & 22/0/1/25 & 22/0/1/25 & 48/48 & 48/48 & 48/48\\
+1 & 47/1/0/0 & 47/1/0/0 & 47/1/0/0 & 46/48 & 46/48 & 47/48\\
+2 & 24/0/0/24 & 24/0/0/24 & 24/0/0/24 & 48/48 & 48/48 & 48/48\\
+3 & 46/0/2/0 & 46/0/2/0 & 46/0/2/0 & 42/48 & 42/48 & 48/48\\
+4 & 30/0/0/18 & 30/0/0/18 & 30/0/0/18 & 48/48 & 48/48 & 48/48\\
+5 & 30/0/0/18 & 29/0/0/19 & 30/0/0/18 & 48/48 & 48/48 & 48/48\\
+6 & 20/0/0/28 & 20/0/0/28 & 19/0/0/29 & 48/48 & 48/48 & 48/48\\
+7 & 47/0/1/0 & 47/0/1/0 & 47/0/1/0 & 46/48 & 46/48 & 48/48\\
+\bottomrule
+\end{tabular}
+\end{minipage}\par\addvspace{7pt}
+
+\paragraph{Why fewer calls took longer.}
+Whole used 127 probes in 521.01 seconds and Partial used 123 in 710.57 seconds, including overhead. The probe calls alone cost 520.89 and 710.41 seconds. Whole recorded 28 hits, 64 exclusions and 35 unresolved calls. Partial recorded 17, 62 and 44. These are procedural outcomes. The extra acquisition cost of Partial was 0.494 seconds per job despite its four fewer calls.
+
+The two queried policies returned equal indices in all eight blocks. A pathwise explanation of the cost difference emerged after observing the logs. In blocks 0, 2, 4, 5 and 6, all three policies returned the unrestricted index. Neither queried policy obtained any hit there. In the notation of EC Section~\ref{ec:misscost}, the pairs $(m,r)$ were $(2,1),(6,1),(8,2),(3,3),(4,3)$. Whole spent $4r$ calls per block and Partial spent $3m+r$. This accounts for 40 versus 79 calls, costing 360.07 versus 641.56 seconds. Among these calls 28 versus 44 were unresolved. The remaining calls across the study cost 160.94 versus 69.01 seconds. We use this decomposition to explain the observed prices, with no change to the two eight-block tests. We do not assume either order could have predicted the replies.
+
+\paragraph{Reference quality and setup.}
+All 480 calibration references supplied checked primal vectors. Five lower bounds exceeded the recomputed upper endpoint by more than one floating-point unit (four by two units and one by five, using the spacing at the upper endpoint). We left those five records at the unrestricted index without probing them. Of the 475 usable brackets, 449 gave an initial $1\%$ witness. The common setup cost averaged 75.295 seconds per target and exceeded 30 in every block. This alone rules out buying the full setup for just 48 jobs at these prices, regardless of which acquisition rule wins. In blocks with unrestricted cutoffs the measured services used full search. No separate zero-setup comparator ran across the study.
+
+\paragraph{Service and the paired decision.}
+Mean first-claim scores for Whole, Partial and Grid were 18.553, 18.526 and 19.649 seconds. After charging acquisition and initial setup, the corresponding losses were 95.204, 95.672 and 94.944. Whole and Partial fixed exactly the same arcs to the same values on all 384 targets. Thus their service score difference reflects separate executions of identical restrictions. Grid matched their masks on 240 targets. Against Grid, Partial's service saving of 1.123 seconds fell short of its 1.850 seconds of acquisition per job. Against Whole, its 0.026 seconds of service saving also fell short of its extra cost. The two nominal intervals in Exhibit~\ref{ex:stopping} include zero. Failure of the joint criterion demonstrates neither that the controls are superior in the population nor that the policies are equivalent.
+
+Of 384 target references, 380 had usable brackets and 361 met the $1\%$ witness check. Whole, Partial and Grid retained 374, 374 and 383 reference vectors. The respective GOOD counts were 267, 265 and 265. Each policy had four ambiguous claims. The uncertified counts were 112, 114 and 114. Solver termination status alone does not determine these counts. In block 4, target 45, Partial returned after 30 seconds but had a valid first claim at 29.991 seconds.
+
+\paragraph{What the penalty hides.}
+The only BAD claim for each policy occurred on target 37 of block 1 (zero-based). The recorded reference endpoints coincide at 11,707.42. Grid fixed 76 arcs. Whole and Partial fixed those plus five others. All three masks contradicted the reference on the same two arcs. At the first claim the restricted lower and upper bounds were $[12{,}044.09,12{,}156.95]$ for Grid and $[26{,}213.49,26{,}429.57]$ for each tighter mask. Both lower bounds exceed $1.02$ times the reference upper bound. Conditional on the recorded bounds, the tighter domain's optimum is at least $26{,}213.49/12{,}156.95>2.15$ times that of Grid. This separates the effect of the five additional fixings taken together from a difference in the timing of claims. It does not identify an individual arc's effect. On the other nine targets where the tighter masks lost a verified reference, their claims were GOOD. One lost vector need not exclude all near-optimal solutions. These post hoc observations do not establish safety. We leave the 30-second penalty unchanged.
+
+\paragraph{Charges and reproducibility.}
+Twelve CPU shards completed without retries. Allocated workers times elapsed shard hours totaled 12.7310 for the references, 0.4482 for the paired calibration streams and 17.1130 for the target triples and their grading. The total for this follow-up was 30.2923 hours, bringing cumulative use to 85.7856 under the revised limit of 117.41. The companion package contains the protocol and a verifier for the compact records. It replays purchases and both stopping rules, then recomputes grades and paired differences from the logged first claims. It cannot independently verify earlier unlogged events, the original continuous flow vectors or elapsed time under another schedule.
 
 \section{What Can Be Guaranteed Before Choosing a Query Order?}\label{ec:recover}
 
