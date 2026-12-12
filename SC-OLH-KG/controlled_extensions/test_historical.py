@@ -165,3 +165,45 @@ class TestHistory(unittest.TestCase):
             h._fair_choice(search, sv, k)
             with self.assertRaises(ValueError):
                 h._fair_choice(search, dict(sv, deployed_policy=[.3]), k)
+
+    def test_core_abstention_must_use_anchor(self):
+        m = h._measure(8000, "audit", 1., .02)
+        anchor = h._measure(8000, "audit", 4., .08)
+        sv = dict(certified=False, selected_slot=None, selected_role="abstained_uncertified",
+                  policy_dim=1, deployed_policy=None, primary_policy=[.2],
+                  shortlist_roles=["primary"], shortlist_policies=[[.2]])
+        audit = dict(sv, primary_audit=m, deployed_audit=None, anchor_audit=anchor,
+                     verif_law_audit=None, status_quo_loss=4.)
+        row = dict(selected_slot="", selected_role=sv["selected_role"], policy_dim="1",
+                   certified_deployed_mc_obj="", deployed_mc_viol_prob="",
+                   status_quo_loss="4", verif_law_mc_viol_prob="")
+        h._core_identity(sv, audit, row)
+        h._core_metrics(self.grid, row, audit)
+        with self.assertRaisesRegex(ValueError, "Operating cost"):
+            h._core_metrics(self.grid, dict(row, status_quo_loss="1"), dict(audit, status_quo_loss=1.))
+        with self.assertRaisesRegex(ValueError, "nomination"):
+            h._core_identity(dict(sv, deployed_policy=[.2]), audit, row)
+        with self.assertRaisesRegex(ValueError, "Unexpected deployed"):
+            h._core_metrics(self.grid, row, dict(audit, deployed_audit=m))
+
+    def test_b1_search_hash_rejected_before_cache_write(self):
+        # Only one synthetic file chain. The other roster keys are inert metadata.
+        for lane in ("b1a", "b1b"):
+            with self.subTest(lane=lane), patch.object(h, "ART", self.folder):
+                root = self.folder / h.B1
+                root.mkdir(exist_ok=True)
+                raw = ("job_id,cell_id,arm\n" + "".join(
+                    f"x{i},x{i},test\n" for i in range(344))).encode()
+                (root / (lane+"_paired_rows.csv")).write_bytes(raw)
+                for stage in ("search", "verify", "audit"):
+                    d = root / "stages" / (lane+"_"+stage)
+                    d.mkdir(parents=True)
+                    rec = dict(idx=0, cell_id="x0", execution_code_sha256=c.SEALED)
+                    if stage != "search":
+                        rec.update(search_receipt_sha256="0"*64)
+                    (d / "000.json").write_bytes(e._json(rec))
+                index = h.Index()
+                with patch.object(h, "FAIR", {lane: e._sha(raw)}), self.assertRaisesRegex(
+                        ValueError, "B1 search provenance"):
+                    h._fair(index, {})
+                self.assertFalse(index.records)
