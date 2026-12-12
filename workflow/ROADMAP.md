@@ -12,3 +12,11 @@ The question is when searching for a different near-optimal witness adds value o
 ## R1 forensic review
 
 All sealed score vectors and first receipts recovered. See [results](03_diagnosis/batch_001_r01_code/results.md). No new charges. Decompose the initial audit into a matched grid measurement, an external topology stress test and a revised, independently checked deliverable. A new rank certificate allows a cheaper exact replay. The prior-art overlap warrants a narrower claim.
+
+## R2 diagnostic freeze
+
+Linked checkout HEAD 4293192c passed two independent local read-only checks for small post hoc experiments. The [review](03_diagnosis/batch_002_r02_code/results.md) specifies accounting and timing limitations. No live runs yet. Check the pre-experiment gate, disjointness, dry runs, charges and calibration barrier at dispatch. Keep sparse or null outcomes in the revision.
+
+## R3 measurements complete
+
+[Results and charges](03_diagnosis/batch_003_r03_code/results.md) reconcile the grid and external experiments. All roster entries are settled. Total 50.94643 of 60 core hours. Keep the negative transfer outcome and stop scientific execution. The delivery task now includes the rank proof, timing sensitivity, discovery endpoints, actual safeguard triggers and secondary shift analysis. Rebuild and independently compare the manuscript and the sanitized packet.

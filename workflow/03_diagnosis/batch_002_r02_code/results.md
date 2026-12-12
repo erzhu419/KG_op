@@ -1,0 +1,9 @@
+# Pilot readiness, 12 December 2026
+
+Revision 4293192ccfd41014fc2be45dd9a1fe0fba44878b. The 35-file deployment matches this revision, SHA-256 of release.json 83ed66fcd00adc6c9399481f0a5f11095a4677f1da4f2ad61ca0c3fc46f2f784. The 8-file sealed solver code signature is unchanged. No uncommitted runner edits. Paper edits and controller files are outside the deployment. The frozen protocol is experiments/POSTSEAL_DIAGNOSTICS.md.
+
+Independent post-build Codex reviewer precedent returned PASS WITH MINOR for these pilots alone, no P0 or P1 code defect. Codex study2 independently passed the frozen interfaces and 192 input identities. Codex receipts and feasibility authored the two workers. I verified the integration and the live resource plan. The three test modules passed twice in 13.65 seconds including interpreter startup. No fitting, predictor restoration or live scientific task. Scheduleurm dry runs on the six CPU nodes gave 32 and 10 workers each (4.533333 and 4.333333 hours reserved). Target reserve expected 2.133333. Across all permitted partitions 13.2 hours is the upper reservation limit on disjoint allocation. No automatic retries.
+
+Retain the minor review conditions. Match the task completion codes AND the receipt and cap before proceeding because success is set before the overrun test. Stop and reconcile failed attempts including missing receipts before further allocation. Reconstruct historic masks using pinned inputs and check counts and witness retention, since the original binary mask vectors were not archived. Preserve the distinction between a first-receipt replay and a full callback replay. Mark the historical and fresh hybrid measurements.
+
+All three research gaps remain open until evaluated. This post-build authorization covers only a small diagnostic test contingent on the controller check. Initial pre-experiment check correctly held for recording a review. No new charge.

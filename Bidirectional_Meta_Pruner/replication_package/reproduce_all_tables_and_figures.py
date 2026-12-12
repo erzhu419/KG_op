@@ -47,6 +47,10 @@ OUT_FIGURES = PKG_DIR / "output_figures"
 EXPECTED_MANIFEST_SHA256 = "51042150103b46ade40d85f88f7fe2c41d825ef191ef1607aeaf263f8b7f4bb8"
 
 REQUIRED_FILES = [
+    "diagnostics.json",
+    "discovery.json",
+    "probe_timing.json",
+    "sioux_topology.json",
     "calibration_indices.json",
     "first_receipts.json",
     "optionc_study2_global_holm_summary.json",
@@ -1085,13 +1089,24 @@ def main() -> None:
     verify_study1_copied_sealed_summaries(args.verify_only)
     from verify_calibration import verify as audit_calibration
     from verify_first_receipts import verify as audit_receipts
+    from verify_probe_timing import verify as audit_timing
+    from verify_rank_ratio import verify as audit_ratio
+    from verify_diagnostics import verify as audit_pilots
+    from verify_discovery import verify as audit_discovery
+    from verify_shift import verify as audit_shift
+    discovery, shift = audit_discovery(), audit_shift()
+    print("  Study 2 discovery times and Study 1 shift:", discovery["n_times"], shift["status"])
     folds = audit_calibration()
     receipts = audit_receipts()
+    timing, ratio, pilots = audit_timing(), audit_ratio(), audit_pilots()
+    print("  EC.12-13 and transfer, rankings:", timing["unchanged_ranks"], ratio["cases"])
+    print("  Follow-up paid hours:", pilots["compute"]["extra_h"])
     print("  EB grid and rank sensitivity, records used:", [r["records_used"] for r in folds.values()])
     print("  Study 2 first receipts:", receipts["quality"], receipts["cs_stops"])
     if not args.verify_only:
         (OUT_TABLES / "posthoc_checks.json").write_text(
-            json.dumps({"calibration": folds, "first_receipts": receipts}, indent=2, allow_nan=False) + "\n")
+            json.dumps({"discovery": discovery, "shift": shift, "calibration": folds, "first_receipts": receipts,
+                        "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots}, indent=2, allow_nan=False) + "\n")
     fig_files = regenerate_figures(args.verify_only)
 
     if args.verify_only:

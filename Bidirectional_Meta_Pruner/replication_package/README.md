@@ -20,7 +20,7 @@ python3 -B reproduce_all_tables_and_figures.py --verify-only
 
 All validation checks use explicit `ValueError` exceptions (zero Python `assert` statements), so running under `PYTHONOPTIMIZE=1` or `python3 -O` cannot weaken or bypass any gate. Running this command from any clean copy of `replication_package/` executes strictly package-relative, fail-closed checks:
 
-1. Verifies all 21 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
+1. Verifies all 25 required data files, the pinned SHA-256 digest of `data/study2_execution_SHA256SUMS.txt`, and **2,131** unique valid SHA-256 manifest entries (the 12 internal worker hostname substrings in receipt filenames were anonymized `worker01..06` while all 2,131 SHA-256 file digests are preserved verbatim).
 2. Recomputes **Table 2** directly from the 48-target Study 2 ID vectors, verifying all **13/13** primary component estimates, $t$-statistics, degrees of freedom (`df = 47` on all 11 paired rows; exact Welch `df` on both interaction rows), and one-sided $p$-values (relative tolerance for tiny $p$-values), all **4** global Holm-adjusted $p$-values, the 10,000-resample target-level bootstrap floor (`4/10,001 = 0.0004`), Welch 95% CIs, and all **4/4** prespecified secondary contrasts (`df = 47`).
 3. Recomputes **Table 3** and **Tables EC.9–EC.10** across all 288 Study 2 evaluation blocks, enforcing exact 10-arm set equality per family before iteration, verifying all **20/20** archive-specific ID $Y_{\mathrm{primary}}$ means, all per-archive ID ($n=48$) and OOD ($n=12$) exact two-sided 95% Clopper–Pearson intervals, fixing intensity means, and `OptSet-Coord-EB+B0` total (`191 GOOD, 0 BAD, 0 AMBIGUOUS, 97 uncertified`).
 4. Audits **Table EC.8** directly against all **6/6** offline calibration diagnostics (`data/stage2_diag/{mmcn_p1,mcnf_b}_archive_{0,1,2}_diag.json`), including offline Archive 2 (`MMCN_P1` Archive 2: `34/60` EB probe improvements).
@@ -37,9 +37,18 @@ replication_package/
 ├── reproduce_all_tables_and_figures.py      # Fail-closed verification (zero asserts), table emission & figure generation
 ├── verify_calibration.py
 ├── verify_first_receipts.py
+├── verify_discovery.py
+├── verify_shift.py
+├── verify_diagnostics.py
+├── verify_probe_timing.py
+├── verify_rank_ratio.py
 ├── generate_figures.py                      # Package-relative vector PDF/PNG generator (Figures 1-3)
 └── data/
     ├── calibration_indices.json
+    ├── diagnostics.json
+    ├── discovery.json
+    ├── probe_timing.json
+    ├── sioux_topology.json
     ├── first_receipts.json
     ├── optionc_study2_global_holm_summary.json
     ├── optionc_study2b_mmcn_confirmation_summary.json
@@ -86,3 +95,16 @@ Run `python3 -O -B verify_first_receipts.py` and `python3 -O -B verify_calibrati
 The first projection names its columns. It preserves the first certificate, reported wall time, controller stop reason, fixed-variable count and witness retention where recorded. The checker reconstructs all primary scores and all paired target vectors. It distinguishes statistical stopping from a deterministic proof with the controller enabled. It tests the one-unit-in-the-last-place reference inversion with both interval endpoints ordered outwards. The means conditional on both arms succeeding are descriptive and outcome-selected.
 
 Each calibration row gives the network, archive, calibration ordinal, source digest, initial witness index, refined index, recorded service seconds and ordered pairs of probe index and result. Index 15 means the full domain. The checker replays bisection and counts retained queries in descending order of initial index with ordinal tie-breaking. It never consults a withheld result in choosing the next query. The certificate minimum uses all outcomes in hindsight and counts whole records. It gives no time guarantee. Recorded seconds on a subset of tasks are a retrospective accounting exercise. Reordering actual solver calls can change their outputs under deadlines. Archive 2 contributed calibration data only.
+
+## Additional diagnostics and their limits
+
+The main command also emits `output_tables/posthoc_checks.json`. The verification-only mode runs the same calculations without writing files. For the corresponding numerical sections run the modules directly with Python 3.10 or newer. The shift audit also needs SciPy.
+
+- `verify_shift.py` uses the two sealed Study 1 summaries for the prespecified secondary spatial shift margins. The paired intervals and one-sided target bounds were chosen after the experiment. Each arm found an acceptable solution in 576 of 576 runs. Global proofs total 104 for the dynamic arm and 576 for cold search.
+- `verify_discovery.py` checks both discovery times for 10 arms in each of 288 blocks against 40 ID vectors and 120 split means. Only two of the 24 MMCN corridor blocks triggered the safeguard. Neither delivered a certificate. The additional certified block had no trigger.
+
+- `verify_probe_timing.py` checks the full 2,665-probe offline timing projection. Each row contains the original record digest and reference lower bound followed by EB, equivariant and LP triples of initial index, final index and ordered probes. A probe stores index, elapsed seconds, outcome, feasible upper bound and lower bound. Discard a late success and every subsequent probe in its search. Late exclusions already take the unresolved branch.
+- `verify_rank_ratio.py` checks the fixed-vector competitive bound in 7,994 tiny cases, counting whole records at equal cost. It also evaluates the six calibrated witness vectors of EC.12. Recorded seconds describe the realized probes. No actual parallel speedup follows from skipping records in a replay.
+- `verify_diagnostics.py` checks the 192 gridded blocks in EC.13, the 60 calibration and 24 evaluation cases on a different topology, and separate follow-up shard charges. Its input contains first claims, bounds, mask checks, arm sharing and explicit source hashes. Table means are computed from unrounded observations. A positive signed difference favors the first named arm. Paired wins count targets after averaging the two archives. The deployment fingerprint identifies the fixed solver inputs. This is a record-level audit. Model fitting, feature extraction, the original solver events and response times cannot be regenerated from this packet.
+
+The gridded control is post hoc. A matching reconstructed mask shares a historical measurement. Remaining calls were timed in a later batch. Original mask bytes were not stored. The external example uses only zero-based endpoints and lengths from the [Sioux Falls network](https://github.com/bstabler/TransportationNetworks/blob/92e7aa569cb0c8836de159f099228b7cdfc50694/SiouxFalls/SiouxFalls_net.tntp) maintained by Transportation Networks for Research. Demands, capacities, costs and OD pairs are synthetic. Both local thresholds default to full search. The three labels share one actual solve per target and provide no comparison of independently timed restrictions.
