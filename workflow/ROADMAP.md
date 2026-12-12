@@ -28,3 +28,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R5 revised after independent reviews
 
 [Receipt checks, decisions and corrections](03_diagnosis/batch_005_r05_code/results.md). The human permission issue is resolved. Check the exact revised packet 82c6623a for the three original ChatGPT groups and a separate Gemini Neon review. Resolve technical defects on the evidence. An objection to flagship novelty or a request for prospective experiments must be recorded even if all narrow factual claims check out.
+
+## R6 decision boundaries
+
+[Two specialized passes, two negative overall decisions, evidence-based changes and remaining risks](03_diagnosis/batch_006_r06_code/results.md). The revised manuscript narrows the claims to decisions on these tested services. Recheck the cost and evidence boundaries on f56aa956. Preserve any rejection. The fixed trials did not compare prospective querying against direct score optimization.
