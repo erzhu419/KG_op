@@ -2,6 +2,142 @@
 
 Paths below are relative to the submitted review branch. Source is included verbatim. Missing input data, deployment files and logs were intentionally excluded. Do not execute these excerpts.
 
+## Paper3_Research_Program/dks_screen/audit_tree.py
+
+SHA-256 39020c556af4e24e13bb750f6be4d5087ada376622aaaf4447ffa31a5e03bbdc
+
+```python
+"""Read-only R22 replay: audit stored colors on R19 P, never generate colors or load D.
+
+Usage: audit_tree.py MANIFEST_DIR PROOF_DIR R22_JSONL START END WORKERS
+The R22 orientation flag is historical evidence, not a result of this check.
+"""
+from ast import literal_eval
+from concurrent.futures import ProcessPoolExecutor
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import socket
+import sys
+import time
+from zipfile import ZipFile
+
+
+MANIFEST = "3f416a96f570d25b81365faff01f1ca09cbca49200e723b095bf892c3e5b0905"
+BOUNDS = "e8173c9f1e17a43a4e766fb557e040e2b8eac1474a2c374d7f3603360a5c8dea"
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def pinned(path, digest):
+    data = path.read_bytes()
+    require(sha256(data).hexdigest() == digest, f"digest mismatch: {path.name}")
+    return data
+
+
+def adjacency(blob, n):
+    # R19 hashes the NPZ container and the original text, not the NPY payload.
+    with ZipFile(BytesIO(blob)) as archive:
+        require(archive.namelist().count("P.npy") == 1, "missing or duplicate P")
+        data = archive.read("P.npy")
+    require(data[:6] == b"\x93NUMPY" and data[6:8] in (b"\x01\0", b"\x02\0"), "NPY format")
+    pos = 10 if data[6] == 1 else 12
+    end = pos + int.from_bytes(data[8:pos], "little")
+    header = literal_eval(data[pos:end].decode("ascii"))
+    require(header == dict(descr="|i1", fortran_order=False, shape=(n, n)), "P layout")
+    p = data[end:]
+    require(len(p) == n*n and set(p) <= {0, 1}, "P entries")
+    require(all(p[i*n+i] == 0 and p[i*n:(i+1)*n] == p[i::n] for i in range(n)), "P symmetry")
+    return [sum(bit << j for j, bit in enumerate(p[i*n:(i+1)*n])) for i in range(n)]
+
+
+def inspect(adj, mask, node, depth=0):
+    """Return the clique upper bound and leaf count using vertex bit masks."""
+    require(type(node) is dict, "node type")
+    if node.keys() == {"colors"}:
+        entries = node["colors"]
+        require(type(entries) is list and len(entries) == mask.bit_count(), "leaf size")
+        classes = {}
+        for v, color in entries:
+            require(type(v) is int and 0 <= v < len(adj) and mask & (1 << v), "leaf vertex")
+            require(type(color) is int and 0 <= color < len(entries), "color")
+            same = classes.get(color, 0)
+            require(not (same & adj[v]), "monochromatic edge")
+            classes[color] = same | (1 << v)
+            mask ^= 1 << v
+        require(not mask, "leaf coverage")
+        return len(classes), 1
+
+    require(depth < 2 and mask and node.keys() == {"order", "parts"}, "split")
+    order, parts = node["order"], node["parts"]
+    vertices = [i for i in range(len(adj)) if mask >> i & 1]
+    vertices.sort(key=lambda i: (mask & adj[i]).bit_count())  # stable ties by ID
+    require(order == vertices and all(type(v) is int for v in order), "partition order")
+    require(type(parts) is list and len(parts) == len(order), "missing branch")
+    bound = leaves = 0
+    for v, child in zip(order, parts):
+        mask ^= 1 << v
+        upper, count = inspect(adj, mask & adj[v], child, depth + 1)
+        bound = max(bound, upper + 1)
+        leaves += count
+    return bound, leaves
+
+
+def audit(args):
+    root, proofs, idx, row, line = args
+    start = time.process_time()
+    old = json.loads(line)
+    key = {field: row[field] for field in ("n", "d", "i", "k")}
+    require(old["idx"] == idx and all(old[f] == v for f, v in key.items()), "receipt identity")
+    require(old["orientation_verified"] is True and old["exclusion"] is True, "R22 status")
+    adj = adjacency(pinned(root / row["file"], row["archive_hash"]), key["n"])
+    require(sum(v.bit_count() for v in adj) == row["pairs"], "edge count")
+    proof = json.loads(pinned(proofs / f"{idx}.proof", old["proof_sha256"]))
+    upper, leaves = inspect(adj, (1 << len(adj)) - 1, proof)
+    need = 3
+    while need <= key["k"]:
+        need = 2 * need + 1
+    require(need == old["need"] and upper == old["clique_upper"] < need, "clique threshold")
+    require(leaves == old["leaves"], "leaf count")
+    # Internal nodes store no root coloring, so only a root leaf can verify it.
+    root_leaf = "colors" in proof
+    require(not root_leaf or upper == old["root_colors"], "root leaf")
+    return dict(idx=idx, **key, need=need, clique_upper=upper, leaves=leaves,
+                verified=True, exclusion=True, root_colors_checked=root_leaf,
+                archive_hash=row["archive_hash"], proof_sha256=old["proof_sha256"],
+                receipt_sha256=sha256(line).hexdigest(), cpu_s=time.process_time()-start)
+
+
+def main():
+    require(socket.gethostname().split(".")[0] in {f"node00{i}" for i in range(1, 7)}, "node")
+    root, proofs, bounds = map(Path, sys.argv[1:4])
+    start, end, workers = map(int, sys.argv[4:])
+    require(0 <= start < end <= 8 and 1 <= workers <= end-start, "shard")
+    manifest = json.loads(pinned(root / "manifest.json", MANIFEST))
+    rows = manifest["rows"][:8]
+    lines = pinned(bounds, BOUNDS).splitlines(keepends=True)
+    require(manifest["valid"] and len(lines) == 8, "roster")
+    require([(r["n"], r["d"], r["i"]) for r in rows] ==
+            [(80, d, i) for d in (25, 50, 75, 90) for i in (1, 2)], "R19 keys")
+    items = [(root, proofs, i, rows[i], lines[i]) for i in range(start, end)]
+    if workers == 1:
+        results = list(map(audit, items))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(audit, items))
+    for result in results:
+        print(json.dumps(result, separators=(",", ":"), allow_nan=False), flush=True)
+    print("DONE audit_tree", start, end, "verified", len(results), flush=True)
+
+
+if __name__ == "__main__":
+    main()
+```
+
 ## Paper3_Research_Program/dks_screen/ingest.py
 
 SHA-256 79c2b720df7b5f622c9eb5a901a2a682bb2505e67a8e3186fd97a09afb2cc43c
@@ -560,7 +696,7 @@ def one(index, archive):
 
 ## Paper3_Research_Program/lag_bounds/test_certificate.py
 
-SHA-256 888b07aa5118475322e6123b10d0443935cea19e2440373879df79051bbac539
+SHA-256 09e85c740f4690e0e11abf7f248470642b183a0fc567d45901d250c164e74816
 
 ```python
 """Deterministic wiring checks, with no real scheduling instances."""
@@ -574,7 +710,7 @@ from certificate import (certify, close_lags, matrices, parse, screen, verify_ro
 
 class Wiring(unittest.TestCase):
     def test_short_violation(self):
-        # Capacity 3, weights (2,2,1,1). The pair fits. The only quartet does not.
+        # Row RHS 3, resource capacity 2. The pair fits the resource but violates the row.
         a, b = np.ones((4, 1), dtype=int), np.array([2])
         with self.assertRaisesRegex(ValueError, 'invalid occupancy'):
             verify_row(a, b, np.array([2, 2, 1, 1]), 3)
@@ -625,15 +761,139 @@ if __name__ == '__main__':
     unittest.main()
 ```
 
+## Paper3_Research_Program/weighted_screen/audit_totals.py
+
+SHA-256 945b2dc18b174ca985bdf8d0188b265dcc00507060f63b174382022802d55f7d
+
+```python
+"""Audit the compact published results, without solving or opening raw tensors."""
+from pathlib import Path
+from hashlib import sha256
+import csv
+import json
+import io
+import lzma
+import re
+import sys
+import tarfile
+
+if not __debug__:
+    raise RuntimeError('Checks require assertions')
+archive = Path(sys.argv[1])
+fingerprint = sha256(archive.read_bytes()).hexdigest()
+assert fingerprint == '16584b2a8eaf5c909223ae18279ac85e35ba1f7b69dca0011361a1429b33b157'
+paper = (20,25,30,40,50,60,70,80)
+extra = (90,120,150,200)
+families = ('FH','CAH','SA','DP_Heuristic')
+densities = (25,50,75,100)
+records = {}
+hashes = {}
+missing = {}
+# The first version repeatedly sought backwards in the small results xz.
+# Only the locked 779104-byte report bundle, never an instance archive.
+with tarfile.open(fileobj=io.BytesIO(lzma.decompress(archive.read_bytes())), mode="r:") as f:
+    names = set(f.getnames())
+    for family in families:
+        for d in densities:
+            for n in paper:
+                basename = (f'Alpha_0_Result_{n}_DP_Cubic.txt' if family == families[-1]
+                            else f'results_{n}.txt')
+                name = f'All_Results/Results_{family}_CI/{d}/'+basename
+                if name not in names or f.getmember(name).size==0:
+                    assert family=='DP_Heuristic' and n in extra, name
+                    missing[name]='absent' if name not in names else 'empty'
+                    continue
+                body = f.extractfile(name).read()
+                hashes[name] = sha256(body).hexdigest()
+                entries = re.findall(r'Instance\s+(\d+), n=(\d+) objects(.*?)(?=Instance\s+\d+,|\Z)',
+                                     body.decode(), re.S)
+                assert [int(e[0]) for e in entries]==list(range(1,11)), (name,len(entries))
+                for i,size,entry in entries:
+                    key=(n,d,int(i))
+                    assert int(size)==n
+                    fields = []
+                    for label in [r'Capacity(?: b)?',r'Selected objects total weight']:
+                        value = re.findall(label+r'[ \t]*=[ \t]*(\d+)[ \t]*\r?$',entry,flags=re.M)
+                        assert len(value)==1,(name,i,label,value)
+                        fields.append(int(value[0]))
+                    bit_row=re.findall(r'(?:Best Optimal Solution [^:\n]+:|Heuristic Optimal Solution x_heuristic:) *([01 ]+)',entry)
+                    assert len(bit_row)==1, (name,i,entry[:320])
+                    bits=bit_row[0].strip().split()
+                    assert len(bits)==n and set(bits)<={'0','1'},(name,i,len(bits))
+                    fields.append(bits.count('1'))
+                    val=re.findall(r'(?:Best Cost = |f\(k\*,r\*\)=)([0-9.]+)',entry) if family in ('DP_Heuristic','FH') else []
+                    if family in ('DP_Heuristic','FH'):
+                        assert len(val)==1 and float(val[0]).is_integer()
+                    fields.append(int(float(val[0])) if val else None)
+                    assert family not in records.setdefault(key,{})
+                    records[key][family]=fields
+
+# Parser kept as in R24, article grid alone. New calculation below.
+from collections import Counter
+root=Path(__file__).resolve().parent
+prev=root.parent/'batch_024_independent_review'
+compact=(prev/'04_classical.csv').read_bytes()
+assert sha256(compact).hexdigest()=='0e7081789b1c06741e94c7e4ec0f97fe810b15e848cb567f466ae5de8c310acb'
+prior={(int(x['n']),int(x['d']),int(x['i'])):x
+       for x in csv.DictReader(io.StringIO(compact.decode())) if x['grid']=='article'}
+hash_prev=json.loads((prev/'05_source_hashes.json').read_bytes())['reports']
+assert len(hashes)==128 and all(hash_prev[k]==h for k,h in hashes.items())
+assert len(prior)==320 and records.keys()==prior.keys()
+def guarantee(n,b,m,t,w):
+    a=max(0,t+m-n)
+    return min(m,max(b//50, a+(b-w+10*(t-a))//50))
+def label(n,b,m,t):
+    if b>=300:return 'single_item_bound'
+    a=max(0,t+m-n)
+    if a>=6:return 'six_selected'
+    if t+4*a>=30:return 'exchange'
+    return 'undecided'
+totals=Counter()
+expanded=[]
+for k,pr in sorted(prior.items()):
+    n,d,i=k
+    b=int(pr['FH'])
+    obs=list(records[k].values())
+    assert len(obs)==4 and all(c==b and 10*t<=w<=min(b,50*t) for c,w,t,_ in obs)
+    lo,hi=min(x[2] for x in obs),max(x[2] for x in obs)
+    assert (lo,hi)==tuple(map(int,(pr['count_min'],pr['count_max'])))
+    row=dict(n=n,d=d,i=i,b=b)
+    for tag,m in [('minimum6',6),('minimum15',15),('all_n',n)]:
+        assert pr[tag]==label(n,b,m,hi)
+        old=guarantee(n,b,m,hi,b)
+        full=max(guarantee(n,b,m,t,w) for _,w,t,_ in obs)
+        assert (old>=6)==(pr[tag]!='undecided') and full>=old
+        for q in sorted(set((6,m))):
+            cols=[b>=50*q,old>=q,full>=q]
+            key=f'{tag}__{q}'
+            if m==n and q==n:continue
+            for suffix,v in zip(('cap','count','total'),cols):
+                totals[key+'__'+suffix]+=v
+            if cols[2] and not cols[1]:print('new W',key,*k)
+        row[tag+'_count']=old
+        row[tag+'_total']=full
+    expanded.append(row)
+assert totals['minimum15__6__count']==260 and totals['minimum15__15__count']==137
+print('keys',len(expanded),'reports',len(expanded)*4)
+print('max single-report guarantee on 15 items increased',sum(x['minimum15_total']>x['minimum15_count'] for x in expanded))
+print(json.dumps(totals,indent=2,sort_keys=True))
+with (root/'03_guarantees.csv').open('w') as stream:
+    w=csv.DictWriter(stream,fieldnames=expanded[0].keys(),lineterminator='\n')
+    w.writeheader()
+    w.writerows(expanded)
+```
+
 ## Paper3_Research_Program/weighted_screen/check_reports.py
 
-SHA-256 230d424d0d966ed640a147b21fe88a97d4dda555dc7c2c702882a3694320a49f
+SHA-256 31e364252eab2c32d0299bbebc18236344bb54f04fc5540a362ee615a1ace866
 
 ```python
 """Reconcile the compact records and independently construct the reverse witnesses."""
 from pathlib import Path
 import csv,json
 from collections import Counter
+if not __debug__:
+    raise RuntimeError('Validation requires assertions')
 base=Path(__file__).parent
 with (base/'04_classical.csv').open() as infile:
     raw=list(csv.DictReader(infile))
@@ -662,6 +922,9 @@ for key,m0 in [('minimum6',6),('minimum15',15),('all_n',None)]:
             count+=1
         if a>=6 or b>=300:
             upper+=1
+        label = ('single_item_bound' if b>=300 else 'six_selected' if a>=6 else
+                 'exchange' if t+4*a>=30 else 'undecided')
+        assert x[key]==label
         if x[key]!='undecided':
             assert a>=6 or b>=300 or 10*(t-a)>=50*(6-a)
             both+=1

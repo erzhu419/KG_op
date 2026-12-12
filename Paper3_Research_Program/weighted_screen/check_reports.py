@@ -2,6 +2,8 @@
 from pathlib import Path
 import csv,json
 from collections import Counter
+if not __debug__:
+    raise RuntimeError('Validation requires assertions')
 base=Path(__file__).parent
 with (base/'04_classical.csv').open() as infile:
     raw=list(csv.DictReader(infile))
@@ -30,6 +32,9 @@ for key,m0 in [('minimum6',6),('minimum15',15),('all_n',None)]:
             count+=1
         if a>=6 or b>=300:
             upper+=1
+        label = ('single_item_bound' if b>=300 else 'six_selected' if a>=6 else
+                 'exchange' if t+4*a>=30 else 'undecided')
+        assert x[key]==label
         if x[key]!='undecided':
             assert a>=6 or b>=300 or 10*(t-a)>=50*(6-a)
             both+=1

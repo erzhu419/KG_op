@@ -9,7 +9,7 @@ from certificate import (certify, close_lags, matrices, parse, screen, verify_ro
 
 class Wiring(unittest.TestCase):
     def test_short_violation(self):
-        # Capacity 3, weights (2,2,1,1). The pair fits. The only quartet does not.
+        # Row RHS 3, resource capacity 2. The pair fits the resource but violates the row.
         a, b = np.ones((4, 1), dtype=int), np.array([2])
         with self.assertRaisesRegex(ValueError, 'invalid occupancy'):
             verify_row(a, b, np.array([2, 2, 1, 1]), 3)

@@ -6,16 +6,16 @@ Three bounded screens were run on public benchmarks. None establishes a solver i
 
 Source DOI 10.4230/LIPIcs.CP.2026.50, Table 4 and Zenodo DOI 10.5281/zenodo.20044686. Purposive selection of all five UBO200 instances, the first two UBO500 by ID and the only non-unit UBO1000 case in that table. Predeclared metric equals the best slice lower bound minus the largest of Table 4, critical path, resource cliques, lag cliques and associated window bounds. The threshold was valid certificates for all, at least two strictly positive increments spanning two sizes and strictly positive median across eight. The other published lower bound was added after the screen and was never part of the primary contrast.
 
-| Case | Table 4 | Resource | Lag clique | Window | Slices | Primary Δ | Other published LB |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| UBO200 #3 |531|614|625|625|625|0|542|
-| UBO200 #4 |583|583|600|600|600|0|605|
-| UBO200 #5 |533|550|562|562|562|0|559|
-| UBO200 #6 |558|558|569|569|570|1|569|
-| UBO200 #8 |559|587|615|615|621|6|583|
-| UBO500 #3 |1260|1260|1319|1319|1319|0|1260|
-| UBO500 #4 |1259|1311|1420|1420|1438|18|—|
-| UBO1000 #6 |2315|2368|2420|2420|2420|0|2329|
+| Case | Table 4 | Path | Resource | Lag clique | Window | Slices | Primary Δ | Other published LB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| UBO200 #3 |531|290|614|625|625|625|0|542|
+| UBO200 #4 |583|377|583|600|600|600|0|605|
+| UBO200 #5 |533|344|550|562|562|562|0|559|
+| UBO200 #6 |558|412|558|569|569|570|1|569|
+| UBO200 #8 |559|404|587|615|615|621|6|583|
+| UBO500 #3 |1260|842|1260|1319|1319|1319|0|1260|
+| UBO500 #4 |1259|812|1311|1420|1420|1438|18|1260|
+| UBO1000 #6 |2315|1354|2368|2420|2420|2420|0|2329|
 
 The slice improvement sums to 557 versus Table 4 and 25 versus the primary control. Three positive and five tied, median zero, so we stopped this approach. The weighted reference checker must inspect all relevant feasible prefixes, not only size rhs+1. The weighted row itself was validated. All six scheduler records remained failed with exit code unknown, after a missing completion marker. Each of the eight child processes returned 0 with a matching proof digest. Child CPU sum was 6.436273 s. Only artifact-level evidence exists for these cases. Wrapper success, search speed and new records are unproved.
 
@@ -51,3 +51,48 @@ Let n be the number of items, b the capacity, t the largest cardinality of any r
 ## Scope limitations
 
 The code snapshot includes the scheduled methods and weighted screen logic. It omits raw benchmark archives, solution vectors, color trees, server logs, identifying information and deployment files. Treat explicit aggregates as reported results and distinguish what can be reconstructed from this packet from facts that require the omitted artifacts. Do not infer or grant live experiment authorization.
+
+## Corrections and evidence limitations
+
+
+The updated table restores the eight critical paths from R12, in original order. No path exceeds the former matched comparison. The signed sum remains 25 with three gains and median zero. Keep six failed outer statuses, eight child return codes of zero and matching digests. A clean launch is unproven.
+
+For context, add the best value among [Tables 2, 3 and 4](https://arxiv.org/pdf/2602.15635#page=15) and [the budgeted Table 6](https://drops.dagstuhl.de/storage/00lipics/lipics-vol379-cp2026/html/LIPIcs.CP.2026.50/LIPIcs.CP.2026.50.html). In particular UBO200 #4 has 605, UBO500 #4 has 1260. Slices exceed the eight published values in sum by 448. Adding these rows to the original primary maximum gives 0, −5, 0, 1, 6, 0, 18, 0. This secondary comparison sums to 20 and also fails. It must not replace the frozen test or establish records.
+
+## Independent check of the actual stored coloring trees
+
+All four scheduler jobs finished done. Exactly eight retained proofs, using the graph P only, supplied bounds 9, 9, 15, 15, 25, 26, 34, 30. Each is strictly below its threshold. In particular, all 269 leaves in the stored tree for 90/2 were checked. Its 36-color heuristic at the root is not in the tree and was not reconstructed. The replay checked original digest, symmetry, branch completeness, suffix neighbors, monochromatic edges and leaf counts. No new coloring or clique search. It uses the R22 orientation result, without recomputing D. No claim of this full identity on all twelve inputs. A cap of 30 does not imply existence of a 30-clique.
+
+The independent checker was separately reviewed on d14514fe49951e8ba6efda97b8c9c208e7f4b676, PASS with zero P0/P1. The isolated, 129-line, read-only checker cleared the controller check. Nodes 001–006 verified the input hashes. Scheduler picked four available nodes with two single-thread workers per shard and zero VRAM. The receipt diagnostics are summarized below. Worker time sums to 0.07657918 CPU seconds, excluding startup. This is proof verification, charged separately from any solver pilot.
+
+## Weight metadata and bounds
+
+Source is the [authors' version 1 report bundle](https://doi.org/10.17632/y28j8mgf8k.1), 779104 bytes. The 128 article-grid report files match all previous digests. Count t from a selected vector and reported total weight W are checked in all 1280 reports. No full cubic tensor or individual weight vector is read. The 160 supplementary identifiers remain outside the grid.
+
+Suppose n items have weights between 10 and 50 inclusive. Consider an arbitrary m-set S. Let T be a reported feasible selection of t items, total W and capacity b. At least a = max(0,t+m−n) items are common. Any a of them weigh at most W−10(t−a). Adding q−a items from S therefore fits whenever q≥a and W−10(t−a)+50(q−a)≤b. All q≤a also fit as subsets of the a common items. Thus S has a feasible subset of at least
+
+    g = min(m, max(floor(b/50), a + floor((b−W+10(t−a))/50)))
+
+items. Replacing W by b gives the count-only guarantee along with the weight limits. The expression is sharp for a single report specified only through n,m,b,t,W. Choose exactly a items of T in S and allocate weight min(50a,W−10(t−a)) to them. Allocate the remaining weight to T outside S. Both assignments lie within the bounds since 10t≤W≤50t. Give every other item weight 50. The cheapest q>a items in S now weigh min(50q,W−10(t−a)+50(q−a)). This witness need not reproduce several reported supports jointly.
+
+| Guaranteed event | Only b and upper weight | Also count and lower weight | Also each W, best single report |
+|---|---:|---:|---:|
+| All six fit on any six | 250 | 250 | 250 |
+| At least six fit on any fifteen | 250 | 260 | 260 |
+| All fifteen fit on any fifteen | 125 | 137 | 137 |
+| Some six fit among all n | 250 | 317 | 317 |
+
+audit_totals.py explicitly forbids optimized Python, validates the archived exclusion labels and uses every one of the four reports separately. No extra guarantee on the 15-set follows from W on this grid beyond the count test. No assertion that these summaries certify actual item weights. The 137 nested exclusions include twelve beyond the trivial capacity threshold. One has t=n. There are still 60 unresolved cases for the five-item premise. These are neither successes nor validated candidates. All 40 instances at n=80 already fail that premise. Preserve R24 unchanged.
+
+The derived guarantees.csv gives per-key lower bounds, no selected vectors. The count columns already assume weight bounds. The total columns additionally use each individual reported weight. The accompanying audit_totals.py uses the original compact inputs in its original directory structure. This export is for static review without these inputs.
+
+|Density|ID|Required|Bound|Leaves|Tree SHA-256|
+|---|---|---|---|---|---|
+|25|1|63|9|1|b15363b5a270bc81d5a656ee9aab4551c312a7cdc2e50e99844e412a768c3e3d|
+|25|2|127|9|1|4ec5b51b82916dcf6d14098b66087ae9b580e5acc72754d65607a2ca89a7806e|
+|50|1|127|15|1|2bdecfb630e9354554935dc8ccf769ad28e094ce834aacd6c8e117e607bbbc30|
+|50|2|63|15|1|7b33ffcb5be92455493919879b6f2d0f0a4c15656e68fc70ce2a7d1dde3461a1|
+|75|1|63|25|1|6541f82f658978892d8b71138b9f1491d5a7ab25aa43f6c42774a5b3c94a899b|
+|75|2|63|26|1|3f2549f5c59056db99f4bca05988a681bcaedac697b2cae5de6aac9cf84c2f82|
+|90|1|127|34|1|3aed4ff88e367aef200a62c6ebc9d3c7e16a2a61b8ac23bdefa986fd4c89659e|
+|90|2|31|30|269|f79a90d8a40da0bc62f440a20813b08ad248ddcfa7243311ac65ab1421faca1d|
