@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import process_time
 import unittest
+from unittest.mock import patch
+import native
 
 import numpy as np
 
@@ -101,6 +103,26 @@ class TestControls(unittest.TestCase):
                     self.assertEqual([counts[k] for k in ('and2','and3','monotone2','monotone3')],
                                      [6,4,12,12])
 
+    def test_zero_time_presolve_incumbent(self):
+        real = native._left
+        def zero_on_mip(end, where):
+            return 0.0 if where=='start' else real(end,where)
+        with TemporaryDirectory() as folder, patch.object(native,'_left',zero_on_mip):
+            for mode in ('native','conditional'):
+                path = Path(folder)/mode
+                out = evaluate(*small(),mode=mode,deadline=process_time()+4,statistics=path)
+                self.assertEqual(out['score'],20)
+                self.assertEqual(out['bits'],(1,1,1,0))
+                self.assertEqual(out['status'],'timelimit')
+                self.assertFalse(out['mip_finished'])
+                self.assertIsNone(out['reported_dual'])
+                report = out['flower']
+                self.assertIn(report['stage'],range(3,9))
+                self.assertIsNone(report['counts'])
+                self.assertEqual(report['unavailable'],'before_solving')
+                with self.assertRaises(ValueError):
+                    flower_counts(path.read_bytes())
+
     def test_why_ordinary_and_is_insufficient(self):
         # Carrier u first, ten endpoints arranged in five pairs. K=5.
         # Nonzero z for all pairs of a paid triple, nonzero y only if paid.
@@ -114,6 +136,29 @@ class TestControls(unittest.TestCase):
         self.assertGreater(y,z)
         # Ordered envelope at u is at most min(4u,(5-u)/2).
         self.assertGreater(5*y,F(20,9))
+        items = range(11)
+        paid = {(0,k,k+1) for k in range(1,11,2)}
+        pairs = {pair for t in paid for pair in combinations(t,2)}
+        def mass(key):
+            if not key:
+                return F(1)
+            if len(key)==1:
+                return x
+            if len(key)==2:
+                return z if key in pairs else 0
+            return y if key in paid else 0
+        missing = 0
+        for r in range(4):
+            for key in combinations(items,r):
+                if r>=2:
+                    self.assertTrue(max(0,r*x-(r-1))<=mass(key)<=x)
+                if r==3:
+                    missing += sum(mass(key)>mass(p) for p in combinations(key,2))
+                    continue
+                children = [mass(tuple(sorted(key+(k,)))) for k in items if k not in key]
+                # At unit weights the count row implies every ordinary cover.
+                self.assertLessEqual(sum(children),(5-r)*mass(key))
+        self.assertEqual(missing,15)
 
     def test_refuse_bad_contract(self):
         with self.assertRaises(ValueError):

@@ -7,7 +7,7 @@ import unittest
 
 from pyscipopt import Model, SCIP_PARAMSETTING
 
-from stats import flower_config, flower_counts, flower_report
+from stats import stage_counts, flower_config, flower_counts, flower_report
 
 
 def fixture(freq=1, scan=True, rounds=True):
@@ -102,6 +102,23 @@ class TestFlower(unittest.TestCase):
             flower_report(model, snapshot, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_missing_separator_only_at_pre_solving_time_limit(self):
+        t = dict(status={'status':'time limit reached'},timing={},origprob={})
+        blob = json.dumps(t)
+        self.assertIsNone(stage_counts(blob,5,'timelimit'))
+        for stage, status in ((5,'optimal'),(9,'timelimit'),(10,'optimal'),(2,'timelimit')):
+            with self.assertRaises(ValueError):
+                stage_counts(blob,stage,status)
+        for item in ({},dict(t,separator=None),dict(t,separator={'plugins':{}}),
+                     dict(t,status={'status':'optimal'})):
+            with self.assertRaises(ValueError):
+                stage_counts(json.dumps(item),5,'timelimit')
+        self.solve()
+        t = json.loads(self.path.read_bytes())
+        del t['separator']['plugins']['flower']
+        with self.assertRaises(ValueError):
+            stage_counts(json.dumps(t),10,'optimal')
+
     def test_bad_rows_and_pool_only(self):
         _, report = self.solve()
         table = json.loads(self.path.read_bytes())
@@ -110,7 +127,7 @@ class TestFlower(unittest.TestCase):
         row.update(cuts_added_via_pool=1, cuts_applied=0,
                    cuts_applied_via_pool=0, cuts_applied_direct=0)
         self.assertEqual(flower_counts(json.dumps(table))['cuts_applied'], 0)
-        for key, value in (('calls', False), ('cuts_found', -1), ('cuts_applied', 1),
+        for key, value in (('cutoffs',row['calls']+1), ('calls', False), ('cuts_found', -1), ('cuts_applied', 1),
                            ('root_calls', report['counts']['calls']+1)):
             with self.subTest(key=key):
                 old, row[key] = row[key], value
