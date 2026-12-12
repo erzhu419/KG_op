@@ -474,6 +474,37 @@ def bad_claims(data):
     return result
 
 
+def price_envelope(lines):
+    """Strict wins on every open price interval and its endpoints."""
+    knots = sorted({Fraction(0)} | {-a/b for pairs in lines.values()
+                                   for a, b in pairs if b and -a/b > 0})
+    prices = knots + [(a+b)/2 for a, b in zip(knots, knots[1:])] + [knots[-1]+1]
+
+    def wins(price):
+        masks = {k: {j for j, (a, b) in enumerate(pairs) if a+b*price > 0}
+                 for k, pairs in lines.items()}
+        masks["simultaneous"] = set.intersection(*masks.values())
+        return {k: len(value) for k, value in masks.items()}
+
+    counts = [wins(p) for p in prices]
+    return dict(max_strict_wins={k: max(row[k] for row in counts) for k in counts[0]},
+                at_one_percent=wins(Fraction(1, 100)), at_zero=wins(0), at_full=wins(1))
+
+
+def price_sensitivity(data):
+    """Post hoc common multiplier on the observed incremental fee only."""
+    lines = {k: [] for k in CONTROLS}
+    for b, cal in enumerate(data["cal"]):
+        rows = data["targets"][48*b:48*(b+1)]
+        service = {k: sum(Fraction(row["arms"][k]["score_s"]) for row in rows) for k in ARMS}
+        fees = {k: Fraction(cal["arms"][k]["wall_sec"]) for k in ARMS}
+        for k in CONTROLS:
+            lines[k].append(((service[k]-service["partial"])/48, (fees[k]-fees["partial"])/48))
+    return dict(price_envelope(lines), per_job_lines_s={
+        k: [dict(service=float(a), incremental=float(b)) for a, b in pairs]
+        for k, pairs in lines.items()})
+
+
 def inversion_sensitivity(data, contrasts):
     """Post hoc index calculation, with no new probe or service outcomes.
 
@@ -517,6 +548,7 @@ def diagnostics(data):
                         inversion_in_upper_ulps=inverted)
     out["posthoc_no_hit_counts"] = no_hit_counts(data["refs"], data["cal"])
     out["posthoc_bad_claims"] = bad_claims(data)
+    out["posthoc_common_price"] = price_sensitivity(data)
     for k in ARMS:
         out[k+"_grades_after_reference_loss"] = dict(Counter(
             r["arms"][k]["primary_quality_label"] for r in data["targets"]

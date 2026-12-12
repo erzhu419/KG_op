@@ -122,12 +122,29 @@ class VerifyBlocks(unittest.TestCase):
         for change in (dict(status="Optimal"), dict(wall_sec=30.001)):
             self.assertRaises(ValueError, v.service, row, dict(arm, **change), arm["idx"])
 
+    def test_price_envelope_ties_and_interior(self):
+        f = Fraction
+        a = [(f(1), f(-1)), (f(-1), f(1)), (f(0), f(0))]
+        b = [(f(-1), f(2)), (f(-2), f(1)), (f(-1), f(0))]
+        result = v.price_envelope({"a": a, "b": b})
+        self.assertEqual(result["at_full"], {"a": 0, "b": 1, "simultaneous": 0})
+        self.assertEqual(result["max_strict_wins"], {"a": 1, "b": 2, "simultaneous": 1})
+        # A narrow open interval gives a strict win on both. A tie never does.
+        delta = f(1, 2**70)
+        result = v.price_envelope({"a": a[:1], "b": [(delta-1, f(1))]})
+        self.assertEqual(result["max_strict_wins"]["simultaneous"], 1)
+        self.assertEqual(result["at_full"]["simultaneous"], 0)
+
     def test_frozen_bad_severity_and_counts(self):
         result = v.verify_file(include_diagnostics=True)
         self.assertFalse(result["joint_repeatable_saving"])
         self.assertEqual([result["contrasts"][k]["wins"] for k in ("whole", "grid")], [4, 3])
         d = result["diagnostics"]
         self.assertEqual(len(d["posthoc_bad_claims"]), 1)
+        prices = d["posthoc_common_price"]
+        self.assertEqual(prices["max_strict_wins"], {"whole": 5, "grid": 5, "simultaneous": 4})
+        self.assertEqual(prices["max_strict_wins"], prices["at_one_percent"])
+        self.assertEqual(prices["at_full"], {"whole": 4, "grid": 3, "simultaneous": 3})
         diagnostic = d["posthoc_index_sensitivity"]
         self.assertEqual(diagnostic["blocks"], [0, 2, 4])
         self.assertEqual([x["hypothetical_index"] for x in diagnostic["rows"]], [11, 5, 12, 6, 2])

@@ -106,7 +106,7 @@ Sequential probes & 3.3 & 21 & 27.08 & 6.03 & 58.66 & 46 / 1\\
 \bottomrule
 \end{tabular}
 \end{minipage}\par\addvspace{7pt}
-Each policy had one ambiguous claim. Loss is mean $Y$ plus $(S+\text{Cost})/48$. Both bisections gave identical masks and grades. They retained 41 of 48 reference vectors versus 44 for direct. Only 47 vectors met the $1\%$ test. Losing one vector need not exclude all near optima. Sequential probes touched 11 records. The $188.46$ seconds saved in acquisition outweighed the $0.052$ second increase in mean service score.
+Each policy had one ambiguous claim. Loss is mean $Y$ plus $(S+\text{Cost})/48$. Both bisections gave identical masks and grades. They retained 41 of 48 reference vectors versus 44 for direct. Only 47 vectors met the $1\%$ test. Losing one vector need not exclude all near optima. Sequential probes touched 11 records. Relative to full bisection they saved $188.46$ seconds in total, or $3.926$ per job, against $0.052$ more in service per job.
 
 Acquisition accounted for $24.45$ of the $25.91$ seconds saved per job over direct minimization. Direct used no inward cost margin and rechecked the primal vector. Bisection used the solver's incumbent cost. Of 51 direct calls reporting optimality, 27 failed the cost check by 1 to 65 floating-point units. The cutoff of 4.4 depends on those choices (EC Section~\ref{ec:prospective}). With acquisition costs fixed, even free service would leave direct behind.
 
@@ -135,4 +135,4 @@ Differences are control minus Partial in seconds per job. The first two columns 
 
 Our rule required a positive mean saving and at least seven strict wins against each control. Neither comparison passed (Exhibit~\ref{ex:stopping}). Whole and Partial chose identical cutoffs. Partial used 123 probes to Whole's 127 but paid 189.56 seconds more. In five blocks all policies reverted to full search. Partial explored more records before finishing any and spent 79 probes to Whole's 40 there (EC Sections~\ref{ec:misscost} and~\ref{ec:blocks}). Initial setup alone exceeded 30 seconds per job in every block.
 
-The only incorrect claim under each policy occurred on the same target. All scored 30 seconds, yet Grid's objective exceeded the reference by $3.84\%$ versus $125.75\%$ for the two tighter masks. Their restricted lower bound exceeded twice Grid's incumbent cost. The penalty conceals the size of the error.
+Each policy had four ambiguous claims. The one BAD claim per policy arose on the same target. All scored 30 seconds, yet Grid's objective exceeded the reference by $3.84\%$ versus $125.75\%$ for the two tighter masks. Their restricted lower bound exceeded twice Grid's incumbent cost. The penalty conceals the size of the error.
