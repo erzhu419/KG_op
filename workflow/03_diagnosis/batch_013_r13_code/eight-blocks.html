@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paper 2 · 八批配对实测与增量费用</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f2;--ink:#172b33;--soft:#52646c;--rule:#cbd2d1;--win:#006e62;--lose:#aa4721;--accent:#164f82;--surface:white}
+@media(prefers-color-scheme:dark){:root{--bg:#131c21;--ink:#edf3f5;--soft:#b1bfc3;--rule:#415159;--win:#69cfbc;--lose:#ffaa84;--accent:#8fc3ff;--surface:#1b272e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:930px;padding:28px min(5vw,42px) 40px;margin:auto}h1{margin:5px 0 8px;font-size:clamp(23px,4vw,32px);line-height:1.35;letter-spacing:-.02em}
+p{margin:8px 0}small,footer,.muted{color:var(--soft);font-size:14px}.kicker{color:var(--accent);font-size:13px;letter-spacing:.09em;font-weight:700}
+.controls{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:14px 19px;margin:20px 0}
+label,.inputs,.box{display:flex;align-items:center;gap:12px;flex-wrap:wrap}label{justify-content:space-between;font-weight:600}.inputs{margin:10px 0}
+input{accent-color:var(--accent);min-width:110px;flex:1}button{padding:6px 12px;cursor:pointer;border:1px solid var(--rule);border-radius:7px;color:var(--accent);background:var(--surface);font:inherit;font-size:14px}
+strong{font-weight:650}.box{gap:4px 25px}#price{color:var(--accent)}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:15px;table-layout:fixed}caption{text-align:left;font-weight:600;padding-bottom:6px}
+td,th{padding:9px 4px;border-bottom:1px solid var(--rule)}th{font-weight:600}th[scope=row]{font-weight:500}tbody tr:hover{background:var(--surface)}.ct{width:18%;text-align:center}.bl{width:17%}.delta{width:32.5%}
+.num{width:64px;text-align:right;font-weight:600}.pair{display:flex;align-items:center;gap:8px}.track{height:24px;position:relative;flex:1;background:linear-gradient(90deg,transparent calc(50% - .5px),var(--rule) calc(50% - .5px),var(--rule) calc(50% + .5px),transparent calc(50% + .5px))}.bar{position:absolute;top:6px;height:12px;border-radius:2px;background:currentColor}
+.pos{color:var(--win)}.neg{color:var(--lose)}.legend{margin:10px 0;color:var(--soft);font-size:14px}footer{border-top:1px solid var(--rule);padding-top:8px;margin-top:16px}
+@media(max-width:600px){main{padding:18px 12px}td,th{padding:8px 2px}table{font-size:12px}.track{min-width:22px}.num{width:60px}.pair{gap:3px}.controls{padding:12px}.ct{width:16%}.bl{width:18%}.delta{width:33%}.muted,footer,.legend{font-size:13px}}
+@media print{.inputs{display:none}main{padding:0}body{font-size:13px}*{print-color-adjust:exact}}
+</style>
+<main>
+<div class="kicker">PAPER 2　/　MMCN_P1　/　档案 0</div>
+<h1>逐探针检查能省下多少时间？</h1>
+<p>原价下，对整记录赢 4 批，对零探针赢 3 批。预设规则要求两项比较各自平均节省为正，且各赢至少 7 批。每批共用 60 个校准样本，随后对 48 个目标分别计时。</p>
+<section class="controls" aria-label="增量采购价格"><label for="p">增量费用占实测值的比例 <output id="price" for="p">100% · 原价实测</output></label>
+<div class="inputs"><input type="range" min="0" max="100" value="100" step="1" id="p" disabled><button data-val="0" disabled>免费</button><button data-val="1" disabled>1%</button><button data-val="100" disabled>恢复原价</button></div>
+<div class="box" id="totals" aria-live="polite"><span>对整记录胜 <strong>4/8</strong> · 平均 −0.467 秒</span><span>对零探针胜 <strong>3/8</strong> · 平均 −0.728 秒</span><span>同时胜 <strong>3/8</strong></span></div>
+<p class="muted">两种探针法的增量费用按同一比例调整，包括调用开销。固定首证得分和公共费用，低于原价的情形均为事后换算。</p></section>
+<table><caption>逐探针相对各对照的每单节省（秒）</caption>
+<thead><tr><th class="bl">批次</th><th class="ct">调用次数<br>整 / 逐</th><th class="delta">对整记录</th><th class="delta">对零探针</th></tr></thead>
+<tbody id="rows"><tr><th scope="row">0 全搜</th><td class="ct">4 / 7</td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:45.45668001648866%;width:4.543319983511335%"></i></span><span class="num">−0.409</span></div></td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:37.57815580013104%;width:12.421844199868953%"></i></span><span class="num">−1.118</span></div></td></tr><tr><th scope="row">1 有限制</th><td class="ct">19 / 11</td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:10.467580729164183%"></i></span><span class="num">+0.942</span></div></td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:11.013695441997024%"></i></span><span class="num">+0.991</span></div></td></tr><tr><th scope="row">2 全搜</th><td class="ct">4 / 19</td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:22.935215864520245%;width:27.064784135479755%"></i></span><span class="num">−2.436</span></div></td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:14.408917937220792%;width:35.59108206277921%"></i></span><span class="num">−3.203</span></div></td></tr><tr><th scope="row">3 有限制</th><td class="ct">24 / 13</td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:6.201057401658208%"></i></span><span class="num">+0.558</span></div></td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:27.567786977764356%"></i></span><span class="num">+2.481</span></div></td></tr><tr><th scope="row">4 全搜</th><td class="ct">8 / 26</td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:21.508369698723843%;width:28.491630301276157%"></i></span><span class="num">−2.564</span></div></td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:3.9970657788217068%;width:46.00293422117829%"></i></span><span class="num">−4.140</span></div></td></tr><tr><th scope="row">5 全搜</th><td class="ct">12 / 12</td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:2.8318799260348353%"></i></span><span class="num">+0.255</span></div></td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:24.877445491168785%;width:25.122554508831215%"></i></span><span class="num">−2.261</span></div></td></tr><tr><th scope="row">6 全搜</th><td class="ct">12 / 15</td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:45.3236115121938%;width:4.676388487806199%"></i></span><span class="num">−0.421</span></div></td><td><div class="pair neg"><span class="track" aria-hidden="true"><i class="bar" style="left:20.97055947546053%;width:29.02944052453947%"></i></span><span class="num">−2.613</span></div></td></tr><tr><th scope="row">7 有限制</th><td class="ct">44 / 20</td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:3.729491357915794%"></i></span><span class="num">+0.336</span></div></td><td><div class="pair pos"><span class="track" aria-hidden="true"><i class="bar" style="left:50%;width:44.91480472540759%"></i></span><span class="num">+4.042</span></div></td></tr></tbody></table>
+<div class="legend"><b class="neg">向左 − 更慢</b>　<b class="pos">向右 + 更快</b>　两列共用 ±4.5 秒刻度。全搜指三种策略都没有缩小搜索范围。</div>
+<p>第 2、4、5 批即使免收探针费也赢不了零探针。对整记录，第 2、4 批一直落后，第 0 和 7 批所需的折扣又互相冲突。两项比较各自最多赢 5 批，最多在同样的 4 批中同时胜出。</p>
+<footer>三者都要先付参考求解和预测费，平均 75.295 秒/单，在配对差中抵消。只评第一次声明。审计通过就计首证时间，判错、模糊或没有声明均计 30 秒。胜负按未舍入值计算，表中显示三位小数，近零时保留五位。<br>数据来自论文 EC.9.7 的八批实测及复现包中的 block_checks.json。仅适用于这一个网络与预测器。</footer>
+</main><script>
+const series=[{"b":0,"full":true,"wp":[4,7],"d":[[0.023422148156290252,-0.4323209466723104],[0.07844256384608646,-1.1964085418342922]]},{"b":1,"full":false,"wp":[19,11],"d":[[0.004411877947859466,0.937670387676917],[1.532281002883489,-0.5410484131037568]]},{"b":2,"full":true,"wp":[4,19],"d":[[-0.013699231708111862,-2.422131340485066],[-0.004849253493982057,-3.198348132156146]]},{"b":3,"full":false,"wp":[24,13],"d":[[-0.003009778098203242,0.561104944247442],[3.0646021825183802,-0.5835013545195883]]},{"b":4,"full":true,"wp":[8,26],"d":[[-0.02640355781962474,-2.537843169295229],[-0.05832444131374359,-4.081939638592303]]},{"b":5,"full":true,"wp":[12,12],"d":[[0.2590913716315602,-0.004222178288425009],[-0.02467751867758731,-2.236352387117222]]},{"b":6,"full":true,"wp":[12,15],"d":[[0.04687089577782899,-0.4677458596803869],[0.040058511697376765,-2.6527081589059285]]},{"b":7,"full":false,"wp":[44,20],"d":[[-0.08066808804869652,0.41632231026111793],[4.35557420947589,-0.31324178418920684]]}];
+function signed(x){return (x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(Math.abs(x)<.0005?5:3)}
+function cell(x){return '<td><div class="pair '+(x<0?'neg':'pos')+'"><span class="track" aria-hidden="true"><i class="bar" style="left:'+(50+Math.min(0,x)*50/4.5)+'%;width:'+Math.abs(x)*50/4.5+'%"></i></span><span class="num">'+signed(x)+'</span></div></td>'}
+function panel(pct){
+ const values=series.map(r=>r.d.map(([a,m])=>a+m*pct/100));
+ const wins=[0,1].map(j=>values.filter(x=>x[j]>0).length);
+ const both=values.filter(x=>x[0]>0&&x[1]>0).length;
+ const av=[0,1].map(j=>values.reduce((s,x)=>s+x[j],0)/8);
+ const totals=['对整记录','对零探针'].map((n,j)=>'<span>'+n+'胜 <strong>'+wins[j]+'/8</strong> · 平均 '+signed(av[j])+' 秒</span>').join('')+'<span>同时胜 <strong>'+both+'/8</strong></span>';
+ const rows=series.map((r,i)=>'<tr><th scope="row">'+r.b+' '+(r.full?'全搜':'有限制')+'</th><td class="ct">'+r.wp.join(' / ')+'</td>'+values[i].map(cell).join('')+'</tr>').join('');
+ return {totals,rows,wins,both,values,av};
+}
+function update(){
+ const pct=Number(document.querySelector('#p').value), r=panel(pct);
+ document.querySelector('#price').textContent=pct+'% · '+(pct===100?'原价实测':'事后换算');
+ document.querySelector('#rows').innerHTML=r.rows;
+ document.querySelector('#totals').innerHTML=r.totals;
+}
+const slider=document.querySelector('#p');
+slider.disabled=false;slider.addEventListener('input',update);
+document.querySelectorAll('button').forEach(b=>{b.disabled=false;b.addEventListener('click',()=>{slider.value=b.dataset.val;update()})});
+update();
+</script></html>

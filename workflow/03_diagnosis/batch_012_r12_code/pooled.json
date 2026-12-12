@@ -1,0 +1,94 @@
+{
+  "pooled": {
+    "whole": {
+      "calls": 127,
+      "touched": 33,
+      "acq_s": 521.0103627927601,
+      "masks": 384,
+      "retained": 374,
+      "checked": 384,
+      "observed_fixed_total": 11593,
+      "loss_s": 95.20423775017359,
+      "mean_wall_s": 18.289373053708307,
+      "service_s": 18.552591821397073,
+      "quality": {
+        "GOOD": 267,
+        "UNCERTIFIED": 112,
+        "AMBIGUOUS": 4,
+        "BAD": 1
+      },
+      "probe_status": {
+        "proven_excluded": 64,
+        "unresolved": 35,
+        "found": 28
+      },
+      "primal_checks": {
+        "cost_cutoff": 99,
+        "ok": 28
+      }
+    },
+    "partial": {
+      "calls": 123,
+      "touched": 49,
+      "acq_s": 710.5703237000853,
+      "masks": 384,
+      "retained": 374,
+      "checked": 384,
+      "observed_fixed_total": 11593,
+      "loss_s": 95.67163152697321,
+      "mean_wall_s": 18.26333628157833,
+      "service_s": 18.52633986666721,
+      "quality": {
+        "GOOD": 265,
+        "UNCERTIFIED": 114,
+        "AMBIGUOUS": 4,
+        "BAD": 1
+      },
+      "probe_status": {
+        "proven_excluded": 62,
+        "unresolved": 44,
+        "found": 17
+      },
+      "primal_checks": {
+        "cost_cutoff": 106,
+        "ok": 17
+      }
+    },
+    "grid": {
+      "calls": 0,
+      "touched": 0,
+      "acq_s": 0.0,
+      "masks": 384,
+      "retained": 383,
+      "checked": 384,
+      "observed_fixed_total": 9583,
+      "loss_s": 94.9440763827879,
+      "mean_wall_s": 19.433976543019526,
+      "service_s": 19.6492282737842,
+      "quality": {
+        "GOOD": 265,
+        "UNCERTIFIED": 114,
+        "AMBIGUOUS": 4,
+        "BAD": 1
+      },
+      "probe_status": {},
+      "primal_checks": {}
+    }
+  },
+  "components": {
+    "whole": {
+      "acq": -0.4936457315294926,
+      "service": 0.02625195472986297,
+      "common_masks": 384
+    },
+    "grid": {
+      "acq": -1.8504435513023054,
+      "service": 1.1228884071169887,
+      "common_masks": 240
+    }
+  },
+  "target_1pct": 361,
+  "ref_valid": 475,
+  "ref_1pct": 449,
+  "shared_average": 75.2948481090037
+}

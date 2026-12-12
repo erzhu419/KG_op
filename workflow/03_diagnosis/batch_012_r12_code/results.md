@@ -1,0 +1,27 @@
+# Eight paired calibrations on the fixed consolidation graph
+
+## Decision
+
+The prespecified repeatable-saving criterion failed against both controls. The average observed penalty-inclusive loss per job was 95.672 seconds for Partial, 95.204 for Whole and 94.944 for Grid. A negative contrast favors the control. Neither interval excludes zero. These data do not establish equivalence or a population ordering. Keep the initial pilot, its post hoc replay and the eight new calibration draws separate.
+
+| Control minus Partial | Acquisition | Service | Mean | Median | Nominal 95% paired t interval | W/T/L | One-sided tail |
+| --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
+| Whole | −0.494 | +0.026 | −0.467 | −0.077 | [−1.584, 0.649] | 4/0/4 | 0.636719 |
+| Grid | −1.850 | +1.123 | −0.728 | −1.689 | [−3.172, 1.717] | 3/0/5 | 0.855469 |
+
+The unit is a 60+48 block. Both contrasts had to have a positive sample mean and at least seven strict wins. Service is the first-claim score, with a penalty of 30 seconds. The cost adds common and policy-specific charges per 48 jobs. The average shared charge alone was 75.295 seconds. All eight blocks individually exceeded the 30-second ceiling of an outside policy with zero setup at this horizon. There was no separate all-block cold arm. Grid paid for the same initial references. No change of horizon, network, comparison, endpoint or successful subset is used to judge the primary rule.
+
+## Why the savings did not persist
+
+- All 384 Whole and Partial mask pairs matched. Their service differences reflect fresh executions. In the five blocks with no hit, all three policies returned unrestricted cutoffs. The other three had finite restrictions. This pattern explains costs retrospectively and supplies no prospective subgroup rule.
+- Whole spent 521.010 seconds over 127 probes and Partial 710.570 over 123. In the five no-hit blocks, Whole spent 360.07 for 40 and Partial 641.56 for 79. The conditional path identity and sharp ratio bounds in the EC explain why probe counts can reverse at fixed replies. A small deterministic enumeration checked depths 2 through 4 and up to four unresolved top-index records. In the measured streams the no-hit counts require only replies actually observed. The general proof concerns unit costs, not seconds.
+- Whole, Partial and Grid recorded 267, 265 and 265 GOOD, 1 BAD apiece, 4 ambiguous apiece and 112, 114 and 114 uncertified. On the unique common BAD target (block 1, target 37), Grid fixed 76 arcs and the others 81. Both conflict with the reference on the same two arcs. The logged lower bound for the narrower domain is 2.156 times the looser incumbent. The first incumbent exceeded the coincident reference bounds by 125.751% versus 3.840%, although the frozen penalty assigns 30 seconds to both. This documented separation is conditional on the numerical solver bounds. The other nine lost verified reference vectors came with GOOD claims. A single loss is not proof of domain failure.
+- Of 480 calibration references, 475 brackets were usable and 449 supplied an initial 1% witness. Five inverted brackets outside one floating-point unit remain as fallback, with no replacement. On 384 grading references, 380 brackets were usable and 361 supplied 1% witnesses. Every grade is retained. A restored final solver state can still have an on-time first claim, as in block 4 target 45 for Partial.
+
+## Ledger and reproducibility
+
+The exact post-build gate approved 9545f864. All 12 CPU jobs t231170 through t231181 returned zero, without retries. The last verified exit preceded the first next-stage start by 59.80 s, then 57.24 s. Task t231176 had a remote completion record before scheduler reconciliation, so the first local fee check correctly rejected a non-final status. A fresh status read resolved it. There was no second dispatch. Each upstream seal was read back by digest before final packet construction. The local exporter required those original remote seals alongside the compact results and was given the verified copies. The new charges were 12.7310444485, 0.4482490506 and 17.1130455756 core-hours. With 55.4932505384 previous hours this is 85.7855896131 of 117.41. The 31.6244103869 hours left confer no unused samples. Only the authorized 480+384 were drawn. No training, new network, change to old fees, retry or journal submission.
+
+A separate standard-library check by numbers12 matched seeds, reference digests, all 250 ordered queries, 1152 services, the two contrasts and 12 charges. The standalone supplement verifier independently agreed with the frozen summarizer. Both standard and optimized modes passed 121 tests each. A clean extraction regenerated ten CSV files, two numerical JSON files, four figures in each of PDF and PNG, and a 65-page manuscript with 32 pages of main text, references and main tables. The original 29 data inputs, all nine prior CSVs and old numerical JSON are unchanged. The compact packet permits replay of recorded events and charges, not independent reconstruction of raw flows, complete callback order, training or wall time. The source and release manifests remain separate from the anonymous files.
+
+Independent Tier 1 audit truth12 returned PASS on 280e7270ddb5bd61993082063d813d06cc5cf8fa. The reviewer matched 47+21 ZIP members, all 24 rows of the three new EC panels, both exact sign counts and interval summaries, the conditional no-hit bound and the BAD target. No open P0/P1 was found within those claims. This is not a recommendation to submit to OR.

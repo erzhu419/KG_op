@@ -1,0 +1,26 @@
+{
+  "count": 19,
+  "packet_sha256": "14c5f162b321e898023fae13173c156fdad87e19417f425fb7c72930870fc903",
+  "rejected": {
+    "compressed byte": "Unexpected compressed block packet",
+    "duplicate field": "Duplicate JSON key",
+    "duplicate shard": "Duplicate or missing shard",
+    "extra query": "Extra probe after rank resolved",
+    "false success": "First receipt score",
+    "incomplete target panel": "Expected complete packet",
+    "late first proof": "First receipt clock or bounds",
+    "mask retention": "Target witness retention",
+    "missing penalty": "First receipt score",
+    "modified order": "Calibration identity, order or cutoffs",
+    "nonzero exit": "Failed or incomplete shard",
+    "one shard absent": "Duplicate or missing shard",
+    "proof upgrade": "Restricted proof",
+    "receipt reuse": "Service clock or assignment",
+    "reference order": "Policy query",
+    "relaxed gap": "Restricted proof",
+    "short trace": "Premature stop",
+    "unpaid wall": "Underbilled worker time",
+    "zero fee": "End state or acquisition fee"
+  },
+  "unmodified_recheck": true
+}

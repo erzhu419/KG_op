@@ -1,0 +1,117 @@
+{
+  "frozen_commit": "9545f864e3b49eda7ec525d18d1e747b809e0b06",
+  "paper_commit": "02c936e88631c0eb7edf554c6f336a9598da52a9",
+  "isolated_commit": "b19f6ccc805e18cec82592b3cb4225a5554ed402",
+  "n_shards": [
+    4,
+    4,
+    4
+  ],
+  "stage_order": [
+    "ref",
+    "cal",
+    "target"
+  ],
+  "gaps_s": [
+    59.79531383514404,
+    57.24356126785278
+  ],
+  "no_pending_fees": true,
+  "fees": {
+    "cal": 0.44824905063025655,
+    "ref": 12.731044448456831,
+    "target": 17.11304557558563
+  },
+  "prior": 55.49325053838339,
+  "total": 85.78558961305612,
+  "remaining": 31.62441038694388,
+  "unused_samples": 0,
+  "pdf": "1ad3fb0b72645fb418025afae5727e90d0ee5a480e5e941f154cb41667b2e040",
+  "remote_pdf_rebuilt_identical": true,
+  "member_count": 68,
+  "matches_primary": true,
+  "prespecified_rule_passed": false,
+  "unit_tests": {
+    "-B": 122,
+    "-BO": 122
+  },
+  "test_duration_s": 9.26,
+  "tampered_examples_rejected": 19,
+  "posthoc_price_check": {
+    "max_strict_wins": {
+      "whole": 5,
+      "grid": 5,
+      "simultaneous": 4
+    },
+    "at_one_percent": {
+      "whole": 5,
+      "grid": 5,
+      "simultaneous": 4
+    },
+    "at_zero": {
+      "whole": 4,
+      "grid": 5,
+      "simultaneous": 3
+    },
+    "at_full": {
+      "whole": 4,
+      "grid": 3,
+      "simultaneous": 3
+    }
+  },
+  "posthoc_grid_inversion": {
+    "rows": [
+      {
+        "block": 0,
+        "i": 29,
+        "hypothetical_index": 11
+      },
+      {
+        "block": 0,
+        "i": 49,
+        "hypothetical_index": 5
+      },
+      {
+        "block": 2,
+        "i": 12,
+        "hypothetical_index": 12
+      },
+      {
+        "block": 2,
+        "i": 47,
+        "hypothetical_index": 6
+      },
+      {
+        "block": 4,
+        "i": 5,
+        "hypothetical_index": 2
+      }
+    ],
+    "blocks": [
+      0,
+      2,
+      4
+    ],
+    "hypothetical_initial_grid": [
+      12,
+      11,
+      15,
+      12,
+      15,
+      15,
+      15,
+      12
+    ],
+    "strict_win_ceiling_holding_other_blocks_fixed": {
+      "whole": 7,
+      "grid": 6
+    }
+  },
+  "chart_sha256": "737427e594cc3961ca4e499b166caafdbc3d3d56f039f3b9beab1736f2359bc4",
+  "tier1": {
+    "independent": "truth12",
+    "verdict": "pass",
+    "scope": "Exact paper and archive revision. Independent recomputation of BAD and ambiguous counts, 5/5/4 price envelope, gap predicate, maximal endpoints and member digests. 13 verifier tests. No fresh solves."
+  },
+  "final_review_receipts_sha256": "97b240650249e5125de602c931effc238b3b1eb949cd07a1c0c08e16889decd5"
+}

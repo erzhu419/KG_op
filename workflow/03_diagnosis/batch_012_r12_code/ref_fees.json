@@ -1,0 +1,84 @@
+{
+  "cap_hours": 117.41,
+  "checked_through": "ref",
+  "costs": {
+    "ref": 12.731044448456831
+  },
+  "head": "9545f864e3b49eda7ec525d18d1e747b809e0b06",
+  "jobs": {
+    "t231170": {
+      "allocated_workers": 40,
+      "cap": 510,
+      "end": 1797101600.1780438,
+      "exit": 0,
+      "hours": 3.1104182309988473,
+      "lease": "19867",
+      "node": "node001",
+      "queue": "done",
+      "receipt": "538723fe86a642928c8c2f0289ff836837776743af162d8e6a652f296e888d6b",
+      "remote_start": 1797101319.9993687,
+      "retry_count": 0,
+      "signature": "KG_op/BMP/01a26a7a/blocks/ref/0-120",
+      "token_matched": true,
+      "vram_mb": 0,
+      "worker_s": 279.93764078989625
+    },
+    "t231171": {
+      "allocated_workers": 40,
+      "cap": 510,
+      "end": 1797101618.8433797,
+      "exit": 0,
+      "hours": 3.3162998761774767,
+      "lease": "19865",
+      "node": "node005",
+      "queue": "done",
+      "receipt": "96a16694f7fba8b57661c9ec573d36e99207bc857e6bfd5551769f352a7acb5a",
+      "remote_start": 1797101320.160734,
+      "retry_count": 0,
+      "signature": "KG_op/BMP/01a26a7a/blocks/ref/120-240",
+      "token_matched": true,
+      "vram_mb": 0,
+      "worker_s": 298.4669888559729
+    },
+    "t231172": {
+      "allocated_workers": 40,
+      "cap": 510,
+      "end": 1797101610.660266,
+      "exit": 0,
+      "hours": 3.2252676708416805,
+      "lease": "19864",
+      "node": "node003",
+      "queue": "done",
+      "receipt": "86a339b2a9bd840571889908712a1f91b8ba14bcbd1a25d8549ae6ddcdaabc81",
+      "remote_start": 1797101320.171076,
+      "retry_count": 0,
+      "signature": "KG_op/BMP/01a26a7a/blocks/ref/240-360",
+      "token_matched": true,
+      "vram_mb": 0,
+      "worker_s": 290.27409037575126
+    },
+    "t231173": {
+      "allocated_workers": 40,
+      "cap": 510,
+      "end": 1797101597.357169,
+      "exit": 0,
+      "hours": 3.079058670438826,
+      "lease": "19866",
+      "node": "node002",
+      "queue": "done",
+      "receipt": "2172bc12ad29f216594a03f49138deece5a7addf512aec249d57b275a5ecc611",
+      "remote_start": 1797101320.017828,
+      "retry_count": 0,
+      "signature": "KG_op/BMP/01a26a7a/blocks/ref/360-480",
+      "token_matched": true,
+      "vram_mb": 0,
+      "worker_s": 277.11528033949435
+    }
+  },
+  "paid": 68.22429498684022,
+  "pending_cap": 39.24444444444445,
+  "prior_hours": 55.49325053838339,
+  "seals": {
+    "ref": "392830175abad1bbf32d222bf6c8cbbc3ca74bd7c9aa8bdbaeb0e781cc2e4e45"
+  }
+}
