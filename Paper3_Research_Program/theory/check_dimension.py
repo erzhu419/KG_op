@@ -39,6 +39,13 @@ def verify(k,d,t,expected):
 
 
 if __name__=='__main__':
+    # Normalization against the known Grassmann incidence coefficient.
+    for d,k,j in [(4,2,2),(6,3,2),(7,5,2),(8,5,3),(8,4,4)]:
+        n=1<<d
+        size=1<<k
+        p=F(prod((size-2**i)*(n-(size<<i)) for i in range(j)),
+            prod(n-2**i for i in range(2*j)))
+        check(p==F((1<<(j*(k-j)))*qbin(d-2*j,k-j),qbin(d,k)))
     for row in [(5,3,2,'full rank'),(6,4,2,'none'),(7,6,3,'none'),
                 (12,7,4,'full rank'),(12,8,4,'none'),(12,10,5,'diagonal'),
                 (20,5,2,'kernel'),(20,6,2,'none'),(37,7,3,'kernel'),

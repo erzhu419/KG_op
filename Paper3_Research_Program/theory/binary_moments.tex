@@ -116,14 +116,13 @@ Section 12 explains how a single round of integer cuts on a higher
 lift forces a positive defect independent of $d$.
 
 \subsection*{How much space is needed?}
-For fixed $K$, reducing the ambient dimension changes the answer even
+For fixed $K$, reducing the ambient dimension can change the answer even
 when the pair bound and the integer optimum stay fixed. The construction in Theorem~\ref{thm:main} requires $d\ge2m+2$, and no functional attains the same three
 depths below that dimension. Section~\ref{sec:dimension} proves this by
 showing that saturation forces rank moments after averaging. It also
-identifies a strict separation between orders two and three when more
-than half the space is selected. Section~\ref{sec:anchor-dimension}
+identifies a strict separation between orders two and three for $N/2<K\le N-2$. Section~\ref{sec:anchor-dimension}
 treats conditional moments. Two missing anchors give an obstruction
-that the divisibility test alone cannot detect. For $4\mid K$ the
+that the divisibility test alone cannot detect. For nonpowers divisible by four the
 exact condition at two anchors is $N\ge3K+1$.
 
 \subsection*{Relation to prior work}
@@ -249,7 +248,17 @@ To evaluate $c_t$, split a $2t$-space as $A\oplus B$ with both parts of dimensio
  c_t=p_{2t,t}=
  \frac{\prod_{i<t}(K-2^i)(N-2^iK)}{\prod_{i<2t}(N-2^i)}\ge0.
 \]
-This proves the induction. Other coefficients need not be nonnegative.
+This proves the induction. At $K=2^k$ with $t\le k\le d-t$,
+$G_t$ is the Gram matrix of the incidence rows of $t$-spaces
+against $k$-spaces divided by $Q(d,k)$. Accordingly the coefficient
+on $\ker R$ is also
+\[
+ \frac{2^{t(k-t)}Q(d-2t,k-t)}{Q(d,k)}
+\]
+by Suda and Tanaka \cite[Lemma 3.2]{suda}. This is the same value
+as $p_{2t,t}$ by the Gaussian product formula. Our use of this
+coefficient at nonpower sizes relies on the signed identity (3).
+Other coefficients need not be nonnegative.
 For instance $K=7,d=8,t=3$ gives $c_2=f_4-3f_5+2f_6=p_{6,4}<0$
 by (3) and the triangular system. Only $c_t$ acts on $\ker R$.
 
