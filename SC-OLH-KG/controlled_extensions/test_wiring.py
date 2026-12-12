@@ -1,8 +1,11 @@
 """Deterministic wiring only. No search, scoring, simulation or posterior fit."""
 
 import inspect
+import hashlib
+import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +14,27 @@ from . import contract as c
 
 
 class Wiring(unittest.TestCase):
+    def test_meta_before_and_after_historical_seal(self):
+        source = c.ROOT / "v2_or/manifests" / f"{c.META}.json"
+        original = c.checked(source, c.MANIFEST)
+        copy = (c.ROOT / "paper_artifacts" / c.META / "sealed_manifest.json").read_bytes()
+        self.assertTrue(copy.endswith(b"}\n"))
+        server = copy[:-1]
+        self.assertEqual(hashlib.sha256(server).hexdigest(), c.SEALED_MANIFEST)
+        with patch.object(c.Path, "read_bytes", return_value=server):
+            self.assertEqual(c.manifest_identity(), (json.loads(original), c.SEALED_MANIFEST))
+            self.assertEqual(c.manifest(), json.loads(original))
+            with patch.object(c, "MANIFEST", "0" * 64), self.assertRaisesRegex(ValueError, "reconstruct"):
+                c.manifest()
+            with patch.object(c, "SEALED", "0" * 64), self.assertRaisesRegex(ValueError, "seal"):
+                c.manifest()
+        for altered in (copy, original[:-1], server.replace(b"516", b"517", 1),
+                        server.replace(b"sealed_complete\": true", b"sealed_complete\": false"),
+                        server.replace(b"12:09:42", b"12:09:43"),
+                        server.replace(c.SEALED.encode(), b"0" * 64)):
+            with patch.object(c.Path, "read_bytes", return_value=altered), self.assertRaises(ValueError):
+                c.manifest()
+
     def test_seal(self):
         self.assertIn(c.source_digest(), (c.WIRING, c.SEALED))
         for digest in (c.WIRING, "changed"):

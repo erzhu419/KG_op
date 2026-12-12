@@ -45,6 +45,7 @@ def check(inputs):
                     shutil.copyfile(src, dest)
             paths = {
                 f"v2_or/manifests/{c.META}.json",
+                f"paper_artifacts/{c.META}/sealed_manifest.json",
                 "paper_artifacts/v2_or_u3_confirm_v1/compact_summary.json",
                 *(f"paper_artifacts/{name}/per_run_ledger.csv" for name in c.LEDGER),
                 *(p for files in c.EXTERNAL.values() for p in files),

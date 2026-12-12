@@ -84,7 +84,7 @@ def _publish(path, raw):
 
 def _runtime():
     c.require_seal()
-    c.manifest()
+    _, manifest_on_disk = c.manifest_identity()
     scripts = c.ROOT.parent / "scripts"
     files = [Path(__file__).parent / f"{name}.py" for name in (
         "__init__", "contract", "stages", "adapters", "historical", "earlier", "legacy", "worker", "execution",
@@ -95,6 +95,7 @@ def _runtime():
         "run_eckg_multiscramble_cei_audit", "run_direct_propagation_study"))
     return {
         "v2_or": c.SEALED, "manifest": c.MANIFEST, "archives": c.ARCHIVES,
+        "manifest_on_disk": manifest_on_disk,
         "external": c.EXTERNAL, "fac_prior": c.FAC_PRIOR, "ledgers": c.LEDGER,
         "files": {str(p): _hash(p) for p in files},
         "python": sys.version, "executable": sys.executable,

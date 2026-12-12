@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SEALED = "fe8df9098424907147128161afda75d752cc0a8ab47e4357251f05da6206462b"
 WIRING = "278f6f6669ae44feccf35a6a12a815e1bd976f8c5cf80b614b500de4237e09e3"
 MANIFEST = "5e08ec244f983164b822eeb0d879dfe22e92f8f52822f8e673f43c11abba3496"
+SEALED_MANIFEST = "5783fbf16ab7153e565d338fc246af8bbfda2f34a1cda704058d6d44ac23bb33"
 META = "v2_or_metaprior_opsd_confirm_v1"
 FAC = "v2_or_plan_b_facsize_diagnostics_v1"
 LEDGER = {
@@ -66,8 +67,28 @@ def require_seal():
         raise RuntimeError("Production requires the sealed v2_or snapshot")
 
 
+def manifest_identity():
+    """Return the exact pre-run contract and the observed file identity."""
+    raw = (ROOT / "v2_or/manifests" / f"{META}.json").read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest == MANIFEST:
+        return json.loads(raw), digest
+    if digest != SEALED_MANIFEST:
+        raise ValueError("Unknown META manifest bytes")
+    # campaign_runner appends these fields after the historical audit.
+    doc = json.loads(raw)
+    if (doc.pop("sealed_complete") is not True
+            or doc.pop("sealed_utc") != "2026-11-20T12:09:42.527042+00:00"
+            or doc.pop("sealed_execution_code_sha256") != SEALED):
+        raise ValueError("Wrong META seal")
+    original = (json.dumps(doc, indent=2) + "\n").encode()
+    if hashlib.sha256(original).hexdigest() != MANIFEST:
+        raise ValueError("Sealed META does not reconstruct the historical contract")
+    return doc, digest
+
+
 def manifest():
-    return json.loads(checked(ROOT / "v2_or/manifests" / f"{META}.json", MANIFEST))
+    return manifest_identity()[0]
 
 
 def archive_digest(family):
