@@ -19,7 +19,7 @@ Audits all packaged inputs strictly fail-closed using explicit ValueError checks
     N_BE_full, Table EC.4 all 8 archives, Table EC.5 all 8 rows, Table EC.6 all 8 rows incl.
     Ep.0 cert rates, and Table EC.7 all 4 CFLP grids);
   - Emits 8 CSV tables to `output_tables/` and lazily imports `generate_figures.py` to
-    generate all 6 vector PDF/PNG figures in `output_figures/`.
+    generate 4 PDF and 4 PNG files in `output_figures/`.
 
 Pass `--verify-only` in strictly read-only environments to execute every check in memory
 without importing Matplotlib or writing any files. Zero external paths.
@@ -1056,18 +1056,20 @@ def verify_study1_copied_sealed_summaries(verify_only: bool) -> None:
     print(f"  [COPIED SEALED SUMMARY CHECK] ALL Study 1 tables verified cell-by-cell: Table 1 (10 rows + 144-target p={p2_recomp:.4f}), EC.3 (10 arms + N_BE), EC.4 (8 archives), EC.5 (8 rows), EC.6 (8 rows + Ep.0%), EC.7 (4 grids, max LP={max_lp:.2f}%) [PASS]")
 
 
-def regenerate_figures(verify_only: bool) -> list[Path]:
+def regenerate_figures(verify_only: bool, pilots: dict) -> list[Path]:
     if verify_only:
         print("\n=== 7. Skipping Figure Generation & Matplotlib Import (--verify-only mode) ===")
         return []
-    print("\n=== 7. Regenerating Figures 1-3 via Package-Relative generate_figures.py ===")
+    print("\n=== 7. Regenerating Figures 1-4 from package data ===")
     import generate_figures  # Lazy import so --verify-only requires zero Matplotlib cache/writes
 
     files = generate_figures.main(data_dir=DATA, out_dir=OUT_FIGURES)
-    require(len(files) == 6, f"Expected 6 figure files (3 PDF + 3 PNG), got {len(files)}")
+    from generate_paired_figure import draw
+    files.extend(draw(DATA, OUT_FIGURES, pilots))
+    require(len(files) == 8, f"Expected 8 figure files (4 PDF + 4 PNG), got {len(files)}")
     for f in files:
         require(f.is_file() and f.stat().st_size > 10_000, f"Missing or empty figure {f}")
-    print(f"  Generated all 6 figure files in {OUT_FIGURES.relative_to(PKG_DIR)}/ (Fig. 1a: illustrative schematic; Figs. 2-3: data-driven) [PASS]")
+    print(f"  Generated all 8 figure files in {OUT_FIGURES.relative_to(PKG_DIR)}/ (Fig. 1a: illustrative schematic; Figs. 2-4: data-driven) [PASS]")
     return files
 
 
@@ -1107,7 +1109,7 @@ def main() -> None:
         (OUT_TABLES / "posthoc_checks.json").write_text(
             json.dumps({"discovery": discovery, "shift": shift, "calibration": folds, "first_receipts": receipts,
                         "probe_timing": timing, "query_ratio": ratio, "diagnostics": pilots}, indent=2, allow_nan=False) + "\n")
-    fig_files = regenerate_figures(args.verify_only)
+    fig_files = regenerate_figures(args.verify_only, pilots)
 
     if args.verify_only:
         print(

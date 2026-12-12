@@ -57,7 +57,7 @@
 \TITLE{Set-Level Conformal Localization in Repeated Mixed-Integer Optimization: Guarantees, Mechanisms, and Limits}
 \ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
 
-\ABSTRACT{When parameterized mixed-integer linear programs recur, archives can guide domain localization, retrieval warm-starting, or conformal early stopping. Calibrating against one archived solution can widen the region when alternative near optima have lower scores. We develop distribution-free set-level conformal localization from inexact witnesses: witness dominance, constructive optimality-set calibration (\texttt{OptSet-Loc}), integer-closed aggregate geometry, scoped certification with a realized baseline floor, and a fixed-trajectory discovery floor with tie-safe stopping. Across two preregistered studies (14,400 runs), we establish gains and limits. In Study~1 (11,520 facility-location runs), dynamic hypotheses are unconfirmed, and retrieval shows no detected pooled speed difference versus aggregate localization (5.41\,s vs.\ 5.14\,s, $p=0.442$) with deterministic global certificates. In Study~2 (2,880 network-design runs), four Holm hypotheses reject ($p \le 1.39 \times 10^{-7}$): on a consolidation network, \texttt{OptSet-Loc} cuts time to a GOOD 2\% certificate by 59\%--67\% over cold starts, retrieval, calibrated LP thresholding, and conformal stopping (saving 4.85\,s in a secondary comparison vs.\ single-witness calibration), whereas on a higher-uncertainty network, retrieval and warm stopping outperform localization (interaction Holm $p = 2.67 \times 10^{-20}$, opposite signs).}
+\ABSTRACT{When a mixed-integer problem recurs, how much can a planner gain by ruling out decisions before search? We use feasible witnesses and objective lower bounds to calibrate a region that retains some near-optimal solution with a prescribed marginal probability. We characterize when partial calibration records determine the cutoff and derive the minimum number needed with hindsight. In a retrospective replay, 39 of 360 records suffice to recover six cutoffs. We also distinguish retention from finding a solution and certifying its quality. Two preregistered studies comprise 14,400 runs. In facility location, none of three hypotheses favoring dynamic updates is confirmed. Retrieval supplies deterministic global proofs on all in-distribution runs. In network design we score the first audited 2\% certificate, charging 30 seconds for failure. Localization reduces the mean score from 19.12 seconds with retrieval to 7.74 on a recurring consolidation network. On a second network the score rises from 23.08 to 26.48 seconds. The warmed full-domain comparator never invokes its statistical stopping rule. In an additional held-out topology pilot, local recalibration fixes no decisions and the unrestricted solver certifies none of 24 targets within budget.}
 
 \KEYWORDS{mixed-integer optimization; conformal prediction; search-space localization; multicommodity network design; warm-starting; computational study}
 \SUBJECTCLASS{Programming: integer, algorithms; stochastic; Statistics: conformal inference.}
@@ -76,11 +76,10 @@
 \input{sections/08_conclusion}
 
 \paragraph{Acknowledgments.}
-Acknowledgments and funding details are omitted for double-anonymous peer review. Generative AI tools assisted with code auditing, literature cross-checking, and manuscript editing. The authors reviewed all mathematical proofs and verified reported empirical statistics against archived experimental outputs within the audit scope detailed in Electronic Companion Section~\ref{ec:provenance}.
+Acknowledgments and funding details are omitted for double-anonymous peer review. Generative AI tools assisted with the research design, analysis, proofs, programming, literature checks, and writing. The EC describes the scope and limits of the computational checks.
 
 \paragraph{Data and code availability.}
-A standalone, sanitized double-anonymous reviewer replication package accompanies this submission (detailed in Electronic Companion Section~\ref{ec:provenance}). It includes executable reproduction and figure-generation scripts, archived Study~1 and Study~2 summaries, per-archive unrounded timing inputs, all six Study~2 calibration diagnostics, all 229 sanitized compute receipts, and the 2,131-file Study~2 SHA-256 manifest, explicitly distinguishing recomputed statistics from copied sealed Study~1 summaries, illustrative schematic curves (Figure~\ref{fig:fig1}(a)), training-cost allocation scenarios (Table~\ref{ec:tab_breakeven}), and retained execution flags where full solver callback traces were not archived.
-
+The anonymous supplement reproduces tables, figures, first-certificate classifications, stopping causes and calibration diagnostics. EC Section~\ref{ec:provenance} distinguishes these checks from the original solver runs.
 \FloatBarrier
 \clearpage
 \bibliographystyle{informs2014}
@@ -91,5 +90,7 @@ A standalone, sanitized double-anonymous reviewer replication package accompanie
 
 \clearpage
 \input{sections/09_electronic_companion}
+\input{sections/10_rank_certificate}
+\input{sections/11_diagnostics}
 
 \end{document}

@@ -21,6 +21,7 @@ WIT, OPT = "Witness-Coord-EB", "OptSet-Coord-EB"
 LIMITS = {"grid": (192, 65), "cal": (60, 240), "target": (24, 300)}
 ORDERS = tuple(permutations(("cold", "opt", "wit")))
 LABELS = ("GOOD", "BAD", "AMBIGUOUS", "UNCERTIFIED")
+TIMEOUT = "Time limit reached (R5-1 restored)"
 
 
 def check(ok, message):
@@ -151,6 +152,7 @@ def contrasts(v):
 
 def calibration(rows, cut, pins):
     w, z, probes = [], [], []
+    exclusion_margins, inversions = [], []
     for r in rows:
         g = r["witness_gamma"]
         check((g is not None) == r["verified_1pct"] and (g is None or g >= 0), "Witness validity")
@@ -168,6 +170,19 @@ def calibration(rows, cut, pins):
                 best, hi = mid, mid-1
             else:
                 check(status in ("proven_excluded", "unresolved"), "Probe status")
+                if status == "proven_excluded":
+                    # All recorded exclusions have numerical bounds. Reconstruct
+                    # the strict probe test without relying on an infeasible flag.
+                    l, u = p["l_best"], p["u_best"]
+                    guard = 1.01*r["l_ref"] + 1e-5
+                    check(l is not None and u is not None and math.isfinite(l) and math.isfinite(u)
+                          and min(l, u) > guard, "Invalid exclusion bound")
+                    # Preserve small numerical inversions and test the lower of
+                    # the two values against the same guard, without slack.
+                    if l > u:
+                        inversions.append((l-u)/math.ulp(u))
+                        check(inversions[-1] <= 3, "Exclusion bounds crossed by over three ULPs")
+                    exclusion_margins.append(min(l, u)-guard)
                 lo = mid+1
         check((lo > hi or not r["ref_valid"]) and (initial, best) == (r["idx_wit"], r["best_idx"]),
               "Bisection endpoint")
@@ -190,6 +205,10 @@ def calibration(rows, cut, pins):
                 verified=sum(r["verified_1pct"] for r in rows), strict_improvements=sum(x>y for x,y in zip(w,z)),
                 crosses_cutoff=sum(x>iz>=y for x,y in zip(w,z)), records_used=len(used),
                 probe_status=dict(Counter(p["probe_status"] for p in probes)), late=sum(p["overdue"] for p in probes),
+                ref_status=dict(Counter(r["ref_status"] for r in rows)),
+                exclusion_bounds_checked=len(exclusion_margins),
+                min_exclusion_margin=min(exclusion_margins, default=None),
+                exclusion_inversions=len(inversions), max_inversion_ulps=max(inversions, default=0),
                 probes_used=len(chosen), probes_total=len(probes), recorded_s_used=sum(p["wall_sec"] for p in chosen),
                 recorded_s_total=sum(p["wall_sec"] for p in probes),
                 ranks={k1: [GRID[sorted(w)[k1-1]], GRID[sorted(z)[k1-1]]] for k1 in range(57,61)})
@@ -227,14 +246,25 @@ def targets(rows, cut):
         if om and wm:
             check(all(b == "." or a == b for a,b in zip(om,wm)) and
                   (cut["gamma_opt"] != cut["gamma_wit"] or om == wm), "Non-nested target masks")
+    # Count only distinct measured executions. The two infinite thresholds
+    # alias the same cold run. UNCERTIFIED alone does not imply a timeout.
+    measured = [v for r in rows for v in r["arms"].values() if v["reused_from"] is None]
+    statuses = Counter(v["status"] for v in measured)
+    check(statuses == {TIMEOUT: 24}, "Target execution timeout statuses")
+    for v in measured:
+        l, u = v["l_final"], v["u_final"]
+        check(v["wall_sec"] >= 30. and v["primary_receipt"] is None and
+              l is not None and u is not None and 0 < l and u > 1.02*l, "Target timeout evidence")
     stats, values = {}, {}
     for key in ORDERS[0]:
         part = [r["arms"][key] for r in rows]
         values[key] = [p["y_primary"] for p in part]
         stats[key] = dict(**summarize(part), reuse=dict(Counter(p["reused_from"] or "own" for p in part)),
+                          status=dict(Counter(p["status"] for p in part)),
                           retained=sum(p["witness_retained"] is True for p in part),
                           retention_known=sum(p["witness_retained"] is not None for p in part))
     return dict(arms=stats, valid_refs=sum(r["ref_valid"] for r in rows),
+                execution_status=dict(statuses), ref_status=dict(Counter(r["ref_status"] for r in rows)),
                 opt_vs_cold=paired(values["opt"], values["cold"]),
                 opt_vs_wit=paired(values["opt"], values["wit"]))
 
@@ -286,6 +316,9 @@ def check_packet(packet):
             check((r["stage"],r["i"],r["seed"]) == (stage,i,start+i) and r["ok"] is True
                   and all(r[k] == v for k,v in pins.items()) and 0 < r["ref_wall_sec"] <= r["wall_sec"],
                   "Transfer roster, time or provenance")
+            if stage == "target":
+                check(r["ref_status"] == TIMEOUT and r["ref_wall_sec"] >= 150.,
+                      "Target reference timeout mismatch")
             lo, hi, y = r["raw_l_ref"], r["raw_u_ref"], r["y_ref"]
             if None not in (lo,hi) and hi < lo <= hi + math.ulp(hi):
                 lo, hi = hi, lo

@@ -15,6 +15,13 @@ class FollowUp(unittest.TestCase):
     def test_intact(self):
         report=d.verify()
         self.assertEqual(report['target']['arms']['cold']['quality']['UNCERTIFIED'],24)
+        self.assertEqual(report['target']['execution_status'],{d.TIMEOUT:24})
+        self.assertEqual(report['target']['ref_status'],{d.TIMEOUT:24})
+        self.assertEqual(report['cal']['ref_status'],{d.TIMEOUT:59,'Optimal':1})
+        self.assertEqual(report['cal']['exclusion_bounds_checked'],147)
+        self.assertGreater(report['cal']['min_exclusion_margin'],1.6)
+        self.assertEqual(report['cal']['exclusion_inversions'],37)
+        self.assertEqual(report['cal']['max_inversion_ulps'],3)
         self.assertEqual(report['cal']['records_used'],3)
         self.assertEqual(report['cal']['verified'],1)
         self.assertEqual(report['grid']['mmcn_p1']['pooled']['opt_vs_grid']['wins'],48)
@@ -25,6 +32,28 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(timing['unchanged_ranks'],18)
         self.assertEqual(timing['changed_rows'],[['mcnf_b',2,59,'equiv',4,7]])
         self.assertEqual(verify_rank_ratio.verify()['cases'],7994)
+
+    def test_exclusion_guard_before_digest(self):
+        packet=json.loads((d.DATA/"diagnostics.json").read_bytes())
+        r=packet['cal'][0]
+        q=r['probes'][0]
+        guard=1.01*r['l_ref'] + 1e-5
+        for value in (None,guard,guard-1e-6):
+            with self.subTest(value=value),self.assertRaisesRegex(ValueError,"Invalid exclusion bound"):
+                q['l_best']=value
+                d.check_packet(packet)
+        q['l_best']=q['u_best']+1.
+        with self.assertRaisesRegex(ValueError,"Exclusion bounds crossed"):
+            d.check_packet(packet)
+
+    def test_actual_timeouts_distinct_from_missing_receipts(self):
+        for change in (dict(status="Optimal"),dict(wall_sec=29.),dict(l_final=0.)):
+            packet=json.loads((d.DATA/"diagnostics.json").read_bytes())
+            # Preserve alias equality to exercise the independent status check.
+            for arm in packet['target'][0]['arms'].values():
+                arm.update(change)
+            with self.subTest(change=change),self.assertRaisesRegex(ValueError,"Target .*timeout"):
+                d.check_packet(packet)
 
     def test_tampered_metadata(self):
         for key in ('PACKET_SHA','TOPOLOGY'):
@@ -42,6 +71,7 @@ class FollowUp(unittest.TestCase):
             ("changed grid",lambda p:p['grid'][0].update(gamma_grid=6.8)),
             ("false reuse",lambda p:p['grid'][0].update(source_reused=d.OPT)),
             ("historical switch",lambda p:p['grid'][155].update(source_reused=d.WIT)),
+            ("forged reference status",lambda p:p['target'][0].update(ref_status="Optimal")),
             ("forged target",lambda p:p['target'][0].update(seed=43000000)),
             ("wrong cold source",lambda p:p['target'][0]['arms']['opt'].update(reused_from=None)),
             ("overstated score",lambda p:p['target'][0]['arms']['cold'].update(y_primary=2)),

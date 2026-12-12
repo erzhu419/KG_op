@@ -141,6 +141,8 @@ Table~\ref{ec:tab_lit} summarizes methodological positioning relative to the clo
 \citet{bertsimas2022} & Optimal active strategy on known MIO & Top-$k$ strategy prediction + feasibility check & Exact recovery given correct strategy class & Millisecond online solve; no conformal set calibration \\
 \citet{han2023}; \citet{huang2024conpas} & Marginal binary scores on known MILP & Coordinate trust region / contrastive fixing & Heuristic primal speedup (no coverage bound) & Compared vs.\ cold solvers; no conformal risk control \\
 \citet{maragno2025} & Unknown constraints/objectives from data & Learned models + convex-hull trust regions & Extrapolation restriction; ensemble robustness & Models with unknown structural relations \\
+\citet{cauchois2024weak} & Admissible labels & Infimum over weak labels & Marginal intersection & Weak supervision \\
+\citet{cvf2026} & Near-optimal assignments & Conformal variable fixing & Set retention & Public abstract and author replies \\
 \citet{clarke2026} & Optimality gap along live solver trace & Conformal early stopping on full-domain B\&B & Finite-sample marginal gap guarantee at stop & Unmodified full domain; bounded by trajectory discovery \\
 \citet{cheng2026} & Worst-case B\&C tree sensitivity & Analytical tree-size lower bounds & Adversarial complexity separation & Local score/RHS/tie changes can blow up trees \\
 \textbf{This paper} & \textbf{Set-level pre-search $R(C)$ \& proposal $Q(\cdot \mid C)$ on known MILP} & \textbf{Constructive \texttt{OptSet-Loc}, aggregate cuts, retrieval, $B_0$ floor} & \textbf{Ideal-index retention, scoped cert., realized $B_0$, fixed-path discovery floor} & \textbf{14,400 runs across tight-LP CFLP \& two loose-LP MCNF/MMCN networks vs.\ retrieval \& CS} \\
@@ -156,7 +158,7 @@ Disjoint development seeds were used to select \texttt{CS-WarmLocPred} + \texttt
 
 \section{Complete Study~1 (CFLP) Archived Tables and Structural Diagnostic}\label{ec:study1}
 
-Tables~\ref{ec:tab_cflp_full}, \ref{ec:tab_cal}, \ref{ec:tab_gaps}, \ref{ec:tab_epoch}, and \ref{ec:tab_lp_tightness} preserve the complete sealed Study~1 experimental records ($11{,}520$ confirmatory runs + $48$-instance relaxation-tightness diagnostic), untouched from the frozen CFLP campaign.
+Tables~\ref{ec:tab_cflp_full}--\ref{ec:tab_lp_tightness} summarize $11{,}520$ runs and a separate 48-instance diagnostic. $Y$ measures time to the first $2\%$ certificate, capped at 30\,s. Solvers could continue after certification. Mean ID runtimes through solver return were $27.94$\,s for \texttt{YA}, $27.81$\,s for \texttt{Cold-Start}, and $29.23$\,s for \texttt{Nearest-Context}. Table~\ref{ec:tab_gaps} evaluates the final in-budget solution. The projected crossover $N_{\mathrm{BE}}^{\mathrm{full}}$ charges each archive-based method the full shared cost (120 solves plus model preparation) against savings in $Y$ versus cold start, subject to no loss in delivery rate.
 
 \begin{table}[htbp]
 \centering
@@ -187,13 +189,13 @@ Tables~\ref{ec:tab_cflp_full}, \ref{ec:tab_cal}, \ref{ec:tab_gaps}, \ref{ec:tab_
 
 \begin{table}[htbp]
 \centering
-\caption{Study~1 Frozen Calibration Thresholds, Scales, and Realized Pair Radii Across All Eight Outer Archives ($n_{\mathrm{trn}}=n_{\mathrm{cal}}=60$; $0/8$ Satisfy $q_{\mathrm{pair}} < 1$).}
+\caption{Study~1 Calibration by Archive. Model preparation includes fitting and calibration. The three scales apply only to \texttt{YA}. All eight archives have $q_{\mathrm{ind}}>1$ and $q_{\mathrm{pair}}>1$. In Primary Archive~1, $q_{\mathrm{pair}}>2$, so only total cardinality can restrict the domain.}
 \label{ec:tab_cal}
 \footnotesize
 \setlength{\tabcolsep}{4.0pt}
 \begin{tabular}{@{}lrrrrrrrr@{}}
 \toprule
-\textbf{Outer Archive} & $\hat{q}_Y$ & $\hat{q}_{YA}$ & $\hat{q}_{YA}^{\mathrm{PAC}}$ & $s_{\mathrm{ind}}$ & $s_{\mathrm{pair}}$ & $s_{\mathrm{tot}}$ & $q_{\mathrm{pair}}$ & Cal.\ (s) \\
+\textbf{Outer Archive} & $r_Y=\hat{q}_Y$ & $\hat{q}_{YA}$ & $\hat{q}_{YA}^{\mathrm{PAC}}$ & $s_{\mathrm{ind}}$ & $s_{\mathrm{pair}}$ & $s_{\mathrm{tot}}$ & $q_{\mathrm{pair}}$ & Model prep.\ (s) \\
 \midrule
 Primary Arch 0 & 0.9503 & 1.3447 & 1.3832 & 0.9241 & 1.1707 & 1.4873 & 1.5742 & 45.0 \\
 Primary Arch 1 & 0.9359 & 1.4216 & 1.7273 & 0.9460 & 1.4368 & 1.3873 & 2.0426 & 24.4 \\
@@ -209,7 +211,7 @@ Mixed Arch 3   & 0.9177 & 1.1691 & 1.2443 & 0.9031 & 1.4121 & 1.5060 & 1.6509 & 
 
 \begin{table}[htbp]
 \centering
-\caption{Study~1 Ex-Post Reference-Relative Gap Upper Bounds $(U - L_{\mathrm{ref}}) / L_{\mathrm{ref}}$ ($n = 288$ Runs/Cell).}
+\caption{Study~1 Final Gap Upper Bounds $(J_{\mathrm{out}}-L_{\mathrm{ref}})/L_{\mathrm{ref}}$ ($n=288$ Runs per Cell).}
 \label{ec:tab_gaps}
 \footnotesize
 \begin{tabular}{@{}llrrrrr@{}}
@@ -236,7 +238,7 @@ Mixed OOD    & \texttt{Nearest-Context} & 288 / 288 (100.0\%) & 288 / 288 & 0.02
 \setlength{\tabcolsep}{3.8pt}
 \begin{tabular}{@{}llrrrrrr@{}}
 \toprule
-\textbf{Regime} & \textbf{Arm} & Undeliv. & Mean Nodes & Restarts & Ep.\ 0/1/2 Wall (s) & Cert Ep.\ 0 ($<4$\,s) & Mon.\ Exp. \\
+\textbf{Regime} & \textbf{Arm} & Undeliv. & Mean Nodes & Epoch solves & Ep.\ 0/1/2 Wall (s) & Cert.\ in Ep.\ 0 & Mon.\ Exp. \\
 \midrule
 Primary & \texttt{Agg-Loc (YA)}        & 0  & 29.43 & 0.0 & ---                 & ---    & 0.0\% \\
 Primary & \texttt{Monolithic-Static}   & 25 & 4.91  & 0.0 & ---                 & ---    & 0.0\% \\
@@ -268,6 +270,9 @@ Mixed   & \texttt{Dynamic-Coupled}     & 13 & 0.86  & 3.0 & 3.30 / 6.38 / 8.51  
 \bottomrule
 \end{tabular}
 \end{table}
+
+\paragraph{Study~1 spatial shift.}
+This secondary audit lies outside the confirmatory Holm family. We prespecified the margins and chose the intervals post hoc. Averaging four archives per target ($72$ targets per regime), \texttt{Dynamic-Coupled} reached the $2\%$ reference threshold in $1.32$\,s versus $12.02$\,s for \texttt{Cold-Start} (capped $T_K$, equal-weighted paired saving $10.70$\,s, Welch 95\% CI $[9.93,11.46]$), clearing the $10\%$ overhead limit. Both arms returned feasible solutions and hit the threshold in all $576$ runs each. In each regime, $0/72$ targets lost a cold-start hit on any archive. The one-sided exact 95\% upper bound $1-0.05^{1/72}=4.08\%$ on this event bounds the mean hit-rate drop below five percentage points. All $576$ dynamic runs retained $B_0$ protection, but only $104$ delivered global proofs versus $576$ cold. Statistical certification was inapplicable under shift.
 
 \section{Complete Study~2 (Network Design) Calibration Diagnostics and Full Ten-Arm Tables}\label{ec:study2}
 
@@ -396,7 +401,7 @@ Table~\ref{ec:tab_breakeven} presents the complete comparator-specific projected
 \section{Provenance, Compute Ledgers, Historical Boundaries, and Reproducibility}\label{ec:provenance}
 
 \paragraph{Reconciled Compute Ledgers and Study~2 Operational Provenance.}
-All single-threaded MILP experiments executed on homogeneous Linux CPU nodes under HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). Study~1 consumed $111.36 / 130.0$\,core-hours ($99.36$\,h completed-item worker time, $102.26$\,h batch allocation, plus $9.10$\,h from an aborted preliminary launch) and $2.82 / 6.0$\,core-hours for the 48-instance diagnostic. Study~2 consumed $44.93 / 60.0$\,paid allocated core-hours ($35.32$\,h completed-item worker time across $229$ completed compute receipts, $0$ unresolved jobs): $28.10$\,h pre-target ($18.42$\,h source references, $4.20$\,h warm training traces, $4.94$\,h offline calibration, $0.53$\,h neural/LSTM training and finalization) and $16.83$\,h confirmation-phase ($1.80$\,h confirmation target references, $14.35$\,h successful online evaluation, plus $0.6739$\,h conservatively charged for one memory-evicted 8-block \texttt{MCNF\_B} batch whose full 8-block re-execution completed cleanly). The pre-target operational buffer amendment occurred at $27.66$\,h with zero confirmation targets accessed, and completed pre-target spend ($28.0955$\,h) fell below even the original $28.10$\,h threshold. Removing the eight re-executed \texttt{MCNF\_B} targets from both archives post hoc yields cross-regime interactions of $+13.57$\,s (vs.\ \texttt{CS-WarmLocPred}) and $+14.17$\,s (vs.\ \texttt{Nearest-Context}), leaving all qualitative conclusions unchanged.
+All single-threaded MILP experiments executed on homogeneous Linux CPU nodes under HiGHS~1.16.0 (\texttt{threads=1}, single-threaded BLAS/OpenMP/PyTorch). Study~1 consumed $111.36 / 130.0$\,core-hours ($99.36$\,h completed-item worker time, $102.26$\,h batch allocation, plus $9.10$\,h from an aborted preliminary launch) and $2.82 / 6.0$\,core-hours for the 48-instance diagnostic. The original Study~2 consumed $44.93 / 60.0$\,paid allocated core-hours ($35.32$\,h completed-item worker time across $229$ completed compute receipts, $0$ unresolved jobs): $28.10$\,h pre-target ($18.42$\,h source references, $4.20$\,h warm training traces, $4.94$\,h offline calibration, $0.53$\,h neural/LSTM training and finalization) and $16.83$\,h confirmation-phase ($1.80$\,h confirmation target references, $14.35$\,h successful online evaluation, plus $0.6739$\,h conservatively charged for one memory-evicted 8-block \texttt{MCNF\_B} batch whose full 8-block re-execution completed cleanly). The pre-target operational buffer amendment occurred at $27.66$\,h with zero confirmation targets accessed, and completed pre-target spend ($28.0955$\,h) fell below even the original $28.10$\,h threshold. Removing the eight re-executed \texttt{MCNF\_B} targets from both archives post hoc yields cross-regime interactions of $+13.57$\,s (vs.\ \texttt{CS-WarmLocPred}) and $+14.17$\,s (vs.\ \texttt{Nearest-Context}), leaving all qualitative conclusions unchanged.
 
 \paragraph{Historical Cross-Domain Micro-Diagnostics Beyond White-Box MILP.}\label{ec:boundaries}
 Prior to focusing on white-box MILPs, two bounded pre-expansion diagnostic gates tested transfer beyond MILP and stopped immediately when pre-specified criteria were not met:
@@ -406,10 +411,10 @@ Prior to focusing on white-box MILPs, two bounded pre-expansion diagnostic gates
 \end{itemize}
 
 \paragraph{Reviewer-Accessible Double-Anonymous Replication Package and Audit Scope.}
-A standalone, sanitized double-anonymous replication package---stripped of host paths, account identifiers, commit hashes, and internal metadata---accompanies this submission with a versioned \texttt{README} and fail-closed reproduction script (\texttt{reproduce\_all\_tables\_and\_figures.py}) that emits reproduced tables and regenerates Figures~\ref{fig:fig1}--\ref{fig:fig3} using package-relative paths only. To keep the audit trail transparent, the package explicitly separates four verification tiers:
+A standalone, sanitized double-anonymous replication package---stripped of host paths, account identifiers, commit hashes, and internal metadata---accompanies this submission with a guide and a verification program that emits reproduced tables and regenerates Figures~\ref{fig:fig1}--\ref{fig:fig4} using package-relative paths only. To keep the audit trail transparent, the package explicitly separates four verification tiers:
 \begin{enumerate}
-\item \emph{Directly recomputed from archived vectors, diagnostics, and 229 receipts:} Table~\ref{tab:study2_holm} (Holm/Welch/paired tests and 10,000-resample target-level bootstrap checks from the 48-target ID vectors), Table~\ref{tab:study2_safety} and Tables~\ref{ec:tab_s2_mmcn}--\ref{ec:tab_s2_mcnf} (per-archive ID $n=48$ and OOD $n=12$ Clopper--Pearson intervals, fixing intensity, and per-archive unrounded ID means), Table~\ref{ec:tab_s2_cal} (all six archive calibration diagnostics), the 229-receipt compute ledger subtotals verified directly against all 229 sanitized individual receipts, and Figures~\ref{fig:fig2}--\ref{fig:fig3}. Study~1 Tables~\ref{tab:study1_summary} and \ref{ec:tab_cflp_full}--\ref{ec:tab_lp_tightness} are audited directly from the packaged sealed Study~1 summaries (labeled explicitly as copied sealed summary checks).
+\item \emph{Directly recomputed from archived vectors, diagnostics, and 229 receipts:} Table~\ref{tab:study2_holm} (Holm/Welch/paired tests and 10,000-resample target-level bootstrap checks from the 48-target ID vectors), Table~\ref{tab:study2_safety} and Tables~\ref{ec:tab_s2_mmcn}--\ref{ec:tab_s2_mcnf} (per-archive ID $n=48$ and OOD $n=12$ Clopper--Pearson intervals, fixing intensity, and per-archive unrounded ID means), Table~\ref{ec:tab_s2_cal} (all six archive calibration diagnostics), the 229-receipt compute ledger subtotals verified directly against all 229 sanitized individual receipts, and Figures~\ref{fig:fig2}--\ref{fig:fig4}. Study~1 Tables~\ref{tab:study1_summary} and \ref{ec:tab_cflp_full}--\ref{ec:tab_lp_tightness} are audited directly from the packaged sealed Study~1 summaries (labeled explicitly as copied sealed summary checks).
 \item \emph{Explicit cost-allocation scenarios:} Table~\ref{ec:tab_breakeven} is recomputed directly from unrounded per-archive ID means, exact archive reference/calibration walls, and documented 3-archive-averaged neural and recurrent training times under both $50\%$ and $100\%$ allocation formulas for \texttt{OptSet-Coord-EB} and \texttt{CS-WarmLocPred}.
 \item \emph{Illustrative schematic:} Figure~\ref{fig:fig1}(a) plots synthetic curves to illustrate the geometric distinction between pre-search domain restriction and fixed-trajectory stopping rather than empirical solver traces.
-\item \emph{Retained execution flags and SHA-256 manifest without raw callback replay:} The standalone package includes the complete 2,131-file SHA-256 manifest for the sealed Study~2 execution mirror, while compact target-archive block records retain discovery endpoints, certificate timestamps/objectives, $B_0$ forward-only trigger flags, and receipts; full raw intermediate MIP callback histories were not stored in the compact blocks and cannot be independently replayed from the summary files alone.
+\item \emph{Retained execution flags and SHA-256 manifest without raw callback replay:} The standalone package includes the complete 2,131-file SHA-256 manifest for the sealed Study~2 execution mirror, and compact projections of 5,760 discovery times (including missing values), first certificate times and objectives, $B_0$ trigger flags, probe outcomes and timing, and the follow-up diagnostics. The sealed Study~1 summaries also support the secondary shift analysis. Full solver callback histories cannot be replayed from these summaries.
 \end{enumerate}

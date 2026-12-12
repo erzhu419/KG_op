@@ -1,0 +1,43 @@
+\section{Additional Diagnostics After the Two Studies}\label{ec:postseal}
+
+\subsection{Audit of original receipts and time limits}
+The first-receipt projection contains all 288 Study~2 blocks. Across the ten arms it reproduces 2,048 GOOD, 43 BAD, two AMBIGUOUS, and 787 uncertified outcomes. One reference on the consolidation network has its lower bound one floating-point unit above its upper bound. Sorting those endpoints for both corresponding blocks changes none of the 20 labels. The archived comparisons use the original numerical tolerances. A second calculation with exact inequalities on the recorded values gives the same labels.
+
+On ID blocks the mean primary score includes a 30-second charge for every incorrect, ambiguous, or missing claim. Recorded time in the arm can be shorter. For example, uncalibrated LP thresholding on the consolidation network averages 5.08 seconds of execution but scores 8.27 seconds. The EB policy scores 7.74 seconds and uses 7.75 seconds of execution on its own clock. Against retrieval, EB wins, ties, and loses on $48/0/0$ target averages on this network and $2/15/31$ on the other. Restricting attention to blocks where both deliver GOOD leaves 68 and 35 blocks respectively. Mean retrieval time minus EB time on these subsets is $8.39$ and $-4.08$ seconds. Conditioning on successful delivery changes the comparison population.
+
+Offline, the original probe procedure set a ten-second limit and read the solver's final bounds even when the return was late. Of 2,665 probes over all three rules and all six archives, 407 returned after ten seconds. Of these, 401 were unresolved, five reported exclusion, and one reported success. Exclusion and unresolved outcomes follow the same search branch. We conservatively discarded the late success and its entire subsequent search path. Only one final index changed, from 4 to 7 for the equivariant predictor in the unused third archive of \texttt{MCNF\_B}. All 18 cutoffs were unchanged. This sensitivity check does not identify the exact time at which a late-returning solver found an incumbent.
+
+\subsection{Single-witness fixing on the common grid}
+We used the same predictor, reference, grid, and proof logic as the EB procedure for all 192 original ID blocks. The continuous witness is rounded upward using the same strict padding used in probing. For each block we reconstructed the original masks from authenticated inputs and checked their fixed counts and witness retention. Original mask vectors were unavailable. We reused 48 refined and four continuous-witness measurements for identical masks. The other 140 masks were solved once with a fresh 30-second clock, including LP, inference and mask checks. All 96 consolidation cases were fresh. Machine load and execution period can differ from the original study. These exploratory comparisons are outside the Holm family.
+
+\begin{table}[htbp]
+\centering
+\caption{Single-witness control on the common grid. Means over 48 ID targets per archive.}\label{ec:tab_grid}
+\small
+\begin{tabular}{@{}lcrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Mean primary score (seconds)} & \multicolumn{2}{c}{Grid witness} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-7}
+Network & Archive & Continuous & Grid & Refined & Mean fixed & GOOD \\
+\midrule
+\texttt{MMCN\_P1} & 0 & 11.50 & 23.63 & 5.30 & 25.125 & 31/48 \\
+ & 1 & 13.68 & 27.44 & 10.18 & 4.875 & 13/48 \\
+\texttt{MCNF\_B} & 0 & 26.91 & 28.50 & 26.97 & 1.396 & 10/48 \\
+ & 1 & 26.51 & 25.98 & 25.98 & 0.896 & 20/48 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+After averaging archives within target, the refined policy beats the grid witness on all 48 consolidation targets. On \texttt{MCNF\_B} the mean scores are 26.48 versus 27.24 seconds, with 17 wins, 28 ties and three losses. Retrieval still scores 23.08 seconds. The grid witness has no BAD or AMBIGUOUS claims across the two networks. Its 118 missing claims account for much of the difference in scores. The continuous witness remains the more competitive control on the consolidation graph.
+
+\subsection{A separate topology with local recalibration}
+We transferred the frozen three-member equivariant predictor of consolidation archive~0, without arc identifiers or a backbone prior, to the 24 nodes and 76 directed links of Sioux Falls \citep{siouxfalls}. Only endpoints and link lengths come from that network. We generated 26 origin--destination pairs and synthetic economics. This exercise evaluates one new topology under local recalibration. It provides no evidence about observed traffic.
+
+We held out 24 evaluation tasks from 60 independent calibration tasks. The reference clock includes an LP relaxation and allows 150 seconds in total. Each calibration case permits up to four restricted probes of ten seconds each. Any late return is unresolved. All 60 references furnished finite bounds but only one supplied a verified 1\% witness. Of 240 probes, 147 excluded the tested region relative to the conservative reference cutoff and 93 were unresolved. For 37 exclusions, the reported lower bound exceeded the incumbent by at most three units of floating-point precision. Even the smaller endpoint exceeded the exclusion cutoff by at least 1.60 objective units in every case. No probe supplied an improved index. Both candidate cutoff vectors contain 59 full-domain indices and one finite index. At rank 58 both policies must therefore use the full domain. Indeed three full-domain outcomes suffice to force this conclusion. The replay reads three records containing twelve probes. All 240 actual probes are charged.
+
+Failure to verify a witness may reflect a weak lower bound even if a good solution is available. In particular, if $z^\star>1.01L_{\rm ref}$, no feasible solution can satisfy the witness predicate. The observed brackets do not establish this inequality. This pilot cannot distinguish poor model transfer from inadequate reference strength or insufficient search time.
+
+We sealed both cutoffs before evaluating the 24 target draws. An infinite threshold invokes the unrestricted cold solver directly. Thus the three policy labels refer to one measured execution per target. All 24 executions reached the 30-second service limit without a certificate. The mean charged score was 30.00 seconds and elapsed time averaged 30.013 seconds. This result demonstrates failure to deliver under the stated budget. It supplies no comparison between two independently timed restrictions and no evidence of equivalence.
+
+\paragraph{Resource accounting.}
+The follow-up used 1.7983 allocated core-hours for the grid comparison, 2.9889 for transfer calibration and 1.2332 for transfer evaluation. All 16 shard charges use worker count times elapsed shard time. Resource requests denied before worker launch produced no solver calls or charged shard time. Including the original 44.9260 hours gives 50.9464 of the 60 hours. None of the follow-up results enter the original hypothesis tests.
