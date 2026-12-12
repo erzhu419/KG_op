@@ -45,12 +45,13 @@ Requiring exact quadratic moments conditional on fixed bits reaches
 $\nu_2(K)$ bits. A common witness gives a ratio tending to $4/3$
 at simultaneous depths asymptotic to $d/2$.
 We bound the loss at the first failing levels and compute it exactly
-for one and two conditional bits. For $K\equiv2\pmod4$ with $K\ge6$, order-two matrix positivity preserves the two-bit optimum,
+for one and two conditional bits. For $K\equiv2\pmod4$, $K\ge6$ and $N=2^d\ge4(K-2)$, order-two matrix positivity preserves the two-bit optimum,
 while order three strictly lowers it. One round of integer cuts on a
 specified lift also incurs a loss independent of the ambient dimension.
 Allowing any $d$ with $2^d>K$, we characterize saturation at every
-matrix order and at one and two conditional bits. When $K>2^{d-1}$ the third matrix order is exact. The second fails whenever at least
-two points are missing.
+matrix order and at one and two conditional bits. For $N\ge8$ and $N/2<K<N$, order three gives the integer optimum $I_K$.
+If at least two points are missing in this range, the order-two optimum
+lies strictly between $I_K$ and the pair bound.
 \end{abstract}
 
 \section{The obstruction and the three thresholds}
@@ -136,10 +137,12 @@ quantum query lower bounds by Koiran, Nesme and Portier
 \cite[proof of Lemma 3]{ag}. We use them at intermediate sizes and
 prove the needed positivity and conditional realization properties.
 The matrix argument uses incidence operators on the lattice of
-subspaces, related to the Grassmann scheme \cite{sri,suda}. Symmetry-based
-extensions of moment functionals are a general technique for
-sum-of-squares lower bounds \cite{pot}. There is a direct relation
-to the triangle problem in \cite{potit}. Section~\ref{sec:dimension}
+subspaces, related to the Grassmann scheme \cite{sri,suda}.
+On the Boolean subset lattice, Blekherman's theorem gives a related
+product decomposition for symmetric sums of squares
+\cite[Theorem 2.4 and Appendix B]{lee}.
+Potechin \cite{potit} uses symmetry to prove sum-of-squares lower bounds,
+including one for a triangle problem. Section~\ref{sec:dimension}
 identifies the additional edge equalities imposed here.
 
 For linear codes, Coregliano, Jeronimo and Jones \cite{codes}
@@ -199,7 +202,8 @@ For $0\le j\le d$ define
 \]
 At $K=2^a$ this is the inclusion probability for a uniform $a$-subspace, by counting independent ordered tuples. The polynomial and related intersection probabilities have precedents in quantum query lower bounds \cite{knp,ag}. We study positivity and obstructions between the powers of two.
 
-If $\dim\Span(S)=j<d$, the left side of (1) equals $2^j f_j+(N-2^j)f_{j+1}=K f_j$. A line and each of its pairs have rank two, so (2) gives $\Lambda=B_K$. To see that this is an upper bound, (1) fixes total unordered nonzero pair mass to $\binom{K-1}2$. For atoms, every pair dominates its line. For a moment matrix, summing the three squared differences of the three pair monomials on a line yields twice the sum of its pair masses less six times its line mass. Both imply $3\Lambda\le\binom{K-1}2$.
+If $\dim\Span(S)=j<d$, the left side of (1) equals $2^j f_j+(N-2^j)f_{j+1}=K f_j$.
+Thus for nonpowers, (2) satisfies all of (1) at each truncation $D\le d$, since $|S|\le D-1$ precludes full rank. A line and each of its pairs have rank two, so (2) gives $\Lambda=B_K$. To see that this is an upper bound, (1) fixes total unordered nonzero pair mass to $\binom{K-1}2$. For atoms, every pair dominates its line. For a moment matrix, summing the three squared differences of the three pair monomials on a line yields twice the sum of its pair masses less six times its line mass. Both imply $3\Lambda\le\binom{K-1}2$.
 
 \textbf{Restrictions to low-dimensional spaces.} Fix a space $W$ of dimension $w\le d$. For each particular $U\le W$ of dimension $j$ assign the weight
 \[
@@ -1821,8 +1825,8 @@ Thus $\HH_2\cap\mathsf M_2$ attains the same exact value.
 \href{https://arxiv.org/abs/quant-ph/0501060}{A quantum lower bound for the query complexity of Simon's problem}. arXiv:quant-ph/0501060, 2005.
 \bibitem{potit} A. Potechin.
 \href{https://doi.org/10.4230/LIPIcs.ITCS.2019.61}{Sum of Squares Lower Bounds from Symmetry and a Good Story}. ITCS 2019, 61:1--61:20.
-\bibitem{pot} A. Potechin.
-\href{https://arxiv.org/abs/1711.11469}{Sum of squares lower bounds from symmetry and a good story}. arXiv:1711.11469, 2017.
+\bibitem{lee} T. Lee, A. Prakash, R. de Wolf and H. Yuen.
+\href{https://arxiv.org/abs/1601.02311}{On the sum-of-squares degree of symmetric quadratic functions}. arXiv:1601.02311, 2016.
 \bibitem{raj} G. Rajendran.
 \href{https://arxiv.org/abs/2208.04374}{Combinatorial optimization via the sum of squares hierarchy}. arXiv:2208.04374, 2022.
 \bibitem{sam} W. Samotij and B. Sudakov.
