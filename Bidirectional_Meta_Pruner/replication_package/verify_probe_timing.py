@@ -6,6 +6,20 @@ import math
 from verify_calibration import GRID, DATA, require
 
 
+def check_bounds(ref, status, upper, lower):
+    """Classify again after outward ordering, independent of the solver flag."""
+    require(all(x is None or math.isfinite(x) for x in (upper, lower)), "Nonfinite bound")
+    u = math.inf if upper is None else upper
+    l = -math.inf if lower is None else lower
+    if l > u:
+        require(l-u <= math.ulp(u), "Probe bounds crossed by more than one ULP")
+    limit = 1.01 * ref
+    computed = ("found" if max(u, l) <= limit else
+                "proven_excluded" if min(u, l) > limit + 1e-5 else "unresolved")
+    require(computed == status, "Outward probe classification changed")
+    return l > u
+
+
 def verify():
     raw = (DATA/"probe_timing.json").read_bytes()
     require(sha256(raw).hexdigest()=="1cd26292e5c180c542e33226d4a63dbcafd5433decaba859dfb2d7f11d5d47f6",
@@ -14,6 +28,7 @@ def verify():
     ids = json.loads((DATA/"calibration_indices.json").read_bytes())
     require(len(rows) == len(ids) == 360, "Missing rows")
     totals, delayed, changed, checked = Counter(), Counter(), [], 0
+    inversions, late_lp_exclusions = Counter(), 0
     for i in range(0, 360, 60):
         family, a = ids[i][:2]
         diag = json.loads((DATA/"stage2_diag"/f"{family}_archive_{a}_diag.json").read_bytes())
@@ -33,10 +48,14 @@ def verify():
                     require(0 <= elapsed < math.inf and lo <= hi and m == (lo+hi)//2, "Probe path")
                     require(status in ("found","unresolved","proven_excluded") and
                             (status=="found") == (u is not None and 0 < u <= 1.01*row[1]), "Qualification")
+                    if check_bounds(row[1], status, u, lower):
+                        inversions[status] += 1
                     totals[status] += 1
                     counts[status] += 1
                     if elapsed > 10:
                         delayed[status] += 1
+                        if status == "proven_excluded" and name == "lp":
+                            late_lp_exclusions += 1
                     if status == "found":
                         best, hi = m, m-1
                         # If a late hit affected branching, drop its entire suffix.
@@ -55,7 +74,10 @@ def verify():
             require(sorted(sealed)[57] == sorted(strict)[57] and
                     domain[sorted(sealed)[57]] == diag[key], "Rank changed")
             checked += 1
-    return dict(probes=sum(totals.values()), totals=dict(totals), overdue=dict(delayed),
+    require(inversions == {"found": 1, "proven_excluded": 40} and late_lp_exclusions == 4,
+            "Numerical or deadline sensitivity changed")
+    return dict(inversions=dict(inversions), late_lp_exclusions=late_lp_exclusions,
+                probes=sum(totals.values()), totals=dict(totals), overdue=dict(delayed),
                 changed_rows=changed, unchanged_ranks=checked)
 
 

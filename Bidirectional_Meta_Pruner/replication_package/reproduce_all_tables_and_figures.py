@@ -47,6 +47,7 @@ OUT_FIGURES = PKG_DIR / "output_figures"
 EXPECTED_MANIFEST_SHA256 = "51042150103b46ade40d85f88f7fe2c41d825ef191ef1607aeaf263f8b7f4bb8"
 
 REQUIRED_FILES = [
+    "protocols.json",
     "diagnostics.json",
     "discovery.json",
     "probe_timing.json",
@@ -195,6 +196,29 @@ def check_required_files_and_manifest() -> None:
     missing = [rel for rel in REQUIRED_FILES if not (DATA / rel).is_file()]
     require(not missing, f"Missing required files in data/: {missing}")
 
+    raw = (DATA / "protocols.json").read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == "3413f0d0224d1e060934e0e5ba011e829173b2e9840230a11893db1ec8205b77",
+            "Internal protocol extracts changed")
+    from datetime import datetime
+    plans = json.loads(raw)
+    study1 = json.loads((DATA / "phase1b_tracka_confirmation_summary.json").read_bytes())
+    lock = json.loads((DATA / "optionc_study2_confirmation_gate.json").read_bytes())
+    study2 = json.loads((DATA / "optionc_study2_global_holm_summary.json").read_bytes())
+    stamp = datetime.fromisoformat
+    abort = plans["study1_interruption"]
+    ledger = study1["compute_ledger"]
+    require(plans["study1_initial"]["test"] == plans["study1_launch"]["test"]
+            and (abort["failures"], abort["protected_attempts"]) == (10, 478)
+            and abs(ledger["total_core_hours"] - ledger["shard_receipts_billable_core_hours"]
+                    - abort["charged_h"]) < 1e-7, "Study 1 amendment or charge mismatch")
+    require(plans["study1"]["manifest_content_sha256"] == study1["manifest_content_sha256"]
+            and stamp(plans["study1"]["recorded_utc"]) < stamp(plans["study1_initial"]["recorded_utc"])
+            < stamp(abort["settled_utc"]) < stamp(plans["study1_launch"]["recorded_utc"])
+            < stamp(study1["aggregated_utc"]), "Study 1 plan / summary mismatch")
+    require(lock["targets_untouched_before_lock"] is True
+            and plans["study2"]["recorded_utc"] == plans["study2_analysis"]["recorded_utc"]
+            and stamp(plans["study2"]["recorded_utc"]) < stamp(lock["generated_utc"])
+            < stamp(study2["generated_utc"]), "Study 2 plan / lock mismatch")
     manifest_path = DATA / "study2_execution_SHA256SUMS.txt"
     manifest_bytes = manifest_path.read_bytes()
     actual_sha = hashlib.sha256(manifest_bytes).hexdigest()

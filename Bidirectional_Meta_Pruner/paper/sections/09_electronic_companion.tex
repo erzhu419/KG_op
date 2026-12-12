@@ -91,12 +91,12 @@ Under jointly i.i.d.\ unconstrained trials with $p = \Prob(H_i = 1) > 0$ and $\E
 
 \begin{table}[htbp]
 \centering
-\caption{Protocol-to-Manuscript Crosswalk Mapping Preregistered Theorem Identifiers to Final Manuscript Labels.}
+\caption{Protocol-to-Manuscript Crosswalk Mapping Prespecified Theorem Identifiers to Final Manuscript Labels.}
 \label{ec:tab_crosswalk}
 \footnotesize
 \begin{tabular}{@{}lll@{}}
 \toprule
-\textbf{Preregistration Protocol Label} & \textbf{Manuscript Label} & \textbf{Mathematical Statement} \\
+\textbf{Original Protocol Label} & \textbf{Manuscript Label} & \textbf{Mathematical Statement} \\
 \midrule
 Theorem 1 \& Corollary 1 & Theorem~\ref{thm:retention} \& Corollary~\ref{cor:anytime} & Upper-bound witness dominance \& anytime refinement \\
 Theorem 2(b) (\texttt{OptSet-Loc}) & Corollary~\ref{cor:optset_loc} & Constructive optimality-set localization via ideal-index dominance \\
@@ -272,11 +272,13 @@ Mixed   & \texttt{Dynamic-Coupled}     & 13 & 0.86  & 3.0 & 3.30 / 6.38 / 8.51  
 \end{table}
 
 \paragraph{Study~1 spatial shift.}
-This secondary audit lies outside the confirmatory Holm family. We prespecified the margins and chose the intervals post hoc. Averaging four archives per target ($72$ targets per regime), \texttt{Dynamic-Coupled} reached the $2\%$ reference threshold in $1.32$\,s versus $12.02$\,s for \texttt{Cold-Start} (capped $T_K$, equal-weighted paired saving $10.70$\,s, Welch 95\% CI $[9.93,11.46]$), clearing the $10\%$ overhead limit. Both arms returned feasible solutions and hit the threshold in all $576$ runs each. In each regime, $0/72$ targets lost a cold-start hit on any archive. The one-sided exact 95\% upper bound $1-0.05^{1/72}=4.08\%$ on this event bounds the mean hit-rate drop below five percentage points. All $576$ dynamic runs retained $B_0$ protection, but only $104$ delivered global proofs versus $576$ cold. Statistical certification was inapplicable under shift.
+This secondary audit lies outside the confirmatory Holm family. The archived summaries cover all targets but do not retain the planned descriptive breakdown by binding status. We prespecified the margins and chose the intervals post hoc. Averaging four archives per target ($72$ targets per regime), \texttt{Dynamic-Coupled} reached the $2\%$ reference threshold in $1.32$\,s versus $12.02$\,s for \texttt{Cold-Start} (capped $T_K$, equal-weighted paired saving $10.70$\,s, Welch 95\% CI $[9.93,11.46]$), clearing the $10\%$ overhead limit. Both arms returned feasible solutions and hit the threshold in all $576$ runs each. In each regime, $0/72$ targets lost a cold-start hit on any archive. The one-sided exact 95\% upper bound $1-0.05^{1/72}=4.08\%$ on this event bounds the mean hit-rate drop below five percentage points. All $576$ dynamic runs retained $B_0$ protection, but only $104$ delivered global proofs versus $576$ cold. Statistical certification was inapplicable under shift.
 
 \section{Complete Study~2 (Network Design) Calibration Diagnostics and Full Ten-Arm Tables}\label{ec:study2}
 
 Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two confirmation-locked archives (and the third offline source archive for completeness), including exact probe outcome counts (found / excluded / unresolved) and tie-safe conformal stopping thresholds $\kappa_{\mathrm{cons}}$. Tables~\ref{ec:tab_s2_mmcn} and \ref{ec:tab_s2_mcnf} provide the complete ten-arm ID and OOD latency, discovery, Theorem~\ref{thm:discovery_floor}(a) empirical plug-in floor, delivery, and per-archive Clopper--Pearson safety audits across all $2{,}880$ Study~2 runs.
+
+The floor column pools the 96 ID blocks per arm before archive averaging. With the optimistic discovery endpoint capped at 30 seconds, we integrate the empirical survival probability above $\alpha=0.05$, taking its positive part after subtraction. The original trapezoids used 0.01-second intervals. Exact integration of the empirical steps leaves all 20 displayed values unchanged. These are descriptive benchmarks for a hypothetical valid stopping rule on each fixed trajectory. They confer no validity on the uncalibrated heuristic.
 
 \begin{table}[htbp]
 \centering
@@ -301,7 +303,7 @@ Table~\ref{ec:tab_s2_cal} reports offline calibration diagnostics across the two
 
 \smallskip
 \begin{minipage}{0.97\textwidth}
-\scriptsize \emph{Notes.} $^\star$Archives~0 and~1 executed in locked balanced two-archive confirmation; Archive~2 is an additional offline source archive verified directly from its SHA-256-sealed diagnostic record (included for completeness). ``LP Probes (F / Ex / Unr)'' counts restricted probes returning a verified $1.01 L_{\mathrm{ref}}$ witness (F), proven excluded at $1.01 L_{\mathrm{ref}}$ (Ex), or unresolved within the $10$\,s probe cap (Unr). ``EB Probes (Imp / 60)'' counts calibration tasks where \texttt{OptSet} restricted probing achieved a strictly smaller qualifying grid index than the archived reference witness. $n_0$ denotes zero pre-discovery score counts in Theorem~\ref{thm:discovery_floor}(b).
+\scriptsize \emph{Notes.} $^\star$Archives~0 and~1 executed in locked balanced two-archive confirmation; Archive~2 is an additional offline source archive verified directly from its SHA-256-sealed diagnostic record (included for completeness). ``LP Probes (F / Ex / Unr)'' counts restricted probes returning a verified $1.01 L_{\mathrm{ref}}$ witness (F), proven excluded at $1.01 L_{\mathrm{ref}}$ (Ex), or unresolved (Unr). These are final solver returns under a requested ten-second limit. Four LP exclusions returned late (EC Section~\ref{ec:postseal}). ``EB Probes (Imp / 60)'' counts calibration tasks where \texttt{OptSet} restricted probing achieved a strictly smaller qualifying grid index than the archived reference witness. $n_0$ denotes zero pre-discovery score counts in Theorem~\ref{thm:discovery_floor}(b).
 \end{minipage}
 \end{table}
 

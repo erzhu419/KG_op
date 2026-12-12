@@ -10,7 +10,7 @@
 \toprule
 \textbf{Tier} & \textbf{Paired Contrast ($a$ vs.\ $b$)} & $\bar{Y}_a$ (s) & $\bar{Y}_b$ (s) & $\widehat{\Delta}$ (s) & SE & $T$ ($\nu$) & $p$-value & \textbf{Finding} \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Panel A: Preregistered Confirmatory Family ($H_1$--$H_3$, One-Sided $p$, Holm FWER $\alpha = 0.05$, $\ge 10\%$ Gate)}} \\
+\multicolumn{9}{@{}l}{\emph{Panel A: Prespecified Confirmatory Family ($H_1$--$H_3$, One-Sided $p$, Holm FWER $\alpha = 0.05$, $\ge 10\%$ Gate)}} \\
 $H_1$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Neural-120} & 6.609 & 7.175 & $+0.566$ & 0.410 & $+1.38$ (141.7) & 0.0850 & Not conf. \\
 $H_1$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Nearest-Context} & 6.609 & 5.414 & $-1.195$ & 0.439 & $-2.72$ (142.0) & 0.9963 & ($p_{\mathrm{IUT}}=0.996$) \\
 $H_2$ & \texttt{Dynamic-Coupled} vs.\ \texttt{Agg-Loc (YA)} & 6.609 & 5.144 & $-1.465$ & 0.319 & $-4.59$ (141.4) & 1.0000 & Not conf. \\
@@ -42,7 +42,7 @@ Exp. & \texttt{Agg-Loc (YA)} vs.\ \texttt{Nearest-Context} & 5.144 & 5.414 & $+0
 \toprule
 \textbf{Hyp.} & \textbf{Network} & \textbf{Contrast ($a$ vs.\ $b$, Margin $m$)} & $\bar{Y}_a$ (s) & $\bar{Y}_b$ (s) & Saving (s) & $t$-stat & One-Sided $p$ & \textbf{Holm $p$ / Boot} \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Panel A: Preregistered Global Four-Hypothesis Holm Family (Primary Confirmation)}} \\
+\multicolumn{9}{@{}l}{\emph{Panel A: Prespecified Global Four-Hypothesis Holm Family (Primary Confirmation)}} \\
 $H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{Cold-Start} ($25\%$) & 7.74 & 20.96 & $+13.22$ & 10.08 & $1.2\times 10^{-13}$ & \\
 $H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{Nearest-Ctx} ($25\%$) & 7.74 & 19.12 & $+11.37$ & 8.92 & $5.6\times 10^{-12}$ & $\mathbf{1.12\times 10^{-11}}$ \\
 $H_{\mathrm{III},1}$ & \texttt{MMCN\_P1} & \texttt{OptSet-EB} vs.\ \texttt{OptSet-LP} ($25\%$) & 7.74 & 20.97 & $+13.22$ & 10.09 & $1.2\times 10^{-13}$ & (Boot: $0.0004$) \\

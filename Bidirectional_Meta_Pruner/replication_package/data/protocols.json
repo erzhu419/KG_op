@@ -1,0 +1,185 @@
+{
+  "study1": {
+    "recorded_utc": "2026-11-29T02:21:48+00:00",
+    "document_sha256": "c49674814f8ad2e92b50853395a8c69ca39b4f9da96a24ea83158d44514348f5",
+    "manifest_content_sha256": "3099742f03a57b91e173b2ccaf549b50599cfe582874fc1cf15227c229723b7b",
+    "inference": {
+      "independent_unit": "72 fresh base ID targets per regime (4 outer archives averaged per target; NOT 288 independent units)",
+      "primary_endpoint": "Y = min(T_{stat,2%}, 30.0) on ID targets (undelivered censored at 30.0s, delivery rate reported separately)",
+      "target_level_paired_contrast": "D_{f,i}^{(j)} = (1/4) sum_{a=1}^4 [min(T_{b_j,fia}, 30) - min(T_{D,fia}, 30)]",
+      "pooled_estimand": "Delta_j = 0.5 * (mean(D_{Primary}^{(j)}) + mean(D_{Mixed}^{(j)}))",
+      "inference_method": "Paired studentized test / stratified target-level bootstrap keeping 4-archive paired vector intact; per-regime & per-archive stability reported separately.",
+      "holm_family": {
+        "fwer_alpha": 0.05,
+        "adjustment": "Holm step-down across (p_1, p_2, p_3)",
+        "practical_value_threshold_rel_improvement": 0.1,
+        "hypotheses": [
+          {
+            "id": "H1",
+            "question": "Does Dynamic-R*Q outperform strong generative single-leg baselines?",
+            "dynamic_arm": "Dynamic-RstarQ",
+            "comparator_arms": [
+              "FullDom-Q120-LPComp",
+              "NearestContext-LPComp"
+            ],
+            "combination_rule": "intersection_union: p_1 = max(p_{1,Q120}, p_{1,NN})"
+          },
+          {
+            "id": "H2",
+            "question": "Does Dynamic-R*Q outperform the frozen region single-leg baseline?",
+            "dynamic_arm": "Dynamic-RstarQ",
+            "comparator_arms": [
+              "Rstar-Cut-Only"
+            ],
+            "combination_rule": "single: p_2"
+          },
+          {
+            "id": "H3",
+            "question": "Does dynamic feedback outperform static structured controls and fixed half-half portfolio?",
+            "dynamic_arm": "Dynamic-RstarQ",
+            "comparator_arms": [
+              "Monolithic-Static-RstarQ",
+              "EpochMatched-Static-RstarQ",
+              "CutGen-Portfolio"
+            ],
+            "combination_rule": "intersection_union: p_3 = max(p_{3,mono}, p_{3,matched}, p_{3,portfolio})"
+          }
+        ]
+      },
+      "secondary_endpoints": [
+        "T_K_2pct (ex-post discovery audit)",
+        "T_global_2pct",
+        "mip_node_count",
+        "binary_combinatorial_pruned_fraction",
+        "pac_k60_diagnostic",
+        "early_stop_stat_wall_sec vs observed_wall_sec"
+      ],
+      "ood_secondary_non_inferiority_audit": {
+        "separate_from_holm3": true,
+        "T_stat_2pct_marked_NA_on_OOD": true,
+        "max_capped_TK_overhead_vs_cold": 0.1,
+        "max_quality_hit_rate_drop_pp": 5.0,
+        "inference_unit": "target-level paired intervals on base targets",
+        "audit_metrics": [
+          "T_K_2pct",
+          "original_model_feasibility",
+          "b0_pathwise_protection",
+          "T_global_2pct"
+        ]
+      }
+    },
+    "shift": {
+      "transform_name": "spatial_redistribution_v1",
+      "n_regions": 6,
+      "region_selection_formula": "g = int(hashlib.sha256(id_target_id.encode('utf-8')).hexdigest(), 16) % 6",
+      "in_region_weight": 1.6,
+      "out_region_weight": 0.88,
+      "renormalization_formula": "d'_sj = d_sj * w_j * (sum_k d_sk) / (sum_k d_sk * w_k)",
+      "exact_per_scenario_total_demand_conserved": true,
+      "confirmation_target_filtering_forbidden": true,
+      "id_stat_certificate_applicable_on_ood": false,
+      "ood_reporting": "Report all 144 OOD targets in full plus descriptive active-binding stratification."
+    }
+  },
+  "study1_initial": {
+    "recorded_utc": "2026-11-29T04:28:16+00:00",
+    "document_sha256": "a95a73bd9255d31ef5e875297964174ea94c132ea47bf354dab04bdff67fb5b9",
+    "test": {
+      "slash_choice_removed": true,
+      "primary_p_value_method": "exact_one_sided_welch_satterthwaite_paired_studentized_t",
+      "bootstrap_role": "secondary_robustness_95pct_ci_only_never_primary_p_value",
+      "endpoint": "Y = min(T_{stat,2%}, 30.0) on exchangeable ID targets (undelivered censored at 30.0s)",
+      "formulas": {
+        "target_contrast": "D_{fi}^{(b)} = (1/4) sum_{a=1}^4 (Y_{b,fia} - Y_{D,fia})",
+        "pooled_estimand": "Delta_hat_b = 0.5 * (mean(D_P^{(b)}) + mean(D_M^{(b)}))",
+        "regime_variance_contribution": "v_f = s_f^2 / (4 * n_f), n_f = 72",
+        "test_statistic": "T_b = Delta_hat_b / sqrt(v_P + v_M)",
+        "welch_satterthwaite_df": "nu = (v_P + v_M)^2 / (v_P^2/(n_P - 1) + v_M^2/(n_M - 1))",
+        "one_sided_p_value": "p_b = 1 - F_{t_nu}(T_b) = scipy.stats.t.sf(T_b, df=nu)",
+        "iut_p1": "max(p_{FullDom-Q120-LPComp}, p_{NearestContext-LPComp})",
+        "iut_p2": "p_{Rstar-Cut-Only}",
+        "iut_p3": "max(p_{Monolithic-Static-RstarQ}, p_{EpochMatched-Static-RstarQ}, p_{CutGen-Portfolio})",
+        "holm_step_down": "Holm across (p_1, p_2, p_3) at FWER alpha = 0.05",
+        "practical_threshold": ">= 10% relative reduction in equal-weighted pooled capped mean Y"
+      }
+    }
+  },
+  "study1_interruption": {
+    "recorded_utc": "2026-11-29T05:27:11+00:00",
+    "document_sha256": "61ce39e027f35fbe24f3635f6e5b4919198bf3ea7b5d59151f2afee31ec2a920",
+    "settled_utc": "2026-11-29T05:23:32.858304+00:00",
+    "protected_attempts": 478,
+    "failures": 10,
+    "charged_h": 9.10104525,
+    "initial_buffer_s": 0.5,
+    "final_buffer_s": 2.0
+  },
+  "study1_launch": {
+    "recorded_utc": "2026-11-29T05:29:33+00:00",
+    "document_sha256": "0c6a7de0d168da75c2380da2e850fe6b73b1c5e504fe271faf015b69f12e32ed",
+    "test": {
+      "slash_choice_removed": true,
+      "primary_p_value_method": "exact_one_sided_welch_satterthwaite_paired_studentized_t",
+      "bootstrap_role": "secondary_robustness_95pct_ci_only_never_primary_p_value",
+      "endpoint": "Y = min(T_{stat,2%}, 30.0) on exchangeable ID targets (undelivered censored at 30.0s)",
+      "formulas": {
+        "target_contrast": "D_{fi}^{(b)} = (1/4) sum_{a=1}^4 (Y_{b,fia} - Y_{D,fia})",
+        "pooled_estimand": "Delta_hat_b = 0.5 * (mean(D_P^{(b)}) + mean(D_M^{(b)}))",
+        "regime_variance_contribution": "v_f = s_f^2 / (4 * n_f), n_f = 72",
+        "test_statistic": "T_b = Delta_hat_b / sqrt(v_P + v_M)",
+        "welch_satterthwaite_df": "nu = (v_P + v_M)^2 / (v_P^2/(n_P - 1) + v_M^2/(n_M - 1))",
+        "one_sided_p_value": "p_b = 1 - F_{t_nu}(T_b) = scipy.stats.t.sf(T_b, df=nu)",
+        "iut_p1": "max(p_{FullDom-Q120-LPComp}, p_{NearestContext-LPComp})",
+        "iut_p2": "p_{Rstar-Cut-Only}",
+        "iut_p3": "max(p_{Monolithic-Static-RstarQ}, p_{EpochMatched-Static-RstarQ}, p_{CutGen-Portfolio})",
+        "holm_step_down": "Holm across (p_1, p_2, p_3) at FWER alpha = 0.05",
+        "practical_threshold": ">= 10% relative reduction in equal-weighted pooled capped mean Y"
+      }
+    }
+  },
+  "study2": {
+    "recorded_utc": "2026-12-01T08:20:38+00:00",
+    "document_sha256": "f3a003d22e1274fd5ccdfee3eee04a5766bcf8673e704124d6a2ce66a5b8e72a",
+    "scientific_excerpt": [
+      "- **3 Independent Outer Archives** × `120` sources (`60 trn + 60 cal`) = `360` unique source seeds/family:",
+      "  - `MCNF_B`: `trn = 41000000 + 1000*a + [0..59]`, `cal = 41000000 + 1000*a + 200 + [0..59]`.",
+      "  - `MMCN_P1`: `trn = 42000000 + 1000*a + [0..59]`, `cal = 42000000 + 1000*a + 200 + [0..59]`.",
+      "- **72 Fresh Targets** (`48` ID + `12` OOD-A + `12` OOD-B; `item_index = 360..431`):",
+      "  - `MCNF_B`: `test_id = 41100000..41100047`, `demand_shift = 41100100..41100111`, `cost_shift = 41100200..41100211`.",
+      "  - `MMCN_P1`: `test_id = 42100000..42100047`, `corridor_surge = 42100100..42100111`, `cost_shift = 42100200..42100211`.",
+      "",
+      "### 4.2 Ten Controlled Arms (Randomized Order, Unified `30.0 s` Deadline, Single-Threaded HiGHS 1.16.0)",
+      "1. `Cold-Start` — Deterministic full-domain (`mip_rel_gap = 0.02/1.02 - 1e-6`).",
+      "2. `Nearest-Context` — 3-NN retrieval (`trn` only) + metered LP completion + deterministic full-domain.",
+      "3. `LP-Thresh-1e-4` — Uncalibrated LP heuristic ($y_e^{\\mathrm{LP}} \\le 10^{-4} \\Rightarrow y_e = 0$); evaluated as an *uncalibrated claim*.",
+      "4. `OptSet-LPThresh` — **Training-free LP ranking with calibration** (Theorem 2(b) `min(probe, witness)` with symmetric verified-witness fallback, $\\delta_{\\mathrm{cut}} = 0.05, r_{\\mathrm{cut}} = 0.01$; bears calibration archive & service cost).",
+      "5. `CS-Cold` — Tie-safe, conservative-reference, shared-controller Clarke & Stellato on cold HiGHS ($\\alpha = 0.05, \\epsilon = 0.02$).",
+      "6. `CS-WarmLocPred` — Same CS controller warm-started with the **identical frozen 3-seed EB ensemble `ens_eb`** + metered LP completion.",
+      "7. `Witness-Coord-EB` — Matched single-witness conformal control sharing the **identical 3-seed `ens_eb`** ($\\delta_{\\mathrm{cut}} = 0.05, r_{\\mathrm{cut}} = 0.01$). *(Retains the stronger continuous threshold $\\hat{\\gamma}_{\\mathrm{wit}}$ vs. `OptSet`'s discrete grid `OPTSET_GAMMA_GRID`; we explicitly acknowledge this discretization difference and do not claim pathwise nesting or runtime monotonicity against continuous `Witness`.)*",
+      "8. `OptSet-Coord-Equiv` — Zero-arc-ID pure equivariant (conditional on supplied LP solution) 3-seed MLP ensemble + Theorem 2(b) `min(probe, witness)`.",
+      "9. `OptSet-Coord-EB` — Primary method: 3-seed `ens_eb` + Theorem 2(b) `min(probe, witness)`.",
+      "10. `OptSet-Coord-EB+B0` — Theorem 3 pathwise $B_0 = 5.0\\,$s full-domain baseline protection + `OptSet-Coord-EB` + causal forward-only OOD trigger `L_R(t) > U_full(B0)`.",
+      "",
+      "### 4.3 Frozen Endpoints, Global 4-Hypothesis Holm Family (FWER `= 0.05`), and Inference Scope",
+      "- **Reference Quality Classification** (first audited `CertificateReceipt` $u_\\tau$ against $0 < L_{\\mathrm{ref}} \\le z^\\star \\le U_{\\mathrm{ref}}$): `GOOD` ($u_\\tau / L_{\\mathrm{ref}} - 1 \\le 0.02$), `BAD` ($\\max(0, u_\\tau / U_{\\mathrm{ref}} - 1) > 0.02$), `AMBIGUOUS` (otherwise). Primary endpoint: $Y_{\\mathrm{primary}} = \\tau$ if ($\\tau \\le 30$ and `GOOD`), else $30.0$; secondary `Y_opt` and `Y_raw`.",
+      "- **Statistical Unit & Inference Scope**: Independent ID target ($n = 48$/family), averaged across realized archives. Primary confirmation inference uses conventional approximate one-sided paired $t$-tests (`df = 47`) on exact percentage-margin differences $D_{t,a:b} = (1-m)\\overline{Y}_{t,b} - \\overline{Y}_{t,a}$ and Welch two-sample one-sided $t$-tests for `H_cross`, with `10,000`-resample target-level bootstrap strictly as a prespecified sensitivity analysis (never selecting whichever gives a smaller $p$). *(Note: conformal set-retention/false-issuance bounds in Theorems 2(b) and 4 are finite-sample distribution-free; Holm-adjusted $t$-tests on 48 capped observations supply conventional approximate inference, not distribution-free finite-sample guarantees.)*",
+      "- **ONE Study-Wide 4-Hypothesis Holm Family (FWER `= 0.05`, validated `iut_max_p` before Holm)**:",
+      "  1. **`H_III_1`** (`MMCN_P1`, $m = 0.25$): `OptSet-Coord-EB` beats ALL THREE of `Cold-Start`, `Nearest-Context`, and `OptSet-LPThresh` on ID `Y_primary`.",
+      "  2. **`H_III_2`** (`MMCN_P1`, $m = 0.25$ on `Y_primary` + capped discovery expectation): `OptSet-Coord-EB` achieves $\\ge 25\\%$ reduction in `Y_primary` vs. BOTH `CS-Cold` AND `CS-WarmLocPred`, AND lower **capped discovery expectation** $\\mathbb{E}[\\min(T_{\\mathrm{disc, loc}}^{L_{\\mathrm{ref}}}, 30)] < \\mathbb{E}[\\min(T_{\\mathrm{disc, full}}^{U_{\\mathrm{ref}}}, 30)]$ vs. BOTH `CS-Cold` AND `CS-WarmLocPred` (`p = max` of all 4 components).",
+      "  3. **`H_III_3`** (`MMCN_P1`, Zero-Arc-ID Equivariance, $m = 0.25$): `OptSet-Coord-Equiv` achieves $\\ge 25\\%$ reduction in `Y_primary` vs. ALL FOUR of `Cold-Start`, `Nearest-Context`, `OptSet-LPThresh`, and `CS-WarmLocPred`.",
+      "  4. **`H_cross`** (**Profile III vs. Profile II Profile Interaction**): Welch two-sample one-sided $t$-test (`48` `MMCN_P1` vs. `48` `MCNF_B` targets) confirming that the within-target `Y_primary` saving of `OptSet-Coord-EB` over BOTH `CS-WarmLocPred` AND `Nearest-Context` is strictly larger on `MMCN_P1` (Profile III) than on `MCNF_B` (Profile II). *(Tests a profile interaction, not a required sign reversal.)*",
+      "- **Prespecified Secondary / Diagnostic Audits**: `OptSet-Coord-EB` vs. `Witness-Coord-EB`, `OptSet-Coord-EB` vs. uncalibrated `LP-Thresh-1e-4`, empirical Theorem 4 capped discovery floor, per-archive (`n = 48`) 95% Clopper–Pearson CIs + target-cluster pooled `[N_BAD, N_BAD + N_AMBIG]`, separate Stage-2C service-cost break-even accounting ($N_{\\mathrm{BE}}^{\\mathrm{full}}$, $N_{\\mathrm{BE}}^{\\mathrm{inc}}$), and OOD audit (including `OptSet-Coord-EB+B0`)."
+    ]
+  },
+  "study2_analysis": {
+    "recorded_utc": "2026-12-01T08:20:38+00:00",
+    "document_sha256": "2dca1f3ac21005f73ad03206001b546252691623e8e571cf246e9f6437a6b4d8",
+    "secondary_tests": [
+      "    # Prespecified key secondary contrasts (descriptive / mechanistic isolation)",
+      "    sec_optset_vs_wit = paired_target_margin_test(v3[\"OptSet-Coord-EB\"][\"y_primary\"], v3[\"Witness-Coord-EB\"][\"y_primary\"], rel_margin=0.0)",
+      "    sec_optset_vs_lpuncal = paired_target_margin_test(v3[\"OptSet-Coord-EB\"][\"y_primary\"], v3[\"LP-Thresh-1e-4\"][\"y_primary\"], rel_margin=0.0)",
+      "    sec_mcnf_csw_vs_optset = paired_target_margin_test(v2[\"CS-WarmLocPred\"][\"y_primary\"], v2[\"OptSet-Coord-EB\"][\"y_primary\"], rel_margin=0.0)",
+      "    sec_mcnf_nn_vs_optset = paired_target_margin_test(v2[\"Nearest-Context\"][\"y_primary\"], v2[\"OptSet-Coord-EB\"][\"y_primary\"], rel_margin=0.0)"
+    ]
+  }
+}

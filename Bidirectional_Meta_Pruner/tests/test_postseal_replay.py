@@ -9,9 +9,20 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"replication_package")
 import verify_diagnostics as d
 import verify_probe_timing
 import verify_rank_ratio
+import verify_discovery
 
 
 class FollowUp(unittest.TestCase):
+    def test_legacy_bounds_and_integral(self):
+        with self.assertRaises(ValueError):
+            verify_probe_timing.check_bounds(100., "proven_excluded", 103., 101.)
+        with self.assertRaises(ValueError):
+            verify_probe_timing.check_bounds(100., "found", 101., 102.)
+        with self.assertRaises(ValueError):
+            verify_discovery.floor_audit([30.] * 96, 27.)
+        report = verify_discovery.verify()
+        self.assertEqual(sum(map(len, report["floors"].values())), 20)
+
     def test_intact(self):
         report=d.verify()
         self.assertEqual(report['target']['arms']['cold']['quality']['UNCERTIFIED'],24)

@@ -4,7 +4,7 @@ To establish when pre-search localization is safe and economically worthwhile, w
 
 \subsection{Delivery, Safety, Nonissuance, and Out-of-Distribution Tradeoffs}
 
-Table~\ref{tab:study2_safety} reports fixing intensity, GOOD delivery, BAD/AMBIGUOUS issuances, and uncertified counts jointly across all ten Study~2 arms on both networks (complete archive-specific ID Clopper--Pearson intervals, pooled OOD breakdowns, and key archive-specific $n = 12$ OOD intervals appear in Electronic Companion Section~\ref{ec:study2}). Figure~\ref{fig:fig3}(b) contrasts observed invalid-certificate rates across \texttt{MMCN\_P1} ID and the worst measured OOD slice for each network (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}). Three concrete findings govern operational risk:
+Table~\ref{tab:study2_safety} reports fixing intensity, GOOD delivery, BAD/AMBIGUOUS issuances, and uncertified counts jointly across all ten Study~2 arms on both networks (complete archive-specific ID Clopper--Pearson intervals, pooled OOD breakdowns, and key archive-specific $n = 12$ OOD intervals appear in Electronic Companion Section~\ref{ec:study2}). Figure~\ref{fig:fig3}(b) contrasts observed invalid-certificate rates across \texttt{MMCN\_P1} ID and the arm-specific maximum over two OOD slices for each network (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}). Three concrete findings govern operational risk:
 
 \begin{enumerate}
 \item \textbf{Uncalibrated LP Thresholding Exhibits High Observed Invalid Rates.}
@@ -32,7 +32,7 @@ Figure~\ref{fig:fig3}(a) synthesizes all three investigated MILP settings (two o
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig3_three_regime_and_safety.pdf}
-\caption{Three-regime empirical synthesis and Study~2 safety profile. (a)~Mean ID capped 2\% certification time across Study~1 CFLP (48-instance diagnostic reference-relative pure LP gap $\le 1.30\%$; conformal stopping not executed), Study~2A \texttt{MCNF\_B} (mean reference-relative LP gap $12.08\%$, OOF accuracy $76.6\%$--$80.5\%$), and Study~2B \texttt{MMCN\_P1} (mean reference-relative LP gap $8.42\%$, OOF accuracy $93.9\%$--$94.4\%$). (b)~Observed invalid-certificate rates (\texttt{BAD}) for the three plotted slices---\texttt{MMCN\_P1} ID ($n=96$ blocks), \texttt{MMCN\_P1} worst measured OOD slice ($n=24$), and \texttt{MCNF\_B} worst measured OOD slice ($n=24$)---relative to the nominal $5\%$ ID level (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}; ``0.0\% across all 6 slices'' is verified programmatically over all six Study~2 slices).}
+\caption{Three-regime empirical synthesis and Study~2 safety profile. (a)~Mean ID capped 2\% certification time across Study~1 CFLP (48-instance diagnostic reference-relative pure LP gap $\le 1.30\%$; conformal stopping not executed), Study~2A \texttt{MCNF\_B} (mean reference-relative LP gap $12.08\%$, OOF accuracy $76.6\%$--$80.5\%$), and Study~2B \texttt{MMCN\_P1} (mean reference-relative LP gap $8.42\%$, OOF accuracy $93.9\%$--$94.4\%$). (b)~Observed invalid-certificate rates (\texttt{BAD}) for the three columns---\texttt{MMCN\_P1} ID ($n=96$ blocks), \texttt{MMCN\_P1} arm-specific maximum over two OOD slices ($n=24$), and \texttt{MCNF\_B} arm-specific maximum over two OOD slices ($n=24$)---relative to the nominal $5\%$ ID level (\texttt{MCNF\_B} ID counts appear in Table~\ref{tab:study2_safety}; ``0.0\% across all 6 slices'' is verified programmatically over all six Study~2 slices).}
 \label{fig:fig3}
 \end{figure}
 

@@ -4,7 +4,8 @@ No solver callbacks are replayed. Null is a nondiscovery, capped at 30 s only
 for aggregating the historical endpoint. A trigger flag is not a delivery.
 """
 import json
-from math import isclose
+from bisect import bisect_right
+from math import fsum, isclose
 from statistics import mean
 
 if __package__:
@@ -16,6 +17,23 @@ SHA = "59b2e3d722d061976ec654bea90fd78c01f34a125b36aa316e84aaf2314aa6e0"
 FIELDS = ["t_disc_lref", "t_disc_uref"]
 B0 = first.EB + "+B0"
 require = first.require
+
+
+def floor_audit(capped, archived):
+    """Original 10 ms trapezoids and exact step integral on the same pooled records."""
+    t = sorted(capped)
+    n = len(t)
+    require(n == 96, "Expected all ID blocks before archive averaging")
+    def integrand(x):
+        return max((n - bisect_right(t, x)) / n - .05, 0.)
+    approx = .01 * (integrand(0.) / 2 + fsum(integrand(i * .01) for i in range(1, 3000))
+                    + integrand(30.) / 2)
+    exact = fsum((end - start) * max((n - i) / n - .05, 0.)
+                 for i, (start, end) in enumerate(zip([0.] + t, t)))
+    require(isclose(approx, archived, abs_tol=1e-12, rel_tol=0), "Discovery integral mismatch")
+    require(abs(exact - approx) <= .005 and round(exact, 2) == round(approx, 2),
+            "Discovery integral rounding changed")
+    return dict(trapezoid_s=approx, exact_s=exact)
 
 
 def check_packet(packet, source, data):
@@ -53,9 +71,11 @@ def check_packet(packet, source, data):
                 x["b0_times"] == [expected, expected], "MMCN B0 QA mismatch")
 
     networks, vectors, means = {}, 0, 0
+    floors = {}
     for family, tag in first.FAMILIES.items():
         doc = json.loads((data / f"optionc_study2{tag}_confirmation_summary.json").read_bytes())
         networks[family] = {}
+        floors[family] = {}
         for split, summary in doc["by_split"].items():
             rows = groups[family, split]
             n = len(rows) // 2
@@ -76,9 +96,13 @@ def check_packet(packet, source, data):
                     if split == "test_id":
                         require(target == doc["target_id_vectors"][a][field], "Discovery vector mismatch")
                         vectors += 1
+                        if field == "t_disc_uref":
+                            floors[family][a] = floor_audit(
+                                values, summary["arms"][a]["thm4_capped_floor_uref_s"])
             networks[family][split] = dict(blocks=len(rows), triggers=hits, trigger_rate=hits/len(rows))
     require((vectors, means) == (40, 120), "Incomplete discovery summaries")
-    return dict(n_blocks=len(blocks), n_times=len(blocks)*len(order)*2, id_vectors=vectors,
+    require(sum(map(len, floors.values())) == 20, "Missing floor integrals")
+    return dict(floors=floors, n_blocks=len(blocks), n_times=len(blocks)*len(order)*2, id_vectors=vectors,
                 split_means=means, networks=networks, mmcn_qa=qa)
 
 
