@@ -36,3 +36,7 @@ Linked checkout HEAD 4293192c passed two independent local read-only checks for 
 ## R7 price corrections and a new user decision
 
 [Costs, review evidence and scope](03_diagnosis/batch_007_r07_code/results.md). Version 23dc3eef needs a check of the new choices. On 13 Dec 2026 the user explicitly authorized one prospective pilot outside the previous freeze. Only MMCN_P1, one existing archive, 60 new calibration cases and 48 new ID targets, at most 8.70 additional allocated core hours. The older no-new-cohort statement still applies to all other work. Use independent clocks, original scoring and no retraining or opportunistic repeats. Reassess the evidence before any interpretation.
+
+## R8 prospective comparison complete
+
+[Protocol, decisions, audit and resource closeout](03_diagnosis/batch_008_r08_code/results.md). The one authorized scientific roster is finished. Conditional evidence favors stopping over exhaustive calibration. Replaying whole-record stopping closes most of the gap. There is no authority to repeat this cohort, train or open another one. Journal clearance requires exact-version review. The remaining compute balance is not exhausted.
