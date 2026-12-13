@@ -1,56 +1,50 @@
-# Paper 4: *When Can Simulation Experiments Share a Variance Surface? Structural Transfer under Limited Replication* — Research ROADMAP
+# Paper 4: *Replication Allocation and Sign-Uncertain Transfer for Heteroscedastic Stochastic Simulation* — Research ROADMAP
 
-> **Target Venue**: ***Operations Research*** (approved by PI on 2026-12-13; anchors Theorems 1–3 + the exact $\sqrt{2B}$ simulation replication-allocation design law + an independent operational decision study after Phase-0 falsification).  
+> **Target Venue**: ***Operations Research*** (approved by PI on 2026-12-13; refined after Round-3 Phase-0 hostile editorial adjudication).  
 > **Workspace**: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`  
-> **Git Isolation**: Dedicated branch `paper4/four-meta-priors` (branched cleanly from `main`, **ZERO edits or imports** from Paper 1 `SC-OLH-KG/`, Paper 2 `Bidirectional_Meta_Pruner/`, or Paper 3 `Paper3_Research_Program/`).  
-> **Cluster Policy (`AGENTS.md`)**: Local WSL strictly for editing, deterministic unit/quadrature tests, and compact summaries; ALL multi-block / multi-seed experiments run on remote `scheduleurm` (`node001–node006`, `vram=0`, `OMP/MKL/OpenBLAS_NUM_THREADS=1`).  
+> **Git Isolation**: Dedicated branch `paper4/four-meta-priors` (branched cleanly from `main`, **0% overlap / ZERO imports** from Paper 1 `SC-OLH-KG/`, Paper 2 `Bidirectional_Meta_Pruner/`, or Paper 3 `Paper3_Research_Program/`).  
+> **Cluster Policy (`AGENTS.md`)**: Local WSL strictly for editing, deterministic unit/quadrature tests, and compact summaries; ALL multi-block sweeps run on remote `scheduleurm` (`node001–node006`, `vram=0`, `OMP/MKL/OpenBLAS_NUM_THREADS=1`).  
 > **Orchestration**: Adaptive Neon-Hub (`Neon` Harness + `Codex gpt-6.3-astra @ ultra` coder/auditor + ChatGPT Web `6.3 Astra Pro` max analyst; **ZERO `/swarm` workers**).  
 > **Web Alias**: `MetaPrior-FourPillars-code-gpt` (ChatGPT Web `6.3 Astra Pro` max).
 
 ---
 
-## 1. Approved Research Question & Complete Isolation From Papers 1–3
+## 1. Core Research Question & Paper Spine (Post-Phase-0 Adjudication)
 
-**Core Question**: *Given a fixed budget of historical and target simulation replications, when can simulation experiments share a variance surface $g(x) = \log \operatorname{Var}(Y \mid x)$, when can we trust its direction versus only its structural support, how should replications versus design sites be allocated, and what is the unavoidable price of protecting against misleading historical evidence?*
+**Core Question**: *When historical stochastic-simulation tasks share a sparse heteroscedastic variance structure—potentially with reversed effect directions and unknown baseline variance scales—how should simulation budgets be split between design sites and replications, when can variance structure be transferred without directional trust, and does hierarchical blockwise transfer yield material risk-decision gains beyond a properly skew-corrected global or calibrated-slope baseline?*
 
 **Strict Editorial & Code Isolation**:
-- **Paper 1 (`SC-OLH-KG`)**: **0% overlap.** Paper 4 excludes Paper 1's 12D $\psi(x)$, simulator families (`Inventory`, `Queueing`, `OPSD`, `Traffic`), historical data, 3-slot verification cascade, EC-KG, proofs, and code.
-- **Paper 2 (`Bidirectional_Meta_Pruner`)** & **Paper 3 (`Paper3_Research_Program`)**: **0% overlap.**
-
-**How the Original Four Meta-Priors Map Into the Approved Architecture**:
-1. **P1 (Low-Order ANOVA) + P2 ($L^2(\nu)$ Orthogonality)** $\rightarrow$ Fused into a single centered rank-$R$ factorized OAK covariance ($O(Rd)$ per entry) on the final coordinates (with explicit product reference measure $\nu = \bigotimes_j \nu_j$, unit integrated diagonal per $q_j$, separate interaction loadings, no hard heredity, and explicit warning against assuming DCT preserves independence on uniform cubes).
-2. **P3 (Cross-Task Sparsity / Transfer)** $\rightarrow$ Core discovery: **3×3 Blockwise Borrowing Lattice** over Mains & Interactions (`Cold` / `Structure-Only` / `Signed Transfer` = 9 joint masks) under **exact Gamma sample-variance likelihood** ($S_i^2 \mid g_i \sim \mathrm{Gamma}(a_i, a_i e^{-g_i})$) + **Theorem 3 Protected Gamma-Risk Exponential Aggregation** (cleanly separated from exact Laplace EB evidence weights; ZERO threshold release switches!).
-3. **P4 (Spectral Low-Frequency)** $\rightarrow$ Scoped strictly as an optional domain-specific prior on physically ordered time/graph inputs (fixed spectral ratios $\lambda_j \propto (1+\omega_j^2)^{-s}$ or constrained residual scales; disabled on unordered inputs; identified via 4-way equal-trace control: `Raw OAK`, `DCT-flat`, `DCT-decay`, `DCT-permuted-decay`).
-4. **Explicitly Pruned / Archived Negative Results (NEVER Re-Introduce)**:
-   - Nov 22 `v2_or` 12D $\psi \to$ 52D collinear poly $\to$ unregularized PCA whitening ($316\times$ noise blowup) $\to$ $M=6$ hard pruning $\to$ `obs_var` release switch;
-   - Compulsory shared mean–variance structure;
-   - Unprovable $L^2$-residual pointwise chance-constraint certification and unsupported Gaussian tail/VaR claims on skewed heavy-traffic simulators;
-   - Impossible universal harm bounds (`<= 0.05` SD at weak signal $b=0.05$, refuted by Theorem 2!).
+- **Paper 1 (`SC-OLH-KG`)**: **0% overlap.** Paper 4 excludes Paper 1's 12D $\psi(x)$, simulator families (`Inventory`, `Queueing`, `OPSD`, `Traffic`), 3-slot certification cascade, EC-KG, and code.
+- **Queued Phase-1 Operational Domain (HELD pending Phase-0.5 confirmation)**: **Risk-Sensitive Stochastic Project Crashing (`MMLIB100`, Goh & Hall 2013 *MS* precedent)** — minimizing 95%-CVaR completion time under shared weather/work-package/activity shocks, which exhibits **native partial sign reversal** from parallel-path max physics (verified: $V_T'(d) > 0$ and $-(\log V_T)''(d)$ flips from `-2.9754` at $d=0.1$ to `+1.1368` at $d=0.5$ without switching the critical path).
 
 ---
 
-## 2. Theoretical Spine (Targeted for *Operations Research*)
-1. **Theorem 1 (Information Threshold for Structural vs. Signed Variance Transfer)**: Exact minimax upper & lower bounds $[1 - (J+\log 2)/\log P]_+ \le \inf_{\hat u}\sup_u P_u(\hat u \ne u) \le (P-1)e^{-J/128}$ with $J_s = \min\{n_s t_s,\ \tau_s^2 n_s t_s + n_s(n_s-1)t_s^2\}$ separating consistent-sign archives ($M n a b^2$) from support-only random-sign archives ($M n(n-1)a^2 b^4$, zero at $n=1$).
-2. **Corollary 1B (Exact $\sqrt{2B}$ Simulation Replication-Allocation Law — OR Core Design Contribution)**: At fixed per-task budget $B = n r$, signed variance transfer favors deeper $r$, whereas unknown-sign structural discovery has a unique interior optimum at $r^\star(B) = (-1 + \sqrt{1+8B})/2 \approx \sqrt{2B}$, $n^\star(B) \approx \sqrt{B/2}$, collapsing to zero at both $r=1$ and $n=1$.
-3. **Theorem 2 (Unavoidable Price of Negative-Transfer Protection)**: $R_+ + R_- \ge 2b(\cosh b)^{-Nq/2}$ even with known support & adaptive target design, paired with exact balanced contrast sign-error benchmark $F_{k,k}(e^{-2b})$.
-4. **Theorem 3 (Protected Gamma-Risk Exponential Aggregation)**: Exact conditional Gamma KL oracle inequality $E\sum_i D_i(m_i) \le \min_b \{E\sum_i D_i(h_{bi}) + \log(1/\pi_b)/\eta\}$ via Gamma MGF concavity, holding even under 100% adversarial archives.
+## 2. Verified Theoretical Spine (Targeted for *Operations Research*)
+
+1. **Theorem 1 (Known-Scale Information Threshold & $\sqrt{2B}$ Allocation Law)**: Exact minimax support-recovery bounds with $J_s = \min\{n_s t_s, \tau_s^2 n_s t_s + n_s(n_s-1)t_s^2\}$; under known variance scale and fair random polarity, weak-signal information $F_B(r) = n(n-1)a^2$ is maximized at $r^\star_{\mathrm{known}}(B) = (\sqrt{1+8B}-1)/2 \approx \sqrt{2B}$ (explicitly distinguished from finite-$J$, MAP recovery, and screen recall).
+2. **Theorem 1B / Corollary 1C (Unknown-Scale Invariant Allocation Law — $r^\star_{\mathrm{inv}} \sim \sqrt{2B/3}$)**: Under unknown task-specific multiplicative variance scales, maximal invariant $p_i = S_i^2/\sum_j S_j^2 \sim \mathrm{Dirichlet}(a,\dots,a)$ yields exact $F_B^{\mathrm{inv}}(r) = n(n-1)a^2\frac{T^3+(2-2a)T^2+(2a^2+2a+1)T-6a^2}{(T+1)(T+2)(T+3)}$ ($T=na$), shifting the weak-signal economic optimum by $1/\sqrt{3}$ to $r^\star_{\mathrm{inv}} \sim \sqrt{2B/3}$ (reversing $B=128$ preference from $r=16$ to $r=8$).
+3. **Theorem 2 (Unavoidable Price of Sign-Reversal Protection)**: $R_+ + R_- \ge 2b(\cosh b)^{-Nq/2}$ even with known support and adaptive target design, paired with exact $F_{k,k}(e^{-2b})$ balanced contrast error and rank-1 multi-pair projection lower bound $\mathbb{E}_e\min_\beta \|\theta - \beta v\|^2 \ge (q-1)b^2$.
+4. **Proposition 1 (Persistent Joint-Mode Bias & Double-Order Skewness Cancellation)**: For Gamma-GP log-variance models with fixed small replication $a=(r-1)/2$ and latent flexibility $t>0$, joint MAP suffers persistent level bias $c_t - \alpha_0 = -\frac{t}{2} + \frac{a+1}{2}t^2 - \frac{(a+1)(3a+11)}{6}t^3 + O(t^4)$ as $N \to \infty$; the zero-parameter leading Laplace skewness correction $\hat g_* = \tilde g_* + \frac{1}{2}K_{*X}[v - w\odot(\Sigma v)]$ cancels both $O(t)$ and $O(t^2)$ orders, leaving $+\frac{a+1}{6}t^3 + O(t^4)$ (with explicit attribution to Breslow & Lin 1995 / Tierney & Kadane 1986 / Cseke & Heskes / Katsevich 2023).
+5. **Theorem 3 (Protected Sequential Gamma-KL Oracle Inequality — Subsidiary Safety Guarantee)**: Exact expected cumulative Gamma-KL oracle bound via MGF concavity, kept strictly subsidiary unless the operational policy consumes sequential forecasts; reported alongside nonvacuous fraction and terminal operational regret.
 
 ---
 
-## 3. Active Stage: Phase-0 Falsification Pilot (Closing P0-01 .. P0-09 Before Phase-1 Operational Study)
+## 3. Completed & Active Stages
 
-### Phase-0 Experiments (Independent Archive-Target Blocks, `node001–node006`)
-- **Exp 0.1 — Day-1 Sign-Reversal & Equal-Budget Check**: $d=150$, $\phi = z_1 z_2$, $b \in \{0.05, 0.40\}$, hidden target sign $g_\pm = \pm b\phi$, $(N,r) \in \{(16,2),(8,4),(28,2),(14,4),(16,4),(28,4)\}$. Verifies zero leakage against Theorem 2 & exact $F_{k,k}(e^{-2b})$ oracle, plus Laplace vs exact quadrature accuracy at $r=2,4$ and full-data joint-likelihood challenger!
-- **Exp 0.2 — Partial-Transfer Decisive Test (vs. Lethal Cheap Controls)**:
-  - `MainSigned_PairFlipped`, `MainFlipped_PairSigned`, `MainSigned_PairSupportRandomSign` (multi-component interaction support with task-specific signs so scalar $u_I(x)$ has near-zero target alignment while Structure-Only covariance retains the active subspace!), and `PartialSupportShift`.
-  - Directly tests whether 9-mask Gamma-Laplace / Theorem-3 protected aggregation beats `Signed1SlopeGamma`, `Signed2SlopeGamma`, `GlobalWarmCold`, `SKIMFA_Gamma`, `LogVarGaussian_OAK`, `DSP_Het_Gamma`, `TargetOnlyOAK`, and `PooledConst`!
-- **Exp 0.3 — Theorem 1 Archive Depth × Replication Allocation ($\sqrt{2B}$ Law)**:
-  - Fixed per-task budget $B \in \{32, 64\}$ sweeping $(n_s, r_s) \in \{(16,2),(8,4),(4,8),(2,16),(1,32)\}$ (and $B=64$ grid) under consistent-sign vs random-sign archives to empirically confirm the interior $\sqrt{2B}$ optimum vs monotone signed curve!
-- **Exp 0.4 — Pillar-4 4-Way Spectral Identifiability + Contamination Sweep ($\rho_{\mathrm{adv}} \in \{0\%, 25\%, 50\%, 100\%\}$) + Fixed-Candidate 95%-VaR Decision Check**:
-  - `Raw OAK`, `DCT-flat`, `DCT-decay`, `DCT-permuted-decay` on schedules drawn from independent bounded spectral scores;
-  - Contamination types separated: independent sign flips, coherent wrong tasks, wrong support, random outliers;
-  - Fixed-candidate 95% VaR decision regret with identical mean model + oracle-mean diagnostic on an independent high-precision panel.
+- **Round 1 (`batch_001_idea_seed_four_metapriors_stress_test`) — DONE**: SOTA scan + `6.3 Astra Pro` hostile ruling + PI sign-off (`1 批准`, `2 OR`).
+- **Round 2 (`batch_002_phase0_variance_transfer_build`) — DONE**: Full pure-NumPy/SciPy Phase-0 library (`114/114` tests PASS, independent `Codex read-only` audit `PASS P0=0`).
+- **Round 3 (`batch_003_phase0_32block_empirical_results`) — DONE**: 32-block (`blocks 0–31`, 128 shards, 143 cells, 4,576 rows) Phase-0 cluster run + unbiased root-cause diagnosis + `6.3 Astra Pro` Phase-0 ruling (`REPAIR -> conditional GO for Phase 0.5; HOLD Phase 1`). `blocks 0–31` permanently frozen as development data.
 
-### Phase-0 Escalation Rule (Before Building Phase-1 Brand-New OR Operational System)
-- **GO (Full Algorithm + Theory + OR Allocation Paper)**: 9-mask Gamma-Laplace / protected aggregation achieves statistically verified incremental gain over `Signed2SlopeGamma` and `GlobalWarmCold` on partial-transfer regimes AND stays within Theorem 3 / noninferiority harm bounds on adversarial regimes -> proceed to Phase-1 (brand-new non-Paper-1 operational simulator with replication-allocation + risk decision study).
-- **PIVOT (Theory + Experimental-Design OR Paper)**: If `Signed2SlopeGamma` / matched additive regression ties on prediction while Theorems 1–3 + $\sqrt{2B}$ replication allocation hold sharply -> honestly pivot framing to an *Operations Research* Theory & Experimental-Design paper without overselling an unnecessary algorithmic layer.
+### Active Stage: Round 4 (`batch_004_phase05_repair_and_build`) — Phase-0.5 Repair & Decisive Falsification (Fresh Blocks `32–63`)
+All 9 `P0` requirements from `Paper4_Phase0_Ruling.md`:
+- `P0-01/02/08`: Preserve Phase-0 development shards; add full code-provenance digest (`shards.VERSION=3`, commit, source SHA-256, solver version) + Newton-vs-L-BFGS-B agreement test; fix summary diagnostics (`noninferiority_margin`, Theorem-3 nonvacuous fraction & UCB95, un-clamped `max_curvature`).
+- `P0-03`: Implement dual-safe leading Laplace skewness correction **symmetrically** across ALL latent-Gaussian Gamma predictors (including every `Protected` sequential prefix + fresh-site average before clipping), validated to `<1e-9` vs dense and against quadrature.
+- `P0-04/05`: Remove `0.5 / tr(Q)` trace normalization; separate `full_Q` vs `diag_Q` (`E_D[DQD]`); implement conserved-prior-mass 4-state (`{cold, structure, signed, calibrated}`, 16 masks) + nested repaired 3-state (`{cold, structure, calibrated}`, 9 masks) + legacy 3-state control.
+- `P0-06`: Add mandatory killer baselines: `GlobalWarmCold_Skew`, `GlobalCalibrated_Skew`, `Bayesian2SlopeGamma_Skew`, `ScreenedPerPairGammaRidge_Skew`, `DiagRE_Gamma_Skew`, `DecodedLogRidge`, `FixedZeroBaseline`.
+- `P0-07`: Separate **Exp 0.5A** (Known-Scale vs Unknown-Scale Invariant Dirichlet Allocation + `decode_pair_invariant` testing `r=16 -> r=8` reversal at $B=128$) and **Exp 0.5B** (Hard Multi-Pair Random-Sign Benchmark with coupled menus & rank-1 lower bound `(q-1)b^2`), plus **Exp 0.5C** (full prespecified ablation ladder on **fresh confirmation blocks `32–63`**).
+- `P0-09`: Predeclared operational materiality gate: primary endpoint = paired `fitted_full_d` 95%-VaR regret; $\delta_{\mathrm{op}} = 0.025$ (`UCB95 < -0.025` vs corrected global AND matched slope / per-pair ridge; adverse-regime `UCB95` vs cold `<= +0.025`).
+
+### Phase-0.5 → Phase-1 Decision Gate (`MMLIB100` Project Crashing)
+- **Advance Blockwise Algorithm + Design to Phase 1**: if Phase-0.5 fresh blocks (`32–63`) pass the `P0-09` materiality gate against corrected global, matched slope, AND screened per-pair ridge.
+- **Pivot Cleanly to Simulation-Design OR Paper on Phase 1**: if blockwise ties calibrated global/per-pair ridge while known/unknown-scale allocation laws ($\sqrt{2B}$ vs $\sqrt{2B/3}$) + Proposition 1 + calibrated variance transfer deliver material CVaR decision gains at equal total simulation cost on unseen `MMLIB100` project templates.
+- **Kill Operational Performance Claim**: if neither survives confirmation.

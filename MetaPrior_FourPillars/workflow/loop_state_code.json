@@ -1,14 +1,87 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 16,
+  "state_version": 18,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 3,
-  "rounds_since_human_ack": 1,
-  "open_issues": [],
+  "current_round": 4,
+  "rounds_since_human_ack": 2,
+  "open_issues": [
+    {
+      "id": "R3-1",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-01_record_amendments",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-2",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-02_preserve_dev_blocks_0_31",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-3",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-03_symmetric_skew_correction",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-4",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-04_remove_trace_norm_diagQ_fullQ",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-5",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-05_conserved_mass_4state_vs_3state",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-6",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-06_killer_baselines_bayesian_slope_per_pair_ridge",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-7",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-07_known_vs_unknown_scale_inv_allocation_and_multipair",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-8",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-08_code_provenance_digest_and_solver_agreement",
+      "status": "open",
+      "opened_round": 3
+    },
+    {
+      "id": "R3-9",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "P0-09_fresh_blocks_32_63_materiality_gate",
+      "status": "open",
+      "opened_round": 3
+    }
+  ],
   "rounds": [
     {
       "round": 1,
@@ -240,6 +313,138 @@
       "local_test_cmd": "pytest -p no:cacheprovider -q tests/",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 3,
+      "batch": "03_diagnosis/batch_003_phase0_32block_empirical_results",
+      "verdict": "REPAIR_CONDITIONAL_GO_PHASE05",
+      "p0_count": 9,
+      "p1_count": 1,
+      "ledger_p0_count": 9,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "R3-1",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-01_record_amendments",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-2",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-02_preserve_dev_blocks_0_31",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-3",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-03_symmetric_skew_correction",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-4",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-04_remove_trace_norm_diagQ_fullQ",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-5",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-05_conserved_mass_4state_vs_3state",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-6",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-06_killer_baselines_bayesian_slope_per_pair_ridge",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-7",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-07_known_vs_unknown_scale_inv_allocation_and_multipair",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-8",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-08_code_provenance_digest_and_solver_agreement",
+          "status": "open",
+          "opened_round": 3
+        },
+        {
+          "id": "R3-9",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "P0-09_fresh_blocks_32_63_materiality_gate",
+          "status": "open",
+          "opened_round": 3
+        }
+      ],
+      "new_issues_count": 9,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": null,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "03dddb35fb01270af7ec26030eb1b78688c4bb9f",
+      "tests_verified": true,
+      "tier1_verdict": null,
+      "tier2_verdict": "REPAIR_CONDITIONAL_GO_PHASE05",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_003_phase0_32block_empirical_results/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 29036,
+          "sha256": "c0b055eff9e9b995dd8f7cf0f93101e2fca7d7ac6e7625dc0b39dd5d8ff8b248",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_003_phase0_32block_empirical_results/attachments/Paper4_Phase0_Ruling.md",
+          "name": "Paper4_Phase0_Ruling.md",
+          "size_bytes": 27641,
+          "sha256": "63825aa7c995e6bf29f1db2a4b38afce1ba933eb36c3a7adf217b7e76dcaf267",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_003_phase0_32block_empirical_results/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 10149,
+          "sha256": "1b8a23431849c2b844d5f9f4fa5cac68cecdaca1b3da9405c5c55dbcd225bbb6",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Phase-0 32-block (128 shards, 143 cells, 4576 rows) adjudicated by 6.3 Astra Pro max: REPAIR -> conditional GO Phase-0.5, HOLD Phase-1. Verified unknown-scale sqrt(2B/3), Prop 1 double-order skew cancellation, and MMLIB100 native partial sign reversal.",
+      "recorded_at": "2026-12-13T17:50:07+0800",
+      "review_kind": "result",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -338,8 +543,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-13T17:15:47+0800",
-  "active_batch": "03_diagnosis/batch_003_phase0_32block_empirical_results",
+  "updated_at": "2026-12-13T17:50:36+0800",
+  "active_batch": "03_diagnosis/batch_004_phase05_repair_and_build",
   "codex_routing_last": {
     "selected": {
       "alias": "zl701465",
@@ -424,7 +629,7 @@
     "primary_coder": "neon_harness_codex_astra_ultra",
     "max_carbon_p0_attempts": 0,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 0,
+    "consecutive_p0_rounds": 1,
     "failed_carbon_cycles": 0,
     "astra_failed_cycles": 0,
     "triggers": [],
@@ -458,5 +663,12 @@
     "profile_command": null,
     "resume_main_loop": true
   },
-  "last_human_ack_at": "2026-12-13T16:11:37+0800"
+  "last_human_ack_at": "2026-12-13T16:11:37+0800",
+  "codex_reviews": [
+    {
+      "round": 3,
+      "reason": "result",
+      "status": "due"
+    }
+  ]
 }
