@@ -153,11 +153,20 @@ def test_integer_optimum_when_adjacent_exponents_round_together():
         assert fixed_signal_optimum(float(b), depths)["integer"] == optimum
 
 
+@pytest.mark.parametrize("b", [6e-50, 1e-200])
+def test_fixed_signal_grid_when_cosh_rounds_to_unity(b):
+    assert fixed_signal_optimum(b, [2, 3])["integer"] == 3
+    # At these amplitudes the O(b) correction to 4/b is negligible, but
+    # rounding the continuous depth to binary64 would discard integer bits.
+    assert fixed_signal_optimum(b)["integer"] == round(4 / Fraction(b))
+
+
 def test_fixed_signal_integer_winner_on_both_sides_of_binary64_tie():
     b = 1.4462429780959922  # g(4)-g(3) is about -7.11e-19.
-    for grid in (None, [2, 3, 4, 5]):
-        assert fixed_signal_optimum(b, grid)["integer"] == 3
-        assert fixed_signal_optimum(np.nextafter(b, 0.), grid)["integer"] == 4
+    assert fixed_signal_optimum(b)["integer"] == 3
+    assert fixed_signal_optimum(np.nextafter(b, 0.))["integer"] == 4
+    assert fixed_signal_optimum(b, [2, 3, 4, 5])["integer"] == 3
+    assert fixed_signal_optimum(np.nextafter(b, 0.), [2, 3, 4, 5])["integer"] == 4
 
 
 @pytest.mark.parametrize("r,b", [(2, .1), (4, .4), (11, 1.2)])
@@ -365,6 +374,15 @@ def test_log_scale_recalibration_with_extreme_shifts(shift):
         for residuals in ([1., 2., 4.], [-4., -2., -1.], [0., 0.]):
             change = location_cancellation_check([2., 1.], [-2., 3.], residuals, shift, .5)
             assert change < 1e-12
+
+
+@pytest.mark.parametrize("residuals", [[1e-308], [-1e308, 1e-308]])
+def test_log_scale_recalibration_with_subnormal_residual(residuals):
+    unshifted = exp(log(1e-308) + 1419.5 / 2)
+    with np.errstate(over="raise", under="raise", invalid="raise"):
+        change = location_cancellation_check(0., 1419.5, residuals, 1e4)
+    assert np.isfinite(change)
+    assert change / unshifted < 1e-12
 
 
 @pytest.mark.parametrize("contrasts_only", [True, False])

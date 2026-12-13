@@ -29,7 +29,8 @@ CONTROLS = ("FullBudgetCold", "DirectSAA", "DirectAdaptiveRace", "QuantileRegres
             "DirectESRegression", "NominalSchedule")
 N_CONFIRM = 78
 N_CONFIRM_COMPONENTS = 25
-JOINT_TARGET = 1 - .2/17
+JOINT_POWER = .80
+JOINT_TARGET = 1 - (1 - JOINT_POWER)/17
 BOOTSTRAPS = 10000
 ES_OBJECTIVE = (
     "DirectESRegression selects its penalty by squared error against the cross-fitted "
@@ -88,11 +89,16 @@ def _check_lock(row, filenames, reasons):
     if row["penalties"] != lock_penalties([tuning["losses"]]):
         reasons.add("penalties disagree with development losses")
     samples = n * regimes * (1 if row["smoke"] else len(INVARIANT))
-    ms = timing["primary_ms"]
+    ms, setup = timing["primary_ms"], timing["primary_specific_setup_ms"]
+    common = timing["common_preprocessing_ms"]
     if (timing["namespace"] != "dev_timing_calibration" or timing["samples"] != samples
             or timing["calls"] != samples * 4096 or timing["warmup_calls"] != n * 4096
             or len(timing["preprocessing_seconds"]) != n
-            or any(not _finite(x) or x < 0 for x in timing["preprocessing_seconds"])
+            or len(common) != n or any(not _finite(x) or not _finite(seconds)
+                                       or x < 0 or x != 1000 * seconds
+                                       for x, seconds in zip(common, timing["preprocessing_seconds"]))
+            or len(setup) != samples or any(not _finite(x) or not 0 <= x <= total
+                                            for x, total in zip(setup, ms))
             or len(ms) != samples or any(not _finite(x) or x <= 0 for x in ms)):
         reasons.add("invalid independent timing calibration samples or calls")
     if (type(cap) is not int or cap <= 0 or not ms
@@ -102,37 +108,74 @@ def _check_lock(row, filenames, reasons):
         reasons.add("lock_digest mismatch")
 
 
-def _check_timed(name, p, nominal, seconds, label, reasons):
-    elapsed = p["elapsed_seconds"]
+def _check_timed(name, p, nominal, bs, cap_ms, label, reasons):
+    if type(p.get("cap_ms")) is not int or p["cap_ms"] != cap_ms or cap_ms <= 0:
+        reasons.add(f"{label} cap_ms differs from positive locked timing_cap_ms")
+    elapsed, valid, calls = p["elapsed_ms"], p["valid_elapsed_ms"], p["paid_calls"]
     if not _finite(elapsed) or elapsed <= 0:
         reasons.add(f"{label} invalid elapsed time")
         return
-    if p["fallback"] and p["choice"] != nominal:
-        reasons.add(f"{label} fallback must select NominalSchedule")
+    if not _finite(p["elapsed_seconds"]) or elapsed != 1000 * p["elapsed_seconds"]:
+        reasons.add(f"{label} elapsed_ms disagrees with elapsed_seconds")
+    if p["fallback"]:
+        if p["choice"] != nominal:
+            reasons.add(f"{label} fallback must select NominalSchedule")
+        if not 0 <= calls <= 4096 or valid is not None:
+            reasons.add(f"{label} fallback requires 0..4096 paid_calls and no valid result")
+        # A race cannot start stage two if even its first 64-action round
+        # failed to finish by the half-cap cutoff (including generator setup).
+        no_round = (name == "TimedRace" and p.get("fallback_reason") == "no_complete_first_round"
+                    and p["finalists_seconds"] is None and p["result_seconds"] is None
+                    and calls in (0, 64) and elapsed >= cap_ms / 2)
+        if elapsed < cap_ms and not no_round:
+            reasons.add(f"{label} premature fallback (elapsed_ms={elapsed} < cap_ms={cap_ms})")
+    elif not _finite(valid) or not 0 < valid <= min(elapsed, cap_ms):
+        reasons.add(f"{label} invalid or late valid_elapsed_ms")
+
     if name == "TimedPrimary":
-        if p["calls"] > 4096 or (not p["fallback"] and p["calls"] != 4096):
+        setup = p["primary_specific_setup_ms"]
+        if not _finite(setup) or not 0 <= setup <= elapsed:
+            reasons.add(f"{label} primary_specific_setup_ms outside elapsed time")
+        elif setup >= cap_ms and (calls != 0 or elapsed != setup):
+            reasons.add(f"{label} setup exhausted the cap before any paid calls")
+        # There are 12 whole source batches, one target batch and one ranking batch.
+        if (p["fallback"] and calls not in (3584, 4096)
+                and not (bs > 0 and 0 <= calls <= 12*bs and calls % bs == 0)):
+            reasons.add(f"{label} unreachable fallback paid_calls")
+        if not p["fallback"] and calls != 4096:
             reasons.add(f"{label} invalid primary call count")
-        if not p["fallback"] and elapsed >= seconds:
-            reasons.add(f"{label} accepted late primary result")
+        if not p["fallback"] and valid != elapsed:
+            reasons.add(f"{label} primary result time must equal elapsed_ms")
     else:
         # Extra batches can return late. Check when the retained result was ready.
         finalists, result = p["finalists_seconds"], p["result_seconds"]
-        if (p["calls"] % (64 if finalists is None else 8)
-                or (finalists is not None and p["calls"] < 64)
-                or (not p["fallback"] and p["calls"] < 72)):
+        if ((finalists is None and calls not in (0, 64))
+                or (finalists is not None and (calls < 64 or calls % 8))
+                or (p["fallback"] and calls % 64 not in (0, 8))
+                or (not p["fallback"] and calls < 72)):
             reasons.add(f"{label} incomplete race rounds")
         if (finalists is not None or not p["fallback"]) and (
-                not _finite(finalists) or not 0 < finalists < seconds/2 or finalists > elapsed):
+                not _finite(finalists) or not 0 < 1000 * finalists < cap_ms/2
+                or 1000 * finalists > elapsed):
             reasons.add(f"{label} invalid or late finalists_seconds")
         if p["fallback"]:
             if result is not None:
                 reasons.add(f"{label} fallback has a race result")
-        elif (not _finite(result) or not 0 < result < seconds or result > elapsed
+        elif (not _finite(result) or valid != 1000 * result
               or (_finite(finalists) and result < finalists)):
             reasons.add(f"{label} invalid or late result_seconds")
 
 
-def _check_decision(row, decision, policies, reasons):
+def _check_contrast(candidate, rival, contrast, label, reasons):
+    if candidate == rival:
+        for key in ("conservative", "ordinary"):
+            value = contrast[key]
+            if not _finite(value) or abs(value) > 1e-12:
+                reasons.add(f"{label} identical choices ({candidate}) require zero {key} "
+                            f"contrast within 1e-12, got {value}")
+
+
+def _check_decision(row, decision, policies, primary, reasons):
     b, r = decision["bs"], decision["regime"]
     where = f"{row['filename']} B_s={b} regime={r}"
     if type(b) is not int or type(r) is not int:
@@ -162,11 +205,20 @@ def _check_decision(row, decision, policies, reasons):
                 or type(p["fallback"]) is not bool
                 or not all(_finite(p[k]) for k in ("conservative", "ordinary", "cvar", "congestion"))):
             reasons.add(f"{label} invalid choice, fallback or nonfinite estimate")
+        candidate = dev_gate.contrast_candidate(name)
+        _check_contrast(observed[candidate]["choice"], p["choice"], p,
+                        f"{label} vs {candidate}", reasons)
         if name in ("TimedPrimary", "TimedRace"):
-            _check_timed(name, p, observed["NominalSchedule"]["choice"],
-                         row["timing_cap_ms"]/1000, label, reasons)
+            _check_timed(name, p, observed["NominalSchedule"]["choice"], b,
+                         row["timing_cap_ms"], label, reasons)
         elif p["calls"] != charges.get(name, 4096) or p["fallback"]:
             reasons.add(f"{label} expected {charges.get(name, 4096)} paid_calls without fallback")
+    shares = decision["share_contrasts"]
+    if set(shares) != {str(k) for k in primary[r] if k != b}:
+        reasons.add(f"{where} invalid share_contrasts grid")
+    for other, contrast in shares.items():
+        _check_contrast(primary[r][b], primary[r][int(other)], contrast,
+                        f"{where} share_contrasts vs B_s={other}", reasons)
 
 
 def validate_full_gate_eligibility(shards):
@@ -211,6 +263,8 @@ def validate_full_gate_eligibility(shards):
             for key in CONFIG:
                 if key not in row or row[key] != first.get(key):
                     reasons.add(f"{where} missing or mixed {key}")
+            if row.get("git_dirty") is not False:
+                reasons.add(f"{where} git_dirty must be False")
             for key in ("git_commit", "git_dirty", "mmlib_source_digest",
                         "numpy_version", "scipy_version"):
                 if row.get(key) != current[key] or type(row.get(key)) is not type(current[key]):
@@ -229,6 +283,10 @@ def validate_full_gate_eligibility(shards):
                     reasons.add(f"{where} requires {key}={required}")
             if not _finite(row.get("D")) or row["D"] <= 0:
                 reasons.add(f"{where} requires D > 0")
+            common = row["common_preprocessing_ms"]
+            if (not _finite(common) or common < 0 or not _finite(row["preprocessing_seconds"])
+                    or common != 1000 * row["preprocessing_seconds"]):
+                reasons.add(f"{where} invalid common_preprocessing_ms")
             menu, truth = row["menu"], row["truth_rows"]
             if (len(menu) != 64 or len(truth) not in (64, 65) or truth[:64] != menu
                     or len(set(truth)) != len(truth)
@@ -241,11 +299,14 @@ def validate_full_gate_eligibility(shards):
             if sorted(cells) != sorted((b, r) for b in budgets for r in regimes):
                 reasons.add(f"{where} incomplete or duplicated budget/regime cells")
                 incomplete = True
+            primary = defaultdict(dict)
+            for d in row["decisions"]:
+                primary[d["regime"]][d["bs"]] = d["policies"]["Primary"]["choice"]
             for decision in row["decisions"]:
                 if not full_depths <= set(decision["policies"]):
                     incomplete = True
                     reasons.add("gate_7_incomplete (requires all 15 constant depth pairs)")
-                _check_decision(row, decision, policies, reasons)
+                _check_decision(row, decision, policies, primary, reasons)
         except DATA_ERRORS as e:
             reasons.add(f"{where} malformed or non-dev shard ({e})")
             incomplete = True
@@ -435,6 +496,9 @@ def _timing(decisions, shards):
                 ran_first={k: sum(d["timed_order"][0] == k for d in decisions) for k in names},
                 fallbacks={k: sum(d["policies"][k]["fallback"] for d in decisions) for k in names},
                 preprocessing_seconds=float(np.mean([s["preprocessing_seconds"] for s in shards])),
+                common_preprocessing_ms=float(np.mean([s["common_preprocessing_ms"] for s in shards])),
+                primary_specific_setup_ms=float(np.mean([
+                    d["policies"]["TimedPrimary"]["primary_specific_setup_ms"] for d in decisions])),
                 mean_seconds={name: float(np.mean([d["policies"][name]["elapsed_seconds"]
                                                    for d in decisions]))
                               for name in names})
@@ -476,6 +540,15 @@ def _summarize(shards, audit):
     best = min((k for k in names if k.startswith("Depth_")),
                key=lambda k: (policies[k]["cvar"], *map(int, k.split("_")[1:])))
     gates, power, family = _gates(policies, by_regime, best, complete)
+    passed = complete and family["all_points"] and family["all_uppers"]
+
+    # Use the prespecified .010 planning gap, never the observed development mean.
+    def adequate(model):
+        bound = model["joint_lower_at_alternative"]
+        return complete and _finite(bound) and bound >= JOINT_POWER
+
+    adequate_class = adequate(power)
+    adequate_cluster = adequate(power["cluster"])
     horizons = {}
     for h in HORIZONS:
         key = f"Race_H{h}"
@@ -489,7 +562,10 @@ def _summarize(shards, audit):
                              if table[f"Race_H{h}"]["class"]["conservative"]["mean"] <= 0), None)
     aliasing, archives = _diagnostics(shards)
     return dict(**config, **audit, templates=len(shards), classes=classes, components=components,
-                joint_gate_passed=complete and family["all_points"] and family["all_uppers"],
+                joint_gate_passed=passed, power_adequate_78class=adequate_class,
+                power_adequate_25comp=adequate_cluster,
+                power_adequate=adequate_class and adequate_cluster,
+                confirmation_release_ready=complete and passed and adequate_class,
                 es_penalty_objective=ES_OBJECTIVE,
                 oracle_namespace=shards[0]["oracle_namespace"],
                 oracle_selection_panel_size=shards[0]["oracle_selection_panel_size"],
@@ -523,6 +599,8 @@ def summarize(shards, *, read_errors=()):
         except DATA_ERRORS as e:
             reasons.append(f"cannot aggregate malformed development data ({e})")
     audit.update(joint_gate_eligible=False, joint_gate_passed=False, complete_dev=False,
+                 power_adequate=False, power_adequate_78class=False, power_adequate_25comp=False,
+                 confirmation_release_ready=False,
                  family=dict(all_points=False, all_uppers=False), templates=len(shards))
     return audit
 
@@ -569,6 +647,14 @@ def render(s):
         upper = "clear" if s["family"]["all_uppers"] else "fail to clear"
         lines.append(f"The development point checks {point} the joint gate. "
                      f"The upper limits {upper} the joint gate.")
+    readiness = "passed" if s["confirmation_release_ready"] else "did not pass"
+    lines.extend(["", f"**The confirmation release check {readiness}.** "
+                  "Release requires an eligible, passing joint gate and at least 80% projected "
+                  "joint power at the planning alternatives for 78 classes. "
+                  "The 25-component calculation is a separate sensitivity check.", ""])
+    table(["Power adequate for 78 classes", "Power adequate for 25 DAG components",
+           "Power adequate under both models"],
+          [(s["power_adequate_78class"], s["power_adequate_25comp"], s["power_adequate"])])
     lines.extend(["", "## Development penalty locks", ""])
     tuning, locked = s["tuning"], s["penalties"]
     lines.extend([f"The lock uses {tuning['templates']} templates across {tuning['classes']} "
@@ -665,9 +751,13 @@ def render(s):
                   f"for {timing['decisions']} randomized comparisons. The cap rounds up the "
                   f"95th percentile of {cal['samples']} warmed end-to-end primary times in "
                   f"`{cal['namespace']}` with {cal['calls']:,} calibration calls and "
-                  f"{cal['warmup_calls']:,} warmup calls. Common preprocessing averaged "
-                  f"{np.mean(cal['preprocessing_seconds']):.3f} s per calibration template "
-                  f"and {timing['preprocessing_seconds']:.3f} s per evaluation template.", ""])
+                  f"{cal['warmup_calls']:,} warmup calls. Common pool and menu preprocessing averaged "
+                  f"{np.mean(cal['common_preprocessing_ms']):.3f} ms per calibration template "
+                  f"and {timing['common_preprocessing_ms']:.3f} ms per evaluation template. "
+                  "The primary clock includes regression features, whitening and the cold Gram "
+                  f"matrix. This setup averaged {np.mean(cal['primary_specific_setup_ms']):.3f} ms "
+                  f"per calibration decision and {timing['primary_specific_setup_ms']:.3f} ms "
+                  "per evaluation decision.", ""])
     table(["Policy", "Ran first", "Mean seconds", "Nominal fallbacks"],
           [(k, timing["ran_first"][k], timing["mean_seconds"][k], timing["fallbacks"][k])
            for k in ("TimedPrimary", "TimedRace")])

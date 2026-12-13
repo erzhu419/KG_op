@@ -34,7 +34,9 @@ def full(summary, monkeypatch):
         for r in rows])
     cap, timing = dev_gate.timing_lock([
         dict(r, namespace="dev_timing_calibration", smoke=False, calls=4096*9,
-             preprocessing_seconds=1.2, warmup_calls=4096, primary_ms=[99.5]*9) for r in rows])
+             preprocessing_seconds=1.2, common_preprocessing_ms=1200.,
+             primary_specific_setup_ms=[30.]*9, warmup_calls=4096, primary_ms=[99.5]*9)
+        for r in rows])
     lock = dict(penalties=penalties, tuning=tuning, timing=timing, timing_cap_ms=cap,
                 lock_digest=dev_gate.lock_digest(penalties, tuning, timing, cap))
     budgets, regimes, depths, names = summary["_design"](False, "full_45cell")
@@ -43,7 +45,7 @@ def full(summary, monkeypatch):
     base = dict(provenance, **lock, seed=7, smoke=False, mode="full_45cell", n_pool=2048,
                 n_menu=64, menu=list(range(64)), D=33, truth_size=4096, truth_panel_size=4096,
                 truth_rows=list(range(64)), oracle_namespace="oracle_selection_panel",
-                oracle_selection_panel_size=4096, preprocessing_seconds=.25,
+                oracle_selection_panel_size=4096, preprocessing_seconds=.25, common_preprocessing_ms=250.,
                 aliasing=dict(max_canonical_correlation=0.9),
                 archives={f"{b}_{s}": archive for b in budgets for s in depths})
     shards = []
@@ -70,8 +72,11 @@ def full(summary, monkeypatch):
                                           conservative=effect, ordinary=effect, cvar=1-effect,
                                           score=1, congestion=0.)
                 # The final batch was late, but a valid earlier race result was retained.
+                policies["TimedPrimary"].update(cap_ms=cap, elapsed_ms=50., valid_elapsed_ms=50.,
+                                                primary_specific_setup_ms=20.)
                 policies["TimedRace"].update(elapsed_seconds=.101, finalists_seconds=.049,
-                                              result_seconds=.099)
+                                              result_seconds=.099, cap_ms=cap, elapsed_ms=101.,
+                                              valid_elapsed_ms=99.)
                 cells.append(dict(bs=b, regime=r, policies=policies, wall_cap_ms=cap,
                                   timed_order=dev_gate.timed_order(row["sha256"], 7, r, b),
                                   share_contrasts={str(k): dict(conservative=0., ordinary=0.)
@@ -84,6 +89,9 @@ def test_full_gate_and_report(full, summary):
     result = summary["summarize"](full)
     assert result["joint_gate_eligible"] and not result["ineligibility_reasons"]
     assert result["joint_gate_passed"]
+    assert result["confirmation_release_ready"] is True
+    assert result["power_adequate_78class"] is result["power_adequate_25comp"] is True
+    assert result["power_adequate"] is True
     assert not result["fast_gate_diagnostic_only"] and not result["gate_7_incomplete"]
     assert result["power"]["effective_n"] == 78
     assert result["power"]["cluster"]["effective_n"] == 25
@@ -95,14 +103,106 @@ def test_full_gate_and_report(full, summary):
         assert gate["cluster_power"]["sigma"] >= gate["power"]["sigma"]
     assert result["timing"]["fallbacks"] == dict(TimedPrimary=0, TimedRace=0)
     assert result["timing"]["timing_cap_ms"] == 100
+    assert result["timing"]["common_preprocessing_ms"] == 250.
+    assert result["timing"]["primary_specific_setup_ms"] == 20.
+    assert result["timing"]["calibration"]["primary_specific_setup_ms"] == [30.]*1350
     assert sum(result["timing"]["ran_first"].values()) == 1350
     assert result["delayed_menu"]["by_budget"]["256"]["budget"] == 1024
     text = summary["render"](result)
+    assert "confirmation release check passed" in text and "Power adequate for 25 DAG" in text
     assert "0.2840" in text and "0.4466" in text and "25 independent DAG" in text
     assert "dev_penalty_tune" in text and "1,612,800" in text
     assert "quantile misspecification" in result["es_penalty_objective"]
     assert "pseudo-response" in text and "population CVaR squared error" in text
     assert "empirical dev-grid crossing" in text and "Delayed-menu comparison" in text
+
+
+@pytest.mark.parametrize("defect, reason", [
+    ("all_dirty", "git_dirty must be False"),
+    ("early_primary", "TimedPrimary premature fallback"),
+    ("same_timed_choice", "TimedRace vs TimedPrimary identical choices"),
+])
+def test_auditor_defects_individually_block_joint_gate(full, summary, defect, reason):
+    if defect == "all_dirty":
+        dev_gate.producer_provenance()["git_dirty"] = True  # matching dirty checkout
+        for shard in full:
+            shard["git_dirty"] = True
+    elif defect == "early_primary":
+        policies = full[-1]["decisions"][-1]["policies"]
+        nominal = policies["NominalSchedule"]
+        policies["TimedPrimary"].update(choice=nominal["choice"], calls=1, paid_calls=1,
+                                        fallback=True, valid_elapsed_ms=None,
+                                        conservative=nominal["conservative"], ordinary=nominal["ordinary"])
+        policies["TimedRace"].update(conservative=0., ordinary=0.)
+    else:
+        for shard in full:
+            for decision in shard["decisions"]:
+                policies = decision["policies"]
+                policies["TimedRace"]["choice"] = policies["TimedPrimary"]["choice"]
+    result = summary["summarize"](full)
+    assert result["joint_gate_eligible"] is result["joint_gate_passed"] is False
+    assert result["confirmation_release_ready"] is False
+    assert any(reason in msg for msg in result["ineligibility_reasons"])
+
+
+def test_timed_deadlines_and_identical_untimed_contrasts(full, summary):
+    cells = [row["decisions"][0] for row in full]
+    # The first stage can exhaust its own deadline with no complete round.
+    race = cells[0]["policies"]["TimedRace"]
+    race.update(fallback=True, calls=64, paid_calls=64, result_seconds=None, finalists_seconds=None,
+                elapsed_seconds=.051, elapsed_ms=51., valid_elapsed_ms=None,
+                fallback_reason="no_complete_first_round")
+    primary = cells[1]["policies"]["TimedPrimary"]
+    primary.update(fallback=True, choice=1, calls=0, paid_calls=0, elapsed_seconds=.1,
+                   elapsed_ms=100., primary_specific_setup_ms=100., valid_elapsed_ms=None)
+    cells[1]["policies"]["TimedRace"].update(conservative=0., ordinary=0.)
+    cells[2]["policies"]["Primary"].update(conservative=1e-12, ordinary=-1e-12)
+    assert summary["validate_full_gate_eligibility"](full)["joint_gate_eligible"]
+
+    race.update(elapsed_seconds=.049, elapsed_ms=49.)
+    primary.update(calls=1, paid_calls=1)
+    cells[2]["policies"]["Primary"]["ordinary"] = -1.01e-12
+    cells[3]["policies"]["DirectSAA"].update(choice=0, ordinary=0.)
+    cells[4]["share_contrasts"]["128"]["ordinary"] = .1
+    cells[5]["policies"]["TimedPrimary"].update(cap_ms=101)
+    cells[6]["policies"]["TimedRace"].update(cap_ms=101)
+    cells[7]["policies"]["TimedRace"].update(valid_elapsed_ms=101., result_seconds=.101)
+    cells[8]["policies"]["TimedRace"].update(fallback=True, calls=4104, paid_calls=4104,
+                                            valid_elapsed_ms=None, result_seconds=None)
+    cells[9]["policies"]["TimedPrimary"].update(fallback=True, valid_elapsed_ms=None,
+                                               elapsed_ms=101., elapsed_seconds=.101)
+    cells[10]["policies"]["TimedPrimary"].update(calls=3584, paid_calls=3584)
+    result = summary["validate_full_gate_eligibility"](full)
+    assert result["joint_gate_eligible"] is False
+    reasons = " ".join(result["ineligibility_reasons"])
+    for reason in ("TimedRace premature fallback", "TimedPrimary unreachable fallback",
+                   "Primary vs Primary identical choices (0) require zero ordinary",
+                   "DirectSAA vs Primary identical choices (0) require zero conservative",
+                   "share_contrasts vs B_s=128 identical choices (0) require zero ordinary",
+                   "TimedPrimary cap_ms", "TimedRace cap_ms", "TimedRace invalid or late valid_elapsed_ms",
+                   "TimedRace fallback requires 0..4096", "TimedPrimary fallback must select",
+                   "TimedPrimary invalid primary call count", "TimedPrimary setup exhausted"):
+        assert reason in reasons
+
+
+@pytest.mark.parametrize("spread, class_adequate", [(.025, True), (.060, False)])
+def test_release_uses_planning_power_and_reports_cluster_sensitivity(full, summary, spread,
+                                                                    class_adequate):
+    # Strong development means still pass all upper limits. Only dispersion
+    # changes the projected power at the fixed .010 planning alternative.
+    classes = sorted({s["class_id"] for s in full})
+    for shard in full:
+        effect = -.1 + (spread if classes.index(shard["class_id"]) % 2 else -spread)
+        for decision in shard["decisions"]:
+            decision["policies"]["DirectSAA"].update(conservative=effect, ordinary=effect)
+    result = summary["summarize"](full)
+    assert result["joint_gate_eligible"] is result["joint_gate_passed"] is True
+    assert result["power"]["joint_lower_at_dev_mean"] >= .80
+    assert (result["power"]["joint_lower_at_alternative"] >= .80) is class_adequate
+    assert result["power"]["cluster"]["joint_lower_at_alternative"] < .80
+    assert result["power_adequate_78class"] is class_adequate
+    assert result["power_adequate_25comp"] is result["power_adequate"] is False
+    assert result["confirmation_release_ready"] is class_adequate
 
 
 def test_all_shards_checked_before_clearance(full, summary):
@@ -133,6 +233,8 @@ def test_all_shards_checked_before_clearance(full, summary):
     full[-1] = full[-2]
     result = summary["summarize"](full)
     assert not result["joint_gate_eligible"] and not result["joint_gate_passed"]
+    assert not result["power_adequate"] and not result["confirmation_release_ready"]
+    assert not result["power_adequate_78class"] and not result["power_adequate_25comp"]
     assert result["gate_7_incomplete"] and result["fast_gate_diagnostic_only"]
     assert result["family"] == dict(all_points=False, all_uppers=False)
     reasons = " ".join(result["ineligibility_reasons"])

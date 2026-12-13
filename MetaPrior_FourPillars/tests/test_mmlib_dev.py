@@ -354,6 +354,9 @@ def test_cli_guard_and_smoke(tmp_path, monkeypatch, script_environment):
     locked = json.loads((tmp_path / "locked_dev_config.json").read_text())
     assert locked["timing"]["namespace"] == "dev_timing_calibration"
     assert locked["timing_cap_ms"] == int(np.ceil(np.percentile(locked["timing"]["primary_ms"], 95)))
+    assert 0 < locked["timing"]["primary_specific_setup_ms"][0] <= locked["timing"]["primary_ms"][0]
+    assert locked["timing"]["common_preprocessing_ms"][0] > 0
+    assert record["common_preprocessing_ms"] == 1000 * record["preprocessing_seconds"] > 0
     assert record["decisions"][0]["wall_cap_ms"] == locked["timing_cap_ms"] > 0
     assert record["decisions"][0]["timed_order"] == gate.timed_order(record["sha256"], 0, 0, 256)
     p = record["decisions"][0]["policies"]
@@ -363,12 +366,18 @@ def test_cli_guard_and_smoke(tmp_path, monkeypatch, script_environment):
         assert p[name]["calls"] == 4096
     assert p["IncrementalCold"]["calls"] == p["Race_Hinf"]["calls"] == 1024
     assert p["NominalSchedule"]["calls"] == p["PrecedenceCP"]["calls"] == 0
+    assert 0 < p["TimedPrimary"]["primary_specific_setup_ms"] <= p["TimedPrimary"]["elapsed_ms"]
     for name in ("TimedPrimary", "TimedRace"):
+        assert p[name]["cap_ms"] == locked["timing_cap_ms"]
+        assert p[name]["elapsed_ms"] == 1000 * p[name]["elapsed_seconds"]
         if p[name]["fallback"]:
             assert p[name]["choice"] == p["NominalSchedule"]["choice"]
+            assert p[name]["valid_elapsed_ms"] is None
         elif name == "TimedPrimary":
             assert p[name]["choice"] == p["Primary"]["choice"]
-            assert p[name]["elapsed_seconds"] * 1000 <= locked["timing_cap_ms"]
+            assert p[name]["valid_elapsed_ms"] == p[name]["elapsed_ms"] <= locked["timing_cap_ms"]
+        else:
+            assert p[name]["valid_elapsed_ms"] == 1000 * p[name]["result_seconds"] <= locked["timing_cap_ms"]
     assert p["Primary"]["conservative"] == 0
     assert "unrefined_cvar" in p["Primary"]
     raw = path.read_bytes()
@@ -544,12 +553,15 @@ def test_timing_calibration_cap_and_deadlines(monkeypatch):
     # The upper-tail sample affects a single cap shared by every decision.
     samples = [100.25] * 8 + [203.5]
     row = dict(guard(DEV), smoke=False, namespace="dev_timing_calibration",
+               primary_specific_setup_ms=[20.]*9, common_preprocessing_ms=3000.,
                primary_ms=samples, calls=4096*9, warmup_calls=4096, preprocessing_seconds=3.)
     cap, info = gate.timing_lock([row])
     assert cap == 163 and info["samples"] == 9
     assert info["calls"] == 4096*9 and info["warmup_calls"] == 4096
     with pytest.raises(ValueError, match="timing calibration"):
         gate.timing_lock([dict(row, calls=0)])
+    with pytest.raises(ValueError, match="timing calibration"):
+        gate.timing_lock([dict(row, primary_specific_setup_ms=[101.]*9)])
     study = object.__new__(gate.Study)
     study.seed, study.namespace, study.nominal = 0, (), 23
     study.design, study.primary_rt, study.timing_cap_ms = None, 4, cap
@@ -569,6 +581,7 @@ def test_timing_calibration_cap_and_deadlines(monkeypatch):
         return lambda *a: pytest.fail("late simulation")
 
     monkeypatch.setattr(cat, "fit_source_archive", archive)
+    monkeypatch.setattr(study, "_prepare_primary", lambda: None)
     monkeypatch.setattr(study, "paired", paired)
     monkeypatch.setattr(study, "target", lambda *a: pytest.fail("late target"))
     orders = set()
@@ -579,6 +592,8 @@ def test_timing_calibration_cap_and_deadlines(monkeypatch):
             orders.add(tuple(order))
             for record in results.values():
                 assert record["fallback"] and record["choice"] == 23 and record["calls"] == 0
+                assert record["elapsed_ms"] >= record["cap_ms"] == cap
+            assert results["TimedRace"]["fallback_reason"] == "no_complete_first_round"
     assert len(orders) == 2
 
     # Both stage winners must be completed before the applicable deadlines.
@@ -603,6 +618,63 @@ def test_timing_calibration_cap_and_deadlines(monkeypatch):
     choice, calls, fallback = ctl.timed_race(delayed_draw, 1., 23, timing=timing)
     assert not fallback and choice == 0 and calls > 72
     assert timing == pytest.approx(dict(finalists_seconds=.26, result_seconds=.36))
+
+
+def test_timed_primary_charges_fresh_setup_and_stops_at_each_checkpoint(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = [0.]
+
+    def spend(seconds, value):
+        clock[0] += seconds
+        return value
+
+    pool = SimpleNamespace(modes=np.zeros((64, 100), int), menu=np.arange(64),
+                           nominal=np.ones(64), cp=np.ones(64), D=1., template_sha256="test")
+    monkeypatch.setattr(gate, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(gate, "build_pool", lambda *a, **k: spend(10, pool))
+    monkeypatch.setattr(ctl, "features", lambda *a: spend(1, "fresh features"))
+    monkeypatch.setattr(cat, "build_design", lambda *a, **k: spend(2, "fresh design"))
+    monkeypatch.setattr(gate, "simulate_batch", lambda inst, modes, shocks, **k:
+                        np.zeros((len(modes), shocks.shape[-2])))
+
+    def archive(design, tasks, **kwargs):
+        assert design == "fresh design"
+        calls = sum(len(rows) * reps for rows, _, reps in tasks)
+        return spend(1, SimpleNamespace(calls=calls))
+
+    def mean(X, *args):
+        assert X == "fresh features"
+        return spend(1, ())
+
+    def rank(score, draw):
+        draw(np.arange(8), 64)
+        return spend(1, 7)
+
+    monkeypatch.setattr(cat, "fit_source_archive", archive)
+    monkeypatch.setattr(ctl, "mean_predictions", mean)
+    monkeypatch.setattr(gate, "variance_predictions", lambda *a: spend(1, {cat.PRIMARY: ()}))
+    monkeypatch.setattr(ctl, "calibrate", lambda *a: spend(1, np.zeros(64)))
+    monkeypatch.setattr(ctl, "rank_finalists", rank)
+    study = gate.Study(DEV, tmp_path, smoke=True)
+    assert clock[0] == 10
+    study.X, study.design = "untimed features", "untimed design"
+    calibration = study.calibrate_timing({"mean": .1})
+    assert calibration["common_preprocessing_ms"] == 10000
+    assert calibration["primary_specific_setup_ms"] == [3000]
+    assert calibration["primary_ms"] == [8000]
+    assert clock[0] == 10 + 2*8  # warmup and measured trial each pay for setup
+
+    # Setup, archive, mean fit, variance fit, calibration, final ranking.
+    for elapsed, calls in enumerate((0, 3072, 3584, 3584, 3584, 4096), start=3):
+        before = clock[0]
+        result = study._timed_primary(0, 256, cap_ms=elapsed*1000 - 1)
+        assert result["fallback"] and result["choice"] == study.nominal
+        assert result["paid_calls"] == result["calls"] == calls and result["valid_elapsed_ms"] is None
+        assert result["elapsed_ms"] == elapsed*1000 > result["cap_ms"]
+        assert result["primary_specific_setup_ms"] == 3000
+        assert clock[0] == before + elapsed
+    assert (study.X, study.design) == ("untimed features", "untimed design")
 
 
 def test_duplicate_cp_and_indexed_objective_retry(monkeypatch):

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal, localcontext
 from math import (
-    ceil, exp, expm1, floor, inf, isfinite, log, log1p, remainder, sinh, sqrt, tanh,
+    ceil, exp, expm1, floor, inf, isfinite, log, log10, log1p, remainder, sinh, sqrt, tanh,
 )
 from numbers import Integral
 
@@ -56,32 +56,27 @@ def _prefer_deeper(lo: int, hi: int, b: float, k: float) -> bool:
     """Recompute near ties from the input amplitude, before rounding log cosh."""
     if lo == hi:
         return False
-    gap = hi - lo
-    x, delta = k * (lo - 1), k * gap
-    difference = _information(x + delta) / hi - _information(x) / lo
-    if abs(difference) >= 1e-11:
-        return difference > 0
-    # For x >= 2, (x+k)/(1+exp(x)) <= 2x/(1+exp(x)) < information(x).
-    # The exponent is already decreasing, even for b too large to exponentiate.
-    if x >= 2:
-        return False
+    if k:
+        x = k * (lo - 1)
+        # For x >= 2, (x+k)/(1+exp(x)) <= 2x/(1+exp(x)) < information(x).
+        # The exponent is already decreasing, even for b too large to exponentiate.
+        if x >= 2:
+            return False
+        difference = _information(k * (hi - 1)) / hi - _information(x) / lo
+        if abs(difference) >= 1e-11:
+            return difference > 0
     with localcontext() as ctx:
-        ctx.prec = 100
-        amplitude = Decimal.from_float(float(b))
-        cosh_b = (amplitude.exp() + (-amplitude).exp()) / 2
-        rate = cosh_b.ln() / 2
+        # Allow for both O(b²) offsets from unity in log(cosh) and g_b.
+        ctx.prec = max(120, int(4 * abs(log10(b))) + 100)
+        half = Decimal.from_float(float(b)) / 2
+        cosh_m1 = (half.exp() - (-half).exp())**2 / 2
+        rate = (1 + cosh_m1).ln() / 2
 
         def exponent(r: int) -> Decimal:
-            return (2 / (1 + (-rate * (r - 1)).exp())).ln() / r
+            exp_m1 = (-rate * (r - 1)).exp() - 1
+            return -(1 + exp_m1 / 2).ln() / r
 
-        if rate:
-            return exponent(hi) > exponent(lo)
-    # If even Decimal rounded cosh(b) to one, use a secant for the weak
-    # signal expansion g(r) = k/2 - (k/2 + log cosh(x/2))/r.
-    if x + delta < 1:
-        increment = log1p(2 * sinh(delta / 4)**2 + tanh(x / 2) * sinh(delta / 2))
-        return gap * (k / 2 + _log_cosh(x / 2)) > lo * increment
-    return difference > 0
+        return exponent(hi) > exponent(lo)
 
 
 def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[str, float]:
@@ -89,11 +84,13 @@ def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[st
 
     With no grid, compare the adjacent integers by strict unimodality.
     Supply allowable depths (e.g. divisors of B) to restrict the integer
-    problem. Equal computed values favor the smaller integer.
+    problem. Equal computed values favor the smaller integer. Integer
+    comparisons retain precision even if the returned binary64 exponents
+    underflow to zero or the continuous depth overflows to infinity.
     """
     k = _rate(b)
-    if k == 0:
-        raise ValueError("Positive b with representable log cosh is required")
+    if b == 0:
+        raise ValueError("Positive b is required")
 
     def derivative_sign(x: float) -> float:
         # x = k(r-1). Separate the two O(x) terms for weak signals.
@@ -102,7 +99,12 @@ def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[st
             return k * expit(-x) - (y * tanh(y) - _log_cosh(y))
         return (x + k) * expit(-x) - _information(x)
 
-    if derivative_sign(k) <= 0:
+    weak_signal = b < 1e-10
+    if weak_signal:
+        # Expanding the root gives x = 2 sqrt(k) - k + O(k**1.5),
+        # hence r = 4/b + O(b), even if k underflows in binary64.
+        continuous = 4. / float(b)
+    elif derivative_sign(k) <= 0:
         continuous = 2.0
     else:
         # Solve in units sqrt(k) so the root stays well scaled as b -> 0.
@@ -113,20 +115,25 @@ def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[st
         root = brentq(lambda y: derivative_sign(y * scale), scale, upper, xtol=1e-14)
         continuous = 1 + root / scale
 
-    if grid is None:
-        depths = [floor(continuous), ceil(continuous)]
-    else:
+    if grid is not None:
         depths = sorted({_count("grid depth", r, 2) for r in grid})
         if not depths:
             raise ValueError("Empty depth grid")
+    elif weak_signal:
+        # Keep both integer candidates when binary64 spacing exceeds one.
+        num, den = float(b).as_integer_ratio()
+        lower = 4 * den // num
+        depths = [lower, lower + 1]
+    else:
+        depths = [floor(continuous), ceil(continuous)]
     integer = depths[0]
     for candidate in depths[1:]:
         if not _prefer_deeper(integer, candidate, b, k):
             break  # The remaining grid points are farther down the decreasing branch.
         integer = candidate
     return dict(continuous=continuous, integer=integer,
-                continuous_exponent=fixed_signal_exponent(continuous, b),
-                integer_exponent=fixed_signal_exponent(integer, b))
+                continuous_exponent=fixed_signal_exponent(continuous, b) if k else 0.,
+                integer_exponent=fixed_signal_exponent(integer, b) if k else 0.)
 
 
 def fixed_signal_map_bounds(n: int, r: int, b: float, M: int, D: int) -> dict[str, float]:
@@ -290,11 +297,13 @@ def nongaussian_prop1_bias(
                 raw=raw, corrected=corrected, law=law)
 
 
-def _upper_tail(values: _Vector, probabilities: _Vector, alpha: float) -> float:
-    """Mean loss in the worst 1-alpha mass, splitting the boundary atom."""
+def _upper_tail_atoms(values: _Vector, probabilities: _Vector, alpha: float) -> tuple[_Vector, _Vector]:
+    """Losses and normalized weights in the worst 1-alpha mass, splitting the boundary atom."""
     order = np.argsort(values)[::-1]
     cumulative = np.minimum(np.cumsum(probabilities[order]), 1 - alpha)
-    return float(np.sum(np.diff(cumulative, prepend=0.) * values[order]) / (1 - alpha))
+    mass = np.diff(cumulative, prepend=0.)
+    keep = mass > 0
+    return values[order[keep]], mass[keep] / (1 - alpha)
 
 
 def tail_reversal_counterexample() -> dict[str, dict[str, float]]:
@@ -303,8 +312,9 @@ def tail_reversal_counterexample() -> dict[str, dict[str, float]]:
         x = np.array([lo, hi])
         prob = np.array([1 - prob_hi, prob_hi])
         mean = float(x @ prob)
+        losses, weights = _upper_tail_atoms(x, prob, .95)
         return dict(mean=mean, sd=sqrt((x - mean)**2 @ prob),
-                    cvar_95=_upper_tail(x, prob, .95))
+                    cvar_95=float(losses @ weights))
 
     return {"A": summary(99., 101., .5),
             "B": summary(99.9 - 1 / sqrt(19), 99.9 + sqrt(19), .05)}
@@ -323,15 +333,26 @@ def location_cancellation_check(
     if (not 0 <= alpha < 1 or not isfinite(shift_c) or not mu.size or not z.size
             or not all(np.isfinite(x).all() for x in (mu, g, z))):
         raise ValueError("Expected finite nonempty data, finite shift and 0 <= alpha < 1")
-    probs = np.full(z.size, 1 / z.size)
+    # A positive rescaling preserves the tail membership. Exclude zero-weight
+    # atoms first so a huge negative outlier cannot underflow the entire tail.
+    z, weights = _upper_tail_atoms(z, np.full(z.size, 1 / z.size), alpha)
+    scale = float(np.max(np.abs(z)))
+    if scale == 0:
+        return 0.
+    z = z / scale
 
     def scores(c: float) -> _Vector:
         # In log space write c/2 = k log(2) + h. Positive homogeneity
         # cancels 2**(-k) against 2**k exactly. Recompute the empirical
         # tail after applying the bounded residual scale, even for |c| >> 1.
         h = remainder(c / 2, log(2))
-        q = _upper_tail(z * exp(-h), probs, alpha)
-        return mu + q * np.exp(g / 2 + h)
+        q = float(weights @ (z * exp(-h)))
+        if q == 0:
+            return mu
+        # Restore the residual scale by homogeneity. Either factor of
+        # q_hat * exp(g/2) may be out of range before multiplication.
+        log_magnitude = (log(scale) + g / 2) + (log(abs(q)) + h)
+        return mu + np.copysign(np.exp(log_magnitude), q)
 
     return float(np.max(np.abs(scores(shift_c) - scores(0.))))
 
