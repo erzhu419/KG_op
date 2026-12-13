@@ -258,8 +258,9 @@ def summarize(shards: Iterable[dict]) -> dict:
             cells.append(dict(experiment=exp, cell=rows[0]["cell"],
                               **_scores([[row] for row in rows])))
     ids = sorted(data.get(CONFIRMATION, {}))
+    all_ids = {block_id for exp_map in data.values() for block_id in exp_map}
     clean = is_clean_producer(producer)
-    if not smoke and ids == CONFIRMATION_BLOCKS and not clean:
+    if not smoke and any(32 <= b <= 63 for b in all_ids) and not clean:
         raise ValueError("confirmation blocks 32–63 require a clean, committed producer")
     gate = _materiality([data[CONFIRMATION][i] for i in ids], ids, smoke, clean_producer=clean)
     return dict(version=PHASE05_VERSION, smoke=smoke, shards=sum(map(len, data.values())),
@@ -410,10 +411,9 @@ def report(summary: dict) -> str:
              "Student intervals for paired losses are pointwise. Dashes mark unavailable estimates. "
              "RMSE takes the square root of pooled MSE.", ""]
     if summary["smoke"]:
-        counts = sorted({s["blocks"] for s in summary["experiments"].values()})
-        count_text = (f"{counts[0]} development block" if counts == [1]
-                      else f"{counts[0]} development blocks" if len(counts) == 1
-                      else "development blocks")
+        unique_blocks = {b for s in summary["experiments"].values() for b in s["block_ids"]}
+        count_text = ("1 development block" if len(unique_blocks) == 1
+                      else f"{len(unique_blocks)} development blocks")
         lines.extend([f"Smoke estimates use a subset of design cells from {count_text}. "
                       "They verify execution only.", ""])
     lines.extend(_gate_table(summary["materiality"]))

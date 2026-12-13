@@ -501,3 +501,16 @@ def test_smoke_report_wording_matches_actual_blocks_and_experiments(smoke):
     assert "from 2 development blocks." in text
     assert "state probabilities" not in text
     assert "diagnostic mean models" not in text
+    mixed = stats.summarize([data[A], shard1])
+    assert "from 2 development blocks." in stats.report(mixed)
+
+
+def test_summarize_rejects_dirty_or_unknown_producer_on_any_confirmation_intersection(smoke):
+    _, data = smoke
+    rows = study.run_block(D, 0, False)
+    clean_p = data[D]["provenance"]
+    for bad_p in (dict(clean_p, git_dirty=True), dict(clean_p, git_commit="unknown", git_dirty=None)):
+        for block_id in (32, 63):
+            shard = study.pack(D, block_id, False, rows, bad_p)
+            with pytest.raises(ValueError, match="clean, committed producer"):
+                stats.summarize([shard])
