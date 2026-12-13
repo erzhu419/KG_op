@@ -1,6 +1,7 @@
 """Synthetic CKPs and exhaustive, solver-independent checks of swap proofs."""
 from fractions import Fraction
 import gzip
+from hashlib import sha256
 from itertools import combinations, product
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 
 from ordered.warm import exact_score, warm
-from . import h1_v2 as h1
+from . import h1_v2 as h1, verifier
 
 
 ARMS = {'C11': h1.solve_c11, 'C12': h1.solve_c12,
@@ -40,6 +41,21 @@ def instance(rng, n, density, pct, skew=False):
 def branch_case():
     c, p, d, _, _ = instance(np.random.default_rng(4420), 10, .75, 50)
     return c, p, d, np.ones(10, dtype=int), 5
+
+
+def frontier_case():
+    """Dense canonical n=80 case with a nonempty frontier at k_max."""
+    rng = np.random.default_rng(4571)
+    n = 80
+    c = rng.integers(1, 101, n)
+    p = np.zeros((n, n), dtype=np.int64)
+    d = np.zeros((n, n, n), dtype=np.int64)
+    i, j = np.triu_indices(n, 1)
+    p[i, j] = rng.integers(1, 101, len(i))
+    row, k = np.nonzero(j[:, None] < np.arange(n))
+    d[i[row], j[row], k] = rng.integers(1, 101, len(k))
+    w = rng.integers(10, 51, n)
+    return c, p, d, w, int(w.sum()) // 2
 
 
 def brute(c, p, d, w, b):
@@ -79,6 +95,15 @@ class Centering(unittest.TestCase):
                 patch.object(np.linalg, 'cholesky', return_value=np.zeros((1, 1))):
             self.assertGreaterEqual(h1._uniform(m, (2,)), 100)
 
+    def test_wide_spectral_row_sums_do_not_wrap(self):
+        m = np.zeros((10, 10), dtype=np.int64)
+        # Individual squares fit int64, but each row norm exceeds it.
+        with patch.object(np.linalg, 'cholesky', return_value=np.full((9, 9), 2**31 - 1.)):
+            self.assertFalse(h1._residual_ok(m, [1]*10, (10,)))
+        # A zero factor leaves a large, strictly positive diagonal residual.
+        with patch.object(np.linalg, 'cholesky', return_value=np.zeros((9, 9))):
+            self.assertTrue(h1._residual_ok(m, [1]*10, (10,)))
+
     def test_local_caps_sharpen_reduced_root_and_unequal_child(self):
         # The last item has huge interactions but is too heavy to enter.
         c, p, d, _, _ = instance(np.random.default_rng(4420), 11, .75, 50)
@@ -93,7 +118,7 @@ class Centering(unittest.TestCase):
             root, _ = h1._reduce(h1._State(anchor, 3))
             self.assertEqual(root.zp, (10,))
             for depth, cell in enumerate((root, root.fix(fm=(0,)))):
-                node, _ = search.spectral(cell, depth)
+                node, _ = search.spectral(cell, depth, local=arm == 'C11')
                 optimum = max(v for s, v in layers[5].items()
                               if len(anchor.selected-s) == root.r and (not depth or 0 not in s))
                 self.assertGreaterEqual(node['ub'], optimum)
@@ -105,6 +130,11 @@ class Centering(unittest.TestCase):
                     self.assertEqual(search.stats['local_slice_checks'], 0)
             if arm == 'C11':
                 self.assertIn('active_zero_sum', search.stats['slice_modes'])
+                # Even at depth zero a sufficient first slice stops the pass.
+                search.best = 10**9
+                search.stats['slice_modes'].clear()
+                search.spectral(root, 0, local=True)
+                self.assertEqual(search.stats['slice_modes'], {'active_zero_sum': 1})
             else:
                 self.assertEqual(node['variant'], 'full_a_shifted_slice')
 
@@ -326,6 +356,88 @@ class Arms(unittest.TestCase):
         with patch.object(h1, '_uniform', side_effect=AssertionError('spectral call in C7')):
             self.solve_checked('C7', data, brute(*data))
 
+    @patch.object(h1, '_ENUM_TOTAL', 100)
+    def test_mandatory_subsets_leave_full_small_cell_budget(self):
+        data = branch_case()
+        for arm in ARMS:
+            with self.subTest(arm=arm):
+                search = h1._Search(arm, data, [0]*10, 0, float('inf'))
+                search.baseline()
+                anchor = h1._Anchor(search.problem, range(5))
+                # r=0,1 cost 1+25. Each of r=2,3 has exactly 100 subsets.
+                nodes = [search.cell(h1._State(anchor, r), 0)[0] for r in range(4)]
+                self.assertEqual([node['expected_count'] for node in nodes[:3]], [1, 25, 100])
+                self.assertNotEqual(nodes[3]['rule'], 'enumerate')
+                self.assertEqual(search.stats['mandatory_subsets'], 26)
+                self.assertEqual(search.stats['subsets_enumerated'], 126)
+
+    @patch.object(h1, '_ENUM_LIMIT', 0)
+    def test_locals_only_on_frontier_before_branch_or_route_b(self):
+        data = branch_case()
+        for arm in ('C11', 'C13', 'C12'):
+            with self.subTest(arm=arm):
+                search = h1._Search(arm, data, [0]*10, 0, float('inf'))
+                search.baseline()
+                with patch.object(search, 'local_lam', side_effect=AssertionError('eager slice')):
+                    search.swaps()
+                self.assertTrue(search.heap)
+                self.assertEqual(set(search.stats['slice_modes']), {'global'})
+                for _, _, task in search.heap:
+                    self.assertIs(task.local_done, arm == 'C12')
+
+                refine = search.refine
+                tightened = []
+
+                def observe(task, ceiling):
+                    self.assertGreater(ceiling, search.best)
+                    if search.heap:
+                        self.assertGreaterEqual(ceiling, -search.heap[0][0])
+                    before, done = task.leaf['ub'], task.local_done
+                    with patch.object(h1, '_pivot', wraps=h1._pivot) as pivot:
+                        refined = refine(task, ceiling)
+                    self.assertIs(refined, not done)
+                    self.assertTrue(task.local_done)
+                    if refined:
+                        if task.leaf['ub'] < before:
+                            tightened.append(task.depth)
+                            if arm == 'C11' and task.leaf['ub'] > search.best:
+                                pivot.assert_called_once()
+                                self.assertEqual(task.pivot, h1._pivot(*pivot.call_args.args))
+                        expected = min(ceiling, task.leaf['ub'])
+                        priorities = [-neg for neg, _, t in search.heap if t is task]
+                        self.assertEqual(priorities, [expected] if expected > search.best else [])
+                    return refined
+
+                with patch.object(search, 'refine', observe):
+                    if arm == 'C13':
+                        search.route_b()
+                        self.assertGreater(search.stats['route_b_subsets'], 0)
+                        self.assertEqual(search.stats['branch_nodes'], 0)
+                    else:
+                        search.branch_cells()
+                        self.assertGreater(search.stats['branch_nodes'], 0)
+                if arm == 'C12':
+                    self.assertEqual(search.stats['local_slice_checks'], 0)
+                else:
+                    self.assertIn(0, tightened)
+                    self.assertGreater(search.stats['local_slice_checks'], 0)
+                    if arm == 'C11':
+                        self.assertTrue(any(depth > 0 for depth in tightened))
+
+    def test_replace_preserves_live_leaf_and_removes_old_fields(self):
+        class LiveLeaf(dict):
+            def clear(self):
+                raise AssertionError('published leaf cannot be empty')
+
+        old = LiveLeaf(rule='dual_group_spectral', ub=42, slice_mode='global', theta=7)
+        parent = dict(rule='reduce', child=old, ub=42)
+        task = h1._Open(None, 0, old, (parent,), None, False)
+        replacement = dict(rule='enumerate', ub=32, expected_count=10)
+        h1._Search.replace(task, replacement)
+        self.assertIs(task.leaf, parent['child'])
+        self.assertEqual(old, replacement)
+        self.assertEqual(parent['ub'], 32)
+
     @patch.object(h1, '_ENUM_LIMIT', 0)
     def test_interrupted_sibling_keeps_complete_parent(self):
         data = branch_case()
@@ -412,6 +524,43 @@ class Arms(unittest.TestCase):
         self.assertEqual(exact_score(*data, proof['incumbent_bits']), result['best_score'])
         k_max = int((np.cumsum(np.sort(data[3])) <= data[4]).sum())
         self.assertEqual([row['k'] for row in proof['k_proofs']], list(range(k_max+1)))
+
+    def test_n80_ten_second_frontier_and_independent_replay(self):
+        data = frontier_case()
+        bits, score = warm(*data)
+        source = self.path.with_name('canonical.npz')
+        np.savez(source, **dict(zip('CPDWB', data)))
+        sha = sha256(source.read_bytes()).hexdigest()
+        path = self.path.with_suffix('.json.gz')
+        upper = {}
+        original = h1._Search.swaps
+
+        def swaps(search):
+            original(search)
+            self.assertEqual(search.stats['local_slice_checks'], 0)
+            self.assertEqual([k for k, r in enumerate(search.roots) if r['ub'] > search.best],
+                             [search.k_max])
+
+        for arm in ('C12', 'C11', 'C13'):
+            with self.subTest(arm=arm), patch.object(h1._Search, 'swaps', swaps):
+                deadline = process_time()+10
+                result = ARMS[arm](*data, deadline=deadline, warm_bits=bits, warm_score=score,
+                                   proof_path=path, case_key='100_80_1', npz_sha256=sha)
+                self.assertLess(process_time(), deadline)
+                replay = verifier.verify_proof(source, sha, path)
+                self.assertTrue(replay['valid'])
+                self.assertEqual((replay['arm'], replay['case_key']), (arm, '100_80_1'))
+                upper[arm] = replay['certified_upper']
+                self.assertEqual(upper[arm], result['certified_upper'])
+                t = result['telemetry']
+                self.assertIs(t['local_slice_checks'] > 0, arm != 'C12')
+                if arm == 'C13':
+                    self.assertEqual(t['branch_nodes'], 0)
+                    self.assertGreater(t['stage_times']['route_b'], 0)
+                else:
+                    self.assertGreater(t['branch_nodes'], 0)
+                    self.assertGreater(t['stage_times']['branch_cells'], 0)
+        self.assertLessEqual(upper['C11'], upper['C12'])
 
 
 if __name__ == '__main__':

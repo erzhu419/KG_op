@@ -64,12 +64,15 @@ def solve_c9(C, P, D, W, B, *, deadline, warm_bits, warm_score,
                 result = evaluate(Path(tmp) / 'scip_stats.txt')
         else:
             result = evaluate(stats_path)
+        if (not isinstance(result, dict) or result.get('status') not in ('optimal', 'timelimit')
+                or not isinstance(result.get('flower'), dict)
+                or not {'score', 'bits', 'reported_dual'} <= result.keys()):
+            raise native.Incomplete('invalid native result')
     except native.Incomplete as exc:
-        status = 'timelimit' if process_time() >= deadline - reserve else 'incomplete'
         return dict(arm='C9', certified_upper=None, numerical_upper=None,
                     best_score=int(warm_score), best_bits=list(map(int, warm_bits)),
-                    certified_closed=False, numerical_closed=False, status=status,
-                    proof_file=None, telemetry=dict(stop=str(exc)))
+                    certified_closed=False, numerical_closed=False, status='incomplete',
+                    proof_file=None, telemetry=dict(native_error=str(exc)))
 
     status, dual = result['status'], result['reported_dual']
     score, bits = result['score'], result['bits']
@@ -109,6 +112,7 @@ def _certify_box_lp_dual(A_csr, b_vec, c_vec, row_dual, *, cost_scale=1, divisor
         raise ValueError('inconsistent LP dimensions')
     if not all(map(isfinite, row_dual)):
         raise phase1.Incomplete('invalid box LP multipliers')
+    cost_scale = int(cost_scale)
     y, dy = _dyadic(max(0., float(v)) for v in row_dual)
     a, da = _dyadic(A_csr.data)
     b, db = _dyadic(b_vec)
@@ -321,6 +325,7 @@ def solve_c8(C, P, D, W, B, *, deadline, warm_bits, warm_score,
             break
         finally:
             info[stage + '_cpu'] = process_time() - start
+    info['lp_complete'] = info['lp1_status'] == 'optimal' and info['rlt2_status'] == 'optimal'
     out = phase1._result('C8', warm_bits, warm_score, upper, numerical, status, info)
     if status == 'timelimit':
         out['status'] = status

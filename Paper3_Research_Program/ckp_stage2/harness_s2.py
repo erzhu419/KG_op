@@ -230,6 +230,9 @@ def _attempt(slot, key, arm, sha, expected, source, folder):
     put(folder / 'inventory.json', inventory)
     receipt = dict(slot=slot, array=sha, manifest=expected, inventory=digest(encode(inventory)),
                    timing=timing, result=result)
+    if arm in PROOF_ARMS and PROOF_FILE in inventory:
+        # Also expose the committed proof hash for joins without the files.
+        receipt['proof_sha256'] = inventory[PROOF_FILE]
     put(folder / 'receipt.json', receipt)
     if controller_error is not None:
         raise controller_error
@@ -284,19 +287,22 @@ def _read_receipt(folder, key, arm, sha, expected):
     check(not folder.is_symlink(), 'unexpected slot link')
     row = read((folder / 'receipt.json').read_bytes())
     _bind(row, name, sha, expected)
-    inventory = (folder / 'inventory.json').read_bytes()
-    check(digest(inventory) == row['inventory'] and read(inventory) == _inventory(folder),
+    raw = (folder / 'inventory.json').read_bytes()
+    inventory = _inventory(folder)
+    check(digest(raw) == row['inventory'] and read(raw) == inventory,
           'changed inventory at ' + name)
+    if 'proof_sha256' in row:
+        check(row['proof_sha256'] == inventory.get(PROOF_FILE), 'changed proof at ' + name)
     observed = _observation(folder, key, arm, sha, row['timing'])
     if row['timing'] is None:
         # A launcher error is recorded by the parent, not in the worker journal.
         check(row['result']['failure'] is not None, 'missing controller failure')
         observed['failure'] = row['result']['failure']
     check(encode(row['result']) == encode(observed), 'changed result at ' + name)
-    return row
+    return row, inventory
 
 
-def _proof_matches(report, out):
+def _proof_values_match(report, out):
     return (out is not None and type(report) is dict and report.get('valid') is True
             and report.get('error') is None
             and type(report.get('nodes_checked')) is int and report['nodes_checked'] > 0
@@ -305,6 +311,19 @@ def _proof_matches(report, out):
             and type(report.get('incumbent_score')) is int
             and report['incumbent_score'] == out['best_score']
             and report.get('certified_closed') is out['certified_closed'])
+
+
+def _proof_matches(report, row, expected, name, arm, key, sha):
+    """Accept only authenticated evidence for this exact attempt."""
+    return (_proof_values_match(report, row['result']['outcome'])
+            and 'error' in report
+            and report.get('manifest') == expected and report.get('slot') == name
+            and report.get('arm') == arm and report.get('case_key') == key
+            and report.get('npz_sha256') == sha
+            and report.get('receipt_sha256') == digest(encode(row))
+            and report.get('inventory_sha256') == row['inventory']
+            and fingerprint(report.get('proof_sha256'))
+            and ('proof_sha256' not in row or report['proof_sha256'] == row['proof_sha256']))
 
 
 def verify_proofs(manifest_path, input_root, arms=PROOF_ARMS):
@@ -317,28 +336,38 @@ def verify_proofs(manifest_path, input_root, arms=PROOF_ARMS):
     expected = manifest_digest(manifest)
     reports = {}
     for name, (key, arm) in _slots(manifest).items():
-        folder = path.parent / 'attempts' / name
-        if arm not in arms or not folder.exists():
+        if arm not in arms:
             continue
-        record = dict(valid=False, certified_upper=None, incumbent_score=None,
-                      certified_closed=False, nodes_checked=0, error=None)
+        folder = path.parent / 'attempts' / name
+        sha = manifest['cases'][key]
+        record = reports[name] = dict(
+            manifest=expected, slot=name, arm=arm, case_key=key, npz_sha256=sha,
+            receipt_sha256=None, inventory_sha256=None, proof_sha256=None,
+            valid=False, certified_upper=None, incumbent_score=None,
+            certified_closed=False, nodes_checked=0, error=None)
+        if not folder.exists():
+            record['error'] = 'missing attempt directory'
+            continue
         try:
-            sha = manifest['cases'][key]
-            row = _read_receipt(folder, key, arm, sha, expected)
+            row, inventory = _read_receipt(folder, key, arm, sha, expected)
+            record.update(receipt_sha256=digest(encode(row)), inventory_sha256=row['inventory'],
+                          proof_sha256=inventory.get(PROOF_FILE))
             out = row['result']['outcome']
             check(out is not None, 'unsuccessful worker')
+            check(fingerprint(record['proof_sha256']), 'missing proof hash')
             source = Path(input_root) / key / 'canonical.npz'
             check(digest(source.read_bytes()) == sha, 'canonical hash')
             verify = import_module('ckp_stage2.verifier').verify_proof
-            proof = verify(source, sha, folder / PROOF_FILE)
+            proof = verify(source, sha, folder / PROOF_FILE,
+                           expected_proof_sha256=record['proof_sha256'])
             check(proof['arm'] == arm and proof['npz_sha256'] == sha and
-                  proof['n'] == _case(key)[1] and proof.get('case_key', key) in ('', key),
+                  proof['n'] == _case(key)[1] and proof['case_key'] == key,
                   'proof identity mismatch')
-            check(_proof_matches(proof, out), 'proof disagrees with receipt')
-            record.update({k: proof[k] for k in record if k != 'error'})
+            check(_proof_values_match(proof, out), 'proof disagrees with receipt')
+            record.update({k: proof[k] for k in ('valid', 'certified_upper', 'incumbent_score',
+                                                 'certified_closed', 'nodes_checked')})
         except Exception as exc:
             record['error'] = f'{type(exc).__name__} {exc}'[:300]
-        reports[name] = record
     return reports
 
 
@@ -374,8 +403,9 @@ def _case_table(arms, prior, rejected=()):
         for arm in gcr:
             if upper[arm] is not None:
                 gcr[arm] = _ratio(Fraction(strong - upper[arm], strong - lower))
-    controls_complete = (strong is not None and arms['C9'] is not None and
-                         arms['C9']['status'] != 'incomplete')
+    c9 = arms['C9']
+    controls_complete = (strong is not None and c9 is not None and
+                         c9['status'] in ('optimal', 'timelimit') and 'flower' in c9['telemetry'])
     return dict(L=lower, U_strong=strong, arms=arms, GCR=gcr,
                 controls_complete=controls_complete,
                 complete=controls_complete and all(upper[a] is not None for a in ARMS[9:]),
@@ -484,7 +514,6 @@ def reconcile_stage2(manifest, receipts_by_slot, prior_L, proofs=None, v1_closur
     arms = {key: dict.fromkeys(ARMS) for key in sorted(manifest['cases'], key=_case)}
     starts = {key: set() for key in arms}
     verified = {key: [] for key in arms}
-    rejected = {key: [] for key in arms}
     overrun, wall_overrun, missing, failed = [], [], [], []
     cpu = 0.0
     for name, (key, arm) in slots.items():
@@ -518,10 +547,11 @@ def reconcile_stage2(manifest, receipts_by_slot, prior_L, proofs=None, v1_closur
               and last <= cost + 0.01, 'invalid worker record')
         _validate(out, arm, _case(key)[1], result['warm_score'])
         arms[key][arm] = out
-        if name in proofs:
-            group = verified if _proof_matches(proofs[name], out) else rejected
-            group[key].append(arm)
+        if arm in PROOF_ARMS and name in proofs and _proof_matches(
+                proofs[name], row, expected, name, arm, key, manifest['cases'][key]):
+            verified[key].append(arm)
 
+    rejected = {key: [arm for arm in PROOF_ARMS if arm not in ok] for key, ok in verified.items()}
     cases = {key: _case_table(row, prior_L[key], rejected[key]) for key, row in arms.items()}
     gate = _gates(cases, verified, v1_closures)
     return dict(cases=cases, gate=gate, reserved=guard120._CPU * len(slots), cpu=cpu,
@@ -540,7 +570,7 @@ def _collect(path, prior, proofs=None, v1_closures=None):
     for name, (key, arm) in _slots(manifest).items():
         folder = path.parent / 'attempts' / name
         if (folder / 'receipt.json').exists():
-            receipts[name] = _read_receipt(folder, key, arm, manifest['cases'][key], expected)
+            receipts[name], _ = _read_receipt(folder, key, arm, manifest['cases'][key], expected)
     return reconcile_stage2(manifest, receipts, json.loads(Path(prior).read_bytes()),
                             json.loads(Path(proofs).read_bytes()) if proofs else None,
                             json.loads(Path(v1_closures).read_bytes()) if v1_closures else None)

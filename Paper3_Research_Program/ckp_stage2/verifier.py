@@ -654,6 +654,7 @@ class _Verifier:
     """One proof, with its own enumeration budget and slice certificates."""
     def __init__(self, problem, proof, budget):
         self.problem = problem
+        self.arm = proof['arm']
         self.budget = budget
         self.nodes = self.count = self.spectral_checks = 0
         self.slices = set()
@@ -724,6 +725,7 @@ class _Verifier:
         if rule == 'enumerate':
             return self.enumerate(node, cell.base, cell.groups)
         if rule == 'branch':
+            _check(self.arm != 'C13', 'C13 forbids branching')
             side, pivot = node['side'], _integer(node['pivot'], 'pivot')
             if side == 'minus':
                 _check(pivot in cell.minus, 'invalid minus pivot')
@@ -740,6 +742,9 @@ class _Verifier:
         if rule == 'nonspec_topsum':
             return _nonspec(cell, node)
         if rule == 'dual_group_spectral':
+            _check(self.arm != 'C7', 'C7 forbids spectral bounds')
+            _check(self.arm != 'C12' or node.get('slice_mode') not in
+                   ('dual_group', 'active_zero_sum'), 'C12 forbids local slices')
             variant = node['variant']
             if variant == 'residual_alpha':
                 return _residual(cell, node, self)
@@ -762,7 +767,8 @@ class _Verifier:
             except ProofVerificationError as exc:
                 raise ProofVerificationError(f'k={k}: {exc}') from exc
             _check(_covers(ub, bound), f'k={k} upper bound below root')
-        return dict(valid=True, schema=_SCHEMA, arm=proof['arm'], npz_sha256=proof['npz_sha256'],
+        return dict(valid=True, schema=_SCHEMA, arm=self.arm, case_key=proof['case_key'],
+                    npz_sha256=proof['npz_sha256'],
                     n=p.n, k_max=p.k_max, incumbent_score=score, certified_upper=upper,
                     certified_closed=(upper == score), nodes_checked=self.nodes,
                     spectral_checks=self.spectral_checks, slice_checks=len(self.slices),
@@ -822,7 +828,8 @@ def _load_npz(blob, key):
     return data
 
 
-def verify_proof(npz_source, expected_npz_sha, proof_or_path, *, max_enum_total=2_000_000) -> dict:
+def verify_proof(npz_source, expected_npz_sha, proof_or_path, *, max_enum_total=2_000_000,
+                 expected_proof_sha256=None) -> dict:
     """Authenticate a canonical NPZ snapshot and verify a dict, JSON or gzip proof."""
     try:
         if isinstance(npz_source, (bytes, bytearray, memoryview)):
@@ -835,10 +842,13 @@ def verify_proof(npz_source, expected_npz_sha, proof_or_path, *, max_enum_total=
         if expected_npz_sha is not None:
             _check(sha == _sha(expected_npz_sha), 'wrong NPZ hash')
         if type(proof_or_path) is dict:
+            _check(expected_proof_sha256 is None, 'proof hash requires a file')
             proof = proof_or_path
         else:
             path = Path(proof_or_path)
             raw = path.read_bytes()
+            if expected_proof_sha256 is not None:
+                _check(hashlib.sha256(raw).hexdigest() == expected_proof_sha256, 'wrong proof hash')
             if path.suffix == '.gz':
                 raw = gzip.decompress(raw)
             proof = json.loads(raw.decode('utf-8'), object_pairs_hook=_json_object,

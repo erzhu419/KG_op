@@ -118,15 +118,20 @@ class ProofTests(unittest.TestCase):
         cert = proof(data, incumbent=(0, 1, 2))
         blob, sha = archive(data)
         cert.update(npz_sha256=sha, case_key='100_6_1')
+        self.assertEqual(v.verify_proof_arrays(*data, cert)['case_key'], '100_6_1')
         payload = json.dumps(cert).encode('utf-8')
         paths = {Path('case.npz'): blob, Path('proof.json'): payload,
                  Path('proof.json.gz'): gzip.compress(payload)}
         # Keep both the synthetic canonical archive and the proof in memory.
         with patch.object(Path, 'read_bytes', lambda path: paths[path]):
             for name in ('proof.json', 'proof.json.gz'):
-                result = v.verify_proof('case.npz', sha, Path(name))
+                raw_hash = hashlib.sha256(paths[Path(name)]).hexdigest()
+                result = v.verify_proof('case.npz', sha, Path(name), expected_proof_sha256=raw_hash)
+                with self.assertRaisesRegex(v.ProofVerificationError, 'wrong proof hash'):
+                    v.verify_proof('case.npz', sha, Path(name), expected_proof_sha256='0'*64)
                 self.assertEqual(result, dict(
-                    valid=True, schema=cert['schema'], arm='C11', npz_sha256=sha,
+                    valid=True, schema=cert['schema'], arm='C11', case_key='100_6_1',
+                    npz_sha256=sha,
                     n=6, k_max=3, incumbent_score=21, certified_upper=21,
                     certified_closed=True, nodes_checked=4, spectral_checks=0,
                     slice_checks=0, subsets_enumerated=0))
@@ -326,6 +331,26 @@ class ProofTests(unittest.TestCase):
                             self.rejected(instance(), cert)
                         else:
                             self.tight(instance(), cert, node)
+
+    def test_arm_policy_applies_to_every_min_of_child(self):
+        residual = dict(rule='dual_group_spectral', variant='residual_alpha',
+                        space='dual_group', theta=[-8]*3 + [-20]*3, ub=21)
+        split = branch('minus', 0, enum(21, 6), enum(21, 3))
+        for leaf, forbidden in [(residual, ('C7',)), (shifted('global'), ('C7',)),
+                                (shifted('active_zero_sum'), ('C7', 'C12')),
+                                (shifted('dual_group'), ('C7', 'C12')),
+                                (split, ('C13',))]:
+            # The first child suffices to close the cell. The second must
+            # still comply with the claimed arm's policy.
+            cert = cell_proof(dict(rule='min_of', ub=21, children=[enum(21, 9), leaf]))
+            for arm in ('C7', 'C11', 'C12', 'C13'):
+                with self.subTest(arm=arm, leaf=leaf):
+                    cert['arm'] = arm
+                    if arm in forbidden:
+                        with self.assertRaisesRegex(v.ProofVerificationError, arm):
+                            v.verify_proof_arrays(*instance(), cert)
+                    else:
+                        self.assertTrue(v.verify_proof_arrays(*instance(), cert)['valid'])
 
     def test_fixed_addition_with_two_drops_and_one_add_left(self):
         # With item 3 forced, free coordinates are [0,1,2,4,5].

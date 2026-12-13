@@ -204,6 +204,8 @@ class ControlTests(unittest.TestCase):
                 optimum = max(_exhaustive(data)[0])
                 out = _solve(ctl.solve_c8, data)
                 t = out['telemetry']
+                self.assertTrue(t['lp_complete'])
+                self.assertEqual(t['lp1_status'], 'optimal')
                 self.assertEqual(t['rlt2_status'], 'optimal')
                 self.assertIs(type(t['cert_8a']), int)
                 self.assertIs(type(t['cert_8b']), int)
@@ -229,6 +231,13 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(ctl._certify_box_lp_dual(
             csr_matrix([[1]]), [0], [2**60+1], [float(2**60)]), (1, 1.))
 
+    def test_box_dual_numpy_scale_rescales_beyond_int64(self):
+        with np.errstate(over='raise'):
+            bound, dual = ctl._certify_box_lp_dual(
+                csr_matrix([[1]]), [1], [1], [float(2**32)], cost_scale=np.int64(2**31))
+        self.assertIs(type(bound), int)
+        self.assertEqual((bound, dual), (2**63, float(2**63)))
+
     def test_c8_tight_pairs_and_oversized_profits(self):
         w = np.array([2, 3, 4, 5, 6])
         c, p, d = np.zeros(5, int), np.zeros((5, 5), int), np.zeros((5,)*3, int)
@@ -247,11 +256,20 @@ class ControlTests(unittest.TestCase):
         with patch.object(ctl, '_rlt2', side_effect=ctl.phase1.Incomplete('CPU limit during 8B')):
             out = _solve(ctl.solve_c8, data, empty=True)
         t = out['telemetry']
+        self.assertFalse(t['lp_complete'])
         self.assertEqual(out['status'], 'timelimit')
         self.assertEqual(t['rlt2_status'], 'timelimit')
         self.assertIsNone(t['cert_8b'])
         self.assertEqual(out['certified_upper'], t['cert_8a'])
         self.assertGreaterEqual(t['cert_8a'], max(_exhaustive(data)[0]))
+
+    def test_c8_lp1_timeout_followed_by_optimal_rlt_is_partial(self):
+        data = list(_instances())[-1]
+        upper = max(_exhaustive(data)[0])
+        with patch.object(ctl, '_solve_box', side_effect=[
+                (upper, float(upper), 'timelimit'), (upper, float(upper), 'optimal')]):
+            out = _solve(ctl.solve_c8, data)
+        self.assertFalse(out['telemetry']['lp_complete'])
 
     def test_c8_highs_timelimit_before_dual_is_available(self):
         data = list(_instances())[-1]
@@ -282,6 +300,36 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(out['best_score'], optimum)
                 self.assertIs(out['certified_closed'], out['certified_upper'] == optimum)
 
+    def test_native_incomplete_near_deadline_never_counts_as_timelimit(self):
+        from products import native
+
+        data = list(_instances())[3]
+        bits, score = warm(*data)
+        with patch.object(ctl, 'process_time', return_value=115.51), \
+             patch.object(native, 'evaluate', side_effect=native.Incomplete('invalid dual')):
+            out = ctl.solve_c9(*data, deadline=118.5, warm_bits=bits, warm_score=score,
+                               stats_path=Path('unused'))
+        self.assertEqual(out['status'], 'incomplete')
+        self.assertEqual(out['telemetry']['native_error'], 'invalid dual')
+        self.assertNotIn('flower', out['telemetry'])
+        self.assertFalse(out['numerical_closed'])
+        self.assertIsNone(out['numerical_upper'])
+        self.assertEqual((tuple(out['best_bits']), out['best_score']), (bits, score))
+
+    def test_native_timelimit_requires_normal_return_with_flower(self):
+        from products import native
+
+        data = list(_instances())[3]
+        bits, score = warm(*data)
+        result = dict(bits=bits, score=score, reported_dual=None, status='timelimit')
+        with patch.object(native, 'evaluate', return_value=result):
+            self.assertEqual(_solve(ctl.solve_c9, data, stats_path=Path('unused'))['status'],
+                             'incomplete')
+            result['flower'] = {}
+            out = _solve(ctl.solve_c9, data, stats_path=Path('unused'))
+        self.assertEqual(out['status'], 'timelimit')
+        self.assertIn('flower', out['telemetry'])
+
     def test_native_scip_only_closes_numerically(self):
         data = list(_instances())[3]
         with TemporaryDirectory() as tmp:
@@ -298,7 +346,8 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(out['best_score'], max(_exhaustive(data)[0]))
             self.assertAlmostEqual(out['numerical_upper'], out['best_score'])
             late = _solve(ctl.solve_c9, data, stats_path=Path(tmp) / 'late.txt', seconds=0)
-            self.assertIn(late['status'], ('timelimit', 'incomplete'))
+            self.assertEqual(late['status'], 'incomplete')
+            self.assertIn('CPU limit', late['telemetry']['native_error'])
             self.assertFalse(late['numerical_closed'])
             self.assertIsNone(late['numerical_upper'])
             self.assertEqual((tuple(late['best_bits']), late['best_score']), warm(*data))
@@ -309,13 +358,21 @@ def _outcome(arm, upper, score=100, bits=None):
                 best_bits=[0]*80 if bits is None else bits, certified_closed=upper == score,
                 numerical_closed=False, status='certified' if upper == score else 'timelimit',
                 proof_file=harness.PROOF_FILE if arm in harness.PROOF_ARMS else None,
-                telemetry={})
+                telemetry={'flower': {}} if arm == 'C9' else {})
 
 
 def _proof_result(out):
     return dict(valid=True, certified_upper=out['certified_upper'],
                 incumbent_score=out['best_score'], certified_closed=out['certified_closed'],
                 nodes_checked=len(out['best_bits'])+1, error=None)
+
+
+def _report_for(row, key):
+    out = row['result']['outcome']
+    return dict(_proof_result(out), manifest=row['manifest'], slot=row['slot'],
+                arm=out['arm'], case_key=key, npz_sha256=row['array'],
+                receipt_sha256=harness.digest(harness.encode(row)),
+                inventory_sha256=row['inventory'], proof_sha256=row['proof_sha256'])
 
 
 class ReconciliationTests(unittest.TestCase):
@@ -337,19 +394,20 @@ class ReconciliationTests(unittest.TestCase):
             elif arm == 'C9':
                 upper = None
             out = _outcome(arm, upper)
-            if arm == 'C11':
-                self.proofs[name] = _proof_result(out)
             result = dict(outcome=out, warm_score=95, warm_sha='a'*64, last_cpu=0.9,
                           failure=None)
             timing = dict(rc=0, wall_timeout=False, user=1., system=0.1, wall=1.5, maxrss_kb=12)
-            self.receipts[name] = dict(slot=name, manifest=expected, array=cases[key],
-                                       inventory='b'*64, timing=timing, result=result)
+            row = self.receipts[name] = dict(slot=name, manifest=expected, array=cases[key],
+                                             inventory='b'*64, timing=timing, result=result)
+            if arm in harness.PROOF_ARMS:
+                row['proof_sha256'] = harness.digest(name.encode())
+                self.proofs[name] = _report_for(row, key)
 
     def set_upper(self, i, arm, upper):
         name = self.slot[i, arm]
         out = self.receipts[name]['result']['outcome'] = _outcome(arm, upper)
         if name in self.proofs:
-            self.proofs[name] = _proof_result(out)
+            self.proofs[name] = _report_for(self.receipts[name], self.keys[i])
         return out
 
     def report(self):
@@ -389,6 +447,57 @@ class ReconciliationTests(unittest.TestCase):
         self.assertFalse(gate['A']['passed'])
         self.assertEqual(gate['A']['lost_prior_closures'], ['25_80_2'])
 
+    def test_proof_binding_rejects_stale_or_cross_slot_reports_with_equal_scores(self):
+        name, key = self.slot[0, 'C11'], self.keys[0]
+        proof = self.proofs[name]
+        for bad in (dict(manifest='a'*64), dict(slot=self.slot[2, 'C11']), dict(arm='C7'),
+                    dict(case_key=self.keys[2]), dict(npz_sha256='d'*64),
+                    dict(receipt_sha256='e'*64), dict(inventory_sha256='f'*64),
+                    dict(proof_sha256='x'*64), dict(proof_sha256='a'*64),
+                    self.proofs[self.slot[2, 'C11']]):
+            with self.subTest(change=bad), patch.dict(proof, bad):
+                report = self.report()
+                self.assertEqual(report['rejected'][key], ['C11'])
+                self.assertIsNone(report['cases'][key]['certified_upper']['C11'])
+                self.assertFalse(any(report['gate'][g]['passed'] for g in 'ABC'))
+        # The same result on a later run has a different authenticated receipt.
+        self.receipts[name]['timing']['wall'] += 0.01
+        self.assertEqual(self.report()['gate']['A']['unverified'], [key])
+
+    def test_missing_proof_excludes_each_arm_from_certified_comparisons(self):
+        key = self.keys[0]
+        for arm in harness.PROOF_ARMS:
+            with self.subTest(arm=arm), patch.dict(self.proofs):
+                del self.proofs[self.slot[0, arm]]
+                report = self.report()
+                row, gate = report['cases'][key], report['gate']
+                self.assertEqual(report['rejected'][key], [arm])
+                self.assertIsNone(row['certified_upper'][arm])
+                self.assertNotIn(arm, row['certified_closed'])
+                self.assertNotIn(arm, row['numerical_closed'])
+                self.assertEqual(gate['decision'], 'INCOMPLETE')
+                if arm == 'C11':
+                    self.assertEqual(gate['A']['unverified'], [key])
+                    self.assertEqual((gate['B']['closed'], gate['B']['exclusive']), (5, 1))
+                    self.assertEqual(gate['C']['vs_c10']['missing'], [key])
+                    self.assertFalse(any(gate[g]['passed'] for g in 'ABC'))
+                else:
+                    self.assertEqual(gate['C']['contrasts'][arm]['missing'], [key])
+                    if arm == 'C7':
+                        self.assertIsNone(row['U_strong'])
+                        self.assertNotIn(key, gate['B']['exclusive_cases'])
+
+    def test_gate_a_requires_successful_c9_and_flower(self):
+        out = self.receipts[self.slot[0, 'C9']]['result']['outcome']
+        for status, telemetry in [('incomplete', {'native_error': 'invalid dual'}),
+                                  ('incomplete', {'flower': {}}), ('timelimit', {})]:
+            with self.subTest(status=status, telemetry=telemetry):
+                out.update(status=status, telemetry=telemetry)
+                gate = self.report()['gate']
+                self.assertFalse(gate['A']['passed'])
+                self.assertEqual(gate['A']['incomplete_controls'], [self.keys[0]])
+                self.assertEqual(gate['decision'], 'INCOMPLETE')
+
     def test_rejected_proof_excluded_from_comparisons(self):
         self.proofs[self.slot[0, 'C7']] = dict(valid=False, error='bad proof')
         report = self.report()
@@ -406,8 +515,11 @@ class ReconciliationTests(unittest.TestCase):
         # Replace just one of the four previously open cases in the whole run.
         manifest, receipts, prior, proofs = json.loads(json.dumps(
             [self.manifest, self.receipts, self.prior, self.proofs]).replace('100_80_2', '100_80_3'))
-        for row in receipts.values():
+        for name, (key, arm) in harness._slots(manifest).items():
+            row = receipts[name]
             row['manifest'] = harness.manifest_digest(manifest)
+            if arm in harness.PROOF_ARMS:
+                proofs[name] = _report_for(row, key)
         gate = harness.reconcile_stage2(manifest, receipts, prior, proofs)['gate']
         self.assertFalse(gate['A']['roster_ok'])
         self.assertEqual(gate['decision'], 'INCOMPLETE')
@@ -541,7 +653,24 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(row['result']['outcome'])
         self.assertEqual(harness._collect(self.path, self.prior)['failed'], [row['slot']])
 
-    def test_proof_worker_and_replay_before_sibling_modules_merge(self):
+    def test_live_proof_replay_rejects_changed_digest_at_join(self):
+        with redirect_stdout(StringIO()):
+            row, = harness.driver_main(self.path, self.root, 10, 11, 1).values()
+        name = row['slot']
+        reports = harness.verify_proofs(self.path, self.root, 'C11')
+        self.assertTrue(reports[name]['valid'], reports[name]['error'])
+        self.assertEqual(reports[name]['proof_sha256'], row['proof_sha256'])
+        for valid in (True, False):
+            if not valid:
+                reports[name]['proof_sha256'] = '0'*64
+            path = self.root / f'reports-{valid}.json'
+            harness.put(path, reports)
+            joined = harness._collect(self.path, self.prior, path)
+            self.assertEqual(joined['verified'][self.key], ['C11'] if valid else [])
+            self.assertEqual(joined['cases'][self.key]['certified_upper']['C11'],
+                             17 if valid else None)
+
+    def test_proof_worker_and_bound_replay(self):
         import gzip
 
         def solve(*data, deadline, finish_reserve, warm_bits, warm_score, proof_path,
@@ -566,24 +695,37 @@ class WorkerTests(unittest.TestCase):
         name = row['slot']
         out = row['result']['outcome']
         proof_file = self.root / 'attempts' / name / 'proof.json.gz'
-        answer = dict(_proof_result(out), arm='C11', npz_sha256=self.sha, n=4)
+        answer = dict(_proof_result(out), arm='C11', case_key=self.key, npz_sha256=self.sha, n=4)
 
-        def verify(npz, sha, proof):
+        def verify(npz, sha, proof, *, expected_proof_sha256):
             self.assertEqual((npz, sha, proof), (self.source, self.sha, proof_file))
+            self.assertEqual(expected_proof_sha256, harness.digest(proof.read_bytes()))
             self.assertEqual(harness.read(gzip.decompress(proof.read_bytes())), dict(case=self.key))
             return answer
 
         with patch.object(harness, 'import_module', return_value=SimpleNamespace(verify_proof=verify)) as load:
-            self.assertEqual(harness.verify_proofs(self.path, self.root, 'C7'), {})
+            absent = harness.verify_proofs(self.path, self.root, 'C7')
+            slot = f'06_{self.key}_C7'
+            self.assertEqual(list(absent), [slot])
+            missing = absent[slot]
+            self.assertFalse(missing['valid'])
+            self.assertEqual(missing['error'], 'missing attempt directory')
+            self.assertEqual((missing['manifest'], missing['slot'], missing['arm'],
+                              missing['case_key'], missing['npz_sha256']),
+                             (row['manifest'], slot, 'C7', self.key, self.sha))
             load.assert_not_called()
             report = harness.verify_proofs(self.path, self.root)
             load.assert_called_once_with('ckp_stage2.verifier')
-            self.assertEqual(report, {name: _proof_result(out)})
+            self.assertEqual(len(report), len(harness.PROOF_ARMS))
+            self.assertEqual(report[slot], missing)
+            self.assertEqual(report[name], _report_for(row, self.key))
+            self.assertEqual(report[name]['proof_sha256'], harness.digest(proof_file.read_bytes()))
             evidence = self.root / 'proofs.json'
             harness.put(evidence, report)
             joined = harness._collect(self.path, self.prior, evidence)
             self.assertEqual(joined['verified'][self.key], ['C11'])
-            for change in (dict(arm='C7'), dict(certified_upper=16), dict(incumbent_score=16)):
+            for change in (dict(arm='C7'), dict(case_key='100_4_2'), dict(case_key=''),
+                           dict(certified_upper=16), dict(incumbent_score=16)):
                 with patch.dict(answer, change):
                     self.assertFalse(harness.verify_proofs(self.path, self.root)[name]['valid'])
             proof_file.write_bytes(b'changed')

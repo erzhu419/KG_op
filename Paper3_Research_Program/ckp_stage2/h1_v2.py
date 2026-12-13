@@ -64,7 +64,7 @@ def _residual_ok(h, theta, blocks):
 
     Each scaled column has 1-norm <= 2s. All partial products, including
     the unscaled prefix sums, fit signed int64 by the bound 4s²*width.
-    Bound ZZ' separately and sum the final residual rows as Python ints.
+    Bound ZZ' separately and fall back to Python ints for wide row sums.
     """
     n = len(h)
     width = max(map(abs, theta)) + max(abs(int(h.min())), abs(int(h.max())))
@@ -90,11 +90,19 @@ def _residual_ok(h, theta, blocks):
         return False
     z = z.astype(np.int64)
     # Cauchy-Schwarz also bounds every partial dot product.
-    if max(map(sum, (z*z).tolist())) > _I64//2:
-        return False
+    # Shift each square before summing so even n maximal terms fit. Each
+    # discarded fraction adds less than one unit to the shifted row sum.
+    squares = z*z
+    shift = n.bit_length()
+    if (squares >> shift).sum(axis=1).max() > ((_I64//2) >> shift) - n:
+        if max(map(sum, squares.tolist())) > _I64//2:
+            return False
     residual = b - z @ z.T
+    mag = np.abs(residual)
+    if mag.max() <= _I64//n:
+        return bool(np.all(2*residual.diagonal() > mag.sum(axis=1)))
     return all(2*d >= sum(row)+1 for d, row in
-               zip(residual.diagonal().tolist(), np.abs(residual).tolist()))
+               zip(residual.diagonal().tolist(), mag.tolist()))
 
 
 def _dominant(h, blocks):
@@ -681,6 +689,7 @@ class _Open:
     leaf: dict
     parents: tuple
     pivot: tuple | None
+    local_done: bool
 
 
 def _refresh(node):
@@ -782,11 +791,13 @@ class _Search:
         self.stats['local_slice_checks'] += 1
         return lam
 
-    def spectral(self, state, depth):
+    def spectral(self, state, depth, *, local=False):
+        """Compute fast bounds on creation or just the local slices on demand."""
         a, u = state.anchor, state.u
         best = None
         impact = [0]*len(u)
-        if not state.fm and not state.fp:
+        forced = bool(state.fm or state.fp)
+        if not local and not forced:
             best = _residual_alpha(state, self.best)
             self.record('residual_alpha')
             if best['ub'] <= self.best:
@@ -801,24 +812,20 @@ class _Search:
 
         # Global slices apply to the original balanced move (or to a
         # balanced re-expansion). Never apply them to unbalanced free d.
-        forced = bool(state.fm or state.fp)
         options = []
-        if forced:
-            options.append((True, 'global'))
-        if qm == qp:
-            options.append((False, 'global'))
-        if self.local:
+        if not local:
+            if forced:
+                options.append((True, 'global'))
+            if qm == qp:
+                options.append((False, 'global'))
+        elif self.local:
             if qm == qp and len(u) < a.problem.n:
                 options.append((False, 'active_zero_sum'))
-            if depth or forced or len(u) <= 35:
+            if len(u) <= 55 or depth <= 4:
                 options.append((False, 'dual_group'))
         forms = {}
         for full, mode in options:
             _check(self.stop)
-            if mode != 'global' and depth and best is not None and best['ub'] <= self.best:
-                break
-            if mode == 'dual_group' and depth > 3 and len(u) > 45:
-                continue
             if mode == 'global' and self.global_caps is None:
                 caps = []
                 for h in self.problem.d:
@@ -836,11 +843,14 @@ class _Search:
                 fields['slice_lams'] = lams
             self.record(variant)
             self.record(mode, 'slice_modes')
+            if not local:
+                impact = caps
             for theta in diagonals:
                 node = _caps_bound(state, *form, theta, caps, fields)
                 if best is None or node['ub'] < best['ub']:
-                    best = node
-            impact = caps
+                    best, impact = node, caps
+                    if best['ub'] <= self.best:
+                        return best, impact
         return best, impact
 
     def enumerate(self, state, route_b=False):
@@ -884,7 +894,8 @@ class _Search:
         if not state.feasible:
             node = dict(rule='infeasible', ub=None)
         else:
-            limit = min(_ENUM_LIMIT, _ENUM_TOTAL-self.stats['subsets_enumerated'])
+            r2_used = self.stats['subsets_enumerated'] - self.stats['mandatory_subsets']
+            limit = min(_ENUM_LIMIT, _ENUM_TOTAL - r2_used)
             if (state.r <= 1 or not state.u or
                     (limit > 0 and _count(state, limit, self.stop) <= limit)):
                 node = self.enumerate(state)
@@ -892,7 +903,8 @@ class _Search:
                 node, impact = self.bound(state, depth)
                 if node['ub'] > self.best:
                     pivot = _pivot(state, impact) if self.arm != 'C13' else None
-                    task = _Open(state, depth, node, tuple(reversed(reductions)), pivot)
+                    task = _Open(state, depth, node, tuple(reversed(reductions)), pivot,
+                                 local_done=not self.local)
         if task is None:
             self.stats['cells_pruned'] += 1
         for reduction in reversed(reductions):
@@ -953,15 +965,35 @@ class _Search:
         else:
             replacement = node
             parents = (old,) + task.parents
-        old.clear()
+        stale = [key for key in old if key not in replacement]
         old.update(replacement)
+        for key in stale:
+            del old[key]
         for parent in task.parents:
             _refresh(parent)
         return parents
 
+    def refine(self, task, ceiling):
+        """Give a frontier leaf one local pass, then reconsider heap order."""
+        if not self.local or task.local_done:
+            return False
+        node, impact = self.spectral(task.state, task.depth, local=True)
+        if node is not None and node['ub'] < task.leaf['ub']:
+            self.replace(task, node)
+            if node['ub'] <= self.best:
+                self.stats['cells_pruned'] += 1
+            elif task.pivot is not None:
+                task.pivot = _pivot(task.state, impact)
+        task.local_done = True
+        # Preserve any tighter ancestor bound and the existing parent chain.
+        self.push(task, (), ceiling)
+        return True
+
     def branch_cells(self):
         while self.heap and -self.heap[0][0] > self.best:
-            neg, _, task = self.heap[0]
+            neg, _, task = heappop(self.heap)
+            if self.refine(task, -neg):
+                continue
             side, pivot = task.pivot
             yes, no = _children(task.state, side, pivot)
             y, left = self.cell(yes, task.depth+1)
@@ -970,7 +1002,6 @@ class _Search:
                           pivot=pivot, yes=y, no=n)
             _refresh(branch)
             parents = self.replace(task, branch)
-            heappop(self.heap)
             self.stats['branch_nodes'] += 1
             self.push(left, parents, -neg)
             self.push(right, parents, -neg)
@@ -986,6 +1017,8 @@ class _Search:
             layer = []
             while self.heap and self.heap[0][0] == priority:
                 _, serial, task = heappop(self.heap)
+                if self.refine(task, -priority):
+                    continue
                 size = _count(task.state, remaining, self.stop)
                 if size <= remaining:
                     layer.append((size, serial, task))
