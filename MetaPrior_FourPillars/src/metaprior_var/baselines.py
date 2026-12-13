@@ -100,20 +100,41 @@ class Signed1SlopeGamma:
                 else:
                     raise ArithmeticError("No finite signed slope optimum bracketed")
             else:
-                optimum = minimize(profile, beta, jac=True, method="L-BFGS-B",
-                                   options={"gtol": 1e-12, "ftol": 1e-15, "maxls": 50})
-                if not optimum.success:
-                    raise ArithmeticError(optimum.message)
-                beta = optimum.x
-                # The L-BFGS-B relative loss test can fire at O(sqrt(eps))
-                # score. Polish with the exact 2-by-2 profile Hessian.
-                grad = profile(beta)[1]
-                p = softmax(log_mass - V @ beta)
-                centered = V - p @ V
-                H = total * ((centered.T * p) @ centered) + 2 * self.ridge * np.eye(2)
-                trial = beta - np.linalg.lstsq(H, grad, rcond=None)[0]
-                if np.linalg.norm(profile(trial)[1]) < np.linalg.norm(grad):
-                    beta = trial
+                eye = np.eye(len(beta))
+                for _ in range(120):
+                    value, grad = profile(beta)
+                    if np.max(np.abs(grad)) <= 1e-11:
+                        break
+                    p = softmax(log_mass - V @ beta)
+                    centered = V - p @ V
+                    H = total * ((centered.T * p) @ centered) + 2 * self.ridge * eye
+                    jitter = 0.0
+                    while True:
+                        try:
+                            delta = -np.linalg.solve(H + jitter * eye, grad)
+                            break
+                        except np.linalg.LinAlgError:
+                            jitter = 1e-12 if jitter == 0.0 else jitter * 10.0
+                    slope = float(grad @ delta)
+                    if slope >= 0.0:
+                        delta = -grad
+                        slope = float(grad @ delta)
+                    step = 1.0
+                    while True:
+                        cand_val, _ = profile(beta + step * delta)
+                        if cand_val <= value + 1e-4 * step * slope + 1e-12 * (1.0 + abs(value)):
+                            break
+                        step *= 0.5
+                        if step < 1e-14:
+                            break
+                    beta = beta + step * delta
+                    if step < 1e-14:
+                        if np.max(np.abs(profile(beta)[1])) <= 1e-8:
+                            break
+                        raise ArithmeticError("Signed2SlopeGamma Newton line search stalled")
+                else:
+                    if np.max(np.abs(profile(beta)[1])) > 1e-8:
+                        raise ArithmeticError("Signed2SlopeGamma Newton did not converge")
         self.beta = beta
         self.alpha = _intercept(y, a, U @ beta)
         return self
