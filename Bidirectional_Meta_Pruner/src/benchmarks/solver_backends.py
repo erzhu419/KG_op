@@ -7,17 +7,80 @@ Bounds are for the requested binary domain, including any supplied fixings.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from hashlib import sha256
 from importlib import import_module
-from math import inf, isfinite
+import json
+from math import inf, isfinite, nextafter
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
 if TYPE_CHECKING:
     from .optionc_loose_lp_families import MCNFInstance
+
+
+CSCallback = Callable[[float, float, float, int], tuple[str | None, float | None]]
+# Common denominator and sparse (column, numerator) pairs for repaired x and v.
+RepairedWitness = tuple[int, tuple[tuple[int, int], ...]]
+
+
+def instance_sha256(inst) -> str:
+    fields = {k: v.tolist() if isinstance(v, (np.ndarray, np.generic)) else v
+              for k, v in vars(inst).items()}
+    return sha256(json.dumps(fields, sort_keys=True, separators=(",", ":"),
+                             allow_nan=False).encode()).hexdigest()
+
+
+def mask_sha256(lb, ub) -> str:
+    return sha256(np.asarray([lb, ub], dtype=np.uint8).tobytes()).hexdigest()
+
+
+class _FrozenList(list):
+    """Keep the list interface and JSON representation without mutable receipt data."""
+    def _reject(self, *args, **kwargs):
+        raise TypeError("first delivery is immutable")
+
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _reject
+    append = clear = extend = insert = pop = remove = reverse = sort = _reject
+
+
+@dataclass(frozen=True)
+class FirstDeliveryReceipt:
+    issued: bool
+    issue_time_sec: float | None
+    return_wall_sec: float
+    cert_type: str | None
+    bound_scope: str
+    u_verified: float | None
+    l_verified: float | None
+    l_source: str | None
+    pred_gap_at_issue: float | None
+    y_vec: list[int] | None
+    outsource_total: float | None
+    max_primal_violation: float | None
+    integrality_error: float | None
+    primal_verified: bool
+    mask_sha256: str
+    instance_id: str
+    solver_backend: str
+    solver_status: str
+    overdue_suppressed: bool
+    col_values: tuple[float, ...] | None = None
+    incumbent_time_sec: float | None = None
+    instance_sha256: str = ""
+    repaired_witness: RepairedWitness | None = None
+    initial_full_lp_bound: float | None = None
+    trigger_source: str | None = None
+
+    def __post_init__(self):
+        if self.y_vec is not None:
+            object.__setattr__(self, "y_vec", _FrozenList(self.y_vec))
+        if self.col_values is not None:
+            object.__setattr__(self, "col_values", tuple(self.col_values))
 
 
 @dataclass
@@ -45,6 +108,153 @@ class UnifiedSolveResult:
     scip_binding: str | None
     warm_start_lp_obj: float | None
     warm_start_accepted: bool | None
+    first_delivery: FirstDeliveryReceipt
+    terminal_audit: dict | None
+    in_budget_audit: dict | None
+    solver_seed: int | None
+
+
+def delivery_gap_ok(upper, lower, restricted_domain=False):
+    """Apply the decimal contract exactly to the supplied solver evidence."""
+    if upper is None or lower is None or not 0 < lower <= upper < inf:
+        return False
+    return (101 if restricted_domain else 100) * Fraction(upper) <= 102 * Fraction(lower)
+
+
+def _scaled_integers(*vectors):
+    """Represent binary64 values exactly in common units (all denominators divide max)."""
+    ratios = [[float(x).as_integer_ratio() for x in vec] for vec in vectors]
+    unit = max(q for vec in ratios for _, q in vec)
+    return unit, [[p * (unit // q) for p, q in vec] for vec in ratios]
+
+
+def _routed_cost(inst, flows, capacities, demand, prices, penalty):
+    """Conservative recourse when tolerance-sized residuals remain.
+
+    Extract paths in commodity and arc order, discard circulations, trim to
+    exact remaining demand/capacity and outsource every remaining unit. All
+    arithmetic is integer, including prices. No LP solve or new evidence.
+    """
+    total = 0
+    repaired = {}
+    for k, flow in enumerate(flows):
+        source, sink = int(inst.comm_o[k]), int(inst.comm_d[k])
+        outgoing = [[] for _ in range(inst.n_nodes)]
+        for e in flow:
+            outgoing[inst.arc_u[e]].append(e)
+        unmet = demand[k]
+        while unmet > 0:
+            queue = deque([source])
+            parent = {source: None}
+            while queue and sink not in parent:
+                for e in outgoing[queue.popleft()]:
+                    head = int(inst.arc_v[e])
+                    if capacities[e] and flow[e] and head not in parent:
+                        parent[head] = e
+                        queue.append(head)
+            if sink not in parent:
+                break
+            path = []
+            node = sink
+            amount = unmet
+            while node != source:
+                e = parent[node]
+                path.append(e)
+                node = int(inst.arc_u[e])
+                amount = min(amount, flow[e], capacities[e])
+            for e in path:
+                capacities[e] -= amount
+                flow[e] -= amount
+                total += prices[e] * amount
+                col = inst.n_arcs + e * inst.n_comm + k
+                repaired[col] = repaired.get(col, 0) + amount
+            unmet -= amount
+        total += unmet * penalty
+        if unmet:
+            repaired[inst.n_arcs * (1 + inst.n_comm) + k] = unmet
+    return total, tuple(sorted(repaired.items()))
+
+
+def verify_mcnf_primal_solution(inst, col_values, fixed_lb=None, fixed_ub=None) -> dict:
+    """Independently audit the original [y, arc-major x, v] vector.
+
+    The immutable columns can be replayed without access to the solver. Only
+    y is rounded for feasibility. Check signed flows before discarding any
+    negative noise. Price the witness with exact dyadic arithmetic and round
+    the final upper bound toward +infinity.
+    """
+    e, k = inst.n_arcs, inst.n_comm
+    audit = dict(primal_verified=False, valid=False, cost=None, y_vec=None, col_values=None,
+                 outsource_total=None, max_primal_violation=None, max_violation=None,
+                 integrality_error=None)
+    try:
+        cols = np.asarray(col_values, dtype=float)
+        lb = np.zeros(e) if fixed_lb is None else np.asarray(fixed_lb, dtype=float)
+        ub = np.ones(e) if fixed_ub is None else np.asarray(fixed_ub, dtype=float)
+    except (ValueError, TypeError, OverflowError):
+        return audit
+    if (cols.shape != (e + e*k + k,) or not np.isfinite(cols).all()
+            or any(a.shape != (e,) or not np.all((a == 0) | (a == 1)) for a in (lb, ub))):
+        return audit
+    y = np.rint(cols[:e])
+    error = float(np.max(np.abs(y - cols[:e])))
+    audit["integrality_error"] = error
+    if error > 1e-6 or np.any(y < lb) or np.any(y > ub):
+        return audit
+
+    # Scale only nonzero flows. The same exact residual checks apply even
+    # with cancellation, tiny negative entries or very large demands.
+    x = cols[e:-k]
+    indices = np.flatnonzero(x)
+    unit, (dem, cap, v, values) = _scaled_integers(
+        inst.comm_dem, inst.arc_cap, cols[-k:], x[indices])
+    capacity = [u if bit else 0 for bit, u in zip(y, cap)]
+    balance = [[0] * k for _ in range(inst.n_nodes)]
+    load = [0] * e
+    flows = [{} for _ in range(k)]
+    violation = 0
+    for i, q in zip(indices.tolist(), values):
+        a, b = divmod(i, k)
+        load[a] += q
+        balance[inst.arc_u[a]][b] += q
+        balance[inst.arc_v[a]][b] -= q
+        violation = max(violation, -q, q - min(capacity[a], dem[b]))
+        if q > 0:
+            flows[b][a] = q
+    for b, q in enumerate(v):
+        balance[inst.comm_o[b]][b] += q - dem[b]
+        balance[inst.comm_d[b]][b] -= q - dem[b]
+        violation = max(violation, -q, q - dem[b])
+    violation = max(violation, max(q - u for q, u in zip(load, capacity)),
+                    max(abs(r) for row in balance for r in row))
+    try:
+        audit["max_primal_violation"] = audit["max_violation"] = violation / unit
+    except OverflowError:
+        return audit
+    if violation * 1_000_000 > unit:
+        return audit
+
+    scale, (fixed, prices, penalty) = _scaled_integers(
+        inst.fixed_cost, inst.var_cost, [inst.outsource_penalty])
+    variable = (sum(prices[a] * q for flow in flows for a, q in flow.items())
+                + penalty[0] * sum(max(0, q) for q in v))
+    audit["repaired_witness"] = None
+    if violation:
+        repaired_cost, witness = _routed_cost(inst, flows, capacity, dem, prices, penalty[0])
+        variable = max(variable, repaired_cost)
+        audit["repaired_witness"] = (unit, witness)
+    total = unit * sum(p for bit, p in zip(y, fixed) if bit) + variable
+    exact = Fraction(total, unit * scale)
+    try:
+        cost = float(exact)
+    except OverflowError:
+        return audit
+    if Fraction(cost) < exact:
+        cost = nextafter(cost, inf)
+    if isfinite(cost):
+        audit.update(primal_verified=True, valid=True, cost=cost, y_vec=y.astype(int).tolist(),
+                     outsource_total=sum(v) / unit, col_values=tuple(cols.tolist()))
+    return audit
 
 
 def _optional(module):
@@ -117,29 +327,130 @@ class _Trace:
     n_dual_callbacks: int = 0
     incumbents: list[tuple[float, float]] = field(default_factory=list)
     bounds: list[tuple[float, float, float]] = field(default_factory=list)
+    inst: MCNFInstance | None = None
+    lb: np.ndarray | None = None
+    ub: np.ndarray | None = None
+    restricted_domain: bool = False
+    solver_seed: int | None = None
+    cs_callback: CSCallback | None = None
+    initial_full_lp_bound: float | None = None
+    stop_on_delivery: bool = True
+    first_delivery: FirstDeliveryReceipt = field(init=False)
+    in_budget_audit: dict | None = None
+    terminal_audit: dict | None = None
+    last_elapsed: float = 0.
+
+    def __post_init__(self):
+        n = self.inst.n_arcs if self.inst is not None else 0
+        self.lb = np.zeros(n) if self.lb is None else np.asarray(self.lb).copy()
+        self.ub = np.ones(n) if self.ub is None else np.asarray(self.ub).copy()
+        # Legacy callers may pass a mask without a domain flag. Such a
+        # model can never supply a full-domain bound.
+        if self.n_fixed or np.any(self.lb == self.ub):
+            self.restricted_domain = True
+        if self.restricted_domain and self.cs_callback is not None:
+            raise ValueError("CS requires the full domain")
+        if self.initial_full_lp_bound is not None and (
+                self.restricted_domain or not 0 < self.initial_full_lp_bound < inf):
+            raise ValueError("initial_full_lp_bound requires a positive finite full-domain LP")
+        self.first_delivery = FirstDeliveryReceipt(
+            issued=False, issue_time_sec=None, return_wall_sec=0., cert_type=None,
+            bound_scope="restricted_domain" if self.restricted_domain else "full_domain",
+            u_verified=None, l_verified=None, l_source=None, pred_gap_at_issue=None,
+            y_vec=None, outsource_total=None, max_primal_violation=None,
+            integrality_error=None, primal_verified=False, mask_sha256=mask_sha256(self.lb, self.ub),
+            instance_id=self.inst.instance_id if self.inst is not None else "",
+            instance_sha256=instance_sha256(self.inst) if self.inst is not None else "",
+            initial_full_lp_bound=self.initial_full_lp_bound,
+            solver_backend=self.backend, solver_status="pending", overdue_suppressed=False)
 
     def remaining(self):
         return self.limit - (monotonic() - self.start)
 
-    def record(self, lower, upper, nodes=0, *, callback=True):
+    def _consider(self, elapsed, nodes, terminal):
+        audit = self.in_budget_audit
+        if audit is None or self.first_delivery.issued:
+            return elapsed
+        upper = audit["cost"]
+        lower = self.bounds[-1][1] if self.bounds else -inf
+        deterministic = delivery_gap_ok(upper, lower, self.restricted_domain)
+        reason = prediction = None
+        if self.cs_callback is not None:
+            # Calibration and live prediction observe identical prefixes,
+            # including the warm LP, pre-dual ticks and deterministic ties.
+            reason, prediction = self.cs_callback(elapsed, upper, lower, int(nodes))
+            if prediction is not None and not 0 <= prediction < inf:
+                prediction = None
+        statistical = (reason == "conformal_early_stop" and prediction is not None
+                       and 0 < lower <= upper < inf and not self.restricted_domain)
+        # Read the clock only after completing the independent audit, exact
+        # predicate and prediction. A callback can itself cross the deadline.
+        now = monotonic() - self.start
+        if now < elapsed or now > self.limit:
+            return now
+        if (self.stop_on_delivery or terminal) and (deterministic or statistical):
+            kind = "restricted_conformal" if self.restricted_domain else "deterministic_global"
+            self.first_delivery = replace(
+                self.first_delivery, issued=True, issue_time_sec=now,
+                cert_type=kind if deterministic else "conformal_early_stop",
+                u_verified=upper, l_verified=lower, l_source=self.first_delivery.bound_scope,
+                pred_gap_at_issue=prediction, y_vec=audit["y_vec"],
+                outsource_total=audit["outsource_total"],
+                max_primal_violation=audit["max_primal_violation"],
+                integrality_error=audit["integrality_error"], primal_verified=True,
+                col_values=audit["col_values"], incumbent_time_sec=audit["elapsed_sec"],
+                trigger_source="terminal" if terminal else "callback",
+                repaired_witness=audit["repaired_witness"])
+        return now
+
+    def record(self, lower, upper, nodes=0, *, callback=True, col_values=None,
+               terminal=False, bound_scope=None):
+        if bound_scope is not None and bound_scope != self.first_delivery.bound_scope:
+            raise ValueError("dual bound from the wrong domain")
+        audit = None
+        if self.inst is not None and col_values is not None:
+            audit = verify_mcnf_primal_solution(self.inst, col_values, self.lb, self.ub)
         elapsed = monotonic() - self.start
-        if elapsed > self.limit:
+        if audit is not None:
+            audit["elapsed_sec"] = elapsed
+            if terminal:
+                self.terminal_audit = audit
+        if not self.last_elapsed <= elapsed <= self.limit:
             return elapsed
         if callback:
-            self.n_primal_callbacks += int(isfinite(upper))
+            self.n_primal_callbacks += int(col_values is not None)
             self.n_dual_callbacks += int(isfinite(lower))
-        if isfinite(upper) and (not self.incumbents or upper < self.incumbents[-1][1]):
-            self.incumbents.append((elapsed, float(upper)))
+            # Full-domain EB arms share the same lower bound. The unfixed
+            # feature LP provides a valid initial full-domain lower bound.
+            if self.initial_full_lp_bound is not None:
+                lower = max(lower, self.initial_full_lp_bound)
+        if self.inst is not None:
+            # Scalar progress can improve a dual, never create a primal.
+            upper = audit["cost"] if audit and audit["primal_verified"] else inf
+        if isfinite(upper) and (not self.incumbents or upper <= self.incumbents[-1][1]):
+            # Prefer the native vector at this tick on a tie with a warm LP.
+            if not self.incumbents or upper < self.incumbents[-1][1]:
+                self.incumbents.append((elapsed, float(upper)))
+            self.in_budget_audit = audit
         if isfinite(lower) and (not self.bounds or lower > self.bounds[-1][1]):
             self.bounds.append((elapsed, float(lower), int(nodes)))
-        return elapsed
+        self.last_elapsed = self._consider(elapsed, nodes, terminal)
+        return self.last_elapsed
 
-    def finish(self, status="Time limit reached", lower=-inf, upper=inf, y=None, v=None, nodes=0):
+    def finish(self, status="Time limit reached", lower=-inf, upper=inf, y=None, v=None, nodes=0,
+               *, col_values=None):
         # Keep the raw terminal snapshot for diagnostics even after the deadline.
-        wall = self.record(lower, upper, nodes, callback=False)
+        wall = self.record(lower, upper, nodes, callback=False, col_values=col_values, terminal=True)
+        if col_values is not None and self.inst is not None:
+            y, v = col_values[:self.inst.n_arcs], col_values[-self.inst.n_comm:]
         lo = self.bounds[-1][1] if self.bounds else -inf
         hi = self.incumbents[-1][1] if self.incumbents else inf
-        certified = _certified_gap(lo, hi, self.gap)
+        delivery = replace(self.first_delivery, return_wall_sec=wall, solver_status=status,
+                           overdue_suppressed=wall > self.limit and not self.first_delivery.issued)
+        # Preserve the diagnostic scalar-only trace API. A real model never
+        # gets certification from a scalar or a status.
+        scalar = self.inst is None and wall <= self.limit and _certified_gap(lo, hi, self.gap)
+        certified = delivery.issued or scalar
         return UnifiedSolveResult(
             backend=self.backend, status=status, wall_sec=wall, time_limit=self.limit,
             l_final=float(lower), u_final=float(upper), rel_gap=_relative_gap(lower, upper),
@@ -148,15 +459,18 @@ class _Trace:
             incumbent_events=self.incumbents, bound_events=self.bounds,
             n_fixed_binaries=self.n_fixed, in_budget_l_final=lo, in_budget_u_final=hi,
             in_budget_rel_gap=_relative_gap(lo, hi),
-            certified_gap_ok=certified, certified_in_budget=certified,
+            certified_gap_ok=certified and delivery.cert_type != "conformal_early_stop",
+            certified_in_budget=certified,
             has_preterminal_events=bool(self.n_primal_callbacks or self.n_dual_callbacks),
             n_primal_callbacks=self.n_primal_callbacks, n_dual_callbacks=self.n_dual_callbacks,
             scip_binding=self.scip_binding, warm_start_lp_obj=self.warm_start_lp_obj,
-            warm_start_accepted=self.warm_start_accepted,
+            warm_start_accepted=self.warm_start_accepted, first_delivery=delivery,
+            terminal_audit=self.terminal_audit, in_budget_audit=self.in_budget_audit,
+            solver_seed=self.solver_seed,
         )
 
 
-def _complete_warm_start_lp(inst, warm_y, remaining_sec):
+def _complete_warm_start_lp(inst, warm_y, remaining_sec, solver_seed=None):
     """Return the optimal fixed-y columns [y, x (arc-major), v] and objective.
 
     Charge imports and LP construction before passing the residual time to
@@ -169,6 +483,8 @@ def _complete_warm_start_lp(inst, warm_y, remaining_sec):
         from .optionc_loose_lp_families import build_mcnf_highs, solve_lp_value
 
         lp, _ = build_mcnf_highs(inst, lp_relaxation=True, fixed_y=warm_y)
+        if solver_seed is not None:
+            lp.setOptionValue("random_seed", solver_seed)
         upper, cols = solve_lp_value(lp, time_limit=deadline - monotonic())
     else:
         cols, upper = _scipy_fixed_y_lp(inst, warm_y, deadline)
@@ -223,40 +539,54 @@ def _highs(inst, lb, ub, cols, gap, trace):
     from .optionc_loose_lp_families import build_mcnf_highs
 
     upper = trace.warm_start_lp_obj if cols is not None else inf
+    errors = []
 
     def timeout():
-        if cols is None:
-            return trace.finish()
-        return trace.finish(upper=upper, y=cols[:inst.n_arcs], v=cols[-inst.n_comm:])
+        return trace.finish(upper=upper, col_values=cols)
 
-    def callback(event):
-        out = event.data_out
-        trace.record(out.mip_dual_bound, out.mip_primal_bound, out.mip_node_count)
+    def callback(event, improving=False):
+        if not errors and not trace.first_delivery.issued:
+            try:
+                out = event.data_out
+                # The native memoryview is valid only during this callback.
+                trace.record(out.mip_dual_bound, out.mip_primal_bound, out.mip_node_count,
+                             col_values=out.mip_solution if improving else None)
+            except Exception as exc:
+                errors.append(exc)
+        if errors or trace.first_delivery.issued or trace.remaining() <= 0:
+            # highspy exposes data_in.user_interrupt through event.interrupt().
+            # Repeat at the next interrupt hook if the improving hook lacks input.
+            event.interrupt()
 
     if trace.remaining() <= 0:
         return timeout()
     model, _ = build_mcnf_highs(inst, bin_lb_ub=(lb, ub))
+    if trace.solver_seed is not None:
+        if model.setOptionValue("random_seed", trace.solver_seed) != highspy.HighsStatus.kOk:
+            raise RuntimeError("HiGHS rejected the solver seed")
     if cols is not None and trace.remaining() > 0:
         hint = highspy.HighsSolution()
         hint.col_value = cols.tolist()
         trace.warm_start_accepted = model.setSolution(hint) == highspy.HighsStatus.kOk
-    model.cbMipImprovingSolution.subscribe(callback)
+    model.cbMipImprovingSolution.subscribe(lambda event: callback(event, improving=True))
     model.cbMipInterrupt.subscribe(callback)
     _configure_highs_gap(model, gap)
     remaining = trace.remaining()
     if remaining <= 0:
         return timeout()
     model.setOptionValue("time_limit", remaining)
-    if model.run() == highspy.HighsStatus.kError:
+    run_status = model.run()
+    if errors:
+        raise errors[0]
+    if run_status == highspy.HighsStatus.kError:
         raise RuntimeError("HiGHS failed to solve the FC-MCNF model")
     info = model.getInfo()
     status = model.modelStatusToString(model.getModelStatus())
     if info.primal_solution_status == highspy.kSolutionStatusFeasible:
         upper = info.objective_function_value
         cols = model.getSolution().col_value
-    y = cols[:inst.n_arcs] if cols is not None else None
-    v = cols[-inst.n_comm:] if cols is not None else None
-    return trace.finish(status, info.mip_dual_bound, upper, y, v, info.mip_node_count)
+    return trace.finish(status, info.mip_dual_bound, upper, nodes=info.mip_node_count,
+                        col_values=cols)
 
 
 def _build_scip(inst, lb, ub, variable, add, quicksum):
@@ -291,10 +621,14 @@ def _pyscipopt(scip, inst, lb, ub, cols, gap, trace):
     model.hideOutput()
     model.setIntParam("parallel/maxnthreads", 1)
     model.setIntParam("lp/threads", 1)
+    if trace.solver_seed is not None:
+        for name in ("randomseedshift", "lpseed", "permutationseed"):
+            model.setIntParam(f"randomization/{name}", trace.solver_seed)
     _configure_scip_gap(model, gap)
     infinity = model.infinity()
     events = scip.SCIP_EVENTTYPE
-    mask = events.BESTSOLFOUND | getattr(events, "DUALBOUNDIMPROVED", events.NODESOLVED)
+    mask = events.BESTSOLFOUND | events.NODESOLVED | getattr(events, "DUALBOUNDIMPROVED", 0)
+    errors = []
 
     class Progress(scip.Eventhdlr):
         def eventinit(self):
@@ -304,11 +638,21 @@ def _pyscipopt(scip, inst, lb, ub, cols, gap, trace):
             self.model.dropEvent(mask, self)
 
         def eventexec(self, event):
-            primal = event.getType() == events.BESTSOLFOUND
-            lo = -inf if primal else self.model.getDualbound()
-            hi = self.model.getPrimalbound() if primal else inf
-            trace.record(lo if abs(lo) < infinity else -inf,
-                         hi if abs(hi) < infinity else inf, self.model.getNNodes())
+            if not errors and not trace.first_delivery.issued:
+                try:
+                    primal = event.getType() == events.BESTSOLFOUND
+                    best = self.model.getBestSol() if primal else None
+                    lo = self.model.getDualbound()
+                    trace.record(lo if abs(lo) < infinity else -inf,
+                                 self.model.getPrimalbound() if primal else inf,
+                                 self.model.getNNodes(),
+                                 col_values=[best[a] for a in all_vars] if best is not None else None)
+                except Exception as exc:
+                    # PySCIPOpt dispatches events from C. Re-raise in Python
+                    # after interruption instead of losing a callback error.
+                    errors.append(exc)
+            if errors or trace.first_delivery.issued or trace.remaining() <= 0:
+                self.model.interruptSolve()
 
     model.includeEventhdlr(Progress(), "mcnf_progress", "Primal and dual progress")
 
@@ -317,9 +661,9 @@ def _pyscipopt(scip, inst, lb, ub, cols, gap, trace):
                             lb=float(low), ub=float(high), obj=float(obj))
 
     y, x, v = _build_scip(inst, lb, ub, variable, model.addCons, scip.quicksum)
+    all_vars = y + [var for row in x for var in row] + v
     if cols is not None and trace.remaining() > 0:
         sol = model.createSol()
-        all_vars = y + [var for row in x for var in row] + v
         for var, val in zip(all_vars, cols, strict=True):
             model.setSolVal(sol, var, float(val))
         trace.warm_start_accepted = bool(model.addSol(sol, free=True))
@@ -328,6 +672,8 @@ def _pyscipopt(scip, inst, lb, ub, cols, gap, trace):
         return trace.finish()
     model.setRealParam("limits/time", remaining)
     model.optimize()
+    if errors:
+        raise errors[0]
     raw = str(model.getStatus())
     status = {"optimal": "Optimal", "gaplimit": "Gap limit reached",
               "timelimit": "Time limit reached", "infeasible": "Infeasible"}.get(raw, raw)
@@ -337,8 +683,8 @@ def _pyscipopt(scip, inst, lb, ub, cols, gap, trace):
     best = model.getBestSol()
     if best is None:
         return trace.finish(status, lower, nodes=model.getNNodes())
-    return trace.finish(status, lower, model.getSolObjVal(best),
-                        [best[a] for a in y], [best[a] for a in v], model.getNNodes())
+    return trace.finish(status, lower, model.getSolObjVal(best), nodes=model.getNNodes(),
+                        col_values=[best[a] for a in all_vars])
 
 
 def _ortools(inst, lb, ub, cols, gap, trace):
@@ -382,31 +728,55 @@ def _ortools(inst, lb, ub, cols, gap, trace):
         # SetHint has no acceptance return value. Check terminal quality only.
         obj = trace.warm_start_lp_obj
         trace.warm_start_accepted = upper <= obj + 1e-6 * max(1., obj)
-    return trace.finish(status, lower, upper, [a.solution_value() for a in y],
-                        [a.solution_value() for a in v], model.nodes())
+    all_vars = y + [var for row in x for var in row] + v
+    return trace.finish(status, lower, upper, nodes=model.nodes(),
+                        col_values=[a.solution_value() for a in all_vars])
 
 
 def solve_mcnf_unified(
     inst: MCNFInstance,
     backend: str = "highs",
     time_limit: float = 30.0,
-    mip_rel_gap: float = 0.02 / 1.02 - 1e-6,
+    mip_rel_gap: float = 2 / 102,
     fixed_lb: np.ndarray | None = None,
     fixed_ub: np.ndarray | None = None,
     warm_start_y: np.ndarray | None = None,
+    *,
+    restricted_domain: bool = False,
+    require_pyscipopt: bool = False,
+    solver_seed: int | None = None,
+    cs_callback: CSCallback | None = None,
+    pre_elapsed_sec: float = 0.0,
+    stop_on_delivery: bool | None = None,
+    initial_full_lp_bound: float | None = None,
 ) -> UnifiedSolveResult:
     """Solve within one wall budget. Warm hints are projected onto the binary mask.
 
-    The gap is (U-L)/U on positive objectives. Raw terminal fields may be
-    late. Both certification flags use only in-budget evidence, independent
-    of native solver status. OR-Tools exposes only a terminal snapshot and
-    warm-start acceptance there means matching or beating the LP objective.
+    Native gaps use (U-L)/U. All fixed masks imply a restricted domain.
+    Online runs interrupt at the first verified delivery. For independent
+    reference or probe collection set stop_on_delivery=False to record
+    progress without early issuance. This is also the legacy zero-gap mode.
+    OR-Tools exposes terminal evidence only and hint acceptance there
+    means matching or beating the LP objective.
+
+    CS may supply the optimal unfixed feature LP objective on this same
+    instance as initial_full_lp_bound. Its solve belongs in pre_elapsed_sec.
+    Incorporate it starting at the first native MIP event, identically for
+    calibration and deployment. As with MIP duals, solver validity is assumed.
     """
     start = monotonic()
     if backend not in ("highs", "scip"):
         raise ValueError(f"Unknown backend {backend!r}")
     if not 0 <= time_limit < inf or not 0 <= mip_rel_gap < 1:
         raise ValueError("require finite time_limit >= 0 and 0 <= mip_rel_gap < 1")
+    if not 0 <= pre_elapsed_sec < inf:
+        raise ValueError("require finite pre_elapsed_sec >= 0")
+    if solver_seed is not None:
+        if not isinstance(solver_seed, (int, np.integer)) or not 0 <= solver_seed < 2**31:
+            raise ValueError("solver_seed must be a nonnegative signed 32-bit integer")
+        solver_seed = int(solver_seed)
+    if stop_on_delivery is None:
+        stop_on_delivery = mip_rel_gap > 0 or cs_callback is not None
 
     def binary(values, name):
         array = np.asarray(values, dtype=float)
@@ -420,24 +790,35 @@ def solve_mcnf_unified(
         raise ValueError("fixed_lb exceeds fixed_ub")
     warm = None if warm_start_y is None else np.clip(binary(warm_start_y, "warm_start_y"), lb, ub)
     trace = _Trace(backend, int(np.count_nonzero(lb == ub)), float(time_limit),
-                   start=start, gap=float(mip_rel_gap),
+                   start=start - pre_elapsed_sec, gap=float(mip_rel_gap), inst=inst, lb=lb, ub=ub,
+                   solver_seed=solver_seed, cs_callback=cs_callback, restricted_domain=restricted_domain,
+                   stop_on_delivery=stop_on_delivery, initial_full_lp_bound=initial_full_lp_bound,
                    warm_start_accepted=None if warm is None else False)
-    if trace.remaining() <= 0:
-        return trace.finish()
+    if stop_on_delivery:
+        trace.gap = min(trace.gap, (1 if trace.restricted_domain else 2) / 102)
     if backend == "scip":
         scip = _optional("pyscipopt")
+        if scip is None and (require_pyscipopt or cs_callback is not None):
+            raise ImportError("PySCIPOpt is required for this SCIP run")
         trace.scip_binding = "pyscipopt" if scip is not None else "ortools_scip"
+    if trace.remaining() <= 0:
+        return trace.finish()
     cols = None
     if warm is not None:
-        cols, upper = _complete_warm_start_lp(inst, warm, trace.remaining())
+        cols, upper = _complete_warm_start_lp(inst, warm, trace.remaining(), solver_seed)
         if cols is not None:
             trace.warm_start_lp_obj = upper
             if trace.scip_binding != "ortools_scip":
                 # The fixed-y LP provides a feasible incumbent, never a global dual.
-                trace.record(-inf, upper, callback=False)
+                trace.record(-inf, upper, callback=False, col_values=cols)
     args = (inst, lb, ub, cols, trace.gap, trace)
     if backend == "highs":
-        return _highs(*args)
-    if trace.remaining() <= 0:
-        return trace.finish()
-    return _pyscipopt(scip, *args) if scip is not None else _ortools(*args)
+        result = _highs(*args)
+    elif trace.remaining() <= 0:
+        result = trace.finish()
+    else:
+        result = _pyscipopt(scip, *args) if scip is not None else _ortools(*args)
+    # Include backend teardown in the resource clock without moving issue time.
+    result.wall_sec = monotonic() - trace.start
+    result.first_delivery = replace(result.first_delivery, return_wall_sec=result.wall_sec)
+    return result

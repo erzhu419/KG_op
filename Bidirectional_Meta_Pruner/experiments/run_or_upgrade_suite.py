@@ -1,0 +1,762 @@
+"""Stage-barrier runner for the preregistered recurring FC-MCNF experiment.
+
+The service routine never receives target references. Formal items are invoked
+by the dispatcher. The only self-contained local run is micro-smoke.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import zlib
+from collections import Counter
+from fractions import Fraction
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+import pickle
+import platform
+import socket
+from statistics import fmean
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+for _variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
+    os.environ[_variable] = "1"
+
+import highspy
+import numpy as np
+
+from src.benchmarks import first_delivery_runner as fd
+from src.benchmarks import solver_backends as sb
+from src.benchmarks.public_or_topologies import generate_public_mcnf_instance, verify_raw_manifest
+
+GRAPHS = ("canad_r02.1", "sndlib_abilene", "sndlib_polska", "canad_r05.5",
+          "canad_r07.5", "sndlib_pdh", "sndlib_geant", "sndlib_france",
+          "canad_r08.9", "siouxfalls_hop_scaled")
+SCIP_GRAPHS = ("canad_r05.5", "sndlib_geant", "sndlib_france", "canad_r08.9")
+HORIZONS = (48, 200, 500, 1000)
+OWNERS = ("none", "train_only", "train_and_cal")
+CONTRACTS = ("binary_marginal", "ub_crc_expected")
+PREFIXES = (58, 59, 60, 78, 79, 80, 98, 99)
+ARMS = ("Cold", "Retrieval", "WarmFullDomain", "CS-Warm-Fixed", "Grid",
+        "Screened-Whole", "UB-CRC-Grid", "UB-CRC-Probed")
+PAIRED = ("Cold", "Retrieval", "Screened-Whole", "UB-CRC-Grid")
+STAGES = ("stage1-train", "stage1-fit", "stage2-cal", "stage2-seal",
+          "stage3-target-highs", "stage4-target-scip", "aggregate")
+LIMIT_SEC = 28 * 3600
+SMOKE_PYTHON = "/home/erzhu419/anaconda3/envs/p3-scip-py310/bin/python"
+SMOKE_FILE = ROOT / "experiments/or_upgrade_micro_smoke_receipt.json"
+
+
+def seed_for(family, split, i=0, micro=False):
+    if not 0 <= i < 100:
+        raise ValueError("seed index out of range")
+    base = 999000 if micro else 20270000 + GRAPHS.index(family) * 10000
+    return base + 100 * ("train", "cal", "target", "cv", "eb", "cs", "order").index(split) + i
+
+
+def _instance(family, split, i, micro):
+    return generate_public_mcnf_instance(family, seed_for(family, split, i, micro))
+
+
+def stage_items(stage, n_target=48, *, micro=False):
+    gs = GRAPHS[:1] if micro else GRAPHS
+    if stage == "aggregate":
+        return [("all", 0)]
+    if stage not in STAGES:
+        raise ValueError("unknown stage")
+    if stage == "stage4-target-scip" and not micro:
+        gs = SCIP_GRAPHS
+    counts = {}
+    for g in gs:
+        if stage == "stage1-train":
+            counts[g] = 12 if micro else 60
+        elif stage == "stage2-cal":
+            counts[g] = 6 if micro else (99 if g in SCIP_GRAPHS else 59)
+        elif stage.startswith(("stage3", "stage4")):
+            counts[g] = n_target
+        else:
+            counts[g] = 1
+    # Round robin by graph, including the hard pair in every complete round.
+    return [(g, i) for i in range(max(counts.values())) for g in gs if i < counts[g]]
+
+
+def _json(obj):
+    return json.dumps(obj, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def digest(obj):
+    return sha256(_json(obj)).hexdigest()
+
+
+def _code_hash():
+    files = [Path(__file__), Path(fd.__file__), Path(sb.__file__),
+             ROOT / "experiments/OR_UPGRADE_PREREGISTRATION.md"]
+    files.extend(ROOT / "src" / name for name in (
+        "benchmarks/public_or_topologies.py", "benchmarks/optionc_loose_lp_families.py",
+        "baselines/conformal_early_stopping.py", "stalactite/mcnf_localization.py",
+        "stalactite/or_upgrade.py"))
+    return sha256(b"".join(p.read_bytes() for p in files)).hexdigest()
+
+
+def _save(path, data):
+    """Publish once. Concurrent or different writers cannot overwrite evidence."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+        try:
+            os.link(f.name, path)
+        except FileExistsError:
+            if path.read_bytes() != data:
+                raise ValueError(f"checkpoint conflict: {path}")
+
+
+def _read_seal(root, stage):
+    seal = json.loads((root / f"{stage}.json").read_bytes())
+    signature = seal.pop("sha256")
+    if digest(seal) != signature or seal["code"] != _code_hash() or seal["stage"] != stage:
+        raise ValueError(f"invalid stage seal: {stage}")
+    return dict(seal, sha256=signature)
+
+
+def _barrier(root, stage, micro):
+    if stage == STAGES[0]:
+        return dict(sha256=_code_hash(), n_target=4 if micro else 48, spent_sec=0.)
+    seal = _read_seal(root, STAGES[STAGES.index(stage) - 1])
+    if seal["micro"] != micro or not seal["n_target"] or seal["spent_sec"] >= LIMIT_SEC:
+        raise ValueError("closed release or compute gate")
+    return seal
+
+
+def _key(g, i):
+    return f"{g}/{i:03d}"
+
+
+def _path(root, stage, g, i):
+    return root / stage / _key(g, i)
+
+
+def _load(root, stage, g, i=0):
+    seal = _read_seal(root, stage)
+    data = _path(root, stage, g, i).with_suffix(".pkl").read_bytes()
+    if sha256(data).hexdigest() != seal["items"][_key(g, i)]:
+        raise ValueError("checkpoint digest mismatch")
+    # Trusted run-owned payloads only, including the fitted PyTorch modules.
+    return pickle.loads(data)
+
+
+def _recover(row, family, split, i, micro):
+    inst = _instance(family, split, i, micro)
+    if sb.instance_sha256(inst) != row["instance_sha256"]:
+        raise ValueError("changed generator or wrong archive")
+    return dict(row, inst=inst)
+
+
+def _train(root, g, micro):
+    n = 6 if micro else 59
+    rows = [_recover(_load(root, STAGES[0], g, i), g, "train", i, micro)
+            for i in range(12 if micro else 60)]
+    cv = fd.run_in_training_voi_cv(rows, n, seed_for(g, "cv", micro=micro), micro)
+    start = time.monotonic()
+    model = fd.fit_predictor(rows, seed_for(g, "eb", micro=micro), micro)
+    fit_sec = time.monotonic() - start
+    model["cs"] = fd.fit_cs(rows, model, seed_for(g, "cs", micro=micro), micro)
+    train = dict(cv={k: v for k, v in cv.items() if k != "folds"},
+                 train_sec=math.fsum(r["wall_sec"] for r in rows), fit_sec=fit_sec,
+                 retrieval_sec=model["retrieval_setup_sec"], cs_fit_sec=model["cs"].train_wall_sec)
+    edges = np.column_stack((rows[0]["inst"].arc_u, rows[0]["inst"].arc_v)).tolist()
+    return dict(train=train, model=model, folds=cv["folds"], edges=edges,
+                before_cal=selector_seal(train))
+
+
+def _cal_row(root, g, i, micro):
+    inst = _instance(g, "cal", i, micro)
+    row = fd.make_reference(inst, inst.seed)
+    start = time.monotonic()
+    bundle = _load(root, STAGES[1], g)["model"]
+    load_sec = time.monotonic() - start
+    start = time.monotonic()
+    row = fd.calibration_row(dict(row, inst=inst), bundle)
+    row.pop("inst")
+    row.update(map_sec=time.monotonic() - start, load_sec=load_sec)
+    if i < (6 if micro else 59):
+        run = fd.online_run(inst, "CS-Warm-Fixed", bundle, inst.seed, calibrating=True)
+        score = fd.compute_safe_cs_warm_score(
+            run["ticks"], row["l_ref"] if row["ref_valid"] else None)
+        row.update(cs_run=run, cs_score=score)
+    return row
+
+
+def _settings():
+    for contract in CONTRACTS:
+        for h in HORIZONS:
+            for owner in OWNERS:
+                yield f"{contract}/{h}/{owner}", contract, h, owner
+
+
+def _standalone_v2(c):
+    """Match ExAntePolicySelectorV2 on the complete inputs generated here."""
+    n = c["horizon_N"]
+    cal = Fraction(c["cal_setup_sec"]) if c["refs_owned"] != "train_and_cal" else 0
+    cold, ret = Fraction(c["est_cold_sec"]), Fraction(c["est_retrieval_sec"])
+    outside = "retrieval" if ret < cold else "cold"
+    binary = c["contract"] == CONTRACTS[0]
+    pins = c["stage2_n_pinned"]
+    if binary and pins is not None and pins >= (c["n_cal"] + 1) // 20:
+        return outside, "fallback_pinned"
+    if c["mean_lp_gap"] is None:
+        return outside, "missing_training_forecast"
+    if c["mean_lp_gap"] <= .02:
+        return outside, "tight_lp"
+    if c["oof_expected_fix_frac"] < .15:
+        return outside, "low_fixing"
+    margin = Fraction(1, 4)
+    net = Fraction(c["est_probe_gain_sec"]) - Fraction(c["est_probe_cost_sec"]) / n
+    grid = Fraction(c["est_loc_grid_sec"])
+    total = grid + cal / n - (net if net > margin else 0)
+    if pins is None and min(cold, ret) - total <= margin:
+        return outside, "insufficient_saving"
+    if net > margin:
+        return ("screened_whole" if binary else "ub_crc_probed"), "probe_saving"
+    return ("grid" if binary else "ub_crc_grid"), "probe_cost"
+
+
+def _policy(train, contract, horizon, owner, preprobe=None):
+    from src.stalactite import or_upgrade as upgrade
+
+    cv = train["cv"]
+    expected = contract == CONTRACTS[1]
+    c = dict(contract=contract, horizon_N=horizon, refs_owned=owner, n_cal=cv["n_cal"],
+             train_setup_sec=train["train_sec"], cal_setup_sec=cv["est_cal_ref_sec"],
+             oof_sim_sec=train["fit_sec"] + cv["oof_sim_wall_sec"],
+             est_cold_sec=cv["est_cold_sec"], est_retrieval_sec=cv["est_retrieval_sec"],
+             mean_lp_gap=cv["mean_lp_gap"],
+             est_loc_grid_sec=cv["est_ub_grid_sec" if expected else "est_loc_grid_sec"],
+             est_probe_gain_sec=cv["est_ub_probe_gain_sec" if expected else "est_probe_gain_sec"],
+             est_probe_cost_sec=cv["est_ub_probe_cost_sec" if expected else "est_probe_cost_sec"],
+             oof_expected_fix_frac=cv["oof_ub_expected_fix_frac" if expected else "oof_expected_fix_frac"],
+             stage2_n_pinned=None)
+    names = dict(cold="Cold", retrieval="Retrieval", grid="Grid", screened_whole="Screened-Whole",
+                 ub_crc_grid="UB-CRC-Grid", ub_crc_probed="UB-CRC-Probed")
+
+    def select():
+        if hasattr(upgrade, "ExAntePolicySelectorV2"):
+            result = upgrade.ExAntePolicySelectorV2(n_cal=cv["n_cal"]).select(
+                upgrade.ExAnteContextV2(**c))
+            return names[result.policy], result.reason
+        action, reason = _standalone_v2(c)
+        return names[action], reason
+
+    # Stage 0 commits to a paid training trial when the archive is absent.
+    train_fee = train["train_sec"] if owner == "none" else 0.
+    outside = "Cold" if cv["est_cold_sec"] <= cv["est_retrieval_sec"] else "Retrieval"
+    action, reason = select()
+    buy = action not in ("Cold", "Retrieval")
+    if buy and preprobe is not None:
+        c["stage2_n_pinned"] = preprobe["pinned"]
+        action, reason = select()
+    return dict(action=action, reason=reason, outside=outside, buy_cal=buy,
+                buy_probe=action in ("Screened-Whole", "UB-CRC-Probed"),
+                train_fee=train_fee, policy_fee=train_fee + c["oof_sim_sec"],
+                outside_fee=train_fee + train["retrieval_sec"] + cv["oof_outside_wall_sec"],
+                context=c)
+
+
+def selector_seal(train, preprobe=None):
+    """Replayable decision boundary. Inputs are measured records, never new clocks."""
+    choices = {key: _policy(train, c, n, owner, preprobe)
+               for key, c, n, owner in _settings()}
+    payload = dict(schema="ExAntePolicySelectorV2", train=train,
+                   preprobe=preprobe, choices=choices)
+    return dict(payload, sha256=digest(payload))
+
+
+def _calibrate(root, g, micro):
+    size = 6 if micro else 59
+    fit = _load(root, STAGES[1], g)
+    train = fit["train"]
+    if fit["before_cal"] != selector_seal(train):
+        raise ValueError("changed Stage 1 decision")
+    count = 99 if g in SCIP_GRAPHS and not micro else size
+    rows = [_recover(_load(root, STAGES[2], g, i), g, "cal", i, micro)
+            for i in range(count)]
+    prefix = {}
+    if count == 99:
+        for n in PREFIXES:
+            grid = fd.calibrate(rows[:n], "Grid")
+            prefix[n] = dict(rank=grid["k"], pinned=grid["n_pinned"], cutoff=grid["cutoff_idx"],
+                             fallback=grid["cutoff_idx"] == len(fd.OPTSET_GAMMA_GRID) - 1)
+    rows = rows[:size]
+    plans = {a: fd.calibrate(rows, a) for a in ("Grid", "UB-CRC-Grid")}
+    grid = plans["Grid"]
+    facts = dict(pinned=grid["n_pinned"], grid_idx=grid["cutoff_idx"],
+                 ub_grid_idx=plans["UB-CRC-Grid"]["cutoff_idx"])
+    decision = selector_seal(train, facts)
+    # Publish the actual incremental decision before any formal probe runs.
+    _save(root / "decisions" / f"{g}.json", _json(decision))
+    for order in ("Whole", "Partial", "Screened-Whole", "DeferDF", "UB-CRC-Probed"):
+        plans[order] = fd.calibrate(rows, order, lambda i, j: fd.probe_row(rows[i], j))
+    scores = [r["cs_score"] for r in rows]
+    return dict(policy=decision, plans=plans, prefix=prefix, scores=scores,
+                kappa=fd.cs_threshold(scores), cal_sec=sum(r["wall_sec"] for r in rows),
+                cal_map_sec=sum(r["map_sec"] + r["load_sec"] for r in rows),
+                cs_cal_sec=sum(r["cs_run"]["return_wall_sec"] for r in rows),
+                cal_no_prediction=sum(not any(t["g_hat"] is not None for t in r["cs_run"]["ticks"])
+                                      for r in rows))
+
+
+def _audit_run(inst, run):
+    receipt = run["first_delivery"]
+    inp = run["shared_input"]
+    restricted = any(a == b for a, b in zip(inp["lb"], inp["ub"]))
+    if (receipt["bound_scope"] != ("restricted_domain" if restricted else "full_domain")
+            or receipt["mask_sha256"] != sb.mask_sha256(inp["lb"], inp["ub"])
+            or receipt["instance_sha256"] != sb.instance_sha256(inst)
+            or receipt["solver_backend"] != run["backend"]):
+        raise ValueError("receipt identity mismatch")
+    if receipt["issued"]:
+        a = sb.verify_mcnf_primal_solution(inst, receipt["col_values"], inp["lb"], inp["ub"])
+        if not (a["primal_verified"] and a["cost"] == receipt["u_verified"]
+                and a["y_vec"] == receipt["y_vec"]
+                and receipt["incumbent_time_sec"] <= receipt["issue_time_sec"]
+                <= min(30., receipt["return_wall_sec"])):
+            raise ValueError("non-reproducible first delivery")
+
+
+def _paired_order(g, i, micro):
+    order = np.random.default_rng(seed_for(g, "order", micro=micro)).permutation(ARMS)
+    return np.roll(order, i).tolist()
+
+
+def _target(root, g, i, micro, scip):
+    inst = _instance(g, "target", i, micro)
+    order = _paired_order(g, i, micro)
+    runs = {}
+    if scip:
+        import pyscipopt
+        if pyscipopt.__version__ != "6.2.1":
+            raise ImportError("stage4 requires PySCIPOpt 6.2.1")
+        paired = _load(root, STAGES[4], g, i)["runs"]
+        order = [a for a in order if a in PAIRED]
+        for a in order:
+            run = fd.online_run(inst, a, None, inst.seed, shared_input=paired[a]["shared_input"])
+            if (run["scip_binding"] != "pyscipopt" or run["first_delivery"]["mask_sha256"]
+                    != paired[a]["first_delivery"]["mask_sha256"]):
+                raise ValueError("cross-solver pairing failed")
+            runs[a] = run
+        extra = dict(pyscipopt=pyscipopt.__version__)
+    else:
+        cal = _load(root, STAGES[3], g)
+        t = time.monotonic()
+        bundle = _load(root, STAGES[1], g)["model"]
+        extra = dict(load_sec=time.monotonic() - t)
+        for a in order:
+            cutoff = cal["plans"].get(a, {}).get("cutoff_idx")
+            runs[a] = fd.online_run(inst, a, bundle, inst.seed, cutoff, kappa=cal["kappa"])
+        # Separate reference after the high-level service calls, never supplied
+        # to the service pipeline. Grading waits for the global stage 4 barrier.
+        extra["reference"] = fd.make_reference(inst, inst.seed)
+    for run in runs.values():
+        _audit_run(inst, run)
+    return dict(seed=inst.seed, order=order, runs=runs, **extra)
+
+
+def _arm_summary(runs, refs):
+    scores = [fd.grade_run(r, ref) for r, ref in zip(runs, refs, strict=True)]
+    first = [r["first_delivery"] for r in runs]
+    grades = Counter(s["grade"] for s in scores)
+    issued = sum(r["issued"] for r in first)
+    return dict(grades=dict(grades), issued=issued, n=len(first), issue_rate=issued / len(first),
+                mean_issue_sec=fmean(r["issue_time_sec"] for r in first if r["issued"]) if issued else None,
+                service_sec=fmean(s["service_sec"] for s in scores),
+                ambiguity_as_good=fmean(r["issue_time_sec"] if s["grade"] == "AMBIGUOUS"
+                                        else s["service_sec"] for s, r in zip(scores, first)),
+                loss_bracket=[fmean(s["first"]["loss"][i] for s in scores) for i in range(2)],
+                terminal_loss_bracket=[fmean(s["terminal"]["loss"][i] for s in scores)
+                                       for i in range(2)],
+                return_sec=fmean(r["return_wall_sec"] for r in first),
+                overtime=sum(r["return_wall_sec"] > 30 for r in first),
+                statistical=sum(r["cert_type"] == "conformal_early_stop" for r in first),
+                certificates=dict(Counter(r["cert_type"] or "unissued" for r in first)),
+                failures=sum(r["warm_start_accepted"] is False for r in runs),
+                scores=scores)
+
+
+def _economics(cal, scores, load_sec):
+    train = cal["policy"]["train"]
+    results = {}
+    for key, c, n, owner in _settings():
+        decision = cal["policy"]["choices"][key]
+        action, outside = decision["action"], decision["outside"]
+        paid_cal = 0. if owner == "train_and_cal" else cal["cal_sec"]
+        grid = "Grid" if c == CONTRACTS[0] else "UB-CRC-Grid"
+        probed = "Screened-Whole" if c == CONTRACTS[0] else "UB-CRC-Probed"
+        mapping = cal["cal_map_sec"] + cal["plans"][grid]["wall_sec"]
+        initial = decision["train_fee"]
+        fixed_fee = {"Cold": 0., "Retrieval": initial + train["retrieval_sec"]}
+        for a in (grid, probed, "WarmFullDomain", "CS-Warm-Fixed"):
+            fixed_fee[a] = initial + train["fit_sec"] + load_sec
+        fixed_fee[grid] += paid_cal + mapping
+        fixed_fee[probed] += paid_cal + mapping + cal["plans"][probed]["wall_sec"]
+        fixed_fee["CS-Warm-Fixed"] += paid_cal + train["cs_fit_sec"] + cal["cs_cal_sec"]
+        if c != CONTRACTS[0]:
+            del fixed_fee["CS-Warm-Fixed"]
+        costs = {a: scores[a]["service_sec"] + fee / n for a, fee in fixed_fee.items()}
+        # Keep all three increments even when the chosen service reverts to outside.
+        setup = [decision["policy_fee"], (paid_cal + mapping) if decision["buy_cal"] else 0.,
+                 cal["plans"][probed]["wall_sec"] if decision["buy_probe"] else 0.]
+        fee = sum(setup) + (load_sec if action in (grid, probed) else 0.)
+        policy_total = scores[action]["service_sec"] + fee / n
+        outside_total = scores[outside]["service_sec"] + decision["outside_fee"] / n
+        diff = outside_total - policy_total
+        def optimistic(a):
+            return scores[a]["ambiguity_as_good"] - scores[a]["service_sec"]
+        results[key] = dict(action=action, outside=outside, reason=decision["reason"],
+                            setup_increments=setup, outside_fee=decision["outside_fee"],
+                            policy_total=policy_total, outside_total=outside_total,
+                            saving=diff, saving_ambiguity_as_good=diff + optimistic(outside) - optimistic(action),
+                            regret=policy_total - min(costs.values()), fixed_arm_costs=costs)
+    return results
+
+
+def _aggregate(root, n, micro):
+    graphs = {}
+    for g in GRAPHS[:1] if micro else GRAPHS:
+        cal = _load(root, STAGES[3], g)
+        targets = [_load(root, STAGES[4], g, i) for i in range(n)]
+        refs = [r["reference"] for r in targets]
+        summaries = {a: _arm_summary([r["runs"][a] for r in targets], refs) for a in ARMS}
+        times = [r["load_sec"] for r in targets]
+        cv = cal["policy"]["train"]["cv"]
+        data = dict(economics=_economics(cal, summaries, fmean(times)),
+                    training_estimates=cv, selector_sha256=cal["policy"]["sha256"],
+                    prediction_errors={
+                        a: summaries[a]["service_sec"] - forecast for a, forecast in (
+                            ("Cold", cv["est_cold_sec"]), ("Retrieval", cv["est_retrieval_sec"]),
+                            ("Grid", cv["est_loc_grid_sec"]),
+                            ("Screened-Whole", cv["est_loc_grid_sec"] - cv["est_probe_gain_sec"]),
+                            ("UB-CRC-Grid", cv["est_ub_grid_sec"]),
+                            ("UB-CRC-Probed", cv["est_ub_grid_sec"] - cv["est_ub_probe_gain_sec"]))},
+                    binary_marginal={a: summaries[a] for a in ARMS if a not in fd.CRC_ORDERS},
+                    ub_crc_expected={a: summaries[a] for a in fd.CRC_ORDERS},
+                    calibration={a: {k: v for k, v in plan.items() if k not in ("lo", "hi", "depth", "trace")}
+                                 for a, plan in cal["plans"].items()},
+                    prefix=cal["prefix"], cs_rank=(len(cal["scores"]) + 1) // 20,
+                    cs_kappa="+inf" if math.isinf(cal["kappa"]) else cal["kappa"],
+                    cs_no_prediction=cal["cal_no_prediction"],
+                    cs_positive=cal["kappa"] > 0, invalid_ref=sum(not r["ref_valid"] for r in refs),
+                    cs_paired_saving=summaries["WarmFullDomain"]["service_sec"]
+                    - summaries["CS-Warm-Fixed"]["service_sec"])
+        if g in SCIP_GRAPHS or micro:
+            scip = [_load(root, STAGES[5], g, i) for i in range(n)]
+            def matched(engine, a, i):
+                return engine[a]["scores"][i]["service_sec"] - engine["Cold"]["scores"][i]["service_sec"]
+            engines = {a: _arm_summary([r["runs"][a] for r in scip], refs) for a in PAIRED}
+            data.update(scip=engines, scip_minus_highs_did={
+                a: fmean(matched(engines, a, i) - matched(summaries, a, i) for i in range(n))
+                for a in PAIRED})
+        graphs[g] = data
+    if not micro:
+        edge_sets = {digest(sorted(_load(root, STAGES[1], g)["edges"])) for g in graphs}
+        if len(edge_sets) != len(GRAPHS):
+            raise ValueError("duplicate graph")
+    scenarios = {}
+    for key, *_ in _settings():
+        diffs = {g: v["economics"][key]["saving"] for g, v in graphs.items()}
+        scenarios[key] = dict(differences=diffs, mean_saving=fmean(diffs.values()),
+                              worst_loss=max(0., -min(diffs.values())),
+                              leave_one_out={} if micro else {
+                                  g: fmean(v for h, v in diffs.items() if h != g) for g in graphs})
+    primary = scenarios["binary_marginal/200/train_only"]
+    return dict(formal=not micro, n_target=n, primary=primary,
+                clears_threshold=not micro and primary["mean_saving"] > .25,
+                graphs=graphs, scenarios=scenarios)
+
+
+def target_gate(spent_sec, projected_round_sec):
+    """Before targets, project all 10 HiGHS and 4 SCIP graph items together."""
+    if not (0 <= spent_sec <= LIMIT_SEC and 0 < projected_round_sec < math.inf):
+        raise ValueError("invalid resource telemetry")
+    candidates = {str(n): spent_sec + 600 + 1.2 * projected_round_sec * n for n in (48, 32)}
+    return next((int(k) for k, s in candidates.items() if s <= LIMIT_SEC), 0), candidates
+
+
+def _project_round(cal, paired):
+    cv = cal["policy"]["train"]["cv"]
+    n = len(cal["scores"])
+    model_time = cal["cal_map_sec"] / n
+    # Six observed service means, plus warm and monitored arms priced at the
+    # measured calibration monitor mean. Stage 4 reserves two times HiGHS.
+    return (cal["cal_sec"] / n + math.fsum(cv["mean_return_by_arm"].values())
+            + 2 * cal["cs_cal_sec"] / n + model_time
+            + (2 * sum(cv["mean_return_by_arm"][a] for a in PAIRED) + model_time if paired else 0.))
+
+
+def _compute(root, stage, g, i, n, micro):
+    if stage == STAGES[0]:
+        inst = _instance(g, "train", i, micro)
+        return fd.make_reference(inst, inst.seed, training=True)
+    if stage == STAGES[1]:
+        return _train(root, g, micro)
+    if stage == STAGES[2]:
+        return _cal_row(root, g, i, micro)
+    if stage == STAGES[3]:
+        return _calibrate(root, g, micro)
+    if stage in STAGES[4:6]:
+        return _target(root, g, i, micro, stage == STAGES[5])
+    return _aggregate(root, n, micro)
+
+
+def _file_digest(path):
+    check = sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            check.update(block)
+    return check.hexdigest()
+
+
+def _item_metadata(path, prev, stage, g, i):
+    info = json.loads(path.with_suffix(".json").read_bytes())
+    if (info["parent"] != prev["sha256"] or info["stage"] != stage or info["key"] != _key(g, i)
+            or info["digest"] != _file_digest(path.with_suffix(".pkl"))):
+        raise ValueError("corrupt or stale item")
+    for rel, expected in info.get("artifacts", {}).items():
+        if _file_digest(path.parents[2] / rel) != expected:
+            raise ValueError("corrupt stage artifact")
+    return info
+
+
+def run_item(root: Path, stage: str, family: str, item_idx: int, *, micro=False):
+    prev = _barrier(root, stage, micro)
+    if (family, item_idx) not in stage_items(stage, prev["n_target"], micro=micro):
+        raise ValueError("unregistered release item")
+    path = _path(root, stage, family, item_idx)
+    if path.with_suffix(".json").exists():
+        return _item_metadata(path, prev, stage, family, item_idx)
+    if (root / f"{stage}.json").exists():
+        raise ValueError("cannot append to sealed stage")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A crash leaves a durable claim, never a silent rerun.
+    start, cpu = time.monotonic(), time.process_time()
+    with path.with_suffix(".claim").open("x") as f:
+        f.write(f"{socket.gethostname()} {time.time()} {prev['sha256']}")
+    try:
+        product = _compute(root, stage, family, item_idx, prev["n_target"], micro)
+        info = dict(parent=prev["sha256"], key=_key(family, item_idx), stage=stage,
+                    host=socket.gethostname(), python=platform.python_version(),
+                    highs=highspy.Highs().version(), numpy=np.__version__)
+        def artifact(file, data):
+            _save(file, data)
+            info.setdefault("artifacts", {})[str(file.relative_to(root))] = sha256(data).hexdigest()
+
+        if stage == STAGES[1]:
+            # Keep the bulk CV receipts separate from the model read on every job.
+            data = pickle.dumps(product.pop("folds"), protocol=5)
+            info["folds_sha256"] = product["folds_sha256"] = sha256(data).hexdigest()
+            artifact(path.with_suffix(".folds"), data)
+            artifact(root / "before_cal" / f"{family}.json", _json(product["before_cal"]))
+        if stage == STAGES[3]:
+            artifact(root / "decisions" / f"{family}.json", _json(product["policy"]))
+            info["round_sec"] = _project_round(product, family in SCIP_GRAPHS)
+        if stage == STAGES[5]:
+            info["pyscipopt"] = product["pyscipopt"]
+        if stage == STAGES[-1]:
+            artifact(root / "report.json", _json(product))
+        data = pickle.dumps(product, protocol=5)
+        _save(path.with_suffix(".pkl"), data)
+        info.update(digest=sha256(data).hexdigest(), wall_sec=time.monotonic() - start,
+                    cpu_sec=time.process_time() - cpu)
+        _save(path.with_suffix(".json"), _json(info))
+        return info
+    except Exception as exc:
+        _save(path.with_suffix(".failure"), _json(dict(error=repr(exc), wall_sec=time.monotonic() - start)))
+        raise
+
+
+def finish_stage(root: Path, stage: str, spent_sec: float, *, micro=False):
+    prev = _barrier(root, stage, micro)
+    if not prev["spent_sec"] <= spent_sec <= LIMIT_SEC:
+        raise ValueError("invalid cumulative allocation")
+    items, telemetry, forecast = {}, {}, 0.
+    for g, i in stage_items(stage, prev["n_target"], micro=micro):
+        path = _path(root, stage, g, i)
+        info = _item_metadata(path, prev, stage, g, i)
+        items[_key(g, i)] = info["digest"]
+        telemetry[_key(g, i)] = digest(info)
+        forecast += info.get("round_sec", 0.)
+    n, projection = prev["n_target"], {}
+    if stage == STAGES[3] and not micro:
+        n, projection = target_gate(spent_sec, forecast)
+    seal = dict(stage=stage, micro=micro, n_target=n, parent=prev["sha256"], code=_code_hash(),
+                spent_sec=spent_sec, items=items, telemetry=telemetry, projected_sec=projection)
+    seal["sha256"] = digest(seal)
+    _save(root / f"{stage}.json", _json(seal))
+    return seal
+
+
+def replay_training(root, family):
+    """Read only Stage 1, recomputing every VOI forecast from its fold observations."""
+    fit = _load(root, STAGES[1], family)
+    data = _path(root, STAGES[1], family, 0).with_suffix(".folds").read_bytes()
+    if sha256(data).hexdigest() != fit["folds_sha256"]:
+        raise ValueError("damaged training folds")
+    train = fit["train"]
+    obs = train["cv"]
+    cv = fd.summarize_voi(pickle.loads(data), obs["n_cal"], obs["seed"], obs["oof_outside_wall_sec"])
+    cv["oof_sim_wall_sec"] = obs["oof_sim_wall_sec"]
+    if cv != obs:
+        raise ValueError("training-only forecast mismatch")
+    return selector_seal(dict(train, cv=cv))
+
+
+def replay_selector(root, family):
+    """Replay only the two sealed information sets. No service or probe reads."""
+    record = json.loads((root / "decisions" / f"{family}.json").read_bytes())
+    decision = selector_seal(record["train"], record["preprobe"])
+    if decision != record:
+        raise ValueError("selector replay mismatch")
+    return dict(before_cal=selector_seal(record["train"])["sha256"],
+                before_probes=decision["sha256"])
+
+
+def _smoke_stage(root, stage, start):
+    prev = _barrier(root, stage, True)
+    for g, i in stage_items(stage, 4, micro=True):
+        run_item(root, stage, g, i, micro=True)
+    return finish_stage(root, stage, max(prev["spent_sec"], time.monotonic() - start), micro=True)
+
+
+def _trigger_control(root, backend="highs"):
+    """Positive control only. Six rows force the actual CS threshold to zero."""
+    from src.stalactite.mcnf_localization import extract_mcnf_predecision_features
+    from dataclasses import asdict
+
+    model = _load(root, STAGES[1], GRAPHS[0])["model"]["cs"]
+    inst = _instance(GRAPHS[0], "target", 0, True)
+    started = time.monotonic()
+    lp = extract_mcnf_predecision_features(inst).z_lp
+    monitor = fd.CSWarmFixed(model, lp, kappa=1.)
+    result = sb.solve_mcnf_unified(
+        inst, backend=backend, solver_seed=inst.seed, warm_start_y=np.ones(inst.n_arcs),
+        require_pyscipopt=True, cs_callback=monitor,
+        initial_full_lp_bound=lp, pre_elapsed_sec=time.monotonic() - started)
+    r = result.first_delivery
+    if not (r.issued and r.cert_type == "conformal_early_stop" and r.trigger_source == "callback"
+            and 0 <= r.pred_gap_at_issue < 1 and not fd.certified(r.u_verified, r.l_verified)
+            and sb.verify_mcnf_primal_solution(inst, r.col_values)["cost"] == r.u_verified):
+        raise RuntimeError("live CS control failed")
+    return dict(kappa=1., hint="all-open", seed=inst.seed, ticks=len(monitor.ticks),
+                status=result.status, receipt=_compact(asdict(r)))
+
+
+def _compact(receipt):
+    # Lossless IEEE binary64 columns, independently auditable after scratch cleanup.
+    raw = np.asarray(receipt["col_values"] or (), dtype="<f8").tobytes()
+    return dict({k: v for k, v in receipt.items() if k not in ("col_values", "repaired_witness")},
+                columns_sha256=sha256(raw).hexdigest(), n_columns=len(raw) // 8,
+                columns_f64le_zlib_base64=base64.b64encode(zlib.compress(raw)).decode("ascii"))
+
+
+def _smoke_receipts(root):
+    result = {}
+    for stage in STAGES[4:6]:
+        entries = []
+        for i in range(4):
+            item = _load(root, stage, GRAPHS[0], i)
+            info = json.loads(_path(root, stage, GRAPHS[0], i).with_suffix(".json").read_bytes())
+            for a, run in item["runs"].items():
+                shared = run["shared_input"]
+                mask = "".join("." if l != u else str(int(l)) for l, u in zip(shared["lb"], shared["ub"]))
+                entries.append(dict(seed=item["seed"], arm=a, receipt=_compact(run["first_delivery"]),
+                                    mask=mask, warm_start_lp_obj=run["warm_start_lp_obj"],
+                                    warm_start_accepted=run["warm_start_accepted"],
+                                    n_primal=run["n_primal_callbacks"], n_dual=run["n_dual_callbacks"]))
+        issued = sum(e["receipt"]["issued"] for e in entries)
+        hints = [e["warm_start_accepted"] for e in entries if e["arm"] != "Cold"]
+        if not (issued == len(entries) and all(hints) and any(e["n_primal"] for e in entries)
+                and any(e["n_dual"] for e in entries)
+                and any(e["receipt"]["trigger_source"] == "callback" for e in entries)):
+            raise RuntimeError(f"missing live evidence for {stage}")
+        result[stage] = dict(issued=issued, runs=len(entries), warm_accepted=sum(hints),
+                             highs_version=info["highs"], pyscipopt_version=info.get("pyscipopt"),
+                             entries=entries)
+    return result
+
+
+def micro_smoke():
+    start = time.monotonic()
+    g = GRAPHS[0]
+    verify_raw_manifest()
+    with tempfile.TemporaryDirectory(prefix="bmp-or-micro-") as directory:
+        root = Path(directory)
+        for stage in STAGES[:4]:
+            _smoke_stage(root, stage, start)
+        before = replay_selector(root, g)
+        train = replay_training(root, g)
+        if (before["before_cal"] != train["sha256"]
+                or any((root / stage).exists() for stage in STAGES[4:])):
+            raise ValueError("selector was not sealed before target creation")
+        _smoke_stage(root, STAGES[4], start)
+        # Prioritize the environment's own HiGHS while retaining user-site
+        # torch for the additional SCIP LSTM control in this smoke only.
+        site = Path(SMOKE_PYTHON).parents[1] / "lib/python3.10/site-packages"
+        env = dict(os.environ, PYTHONPATH=str(site))
+        env.pop("PYTHONNOUSERSITE", None)
+        subprocess.run([SMOKE_PYTHON, "-B", str(Path(__file__).resolve()), "_smoke-scip",
+                        "--root", str(root), "--started", str(start)], check=True, env=env,
+                       timeout=max(.01, 60 - (time.monotonic() - start)))
+        _smoke_stage(root, "aggregate", start)
+        after = replay_selector(root, g)
+        if before != after or replay_training(root, g) != train:
+            raise ValueError("selector changed with targets present")
+        report = json.loads((root / "report.json").read_bytes())
+        cal = _load(root, STAGES[3], g)
+        summary = dict(formal=False, family=g, seed_base=999000, n_trn=12, n_cal=6, n_target=4,
+                       folds=3, selector_before_targets=before, selector_after_targets=after,
+                       selector_invariant=True, cv=train["train"]["cv"], cs_kappa=cal["kappa"],
+                       cs_control=_trigger_control(root), backends=_smoke_receipts(root),
+                       scip_cs_control=json.loads((root / "scip-control.json").read_bytes()),
+                       calibration=report["graphs"][g]["calibration"],
+                       stage_sha256={s: _read_seal(root, s)["sha256"] for s in STAGES})
+    summary["wall_sec"] = time.monotonic() - start
+    if summary["wall_sec"] >= 60:
+        raise TimeoutError("micro smoke exceeded 60 seconds")
+    SMOKE_FILE.write_text(json.dumps(summary, allow_nan=False, sort_keys=True, indent=2) + "\n")
+    print(json.dumps(dict(wall_sec=summary["wall_sec"], selector=before,
+                          backends={s: (r["issued"], r["runs"]) for s, r in summary["backends"].items()},
+                          control=summary["cs_control"]["receipt"]["cert_type"])))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=(*STAGES, "micro-smoke", "_smoke-scip"))
+    parser.add_argument("--family", choices=(*GRAPHS, "all"))
+    parser.add_argument("--item-idx", type=int, default=0)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--started", type=float, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.stage == "micro-smoke":
+        micro_smoke()
+        return
+    if args.root is None:
+        parser.error("--root is required")
+    if args.stage == "_smoke-scip":
+        _smoke_stage(args.root, STAGES[5], args.started)
+        _save(args.root / "scip-control.json", _json(_trigger_control(args.root, "scip")))
+        return
+    if not args.family and args.stage != "aggregate":
+        parser.error("--family is required")
+    receipt = run_item(args.root, args.stage, args.family or "all", args.item_idx)
+    print(_json(receipt).decode())
+
+
+if __name__ == "__main__":
+    main()
