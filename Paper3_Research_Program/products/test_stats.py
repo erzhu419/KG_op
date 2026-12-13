@@ -119,6 +119,31 @@ class TestFlower(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage_counts(json.dumps(t),10,'optimal')
 
+    def test_normal_stage_tables_and_status(self):
+        _, report = self.solve()
+        table = json.loads(self.path.read_bytes())
+        limited = dict(table, status={'status': 'time limit reached'})
+        self.assertEqual(stage_counts(json.dumps(limited), 9, 'timelimit'), report['counts'])
+        for case, bad, status in (
+                ('separator only', {'separator': table['separator']}, 'optimal'),
+                ('wrong optimal', limited, 'optimal'), ('wrong limit', table, 'timelimit'),
+                ('empty status', dict(table, status={}), 'optimal'),
+                ('null origprob', dict(table, origprob=None), 'optimal'),
+                ('array timing', dict(table, timing=[]), 'optimal')):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                stage_counts(json.dumps(bad), 10, status)
+
+    def test_zero_calls_reject_activity(self):
+        _, report = self.solve(rounds=False)
+        row = report['counts']
+        for change in (dict(domreds_found=1), dict(constraints_found=1), dict(cuts_found=1),
+                       dict(cuts_added_via_pool=1), dict(cuts_added_direct=1),
+                       dict(cuts_applied=1, cuts_applied_direct=1),
+                       dict(cuts_found=1, cuts_applied=1, cuts_applied_via_pool=1)):
+            table = {'separator': {'plugins': {'flower': dict(row, **change)}}}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                flower_counts(json.dumps(table))
+
     def test_bad_rows_and_pool_only(self):
         _, report = self.solve()
         table = json.loads(self.path.read_bytes())

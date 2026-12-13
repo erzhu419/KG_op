@@ -7,6 +7,7 @@ cannot authenticate scheduling or turn a floating bound into an exact proof.
 import math
 
 from audit_results import _flower, _products, _score, _same
+from guard import _WALL
 from identity import (JOIN, KEYS, SLOTS, VERSIONS, check, digest, encode,
                       fingerprint, read, slot_id, verify)
 
@@ -20,6 +21,10 @@ def timing_cost(t):
     return t['user']+t['system']
 
 
+def _within_wall(t):
+    return not t['wall_timeout'] and t['wall']<=_WALL
+
+
 def slot(blob, manifest, expected, index, trusted):
     name = slot_id(index)
     key,mode = SLOTS[index]
@@ -31,7 +36,7 @@ def slot(blob, manifest, expected, index, trusted):
           row['inventory']==trusted[name]['inventory'], 'mismatched server digest')
     t,r = row['timing'],row['result']
     cost = timing_cost(t)
-    valid = not t['wall_timeout'] and t['rc']==0 and 0<cost<=30 and 'invalid' not in r
+    valid = _within_wall(t) and t['rc']==0 and 0<cost<=30 and 'invalid' not in r
     if not valid:
         check(r['outcome'] is None,'failed attempt retained a score')
         warm = r['warm_sha']
@@ -108,5 +113,7 @@ def summarize(manifest, joined_bytes, blobs, trusted):
         row, = [v for v in prior['rows'] if f"{v['d']}_{v['n']}_{v['i']}"==key]
         incumbent = max(v['total'] for v in row['reports'].values())
         cases[key] = classify(incumbent,[r for _,r in rows[3*j:3*j+3]])
-    return dict(reserved=720, cpu=sum(c for c,_ in rows), overrun=[name for name,(c,_) in
-                zip(names,rows) if c>30], cases=cases)
+    return dict(reserved=720, cpu=sum(c for c,_ in rows),
+                overrun=[name for name,(c,_) in zip(names,rows) if c>30],
+                wall_overrun=[name for name in names if not _within_wall(read(blobs[name])['timing'])],
+                cases=cases)

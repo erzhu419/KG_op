@@ -1,10 +1,12 @@
-"""Guard wiring only. No subprocess, file, signal, timer or real resource limits."""
+"""Mocked guard wiring and one live delayed-poll regression."""
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import resource
 import signal
+import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
@@ -87,6 +89,14 @@ class Controller(unittest.TestCase):
                          [call(318, os.WNOHANG), call(318, os.WNOHANG), call(318, 0)])
         self.assertIn(b'wall_timeout=True', self.write.call_args.args[1])
 
+    def test_late_reap_does_not_signal(self):
+        self.clock.side_effect = [0.0, 181.0]
+        result = guard.run_one(*self.args)
+        self.assertEqual((result['rc'], result['wall'], result['wall_timeout']), (0, 181.0, True))
+        self.wait4.assert_called_once_with(318, os.WNOHANG)
+        self.killpg.assert_not_called()
+        self.write.assert_called_once_with(10, b'\nGUARD_EXIT rc=0 wall_timeout=True\n')
+
     def test_timeout_zombie_race(self):
         self.clock.side_effect = [0., 180., 180.]
         self.wait4.side_effect = [(0, 0, None), (318, 0, self.usage)]
@@ -128,6 +138,26 @@ class Controller(unittest.TestCase):
         with self.assertRaises(ChildProcessError):
             guard.run_one(*self.args)
         self.killpg.assert_not_called()
+
+
+class LiveController(unittest.TestCase):
+    def test_delayed_poll_after_child_exit(self):
+        def delay(_):
+            # Wait for exit without reaping, leaving the status for the second poll.
+            os.waitid(os.P_PID, wait4.call_args.args[0], os.WEXITED | os.WNOWAIT)
+
+        argv = [sys.executable, '-I', '-B', '-c', 'import time; time.sleep(0.20)']
+        with TemporaryDirectory() as tmp, patch.object(guard, '_WALL', 0.12), \
+                patch.object(guard.os, 'wait4', wraps=os.wait4) as wait4, \
+                patch.object(guard.os, 'killpg') as killpg, patch.object(guard.time, 'sleep', delay):
+            log = Path(tmp)/'child.log'
+            result = guard.run_one(argv, tmp, log)
+            self.assertEqual(wait4.call_count, 2)
+            killpg.assert_not_called()
+            self.assertEqual(result['rc'], 0)
+            self.assertGreater(result['wall'], 0.12)
+            self.assertTrue(result['wall_timeout'])
+            self.assertIn(b'GUARD_EXIT rc=0 wall_timeout=True', log.read_bytes())
 
 
 class Child(unittest.TestCase):

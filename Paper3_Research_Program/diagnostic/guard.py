@@ -112,6 +112,7 @@ def _wait(pid, start):
         while True:
             done, status, usage = os.wait4(pid, os.WNOHANG)
             if done == pid:
+                # Reaped. Leave the elapsed wall check to run_one without signalling.
                 return status, usage, False
             left = start + _WALL - time.monotonic()
             if left <= 0:
@@ -145,12 +146,13 @@ def run_one(argv, cwd, log):
         start = time.monotonic()
         pid = _spawn(argv, cwd, fd)
         status, usage, timeout = _wait(pid, start)
+        wall = time.monotonic() - start
+        wall_timeout = bool(timeout or wall > _WALL)
         rc = os.waitstatus_to_exitcode(status)
         receipt = dict(rc=rc, user=usage.ru_utime, system=usage.ru_stime,
-                       wall=time.monotonic()-start, maxrss_kb=usage.ru_maxrss,
-                       wall_timeout=timeout)
-        if timeout or rc != 0:
-            os.write(fd, f'\nGUARD_EXIT rc={rc} wall_timeout={timeout}\n'.encode('ascii'))
+                       wall=wall, maxrss_kb=usage.ru_maxrss, wall_timeout=wall_timeout)
+        if wall_timeout or rc != 0:
+            os.write(fd, f'\nGUARD_EXIT rc={rc} wall_timeout={wall_timeout}\n'.encode('ascii'))
         return receipt
     except BaseException as exc:
         os.write(fd, f'\nGUARD_ERROR {type(exc).__name__} {exc}\n'.encode('utf-8', 'replace'))

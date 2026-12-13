@@ -1,5 +1,6 @@
 """One scheduleurm shard. Print compact receipts only. Retain failures in place."""
 from concurrent.futures import ThreadPoolExecutor
+import math
 from pathlib import Path
 import sys
 from time import process_time, monotonic
@@ -8,12 +9,22 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0,str(HERE))
 from audit_results import verify_events, verify_prefix
-from guard import run_one
+from guard import _WALL, run_one
 from identity import SLOTS, check, digest, encode, load, read, slot_id
+
+
+def _event(row):
+    """Apply the same envelope checks even when recovering just the warm start."""
+    check(type(row) is dict and set(row)=={'cpu','event'},'bad event record')
+    cpu = row['cpu']
+    check(type(cpu) is float and math.isfinite(cpu) and 0.0<=cpu<30.0,'bad event clock')
+    return row['event']
 
 
 def validate(folder, stamp, mode, timing):
     """Verify one finished journal, or retain its prefix as incomplete."""
+    wall = timing['wall']
+    check(type(wall) is float and math.isfinite(wall) and wall>=0,'bad wall clock')
     entry = dict(n_lp=0, last='spawn', failure=None, outcome=None,
                  last_cpu=None, dependency=None, warm_sha=None)
     last = 0.0
@@ -41,7 +52,7 @@ def validate(folder, stamp, mode, timing):
     names = sorted(p.name for p in folder.glob('e*.json'))
     check(not names or ready,'events without input')
     check(names==[f'e{i:03d}.json' for i in range(len(names))],'event gap')
-    events = [timed(name)['event'] for name in names]
+    events = [_event(timed(name)) for name in names]
     verify_prefix(mode,n,events)
     if events:
         entry['warm_sha'] = digest(encode(events[0]))
@@ -50,7 +61,7 @@ def validate(folder, stamp, mode, timing):
     if (folder/'failure.json').exists():
         failure = timed('failure.json')
         entry['failure'] = [failure['kind'],failure['detail']]
-    if timing['rc'] or timing['wall_timeout']:
+    if timing['rc'] or timing['wall_timeout'] or wall>_WALL:
         return entry
     check(not entry['failure'] and not list(folder.glob('*.partial')),'nonterminal files')
     result = timed('result.json',True)['outcome']
@@ -70,11 +81,13 @@ def invalid_result(folder, mode, n, exc):
     first = folder/'e000.json'
     if first.exists():
         try:
-            event = read(first.read_bytes())['event']
+            event = _event(read(first.read_bytes()))
             verify_prefix(mode,n,[event])
             warm = digest(encode(event))
         except Exception:
             warm = 'malformed'
+    elif any(folder.glob('e*.json')):
+        warm = 'malformed'
     return dict(invalid=[type(exc).__name__,str(exc)[:180]],outcome=None,warm_sha=warm)
 
 
@@ -84,7 +97,7 @@ def attempt(index, manifest, expected, input_root):
     stamp = dict(manifest=expected,slot=name,array=manifest['cases'][key])
     folder = ROOT/'attempts'/name
     folder.mkdir(mode=0o700, exist_ok=False)
-    cmd = [sys.executable,'-I','-B',str(HERE/'worker.py'),str(index),expected,str(input_root)]
+    cmd = [sys.executable,'-I','-B','-u',str(HERE/'worker.py'),str(index),expected,str(input_root)]
     timing = run_one(cmd,folder,folder/'worker.log')
     cost = timing['user']+timing['system']
     try:

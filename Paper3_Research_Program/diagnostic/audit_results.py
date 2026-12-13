@@ -118,7 +118,8 @@ def _flower(row, status):
         return
     _check(stage in (9,10) and row['unavailable'] is None,'unexpected separator stage')
     _fields(c, _COUNTERS)
-    _check(all(map(_uint, c.values())) and c['root_calls'] <= c['calls'] and c['cutoffs']<=c['calls'] and
+    _check(all(map(_uint, c.values())) and (c['calls'] > 0 or not any(c.values())) and
+           c['root_calls'] <= c['calls'] and c['cutoffs'] <= c['calls'] and
            c['cuts_applied'] == c['cuts_applied_via_pool'] + c['cuts_applied_direct'],
            'flower counters')
 

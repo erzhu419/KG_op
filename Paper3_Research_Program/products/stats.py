@@ -61,7 +61,8 @@ def flower_counts(blob):
         raise ValueError('missing SCIP flower statistics') from exc
     if not all(type(v) is int and v >= 0 for v in counts.values()):
         raise ValueError('invalid SCIP flower counter')
-    if (counts['root_calls'] > counts['calls'] or counts['cutoffs'] > counts['calls'] or
+    if ((counts['calls'] == 0 and any(counts.values())) or
+            counts['root_calls'] > counts['calls'] or counts['cutoffs'] > counts['calls'] or
             counts['cuts_applied'] !=
             counts['cuts_applied_via_pool'] + counts['cuts_applied_direct']):
         raise ValueError('inconsistent SCIP flower counters')
@@ -71,13 +72,17 @@ def flower_counts(blob):
 def stage_counts(blob, stage, status):
     """Permit only an absent whole table before SCIP_STAGE_SOLVING."""
     table = json.loads(blob, object_pairs_hook=_unique, parse_constant=_invalid)
-    if (status=='timelimit' and type(stage) is int and 3<=stage<9 and
-            type(table) is dict and 'separator' not in table and
-            type(table.get('status')) is dict and
-            table['status'].get('status')=='time limit reached' and
-            all(type(table.get(k)) is dict for k in ('origprob','timing'))):
+    if type(table) is not dict or not all(
+            type(table.get(k)) is dict for k in ('status', 'origprob', 'timing')):
+        raise ValueError('missing or malformed SCIP statistics tables')
+    reported = table['status'].get('status')
+    if ((status == 'optimal' and reported != 'optimal solution found') or
+            (status == 'timelimit' and reported != 'time limit reached')):
+        raise ValueError('inconsistent SCIP solve status')
+    if (status == 'timelimit' and type(stage) is int and 3 <= stage < 9 and
+            'separator' not in table):
         return None
-    if type(stage) is not int or stage<9:
+    if type(stage) is not int or stage < 9:
         raise ValueError('inconsistent SCIP stage or early export')
     return flower_counts(blob)
 

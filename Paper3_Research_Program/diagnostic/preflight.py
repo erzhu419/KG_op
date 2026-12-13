@@ -6,8 +6,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0,str(HERE))
-from guard import run_one, child_limits
+from guard import _WALL, run_one, child_limits
 from identity import check, digest, encode, load, VERSIONS
+
+_CHECKS = b'CHECKS 90\n'
 
 
 def probe(expected):
@@ -46,11 +48,11 @@ def launch(expected):
     folder = ROOT/'preflight'
     folder.mkdir(mode=0o700,exist_ok=False)
     log = folder/'check.log'
-    t = run_one([sys.executable,'-I','-B',str(HERE/'preflight.py'),'check',expected],folder,log)
+    t = run_one([sys.executable,'-I','-B','-u',str(HERE/'preflight.py'),'check',expected],folder,log)
     body = log.read_bytes()
     print('PREFLIGHT',expected,digest(body),encode(t).decode().strip(),flush=True)
-    check(t['rc']==0 and not t['wall_timeout'] and t['user']+t['system']<=30 and
-          body.endswith(b'CHECKS 79\n'),'preflight failure')
+    check(t['rc']==0 and not t['wall_timeout'] and t['wall']<=_WALL and
+          t['user']+t['system']<=30 and body.endswith(_CHECKS),'preflight failure')
     print('DONE classical preflight',flush=True)
 
 

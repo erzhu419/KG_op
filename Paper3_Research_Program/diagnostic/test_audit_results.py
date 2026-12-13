@@ -150,6 +150,16 @@ class Audit(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_events(*args)
 
+    def test_zero_flower_calls_reject_activity(self):
+        for mode in ('native', 'conditional'):
+            args = fixture(mode)
+            counts = args[-1]['flower']['counts']
+            for change in (dict(domreds_found=1), dict(constraints_found=1), dict(cuts_found=1),
+                           dict(cuts_added_via_pool=1), dict(cuts_added_direct=1),
+                           dict(cuts_applied=1, cuts_applied_direct=1),
+                           dict(cuts_found=1, cuts_applied=1, cuts_applied_via_pool=1)):
+                self.bad(args, ((3, 'flower', 'counts'), dict(counts, **change)))
+
     def test_native_and_conditional(self):
         for mode in ('conditional','native'):
             args = fixture(mode)

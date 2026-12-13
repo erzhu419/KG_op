@@ -86,6 +86,9 @@ def work(index, expected, input_root, deadline):
         p,t = data[1:3]
         check(result['counts'].get('and2')==numpy.count_nonzero(p) and
               result['counts'].get('and3')==numpy.count_nonzero(t),'native support')
+    elif mode=='conditional':
+        w,b = data[3:5]
+        check(('covers0' in result['counts'])==(int(w.sum())>int(b)),'conditional cover mismatch')
     if mode!='ordered':
         check(result['flower']['statistics_sha256']==digest((folder/'stats.json').read_bytes()),
               'statistics digest')
@@ -95,6 +98,7 @@ def work(index, expected, input_root, deadline):
         check(rescore(data,v)==score,'score mismatch')
     check(process_time()<deadline,'validation overrun')
     put(folder/'result.json',dict(stamp,cpu=process_time(),outcome=result))
+    check(process_time()<deadline,'result commit overrun')
 
 
 def rescore(data,bits):
