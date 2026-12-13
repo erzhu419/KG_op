@@ -1,5 +1,6 @@
 """Deterministic checks of the OR upgrade, including a solver-free sealed replay."""
 from dataclasses import fields, replace
+from fractions import Fraction
 import gzip
 import itertools
 import json
@@ -16,7 +17,8 @@ from src.stalactite.mcnf_localization import OPTSET_GAMMA_GRID, export_optset_ga
 from src.stalactite.or_upgrade import (
     ExAnteContext, ExAntePolicySelector, calibrate_ub_crc, classify_collapse_regime,
     collapse_cliff_probability, compute_safe_cs_warm_score, compute_ub_crc_loss_curve,
-    conformal_rank, optimal_calibration_size, replay_screened_whole_on_block,
+    conformal_rank, cs_warm_should_stop, is_relative_gap_certified,
+    optimal_calibration_size, replay_screened_whole_on_block,
     stochastic_call_vs_clock_comparison, ub_crc_markov_tail_bound,
     witness_grid_index_unconditional, witness_min_gamma_unconditional,
     zero_voi_screen_indices,
@@ -54,10 +56,20 @@ class CollapseCliff(unittest.TestCase):
         self.assertLess(tail, first / (1-ratio))
 
     def test_regimes_at_matched_sawtooth_edges(self):
-        for p, label, limit in ((.01, "subcritical", 0.), (.05, "critical", .5),
-                                (.05 + 1e-13, "critical", .5), (.1, "supercritical", 1.)):
-            result = classify_collapse_regime(p, .05)
-            self.assertEqual((result["regime"], result["limit"]), (label, limit))
+        for p, delta, label, limit, near in (
+                (.01, .05, "subcritical", 0., False),
+                (0., 1e-13, "subcritical", 0., True),
+                (.05 - 1e-13, .05, "subcritical", 0., True),
+                (.05, .05, "critical", .5, True),
+                (.05 + 1e-13, .05, "supercritical", 1., True),
+                (.1, .05, "supercritical", 1., False)):
+            result = classify_collapse_regime(p, delta)
+            self.assertEqual((result["regime"], result["limit"], result["near_critical"]),
+                             (label, limit, near))
+            if p < delta:
+                self.assertGreater(result["kl_divergence"], 0.)
+            else:
+                self.assertEqual(result["kl_divergence"], 0. if p == delta else None)
         kl = .05 * math.log(5.) + .95 * math.log(.95 / .99)
         self.assertAlmostEqual(classify_collapse_regime(.01, .05)["kl_divergence"], kl)
         self.assertEqual(classify_collapse_regime(0., .05)["kl_divergence"], math.inf)
@@ -216,6 +228,38 @@ class ScreeningAndAcquisition(unittest.TestCase):
 
 
 class UpperBoundCRC(unittest.TestCase):
+    def assert_rounded_up(self, actual, exact):
+        self.assertGreaterEqual(Fraction(float(actual)), exact)
+        self.assertLess(Fraction(math.nextafter(actual, -math.inf)), exact)
+
+    def test_exact_binary_cutoff_and_upward_loss_rounding(self):
+        binary = compute_ub_crc_loss_curve(
+            3., 3., True, 1, [(0, 3.0300000000000002)], grid_len=2, m_sev=0.)
+        np.testing.assert_array_equal(binary, [1., 0.])
+        t = math.ulp(0.)
+        curve = compute_ub_crc_loss_curve(
+            51*t, 51*t, True, 1, [(0, 52*t)], grid_len=2, m_sev=.1)
+        # Cancel the common subnormal unit before computing the reference value.
+        self.assert_rounded_up(curve[0], (Fraction(1, 51) - Fraction(.01)) / Fraction(.1))
+        self.assertEqual(curve[1], 0.)
+        self.assertEqual(calibrate_ub_crc(np.tile(curve, (19, 1)))["idx"], 1)
+        # The nearest float to 1/3 is too small, also for a reference witness.
+        third = compute_ub_crc_loss_curve(3., 4., True, 0, grid_len=2, r_cut=0., m_sev=1.)
+        self.assert_rounded_up(third[0], Fraction(1, 3))
+
+    def test_exact_add_one_risk_is_invariant_to_row_order(self):
+        column = [1., 1., .05] + [1e-16] * 57
+        matrix = np.column_stack((column, np.zeros(60)))
+        risk = (3 + Fraction(.05) + 57 * Fraction(1e-16)) / 61
+        self.assertGreater(risk, Fraction(.05))
+        forward = calibrate_ub_crc(matrix)
+        reverse = calibrate_ub_crc(matrix[::-1])
+        self.assertEqual((forward["idx"], reverse["idx"]), (1, 1))
+        curve = forward["emp_risk_upper_curve"]
+        np.testing.assert_array_equal(curve, reverse["emp_risk_upper_curve"])
+        self.assert_rounded_up(curve[0], risk)
+        self.assert_rounded_up(curve[1], Fraction(1, 61))
+
     def test_witness_strict_padding_and_export(self):
         from src.stalactite import mcnf_localization as sealed, or_upgrade
         for name in ("OPTSET_GAMMA_GRID", "EPS_FP", "PROB_CLAMP"):
@@ -312,18 +356,20 @@ class UpperBoundCRC(unittest.TestCase):
             self.assertEqual(result["fell_back_to_full"], expected == 15)
             empirical = (np.sum(curves, axis=0) + 1) / (n + 1)
             np.testing.assert_allclose(result["emp_risk_upper_curve"], empirical)
-            self.assertEqual(result["emp_risk_upper_at_idx"], empirical[expected])
+            misses = sum(score > expected for score in scores)
+            self.assert_rounded_up(result["emp_risk_upper_at_idx"], Fraction(misses + 1, n + 1))
 
     def test_binary_recovery_at_fractional_boundaries(self):
-        # At alpha = m/(n+1), exactly m-1 misses are allowed. The adjacent
-        # smaller float excludes that boundary. Exercise both rounding directions.
+        # The rank convention uses the rounded ratio. CRC instead compares the
+        # exact add-one risk with the supplied float, even when it rounded down.
         for n in range(2, 32):
             mat = np.tri(n, n+1, dtype=float)
             for m in range(1, n+1):
                 level = m / (n+1)
                 for alpha, rank in ((level, n+1-m), (math.nextafter(level, 0.), n+2-m)):
                     self.assertEqual(conformal_rank(n, alpha), rank)
-                    self.assertEqual(calibrate_ub_crc(mat, alpha)["idx"], min(n, rank))
+                    crc_rank = n + 1 - math.floor(Fraction(alpha) * (n + 1))
+                    self.assertEqual(calibrate_ub_crc(mat, alpha)["idx"], min(n, crc_rank))
 
     def test_large_loss_scale_preserves_dominance(self):
         # The product m_sev * L overflows float64 here, although the loss is finite.
@@ -422,6 +468,40 @@ class FrozenSummary(unittest.TestCase):
         path = ROOT / "experiments/or_upgrade_frozen_replay_summary.json"
         cls.summary = json.loads(path.read_text(encoding="utf-8"))
 
+    def test_selector_decisions_survive_removing_all_targets(self):
+        from experiments import replay_or_upgrade_r12 as replay
+
+        data, _ = replay.archives()
+        # Remove all service menus, target records and R12 probe outcomes. Keep
+        # only development, setup, pilot and pre-probe calibration information.
+        families = {
+            name: dict(archives=[
+                {k: row[k] for k in ("s1_60_trn_refs_sec", "s1_120_refs_sec")}
+                for row in family["archives"]])
+            for name, family in data["setup"]["families"].items()}
+        stripped = dict(
+            cflp=dict(stage2_archive_receipts=data["cflp"]["stage2_archive_receipts"]),
+            dev=dict(grid_summaries=data["dev"]["grid_summaries"]),
+            setup=dict(families=families),
+            indices=[row[:5] for row in data["indices"]],
+            sioux=dict(cal=[dict(verified_1pct=r["verified_1pct"]) for r in data["sioux"]["cal"]]),
+            pilot=dict(ref=data["pilot"]["ref"], cutoff=data["pilot"]["cutoff"]),
+            r12=dict(refs=data["r12"]["refs"],
+                     cal=[dict(block=r["block"]) for r in data["r12"]["cal"]]))
+        selector = ExAntePolicySelector()
+        plans, decisions = replay.selector_decisions(stripped, selector)
+        self.assertEqual((plans, decisions), replay.selector_decisions(data, selector))
+        audit = self.summary["ex_ante_selector_audit"]
+        self.assertEqual(plans, audit["planning_inputs"])
+        count = 0
+        for name, rows in decisions.items():
+            for row, graded in zip(rows, audit["decisions"][name], strict=True):
+                for prefix in ("", "optimistic_", "no_probe_gain_"):
+                    for field in ("policy", "reason"):
+                        self.assertEqual(row[prefix + field], graded[prefix + field])
+                    count += 1
+        self.assertEqual(count, 504)
+
     def test_unobserved_cutoffs_and_sioux_bounds(self):
         crc = self.summary["ub_crc_r12_replay"]["severity"]
         self.assertEqual(set(crc), {"0.05", "0.10", "0.15"})
@@ -467,6 +547,23 @@ class FrozenSummary(unittest.TestCase):
 
 
 class SafeWarmScore(unittest.TestCase):
+    def test_exact_certification_before_and_after_dual_arrival(self):
+        u = 102.00000000010002
+        ticks = [dict(u_best=u, l_best=-math.inf, g_hat=0.),
+                 dict(u_best=u, l_best=90., g_hat=.01)]
+        self.assertFalse(is_relative_gap_certified(u, 100., .02, 1e-12))
+        self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), 0.)
+        # A usable dual at the same boundary must also fail certification.
+        self.assertEqual(compute_safe_cs_warm_score([dict(ticks[1], l_best=100.)], 90.), 0.)
+        self.assertIsNone(cs_warm_should_stop(u, 100., .01, .01))
+        self.assertIsNone(cs_warm_should_stop(u, 90., .01, 0.))
+        self.assertEqual(cs_warm_should_stop(u, 90., .01, math.inf), "conformal_early_stop")
+        self.assertEqual(cs_warm_should_stop(102., 100., .01, math.inf), "deterministic_gap")
+        for invalid in (0., -1., math.inf, -math.inf, math.nan):
+            for upper, lower in ((u, invalid), (invalid, 100.)):
+                self.assertFalse(is_relative_gap_certified(upper, lower))
+                self.assertIsNone(cs_warm_should_stop(upper, lower, .01, math.inf))
+
     def test_predual_safe_start_has_empty_unsafe_set(self):
         # Since L_ref <= z*, u_0 <= (1+eps)L_ref certifies every later
         # incumbent. The infimum over eligible unsafe ticks is +infinity.
@@ -499,7 +596,8 @@ class SafeWarmScore(unittest.TestCase):
             calibration = sorted(scores[:i] + scores[i+1:])
             kappa = calibration[len(calibration)-rank]
             self.assertGreater(kappa, 0.)
-            errors += any(t["l_best"] > 0 and t["u_best"] > 102. and t["g_hat"] < kappa
+            errors += any(t["u_best"] > 102. and
+                          cs_warm_should_stop(**t, kappa=kappa) == "conformal_early_stop"
                           for t in ticks)
         self.assertEqual(errors, 2)
         self.assertLessEqual(errors / len(traces), .10)

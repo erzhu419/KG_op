@@ -67,10 +67,16 @@ def archives() -> tuple[dict, dict]:
     return data, digests
 
 
-def blocks(b: dict):
+def calibration_blocks(b: dict):
     for cal in b["cal"]:
         j = cal["block"]
-        yield cal, b["refs"][60*j:60*(j+1)], b["targets"][48*j:48*(j+1)]
+        yield cal, b["refs"][60*j:60*(j+1)]
+
+
+def blocks(b: dict):
+    for cal, refs in calibration_blocks(b):
+        j = cal["block"]
+        yield cal, refs, b["targets"][48*j:48*(j+1)]
 
 
 def measured(trace: list, setup: float = 0.) -> dict:
@@ -107,7 +113,7 @@ def sioux_search(s: dict) -> dict:
 
 def zero_voi(b: dict, s: dict) -> dict:
     records = []
-    for cal, refs, _ in blocks(b):
+    for cal, refs in calibration_blocks(b):
         whole, partial = (cal["arms"][a] for a in ("whole", "partial"))
         screened = upgrade.replay_screened_whole_on_block(refs, whole["trace"])
         require(screened["cutoff_idx"] == whole["idx"], "screened cutoff changed")
@@ -345,7 +351,7 @@ def reversal_audit(b: dict, zero: dict) -> dict:
             counts[outcomes.index(True) if any(outcomes) else depth] += 1
     pmf = [v/sum(counts) for v in counts]
     scenarios = []
-    for cal, refs, _ in blocks(b):
+    for cal, refs in calibration_blocks(b):
         if cal["block"] not in zero["fallback_blocks"]:
             continue
         v = sum(not row["ref_valid"] for row in refs)
@@ -395,7 +401,7 @@ def selector_plans(data: dict) -> dict:
                                 stage2_n_unverified=sum(not r["verified_1pct"] for r in external),
                                 stage2_grid_fix_frac=0.)
     pilot = data["pilot"]["ref"]
-    for cal, rows, _ in blocks(data["r12"]):
+    for cal, rows in calibration_blocks(data["r12"]):
         idx = sorted(t["idx_wit"] for t in rows)[upgrade.conformal_rank(len(rows), DELTA)-1]
         plans[f"r12_b{cal['block']}"] = dict(
             train_setup_sec=train, cal_setup_sec=math.fsum(r["shared_sec"] for r in pilot),
@@ -467,13 +473,13 @@ def realized_setup_costs(data: dict, plans: dict) -> dict:
             train = archive["s1_60_trn_refs_sec"]
             out[key] = [train, archive["s1_120_refs_sec"] - train]
     out["sioux_falls"][1] = math.fsum(r["ref_wall_sec"] for r in data["sioux"]["cal"])
-    for cal, refs, _ in blocks(data["r12"]):
+    for cal, refs in calibration_blocks(data["r12"]):
         out[f"r12_b{cal['block']}"][1] = math.fsum(r["shared_sec"] for r in refs)
     return out
 
 
-def selector_audit(data: dict, zero: dict) -> dict:
-    selector = upgrade.ExAntePolicySelector()
+def selector_decisions(data: dict, selector: upgrade.ExAntePolicySelector) -> tuple[dict, dict]:
+    """Freeze all three choices per scenario before accessing target outcomes."""
     plans = selector_plans(data)
     decisions = {}
     pilot = data["pilot"]
@@ -501,7 +507,12 @@ def selector_audit(data: dict, zero: dict) -> dict:
                                  optimistic_policy=high.policy, optimistic_reason=high.reason,
                                  no_probe_gain_policy=low.policy, no_probe_gain_reason=low.reason))
         decisions[name] = rows
+    return plans, decisions
 
+
+def selector_audit(data: dict, zero: dict) -> dict:
+    selector = upgrade.ExAntePolicySelector()
+    plans, decisions = selector_decisions(data, selector)
     menus = observed_menus(data, zero)
     costs = realized_setup_costs(data, plans)
     counters = defaultdict(Counter)

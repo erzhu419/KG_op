@@ -411,6 +411,7 @@
         "regime": "supercritical",
         "limit": 1.0,
         "kl_divergence": null,
+        "near_critical": false,
         "cliff_probabilities": {
           "30": 0.865056146194537,
           "60": 0.7527130850012597,
@@ -466,7 +467,8 @@
         "p_fail": 0.01,
         "regime": "subcritical",
         "limit": 0.0,
-        "kl_divergence": 0.041291085014358374,
+        "kl_divergence": 0.04129108501435839,
+        "near_critical": false,
         "cliff_probabilities": {
           "30": 0.2602996266117196,
           "60": 0.022420164788835403,
@@ -522,7 +524,8 @@
         "p_fail": 0.02,
         "regime": "subcritical",
         "limit": 0.0,
-        "kl_divergence": 0.01627847887717823,
+        "kl_divergence": 0.016278478877178225,
+        "near_critical": false,
         "cliff_probabilities": {
           "30": 0.4545156806175628,
           "60": 0.11874202512133673,
@@ -578,7 +581,8 @@
         "p_fail": 0.03,
         "regime": "subcritical",
         "limit": 0.0,
-        "kl_divergence": 0.005748898630599651,
+        "kl_divergence": 0.005748898630599649,
+        "near_critical": false,
         "cliff_probabilities": {
           "30": 0.5989929314568421,
           "60": 0.26853389016319823,
@@ -712,8 +716,8 @@
           {
             "block": 1,
             "n_probe_witnesses": 7,
-            "risk_at_witness": 0.03778196126871961,
-            "risk_at_probed": 0.03778196126871961,
+            "risk_at_witness": 0.037781961268719605,
+            "risk_at_probed": 0.037781961268719605,
             "realized": {
               "grid": {
                 "n": 48,
@@ -852,8 +856,8 @@
           {
             "block": 3,
             "n_probe_witnesses": 10,
-            "risk_at_witness": 0.0269998869955606,
-            "risk_at_probed": 0.04339332961851142,
+            "risk_at_witness": 0.02699988699556059,
+            "risk_at_probed": 0.04339332961851141,
             "realized": {
               "grid": {
                 "n": 48,
@@ -992,8 +996,8 @@
           {
             "block": 5,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.02751511318372078,
-            "risk_at_probed": 0.02751511318372078,
+            "risk_at_witness": 0.027515113183720817,
+            "risk_at_probed": 0.027515113183720817,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1062,8 +1066,8 @@
           {
             "block": 6,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.041301694206925185,
-            "risk_at_probed": 0.041301694206925185,
+            "risk_at_witness": 0.041301694206925234,
+            "risk_at_probed": 0.041301694206925234,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1133,7 +1137,7 @@
             "block": 7,
             "n_probe_witnesses": 28,
             "risk_at_witness": 0.01639344262295082,
-            "risk_at_probed": 0.04918032786885246,
+            "risk_at_probed": 0.049180327868852465,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1206,7 +1210,7 @@
           "idx_ub_crc_witness": 15,
           "idx_ub_crc_probed": 15,
           "idx_even_if_all_witnesses_at_zero": 15,
-          "optimistic_risk_before_full": 0.9781368746721414
+          "optimistic_risk_before_full": 0.9781368746721415
         },
         "realized_all_targets": {
           "grid": {
@@ -1356,8 +1360,8 @@
           {
             "block": 1,
             "n_probe_witnesses": 7,
-            "risk_at_witness": 0.03407635111799578,
-            "risk_at_probed": 0.03528442325731063,
+            "risk_at_witness": 0.034076351117995785,
+            "risk_at_probed": 0.03528442325731062,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1496,7 +1500,7 @@
           {
             "block": 3,
             "n_probe_witnesses": 10,
-            "risk_at_witness": 0.02169666480925571,
+            "risk_at_witness": 0.021696664809255705,
             "risk_at_probed": 0.038090107432206526,
             "realized": {
               "grid": {
@@ -1636,8 +1640,8 @@
           {
             "block": 5,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.021954277903335796,
-            "risk_at_probed": 0.021954277903335796,
+            "risk_at_witness": 0.02195427790333582,
+            "risk_at_probed": 0.02195427790333582,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1706,8 +1710,8 @@
           {
             "block": 6,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.028847568414938,
-            "risk_at_probed": 0.028847568414938,
+            "risk_at_witness": 0.028847568414938025,
+            "risk_at_probed": 0.028847568414938025,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1777,7 +1781,7 @@
             "block": 7,
             "n_probe_witnesses": 28,
             "risk_at_witness": 0.01639344262295082,
-            "risk_at_probed": 0.04918032786885246,
+            "risk_at_probed": 0.049180327868852465,
             "realized": {
               "grid": {
                 "n": 48,
@@ -1850,7 +1854,7 @@
           "idx_ub_crc_witness": 15,
           "idx_ub_crc_probed": 15,
           "idx_even_if_all_witnesses_at_zero": 15,
-          "optimistic_risk_before_full": 0.9110231598535701
+          "optimistic_risk_before_full": 0.91102315985357
         },
         "realized_all_targets": {
           "grid": {
@@ -2000,8 +2004,8 @@
           {
             "block": 1,
             "n_probe_witnesses": 7,
-            "risk_at_witness": 0.028182048286314126,
-            "risk_at_probed": 0.03445191058684097,
+            "risk_at_witness": 0.02818204828631413,
+            "risk_at_probed": 0.03445191058684096,
             "realized": {
               "grid": {
                 "n": 48,
@@ -2280,8 +2284,8 @@
           {
             "block": 5,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.020100666143207473,
-            "risk_at_probed": 0.020100666143207473,
+            "risk_at_witness": 0.020100666143207487,
+            "risk_at_probed": 0.020100666143207487,
             "realized": {
               "grid": {
                 "n": 48,
@@ -2350,8 +2354,8 @@
           {
             "block": 6,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.024696193150942274,
-            "risk_at_probed": 0.024696193150942274,
+            "risk_at_witness": 0.02469619315094229,
+            "risk_at_probed": 0.02469619315094229,
             "realized": {
               "grid": {
                 "n": 48,
@@ -2421,7 +2425,7 @@
             "block": 7,
             "n_probe_witnesses": 28,
             "risk_at_witness": 0.01639344262295082,
-            "risk_at_probed": 0.04918032786885246,
+            "risk_at_probed": 0.049180327868852465,
             "realized": {
               "grid": {
                 "n": 48,
@@ -2494,7 +2498,7 @@
           "idx_ub_crc_witness": 15,
           "idx_ub_crc_probed": 15,
           "idx_even_if_all_witnesses_at_zero": 15,
-          "optimistic_risk_before_full": 0.7414995902803658
+          "optimistic_risk_before_full": 0.7414995902803657
         },
         "realized_all_targets": {
           "grid": {

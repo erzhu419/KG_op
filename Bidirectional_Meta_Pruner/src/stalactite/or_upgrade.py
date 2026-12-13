@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from typing import Literal, Sequence
 
 import numpy as np
@@ -39,8 +41,8 @@ def conformal_rank(n_cal: int, delta: float) -> int:
     _integer(n_cal)
     _levels(delta, 0)
     n = int(n_cal) + 1
-    # Evaluate ceil(n*(1-delta)) via its complementary floor. Resolve
-    # boundary rounding like CRC's add-one ratio, including delta = 1/3.
+    # Preserve the sealed rank convention for rounded levels such as 1/3.
+    # UB-CRC separately compares its exact add-one risk to the supplied float.
     m = math.floor(n * delta)
     if (m + 1) / n <= delta:
         m += 1
@@ -83,20 +85,22 @@ def collapse_cliff_probability(n_cal: int, delta: float, p_fail: float) -> float
 def classify_collapse_regime(p_fail: float, delta: float) -> dict:
     """Large-n limit and subcritical Bernoulli relative entropy in nats."""
     _levels(delta, p_fail)
-    if abs(delta - p_fail) <= 1e-12:
-        return dict(regime="critical", limit=.5, kl_divergence=0.)
+    near_critical = bool(abs(delta - p_fail) <= 1e-12)
+    if p_fail == delta:
+        return dict(regime="critical", limit=.5, kl_divergence=0., near_critical=near_critical)
     if p_fail > delta:
-        return dict(regime="supercritical", limit=1., kl_divergence=None)
+        return dict(regime="supercritical", limit=1., kl_divergence=None,
+                    near_critical=near_critical)
     kl = math.inf
     if p_fail > 0:
-        diff = delta - p_fail
-        # log1p avoids cancellation near the critical level.
-        first = (math.log1p(diff / p_fail) if diff < p_fail
-                 else math.log(delta) - math.log(p_fail))
-        second = (math.log1p(-diff / (1 - p_fail)) if diff < (1 - p_fail) / 2
-                  else math.log1p(-delta) - math.log1p(-p_fail))
-        kl = delta * first + (1 - delta) * second
-    return dict(regime="subcritical", limit=0., kl_divergence=kl)
+        # Both terms are first order in delta-p, but their sum is second
+        # order. Keep guard digits even for adjacent floats and tiny delta.
+        d, p = Decimal.from_float(float(delta)), Decimal.from_float(float(p_fail))
+        with localcontext() as ctx:
+            ctx.prec = 60 - d.adjusted()
+            kl = float(d * (d / p).ln() + (1 - d) * ((1 - d) / (1 - p)).ln())
+    return dict(regime="subcritical", limit=0., kl_divergence=kl,
+                near_critical=near_critical)
 
 
 def optimal_calibration_size(horizon_N: int, delta: float, p_fail: float,
@@ -301,6 +305,15 @@ def witness_grid_index_unconditional(p_arc: np.ndarray, y_bin: np.ndarray | str,
     return next((j for j, g in enumerate(grid) if g - EPS_FP > gamma), len(grid) - 1)
 
 
+def _round_unit_up(exact: Fraction) -> float:
+    """Smallest binary64 value at least as large as a rational in [0, 1]."""
+    val = float(exact)
+    if Fraction(val) < exact:
+        val = min(1., math.nextafter(val, math.inf))
+    assert Fraction(val) >= exact
+    return val
+
+
 def compute_ub_crc_loss_curve(
     l_ref: float | None, u_ref: float | None, ref_valid: bool,
     idx_ref_uncond: int | None, probe_witnesses: Sequence[tuple[int, float | None]] = (),
@@ -319,7 +332,9 @@ def compute_ub_crc_loss_curve(
     if (not ref_valid or l_ref is None or u_ref is None
             or not 0 < l_ref <= u_ref < math.inf):
         return losses
-    cutoff = (1 + r_cut) * l_ref
+    lower = Fraction(l_ref)
+    cutoff = (1 + Fraction(r_cut)) * lower
+    scale = Fraction(m_sev) * lower
 
     def register(j: int, u: float | None) -> None:
         if u is None or not 0 < u < math.inf:
@@ -327,15 +342,14 @@ def compute_ub_crc_loss_curve(
         _integer(j, 0)
         if j >= grid_len:
             raise ValueError("witness index outside grid")
-        if u <= cutoff:
-            loss = 0.
-        elif m_sev == 0:
-            loss = 1.
-        elif not 0 < m_sev * l_ref < math.inf:
-            loss = min(1., ((u - cutoff) / l_ref) / m_sev)
+        upper = Fraction(u)
+        if upper <= cutoff:
+            loss = Fraction(0)
+        elif scale == 0:
+            loss = Fraction(1)
         else:
-            loss = min(1., (u - cutoff) / (m_sev * l_ref))
-        losses[j] = min(losses[j], loss)
+            loss = min(Fraction(1), (upper - cutoff) / scale)
+        losses[j] = min(losses[j], _round_unit_up(loss))
 
     if idx_ref_uncond is not None:
         register(idx_ref_uncond, u_ref)
@@ -352,9 +366,14 @@ def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: float = .05) -> dict:
             or np.any(mat[:, 1:] > mat[:, :-1]) or np.any(mat[:, -1] != 0)):
         raise ValueError("expected bounded non-increasing rows ending in zero")
     n, width = mat.shape
-    curve = (mat.sum(axis=0) + 1.) / (n + 1.)
-    passed = np.flatnonzero(curve <= alpha)
-    idx = int(passed[0]) if len(passed) else width - 1
+    curve = np.empty(width, dtype=np.float64)
+    threshold = Fraction(alpha) * (n + 1)
+    idx = width - 1
+    for j, col in enumerate(mat.T):
+        numerator = sum(Fraction(float(v)) for v in col) + 1
+        if numerator <= threshold and j < idx:
+            idx = j
+        curve[j] = _round_unit_up(numerator / (n + 1))
     return dict(idx=idx, emp_risk_upper_at_idx=float(curve[idx]),
                 emp_risk_upper_curve=curve, n_cal=n, alpha=alpha,
                 fell_back_to_full=idx == width - 1)
@@ -477,6 +496,38 @@ class ExAntePolicySelector:
         return PolicyDecision("screened_whole", "depth_first", setup)
 
 
+def _positive_finite(value: float | None) -> bool:
+    return value is not None and 0 < value < math.inf
+
+
+def _eligible_cs_prediction(u: float | None, lower: float | None,
+                            g_hat: float | None) -> float | None:
+    if _positive_finite(u) and _positive_finite(lower) and g_hat is not None and math.isfinite(g_hat):
+        return float(g_hat)
+    return None
+
+
+def is_relative_gap_certified(u: float, lower: float, eps: float = .02,
+                              tol: float = 1e-12) -> bool:
+    """Test the lower-bound-relative gap exactly on the supplied floats."""
+    if not _positive_finite(lower) or not _positive_finite(u):
+        return False
+    _nonnegative(eps, tol)
+    bound = Fraction(lower)
+    return Fraction(u) - bound <= (Fraction(eps) + Fraction(tol)) * bound
+
+
+def cs_warm_should_stop(u_best: float, l_best: float, g_hat: float | None,
+                        kappa: float, eps: float = .02, tol: float = 1e-12) -> str | None:
+    """Return the callback reason, prioritizing deterministic certification."""
+    if is_relative_gap_certified(u_best, l_best, eps, tol):
+        return "deterministic_gap"
+    prediction = _eligible_cs_prediction(u_best, l_best, g_hat)
+    if kappa > 0 and prediction is not None and prediction < kappa:
+        return "conformal_early_stop"
+    return None
+
+
 def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float,
                                eps: float = .02, tol: float = 1e-12) -> float:
     """Conservative strict-crossing score for a best-so-far incumbent trace.
@@ -490,19 +541,14 @@ def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float,
     _nonnegative(eps, tol)
     running = math.inf
     seen_dual = False
-    threshold = 1. + eps + tol
     for tick in ticks:
         u, lower = tick.get("u_best"), tick.get("l_best")
-        finite_dual = lower is not None and 0 < lower < math.inf
-        if finite_dual:
-            seen_dual = True
-            g = tick.get("g_hat")
-            if g is not None and math.isfinite(g):
-                running = min(running, float(g))
-        if u is None or not 0 < u < math.inf:
-            continue
-        ref_safe = 0 < l_ref < math.inf and u <= threshold * l_ref
-        det_safe = finite_dual and u <= threshold * lower
+        seen_dual = seen_dual or _positive_finite(lower)
+        prediction = _eligible_cs_prediction(u, lower, tick.get("g_hat"))
+        if prediction is not None:
+            running = min(running, prediction)
+        ref_safe = is_relative_gap_certified(u, l_ref, eps, tol)
+        det_safe = is_relative_gap_certified(u, lower, eps, tol)
         if ref_safe or det_safe:
             if not seen_dual:
                 return math.inf
