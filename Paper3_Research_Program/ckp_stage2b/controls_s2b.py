@@ -36,10 +36,21 @@ def _frozen(module, name):
 
 
 solve_c2 = _frozen(s2, 'solve_c2')
-solve_c6 = _frozen(s2, 'solve_c6')
 solve_c7 = _frozen(h1_v2, 'solve_c7')
 solve_c11 = _frozen(h1_v2, 'solve_c11')
 solve_c12 = _frozen(h1_v2, 'solve_c12')
+
+
+def solve_c6(C, P, D, W, B, *, deadline, warm_bits, warm_score,
+             finish_reserve=2.5, proof_path=None, stats_path=None,
+             case_key='', npz_sha256='') -> dict:
+    """Leave time for the frozen LP solver to return and release its masters."""
+    reserve = max(12.0, finish_reserve)
+    out = s2.solve_c6(
+        C, P, D, W, B, deadline=deadline, warm_bits=warm_bits, warm_score=warm_score,
+        finish_reserve=reserve, proof_path=proof_path, stats_path=stats_path)
+    out['telemetry']['finish_reserve'] = reserve
+    return out
 
 
 def solve_c13(C, P, D, W, B, *, deadline, warm_bits, warm_score,
@@ -51,11 +62,11 @@ def solve_c13(C, P, D, W, B, *, deadline, warm_bits, warm_score,
         finish_reserve=finish_reserve, proof_path=proof_path, stats_path=stats_path,
         case_key=case_key, npz_sha256=npz_sha256)
     info = out['telemetry']
-    cutoff = deadline - finish_reserve - 1.0
+    cutoff = deadline - finish_reserve - 0.5
     elapsed = info.get('stage_times', {}).get('total', 0)
     if out['certified_closed']:
         reason = 'certified'
-    elif process_time() >= cutoff or elapsed >= cutoff - started:
+    elif process_time() >= cutoff or started + elapsed >= cutoff:
         reason = 'cpu_cutoff'
     elif max(info.get('route_b_subsets', 0), info.get('subsets_enumerated', 0)) >= 1_500_000:
         reason = 'enum_cap'
@@ -200,8 +211,10 @@ def _solve_rlt2(system, stop):
     phase1._ok(model.addRows(len(b), np.full(len(b), -hs.kHighsInf), b, A.nnz,
                              A.indptr, A.indices, A.data))
     model.setMaximize()
-    phase1._left(stop, 'RLT-2 solve')
-    phase1._ok(model.setOptionValue('time_limit', max(0.5, stop - process_time() - 4.0)))
+    left = stop - process_time() - 4.0
+    if left <= 0.05:
+        return None, None, 'timelimit'
+    phase1._ok(model.setOptionValue('time_limit', left))
     flag = model.run()
     status = model.getModelStatus()
     timed_out = status == hs.HighsModelStatus.kTimeLimit
@@ -327,7 +340,10 @@ def _native(C, P, D, W, B, warm_bits, warm_score, deadline, reserve, stats_path)
         raise phase1.Incomplete('lifted warm start not feasible')
     if not model.addSol(candidate):
         raise phase1.Incomplete('warm solution not stored')
-    model.setRealParam('limits/time', max(0.1, remaining(stop, 'warm submission')))
+    left = remaining(stop, 'warm submission')
+    if left <= 0.1:
+        raise phase1.Incomplete('CPU limit before native optimize')
+    model.setRealParam('limits/time', left)
     model.optimize()
     status = str(model.getStatus())
     if status not in ('optimal', 'timelimit'):

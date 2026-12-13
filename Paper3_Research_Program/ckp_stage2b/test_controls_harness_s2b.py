@@ -4,7 +4,6 @@ from hashlib import sha256
 from io import StringIO
 from itertools import combinations
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -21,9 +20,9 @@ from pyscipopt import Model
 from ckp_phase1.h1_swap_cert import _Problem
 from ckp_stage2b import controls_s2b as ctl
 from ckp_stage2b import harness_s2b as harness
-from ckp_stage2b.warm_s2b import _delta_22, warm_s2b
+from ckp_stage2b.warm_s2b import _best_move, _candidates, _delta_22, warm_s2b
 from ordered.warm import exact_score, warm
-from products.stats import flower_counts
+from products.stats import _CONTEXT, _FIELDS, flower_counts
 
 
 def _ckp(n=8, seed=0):
@@ -63,13 +62,69 @@ def _solve(fn, data, **kwargs):
     return out
 
 
+def _warm_fixture(density):
+    """Canonical n=80, exact support and many feasible swaps at half capacity."""
+    rng = np.random.default_rng(33)
+    c = rng.integers(1, 101, 80)
+    p, d = (np.zeros((80,) * order, dtype=np.int64) for order in (2, 3))
+    for array in (p, d):
+        indices = np.array(list(combinations(range(80), array.ndim)))
+        chosen = rng.choice(len(indices), len(indices) * density // 100, replace=False)
+        array[tuple(indices[chosen].T)] = rng.integers(1, 101, len(chosen))
+    return c, p, d, np.full(80, 20), 800
+
+
 class WarmTests(unittest.TestCase):
-    def test_tied_starts_and_empty_budget(self):
+    def test_tied_starts_ignore_nominal_budget(self):
         data = (np.ones(6, int), np.zeros((6, 6), int), np.zeros((6,) * 3, int),
                 np.ones(6, int), 3)
         self.assertEqual(warm_s2b(*data), ([1, 1, 1, 0, 0, 0], 3))
-        bits, score = warm(*data)
-        self.assertEqual(warm_s2b(*data, budget_sec=0.), (list(bits), score))
+        self.assertEqual(warm_s2b(*data, budget_sec=0.), warm_s2b(*data))
+
+    def test_warm_candidate_and_step_limits(self):
+        ids = np.arange(40)
+        for sign in (1, -1):
+            mixed, marginal = _candidates(ids, ids, [20] * len(ids), sign)
+            self.assertEqual((len(mixed), len(marginal)), (12, 10))
+        # This seed exercises all four starts and at least one 12-step cap.
+        steps = []
+        expand = _Problem.expand
+
+        def start(problem, selected):
+            self.assertEqual(problem.stop, float('inf'))
+            steps.append(0)
+            return expand(problem, selected)
+
+        def count(*args):
+            steps[-1] += 1
+            return _best_move(*args)
+
+        with patch.object(_Problem, 'expand', start), patch('ckp_stage2b.warm_s2b._best_move', count):
+            warm_s2b(*_warm_fixture(100))
+        self.assertEqual(len(steps), 4)
+        self.assertEqual(max(steps), 12)
+
+    def test_all_five_move_families(self):
+        # Small linear instances force each family to be uniquely best.
+        for costs, profits, selected, capacity, move in (
+                ([1, 1], [1, 3], [0], 2, ((1,), ())),
+                ([1, 1], [1, 3], [0], 1, ((1,), (0,))),
+                ([1, 1, 2], [1, 2, 5], [0, 1], 2, ((2,), (0, 1))),
+                ([2, 1, 1], [3, 2, 3], [0], 2, ((1, 2), (0,))),
+                ([1, 1, 1, 1], [1, 1, 3, 3], [0, 1], 2, ((2, 3), (0, 1)))):
+            n = len(costs)
+            data = (np.array(profits), np.zeros((n, n), int), np.zeros((n,) * 3, int),
+                    costs, capacity)
+            problem = _Problem(*data, max(profits), float('inf'))
+            bits = np.zeros(n, int)
+            bits[selected] = 1
+            value, g, h = problem.expand(selected)
+            slack = capacity - sum(costs[i] for i in selected)
+            gain, best = _best_move(problem, bits, np.array(costs), slack, g, h)
+            self.assertEqual(best, move)
+            bits[list(move[0])] = 1
+            bits[list(move[1])] = 0
+            self.assertEqual(value + gain, exact_score(*data, bits))
 
     def test_exact_four_item_delta(self):
         rng = np.random.default_rng(4601)
@@ -105,13 +160,43 @@ class WarmTests(unittest.TestCase):
                 self.assertGreater(score, base)
             self.assertEqual(warm_s2b(*data), (bits, score))
 
-        script = ('from ckp_stage2b.test_controls_harness_s2b import _ckp, warm_s2b, json\n'
-                  'print(json.dumps(warm_s2b(*_ckp(80, 46))))')
+    def test_dense_and_sparse_warm_in_16_fresh_workers(self):
+        script = """
+import json, sys
+from time import process_time
+import numpy as np
+from ckp_stage2b.warm_s2b import warm_s2b
+for path in sys.argv[1:]:
+    with np.load(path, allow_pickle=False) as f:
+        data = tuple(f[k] for k in 'CPDWB')
+    start = process_time()
+    bits, score = warm_s2b(*data)
+    print(json.dumps([bits, score, process_time() - start]))
+"""
         flags = ['-O'] if sys.flags.optimize else []
-        child = subprocess.check_output(
-            [sys.executable, '-B', *flags, '-c', script],
-            cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, PYTHONHASHSEED='97'))
-        self.assertEqual(json.loads(child), [bits, score])
+        with TemporaryDirectory() as tmp:
+            cases = {}
+            for density in (100, 25):
+                key = f'{density}_80_1'
+                path = Path(tmp) / f'{key}.npz'
+                np.savez(path, **dict(zip('CPDWB', _warm_fixture(density))))
+                blob = path.read_bytes()
+                data = harness.inputs(blob, sha256(blob).hexdigest(), key)
+                cases[path] = data, warm(*data)[1], warm_s2b(*data)
+            for seed in range(16):
+                env = harness.guard120._environment()
+                env['PYTHONHASHSEED'] = str(seed)
+                child = subprocess.check_output(
+                    [sys.executable, '-B', *flags, '-c', script, *cases],
+                    cwd=Path(__file__).resolve().parents[1], env=env)
+                rows = child.splitlines()
+                self.assertEqual(len(rows), len(cases))
+                for row, (data, base, expected) in zip(rows, cases.values()):
+                    bits, score, cpu = json.loads(row)
+                    self.assertEqual((bits, score), expected)
+                    self.assertGreaterEqual(score, base)
+                    self.assertEqual(score, exact_score(*data, bits))
+                    self.assertLessEqual(cpu, 0.35)
 
 
 class ControlTests(unittest.TestCase):
@@ -121,7 +206,7 @@ class ControlTests(unittest.TestCase):
         shared = dict(deadline=118.5, warm_bits=bits, warm_score=score,
                       finish_reserve=3., proof_path=None, stats_path=None)
         identity = dict(case_key='100_8_1', npz_sha256='a' * 64)
-        for arm in ('c2', 'c6', 'c7', 'c11', 'c12'):
+        for arm in ('c2', 'c7', 'c11', 'c12'):
             proof = arm in ('c7', 'c11', 'c12')
             module = ctl.h1_v2 if proof else ctl.s2
             name = 'solve_' + arm
@@ -129,6 +214,45 @@ class ControlTests(unittest.TestCase):
                 out = getattr(ctl, name)(*data, **shared, **identity)
             self.assertIs(out, frozen.return_value)
             frozen.assert_called_once_with(*data, **shared, **(identity if proof else {}))
+
+    def test_c6_minimum_reserve_and_telemetry(self):
+        data = _ckp()
+        bits, score = warm_s2b(*data)
+        shared = dict(deadline=118.5, warm_bits=bits, warm_score=score,
+                      proof_path=None, stats_path=None)
+        for requested, expected in ((2.5, 12.), (12., 12.), (15., 15.)):
+            with self.subTest(requested=requested), \
+                    patch.object(ctl.s2, 'solve_c6', return_value=dict(telemetry={})) as frozen:
+                out = ctl.solve_c6(*data, **shared, finish_reserve=requested,
+                                   case_key='100_8_1', npz_sha256='a' * 64)
+                frozen.assert_called_once_with(*data, **shared, finish_reserve=expected)
+                self.assertEqual(out['telemetry']['finish_reserve'], expected)
+
+    def test_c6_guard120_dense_n80(self):
+        data = _warm_fixture(100)
+        key = '100_80_1'
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / key / 'canonical.npz'
+            source.parent.mkdir()
+            np.savez(source, **dict(zip('CPDWB', data)))
+            manifest = root / 'manifest.json'
+            harness.put(manifest, dict(cases={key: harness.digest(source.read_bytes())}))
+            start = harness.ARMS.index('C6')
+            with redirect_stdout(StringIO()):
+                row, = harness.driver_main(manifest, root, start, start + 1, 1).values()
+            log = root / 'attempts' / row['slot'] / 'worker.log'
+            self.assertEqual(row['timing']['rc'], 0, log.read_text())
+            self.assertFalse(row['timing']['wall_timeout'])
+            self.assertIsNone(row['result']['failure'])
+            self.assertLess(row['result']['last_cpu'], harness.guard120._DEADLINE)
+            out = row['result']['outcome']
+            self.assertEqual(out['telemetry']['finish_reserve'], 12.)
+            self.assertEqual(exact_score(*data, out['best_bits']), out['best_score'])
+            # A final interrupted LP may return kUnknown. Earlier certified
+            # bounds must still be committed by a normally exiting worker.
+            self.assertGreater(out['telemetry']['lp_solves'], 0)
+            self.assertGreaterEqual(out['certified_upper'], out['best_score'])
 
     def test_c5p_highest_k_precedes_stronger_singleton(self):
         data = (np.array([1, 1, 1, 1, 1, 100]), np.zeros((6, 6), int),
@@ -203,6 +327,24 @@ class ControlTests(unittest.TestCase):
                 self.assertIs(type(info[tag]), int)
                 self.assertGreaterEqual(info[tag], optimum)
             self.assertEqual(out['certified_upper'], min(info['cert_8a'], info['cert_8b']))
+
+    def test_c8p_rlt2_respects_remaining_time_after_reserve(self):
+        now = round(process_time()) + 1
+        for left in (-0.25, 0.04, 0.125):
+            first, second = hs.Highs(), Mock(wraps=hs.Highs())
+            with self.subTest(left=left), patch.object(hs, 'Highs', side_effect=[first, second]), \
+                    patch.object(ctl, 'process_time', return_value=now):
+                out = _solve(ctl.solve_c8p, _ckp(), deadline=now + 2.5 + 4. + left)
+                info = out['telemetry']
+                if left <= 0.05:
+                    second.run.assert_not_called()
+                    self.assertEqual(info['rlt2_status'], 'timelimit')
+                    self.assertIsNone(info['cert_8b'])
+                    self.assertIsNotNone(info['cert_8a'])
+                    self.assertEqual(out['certified_upper'], info['cert_8a'])
+                else:
+                    second.setOptionValue.assert_any_call('time_limit', left)
+                    second.run.assert_called_once_with()
 
     def test_c8p_timeout_dual(self):
         data = _ckp()
@@ -294,6 +436,19 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(report['config']['flower']['freq'], 1)
         self.assertFalse(report['config']['context']['constraints/and/linearize'])
 
+    def test_c9p_no_optimize_when_warm_submission_leaves_too_little_time(self):
+        model = Mock(wraps=Model())
+        # CPU checks at entry, after both product degrees and after the warm start.
+        with patch.object(ctl, 'Model', return_value=model), \
+                patch.object(ctl, 'process_time', side_effect=[1., 2., 3., 3.95]):
+            out = _solve(ctl.solve_c9p, _ckp(), deadline=10.)
+        model.addSol.assert_called_once()
+        model.setRealParam.assert_not_called()
+        model.optimize.assert_not_called()
+        self.assertEqual(out['status'], 'incomplete')
+        self.assertEqual(out['telemetry']['native_error'], 'CPU limit before native optimize')
+        self.assertIsNone(out['numerical_upper'])
+
     def test_c9p_insufficient_time_or_failed_export_is_incomplete(self):
         data = _ckp()
         bits, score = warm_s2b(*data)
@@ -333,6 +488,7 @@ class ControlTests(unittest.TestCase):
                 (False, 1, 1_500_000, 0, 'enum_cap', 'incomplete'),
                 (False, 1, 1_499_999, 1_500_000, 'enum_cap', 'incomplete'),
                 (False, 1, 1_499_998, 1_499_999, 'no_eligible_cell', 'incomplete'),
+                (False, 115.49, 0, 0, 'no_eligible_cell', 'incomplete'),
                 (False, 115.5, 0, 0, 'cpu_cutoff', 'timelimit')]:
             frozen = dict(certified_closed=closed, status='certified' if closed else 'timelimit',
                           telemetry=dict(route_b_subsets=route, subsets_enumerated=total,
@@ -342,6 +498,18 @@ class ControlTests(unittest.TestCase):
                 out = _solve(ctl.solve_c13, _ckp(), deadline=118.5)
             self.assertEqual(out['telemetry']['termination_reason'], reason)
             self.assertEqual(out['status'], status)
+
+    def test_c13_cutoff_uses_absolute_cpu_and_elapsed_time(self):
+        # With a 3s reserve the frozen cutoff is 116.5s, including the 2s startup.
+        for end, elapsed, reason in [(116.25, 114.25, 'no_eligible_cell'),
+                                     (116.25, 114.5, 'cpu_cutoff'),
+                                     (116.5, 114.25, 'cpu_cutoff')]:
+            frozen = dict(certified_closed=False, status='timelimit',
+                          telemetry=dict(stage_times=dict(total=elapsed)))
+            with patch.object(ctl.h1_v2, 'solve_c13', return_value=frozen), \
+                    patch.object(ctl, 'process_time', side_effect=[2., end]):
+                out = _solve(ctl.solve_c13, _ckp(), deadline=120., finish_reserve=3.)
+            self.assertEqual(out['telemetry']['termination_reason'], reason)
 
 
 def _verified(out, rules):
@@ -385,10 +553,15 @@ class GateTests(unittest.TestCase):
         proof = arm in harness.PROOF_ARMS
         info = dict(per_k_bounds=[0, upper]) if proof else {}
         if arm == 'C9P':
-            config = dict(flower=dict(freq=1, scanand=True),
-                          context={'constraints/and/linearize': False})
-            info['flower'] = dict(status='timelimit', stage=9, config=config,
-                                  counts={'calls': 1}, statistics_sha256='d'*64)
+            context = dict.fromkeys(_CONTEXT, -1)
+            context['constraints/and/linearize'] = False
+            config = dict(pyscipopt='6.2.1', scip=[10, 0, 3], context=context,
+                          flower=dict(freq=1, scanand=True, scanproduct=False, maxstandard=0,
+                                      maxoneflower=1000, maxtwoflower=1000, minnoverlaps=1))
+            counts = dict.fromkeys(_FIELDS, 0)
+            counts.update(calls=1, root_calls=1, cuts_applied=2, cuts_applied_direct=2)
+            info['flower'] = dict(status='timelimit', stage=9, config=config, counts=counts,
+                                  frequency_enabled=True, unavailable=None, statistics_sha256='d'*64)
         out = dict(arm=arm, best_bits=[1] + [0]*79, best_score=score,
                    certified_upper=upper, certified_closed=score == upper,
                    numerical_upper=None, numerical_closed=False, telemetry=info,
@@ -403,11 +576,25 @@ class GateTests(unittest.TestCase):
             rules = {'trivial_k': 2}
             if arm == 'S':
                 rules = {'nonspec_topsum': 2} if i else {'dual_group_spectral': 2}
+                info['final_rule_counts'] = rules.copy()
+                info['same_node_summary'] = dict(count=1, comb_wins=int(i != 0),
+                                                 spec_wins=int(i == 0), cond_wins=0, ties=0)
             self.proofs[name] = dict(
                 _verified(out, rules), manifest=self.expected, slot=name, arm=arm, case_key=key,
                 npz_sha256=sha, receipt_sha256=harness.digest(harness.encode(row)),
                 inventory_sha256=row['inventory'], proof_sha256=row['proof_sha256'])
         return out
+
+    def set_evidence(self, i, *, rules=None, summary=None):
+        name = self.slots[i, 'S']
+        row, proof = self.rows[name], self.proofs[name]
+        info = row['result']['outcome']['telemetry']
+        if rules is not None:
+            proof['rule_counts'] = rules
+            info['final_rule_counts'] = rules.copy()
+        if summary is not None:
+            info['same_node_summary'] = summary
+        proof['receipt_sha256'] = harness.digest(harness.encode(row))
 
     def report(self):
         return harness.reconcile_stage2b(self.manifest, self.rows, self.prior, self.proofs)
@@ -425,6 +612,9 @@ class GateTests(unittest.TestCase):
         self.assertEqual(c['vs_c11']['added_cases'], ['100_80_1', '100_80_2'])
         self.assertEqual(c['hard_gap_reduction'], [2, 5])
         self.assertEqual(c['certificate_families'], ['dual_group_spectral', 'nonspec_topsum'])
+        self.assertEqual(c['comb_proof_cases'], list(harness.KEYS[1:]))
+        self.assertEqual(c['spec_proof_cases'], ['25_80_1'])
+        self.assertEqual(c['same_node_totals'], dict(count=8, comb_wins=7, spec_wins=1, cond_wins=0))
 
     def test_all_eight_bindings_and_full_proof_values(self):
         name = self.slots[1, 'S']
@@ -474,6 +664,35 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(gate['decision'], 'INCOMPLETE')
         self.set_result(1, 'C8P', None)
         self.assertFalse(self.report()['gate']['A']['passed'])
+
+    def test_flower_schema_and_counter_consistency(self):
+        out = self.set_result(1, 'C9P', None)
+        report = out['telemetry']['flower']
+        config, counts = report['config'], report['counts']
+        flower, context = config['flower'], config['context']
+        for target in (config, flower, context, counts):
+            for field in list(target):
+                with self.subTest(missing=field), patch.dict(target):
+                    del target[field]
+                    self.assertFalse(harness._flower_complete(out))
+        for target, changes in (
+                (config, [dict(pyscipopt=''), dict(pyscipopt=6), dict(scip=[10, 0]),
+                          dict(scip=[10, 0, -1]), dict(scip=[10, 0, True])]),
+                (flower, [dict(freq=True), dict(freq=2), dict(scanand=1), dict(scanproduct=0),
+                          dict(maxstandard=False), dict(minnoverlaps=1.0)]),
+                (context, [{'constraints/and/linearize': 0}, {'separating/maxruns': False}]),
+                (report, [dict(frequency_enabled=1), dict(frequency_enabled=False)]),
+                (counts, [dict(calls=0, root_calls=0), dict(root_calls=2), dict(cutoffs=2),
+                          dict(cuts_applied=1), dict(cuts_found=-1), dict(domreds_found=False)])):
+            for change in changes:
+                with self.subTest(change=change), patch.dict(target, change):
+                    self.assertFalse(harness._flower_complete(out))
+        with patch.dict(counts, dict.fromkeys(_FIELDS, 0)):
+            self.assertTrue(harness._flower_complete(out))
+        with patch.dict(report, stage=8, unavailable='before_solving', counts=None):
+            self.assertTrue(harness._flower_complete(out))
+            with patch.dict(config, context={'constraints/and/linearize': False}):
+                self.assertFalse(harness._flower_complete(out))
 
     def test_gate_b_hard_cap_and_self_closure(self):
         self.set_result(0, 'S', 1_228_270)
@@ -539,15 +758,47 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.report()['gate']['C']['passed'])
         self.set_result(7, 'C11', 200)
         proof = self.proofs[self.slots[0, 'S']]
-        with patch.dict(proof, rule_counts={'nonspec_topsum': 2, 'dual_group_spectral': 0},
-                        slice_mode_counts={'cond_dual_group': 1}):
+        self.set_evidence(0, rules={'nonspec_topsum': 2, 'dual_group_spectral': 0})
+        with patch.dict(proof, slice_mode_counts={'cond_dual_group': 1}):
             gate = self.report()['gate']
             self.assertTrue(gate['A']['passed'])
             self.assertFalse(gate['C']['passed'])
-        with patch.dict(proof, rule_counts={'cond_dual_group': 2}):
-            self.assertTrue(self.report()['gate']['C']['passed'])
+        self.set_evidence(0, rules={'cond_dual_group': 2},
+                          summary=dict(count=1, comb_wins=0, spec_wins=0, cond_wins=1))
+        self.assertTrue(self.report()['gate']['C']['passed'])
         with patch.dict(proof, valid=False):
-            self.assertEqual(self.report()['gate']['C']['certificate_families'], ['nonspec_topsum'])
+            c = self.report()['gate']['C']
+            self.assertEqual(c['certificate_families'], ['nonspec_topsum'])
+            self.assertEqual(c['same_node_totals']['cond_wins'], 0)
+
+    def test_gate_c_requires_distinct_proof_cases(self):
+        self.set_evidence(0, rules={'nonspec_topsum': 1, 'dual_group_spectral': 1})
+        for i in range(1, len(harness.KEYS)):
+            self.set_evidence(i, rules={'trivial_k': 2})
+        gate = self.report()['gate']
+        self.assertEqual(gate['decision'], 'KILL')
+        self.assertEqual(gate['C']['comb_proof_cases'], ['25_80_1'])
+        self.assertEqual(gate['C']['spec_proof_cases'], ['25_80_1'])
+        self.assertFalse(gate['C']['passed'])
+
+    def test_gate_c_requires_same_node_wins_from_both_families(self):
+        for count, comb, spec in [(0, 0, 0), (1, 0, 1), (1, 1, 0), (1, 0, 0), (2, True, 1)]:
+            with self.subTest(count=count, comb=comb, spec=spec):
+                for i in range(len(harness.KEYS)):
+                    self.set_evidence(i, summary=dict(count=count, comb_wins=comb,
+                                                      spec_wins=spec, cond_wins=0))
+                gate = self.report()['gate']
+                self.assertTrue(gate['A']['passed'])
+                self.assertFalse(gate['C']['passed'])
+                self.assertEqual(gate['decision'], 'KILL')
+
+    def test_gate_c_no_reduction_over_zero_gap(self):
+        for arm in ('S', 'C7'):
+            self.set_result(0, arm, self.prior['25_80_1'])
+        c = self.report()['gate']['C']
+        self.assertIsNone(c['hard_gap_reduction'])
+        self.assertFalse(c['hard_reduction_met'])
+        self.assertFalse(c['passed'])
 
 
 class WorkerTests(unittest.TestCase):
@@ -594,6 +845,57 @@ class WorkerTests(unittest.TestCase):
         stats.write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'inventory'):
             harness._collect(self.manifest, self.prior)
+
+    def test_worker_passes_arm_specific_reserves(self):
+        for arm, reserve in [('C6', 12.), ('C9P', 6.), ('C2', 2.5)]:
+            folder = self.root / arm
+            folder.mkdir()
+            solve = Mock(side_effect=RuntimeError('stop at solver entry'))
+            with self.subTest(arm=arm), patch.object(harness, 'load_arm', return_value=solve), \
+                    patch.object(harness.guard120, 'child_limits', return_value=118.5), \
+                    self.assertRaisesRegex(RuntimeError, 'stop at solver entry'):
+                harness.worker_main(self.key, arm, self.sha, self.root, folder)
+            self.assertEqual(solve.call_args.kwargs['finish_reserve'], reserve)
+
+    def test_missing_proof_telemetry_rejected_even_after_rebinding(self):
+        rows = {arm: self.run_arm(arm) for arm in harness.PROOF_ARMS}
+        proofs = harness.verify_proofs(self.manifest, self.root)
+        self.assertTrue(all(p['valid'] for p in proofs.values()), proofs)
+        manifest = harness.read(self.manifest.read_bytes())
+        prior = harness.read(self.prior.read_bytes())
+        for arm, row in rows.items():
+            name = row['slot']
+            folder = self.root / 'attempts' / name
+            journal = folder / 'result.json'
+            result = harness.read(journal.read_bytes())
+            original = result['outcome']['telemetry'].copy()
+            checks = [('per_k_bounds', None), ('final_rule_counts', {'trivial_k': 999})]
+            if arm == 'S':
+                checks.append(('final_rule_counts', None))
+            for field, value in checks:
+                with self.subTest(arm=arm, field=field, value=value):
+                    info = original.copy()
+                    if value is None:
+                        del info[field]
+                    else:
+                        info[field] = value
+                    result['outcome']['telemetry'] = info
+                    journal.write_bytes(harness.encode(result))
+                    # Recompute every outer binding, retaining the genuine proof.
+                    inventory = harness.encode(harness._inventory(folder))
+                    (folder / 'inventory.json').write_bytes(inventory)
+                    row['inventory'] = harness.digest(inventory)
+                    row['result']['outcome'] = result['outcome']
+                    receipt = harness.encode(row)
+                    (folder / 'receipt.json').write_bytes(receipt)
+                    proof = dict(proofs[name], inventory_sha256=row['inventory'],
+                                 receipt_sha256=harness.digest(receipt))
+                    invalid = harness.verify_proofs(self.manifest, self.root, [arm])[name]
+                    self.assertFalse(invalid['valid'])
+                    self.assertIn('proof disagrees with receipt', invalid['error'])
+                    joined = harness.reconcile(manifest, {name: row}, prior, {name: proof})
+                    self.assertIn(arm, joined['rejected'][self.key])
+                    self.assertIsNone(joined['cases'][self.key]['certified_upper'][arm])
 
     def test_failed_proof_arm_keeps_null_hash(self):
         self.source.write_bytes(b'changed')

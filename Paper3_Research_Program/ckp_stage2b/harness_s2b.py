@@ -88,10 +88,22 @@ def _flower_complete(out):
     if type(report) is not dict or not fingerprint(report.get('statistics_sha256')):
         return False
     config = report.get('config')
-    if (report.get('status') != out['status'] or type(config) is not dict
-            or type(config.get('flower')) is not dict or type(config.get('context')) is not dict
-            or config['flower'].get('scanand') is not True or config['flower'].get('freq') != 1
-            or config['context'].get('constraints/and/linearize') is not False):
+    if (report.get('status') != out['status'] or report.get('frequency_enabled') is not True
+            or type(config) is not dict or type(config.get('pyscipopt')) is not str
+            or not config['pyscipopt'] or type(config.get('scip')) is not list
+            or len(config['scip']) != 3
+            or not all(type(v) is int and v >= 0 for v in config['scip'])):
+        return False
+    # Defer the SCIP import until after guard120 installs the worker limits.
+    from products.stats import _CONTEXT, _FIELDS
+    flower, context = config.get('flower'), config.get('context')
+    if (type(flower) is not dict or type(flower.get('freq')) is not int or flower['freq'] != 1
+            or flower.get('scanand') is not True or type(flower.get('scanproduct')) is not bool
+            or not all(type(flower.get(k)) is int for k in
+                       ('maxstandard', 'maxoneflower', 'maxtwoflower', 'minnoverlaps'))
+            or type(context) is not dict or context.get('constraints/and/linearize') is not False
+            or not all(type(context.get(k)) is int for k in _CONTEXT
+                       if k != 'constraints/and/linearize')):
         return False
     # A timeout before SCIP_STAGE_SOLVING has no separator table. The frozen
     # exporter explicitly labels this case and never synthesizes zero counts.
@@ -102,8 +114,11 @@ def _flower_complete(out):
         return (out['status'] == 'timelimit' and stage >= 3
                 and report.get('unavailable') == 'before_solving' and report.get('counts') is None)
     counts = report.get('counts')
-    return (type(counts) is dict and 'calls' in counts and report.get('unavailable') is None
-            and all(type(v) is int and v >= 0 for v in counts.values()))
+    return (type(counts) is dict and counts.keys() == set(_FIELDS)
+            and report.get('unavailable') is None and _counts(counts)
+            and (counts['calls'] > 0 or not any(counts.values()))
+            and counts['root_calls'] <= counts['calls'] and counts['cutoffs'] <= counts['calls']
+            and counts['cuts_applied'] == counts['cuts_applied_via_pool'] + counts['cuts_applied_direct'])
 
 
 def _artifacts(folder, arm, out):
@@ -139,7 +154,7 @@ def worker_main(case_key, arm, expected_npz_sha, input_root, out_dir):
     put(folder / 'warm.json', dict(stamp, cpu=process_time(), bits=bits, score=lb))
     solve = load_arm(arm)
     options = dict(deadline=deadline, warm_bits=bits, warm_score=lb,
-                   finish_reserve=6.0 if arm == 'C9P' else 2.5)
+                   finish_reserve=12.0 if arm == 'C6' else 6.0 if arm == 'C9P' else 2.5)
     if arm in PROOF_ARMS:
         options.update(proof_path=folder / PROOF_FILE, case_key=case_key,
                        npz_sha256=expected_npz_sha)
@@ -309,9 +324,11 @@ def _proof_values_match(report, out):
             and bounds[0] is not None
             and all(v is None or (type(v) is int and v <= out['certified_upper']) for v in bounds)
             and info.get('k_max', len(bounds) - 1) == len(bounds) - 1
-            and ('per_k_bounds' not in info or encode(bounds) == encode(info['per_k_bounds']))
+            and 'per_k_bounds' in info and encode(bounds) == encode(info['per_k_bounds'])
             and _counts(report.get('rule_counts')) and _counts(report.get('slice_mode_counts'))
-            and ('final_rule_counts' not in info or report['rule_counts'] == info['final_rule_counts'])
+            and (out['arm'] != 'S' or 'final_rule_counts' in info)
+            and ('final_rule_counts' not in info or
+                 (_counts(info['final_rule_counts']) and report['rule_counts'] == info['final_rule_counts']))
             and type(report.get('cond_slice_checks')) is int and report['cond_slice_checks'] >= 0)
 
 
@@ -486,23 +503,39 @@ def _gates(cases, verified, candidate_proofs):
                   external_open=len(open_cases), tightened=len(tightened))
 
     u_c7 = hard['certified_upper']['C7'] if hard else None
-    reduction_ok = (u_s is not None and u_c7 is not None
-                    and 5 * (u_c7 - u_s) >= 2 * (u_c7 - hard['L']))
-    reduction = None
+    reduction, reduction_ok = None, False
     if u_s is not None and u_c7 is not None and u_c7 > hard['L']:
-        reduction = _ratio(Fraction(u_c7 - u_s, u_c7 - hard['L']))
-    # Count a conditional spectral slice in the spectral family exactly once.
-    families = set()
-    for proof in candidate_proofs.values():
-        rules = proof['rule_counts']
+        gap_change = Fraction(u_c7 - u_s, u_c7 - hard['L'])
+        reduction, reduction_ok = _ratio(gap_change), gap_change >= Fraction(2, 5)
+
+    # Only independently verified S slots contribute either kind of evidence.
+    comb_cases, spec_cases = [], []
+    totals = dict(count=0, comb_wins=0, spec_wins=0, cond_wins=0)
+    for key in sorted(candidate_proofs, key=_case):
+        rules = candidate_proofs[key]['rule_counts']
         if rules.get('nonspec_topsum'):
-            families.add('nonspec_topsum')
+            comb_cases.append(key)
         if rules.get('dual_group_spectral') or rules.get('cond_dual_group'):
-            families.add('dual_group_spectral')
+            spec_cases.append(key)
+        summary = cases[key]['arms'][PRIMARY_CANDIDATE]['telemetry'].get('same_node_summary', {})
+        if type(summary) is dict and all(type(summary.get(k)) is int and summary[k] >= 0
+                                         for k in totals):
+            if summary['comb_wins'] + summary['spec_wins'] + summary['cond_wins'] <= summary['count']:
+                for k in totals:
+                    totals[k] += summary[k]
+    families = []
+    if spec_cases:
+        families.append('dual_group_spectral')
+    if comb_cases:
+        families.append('nonspec_topsum')
+    mechanism = (len(families) == 2 and len(set(comb_cases) | set(spec_cases)) >= 2
+                 and totals['count'] > 0 and totals['comb_wins'] > 0
+                 and totals['spec_wins'] + totals['cond_wins'] > 0)
     gate_c = dict(passed=roster_ok and adds_c7 and reduction_ok and not c11['missing']
-                  and not c11['lost_cases'] and bool(c11['added_cases']) and len(families) >= 2,
+                  and not c11['lost_cases'] and bool(c11['added_cases']) and mechanism,
                   vs_c7=c7, vs_c11=c11, hard_gap_reduction=reduction,
-                  hard_reduction_met=reduction_ok, certificate_families=sorted(families))
+                  hard_reduction_met=reduction_ok, certificate_families=families,
+                  comb_proof_cases=comb_cases, spec_proof_cases=spec_cases, same_node_totals=totals)
     if not gate_a['passed']:
         decision = 'INCOMPLETE'
     elif gate_b['passed'] and gate_c['passed']:

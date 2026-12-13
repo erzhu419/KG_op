@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from time import process_time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -212,6 +213,62 @@ class SwapCert(unittest.TestCase):
         self.assertEqual(search.stats['mandatory_subsets'], 26)
         self.assertEqual(search.stats['subsets_enumerated'], 126)
 
+    def test_competing_partition_compares_with_first_anchor_and_preserves_radius_order(self):
+        search = s._Search(branch_case(), [0]*10, 0, float('inf'))
+        search.baseline()
+        anchor = h1._Anchor(search.problem, range(5))
+        previous = dict(rule='swap_partition', ub=90,
+                        r_cells=[dict(ub=u) for u in (10, 20, 70, 80, 90, None)])
+        search.roots[5] = dict(rule='min_of', ub=60, children=[dict(ub=60), previous])
+        visits = []
+
+        def cell(state, depth):
+            visits.append(state.r)
+            return dict(ub=bounds[state.r]), state.r
+
+        with patch.object(search, 'cell', cell):
+            bounds = [10, 20, 50, 70, 90, None]
+            node, tasks = search.partition(anchor)
+            self.assertIs(node, previous)
+            self.assertEqual(tasks, [])
+            self.assertEqual(visits, [0, 1, 4])
+            # A strict improvement can still be above the baseline ceiling.
+            bounds[4] = 65
+            node, tasks = search.partition(anchor)
+            self.assertEqual(node['ub'], 70)
+            self.assertEqual([c['ub'] for c in node['r_cells']], bounds)
+            self.assertEqual(tasks, list(range(6)))
+
+    def test_forced_combinatorial_updates_match_full_expansion(self):
+        data = branch_case()
+        for scale in (1, 2**74):
+            inputs = tuple(x.astype(object) * scale for x in data[:3]) + data[3:]
+            search = s._Search(inputs, [0]*10, 0, float('inf'))
+            search.baseline()
+            anchor = h1._Anchor(search.problem, range(5))
+            for fm, fp in [((0,), ()), ((), (6,)), ((2, 3), (7, 8)), ((1,), (5,))]:
+                state = h1._State(anchor, 3, fm=fm, fp=fp)
+                self.assertEqual(search._combinatorial(state), h1._nonspec(state, *state.expand()))
+            self.assertEqual(anchor.value, search.problem.expand(anchor.selected)[0])
+
+    def test_batched_route_b_matches_dfs_for_both_signs_and_complements(self):
+        rng = np.random.default_rng(407)
+        for n, k in [(24, 6), (24, 18), (30, 18)]:
+            data = instance(rng, n, 1., 50)[:3] + (np.ones(n, dtype=int), k)
+            search = s._Search(data, [0]*n, 0, float('inf'))
+            search.baseline()
+            anchor = h1._Anchor(search.problem, range(k))
+            state, _ = h1._reduce(h1._State(anchor, min(k, n-k)))
+            expected = h1._enumerate(state, lambda *_: None, search.stop)
+            size = expected['expected_count']
+            self.assertGreater(size, 16_384)
+            with patch.object(search, 'enumerate', side_effect=AssertionError('unexpected DFS')):
+                self.assertEqual(search._route_b_enum(state, size), expected)
+            self.assertEqual(search.stats['route_b_subsets'], size)
+            self.assertEqual(search.stats['subsets_enumerated'], size)
+            bits = [int(i in search.items) for i in range(n)]
+            self.assertEqual(exact_score(*data, bits), expected['ub'])
+
     @patch.object(s, '_ENUM_LIMIT', 1)
     def test_bounded_route_b_falls_through_to_branch(self):
         with patch.object(s, '_ROUTE_B_ENUM_TOTAL', 100):
@@ -221,6 +278,69 @@ class SwapCert(unittest.TestCase):
         t = self.solve_small(branch_case())
         self.assertGreater(t['route_b_subsets'], 100)
         self.assertEqual(t['branch_nodes'], 0)
+        self.assertEqual(t['calls_by_cert']['comb'], 0)
+        self.assertEqual(t['calls_by_cert']['cond_slice'], 0)
+
+    @patch.object(s, '_ENUM_LIMIT', 0)
+    def test_sweep_defers_combinatorial_work_and_children_follow_parent(self):
+        search = s._Search(branch_case(), [0]*10, 0, float('inf'))
+        search.baseline()
+        search.swaps()
+        calls = search.stats['calls_by_cert']
+        self.assertGreater(calls['spec_global'], 0)
+        self.assertEqual((calls['comb'], calls['cond_slice']), (0, 0))
+        self.assertTrue(search.heap)
+        for _, _, task in search.heap:
+            self.assertEqual((task.depth, task.u_comb, task.u_spec), (0, None, task.leaf['ub']))
+            self.assertTrue(task.prefer_spectral)
+            self.assertFalse(task.comb_done or task.cond_done)
+
+        anchor = h1._Anchor(search.problem, range(5))
+        for r, depth, spectral in ((2, 1, False), (2, 4, False), (2, 1, True),
+                                   (2, 3, True), (2, 4, True), (3, 4, True)):
+            with self.subTest(r=r, depth=depth, spectral=spectral):
+                before = calls.copy()
+                parent = SimpleNamespace(prefer_spectral=spectral, leaf=dict(ub=3000))
+                _, child = search._bound(h1._State(anchor, r), depth, parent)
+                self.assertTrue(child.comb_done)
+                self.assertEqual(calls['spec_global'] - before['spec_global'], int(spectral))
+                self.assertEqual(calls['comb'] - before['comb'], int(not spectral or depth == 4))
+                self.assertEqual(child.prefer_spectral, spectral and (depth != 4 or r == 2))
+        self.assertEqual(search.stats['same_node_summary']['count'], 2)
+
+    @patch.object(s, '_ENUM_LIMIT', 0)
+    def test_lazy_comb_prunes_or_requeues_at_inherited_ceiling_and_ties_win(self):
+        search = s._Search(branch_case(), [0]*10, 0, float('inf'))
+        search.baseline()
+        search.best = 1500
+        anchor = h1._Anchor(search.problem, range(5))
+        tasks = []
+        for r, ceiling in ((2, 3000), (3, 2500), (4, 2500)):
+            state = h1._State(anchor, r)
+            task = s._Task(state, 0, dict(ub=3000), (), (), True, None, 3000, None)
+            search.push(task, (), ceiling)
+            tasks.append(task)
+        # First root closes. The second improves but still exceeds its
+        # inherited ceiling, so the third must get its turn before refinement.
+        def combinatorial(state):
+            return dict(ub={2: 1500, 3: 2800, 4: 3000}[state.r]), [1]*len(state.u)
+
+        with patch.object(search, '_combinatorial', combinatorial), \
+                patch.object(search, 'refine', side_effect=s._Cutoff) as refine:
+            with self.assertRaises(s._Cutoff):
+                search.branch_and_certify()
+        closed, improved, tied = tasks
+        self.assertEqual(closed.leaf['ub'], search.best)
+        self.assertEqual(search.stats['pruned_by_cert']['comb'], 1)
+        self.assertEqual(improved.leaf['ub'], 2800)
+        self.assertEqual(improved.pivot, h1._pivot(improved.state, [1]*10))
+        self.assertEqual(search.heap[0][0], -2500)
+        self.assertIs(search.heap[0][2], improved)
+        refine.assert_called_once_with(tied, 2500)
+        self.assertTrue(all(t.comb_done and not t.prefer_spectral for t in tasks))
+        self.assertEqual([t.u_comb for t in tasks], [1500, 2800, 3000])
+        self.assertEqual(search.stats['variants'], dict(quad_residual=3, pair_triple=3))
+        self.assertEqual(search.stats['same_node_summary']['ties'], 1)
 
     def test_multi_layer_route_b_skips_only_once(self):
         profits = instance(np.random.default_rng(119), 20, .25, 50)[:3]
@@ -237,26 +357,50 @@ class SwapCert(unittest.TestCase):
             self.assertFalse(search.route_b(task))
             count.assert_called_once_with(state, 300_000, search.stop)
         self.assertIs(node, task.leaf)
-        self.assertTrue(task.needs_conditional(search.best))
+        self.assertTrue(task.needs_conditional(search.best, search.stats))
 
-    def test_stall_requires_small_support_and_third_level(self):
+    def test_conditional_root_and_branch_limits(self):
         search = s._Search(branch_case(), [0]*10, 0, float('inf'))
-        search.baseline()
-        state = h1._State(h1._Anchor(search.problem, range(5)), 2)
-        task = s._Task(state, 3, dict(ub=195), (), (), False, 195, None, 200)
-        self.assertTrue(task.needs_conditional(100))
-        self.assertFalse(task.needs_conditional(120))
-        task.depth = 2
-        self.assertFalse(task.needs_conditional(100))
+        stats = search.stats
+        state = SimpleNamespace(u=range(55))
+        task = s._Task(state, 0, dict(ub=195), (), (), False, 195, 210, 200, comb_done=True)
+        stats['calls_by_cert']['cond_slice'] = 1
+        stats['cpu_by_cert'].update(comb=70, cond_slice=30)
+        self.assertTrue(task.needs_conditional(100, stats))
+        state.u = range(56)
+        self.assertFalse(task.needs_conditional(100, stats))
+        state.u = range(55)
+        stats['calls_by_cert']['cond_slice'] = 2
+        stats['cpu_by_cert'].update(comb=80, cond_slice=20)
+        self.assertFalse(task.needs_conditional(100, stats))
+        stats['same_node_summary']['cond_wins'] = 1
+        self.assertTrue(task.needs_conditional(100, stats))
+        stats['cpu_by_cert']['cond_slice'] = 21
+        self.assertFalse(task.needs_conditional(100, stats))
+
+        state.u = range(45)
+        task.depth = 4
+        stats['cpu_by_cert'].update(comb=85, cond_slice=15)
+        self.assertTrue(task.needs_conditional(100, stats))
+        self.assertFalse(task.needs_conditional(120, stats))
         task.depth = 3
-        large = s._Search(frontier_case(25), [0]*80, 0, float('inf'))
-        large.baseline()
-        task.state = h1._State(h1._Anchor(large.problem, range(26)), 2)
-        self.assertFalse(task.needs_conditional(100))
+        self.assertFalse(task.needs_conditional(100, stats))
+        task.depth = 8
+        state.u = range(46)
+        self.assertFalse(task.needs_conditional(100, stats))
+        state.u = range(45)
+        stats['same_node_summary']['cond_wins'] = 0
+        self.assertFalse(task.needs_conditional(100, stats))
+        stats['calls_by_cert']['cond_slice'] = 1
+        self.assertTrue(task.needs_conditional(100, stats))
+        stats['cpu_by_cert']['cond_slice'] = 16
+        self.assertFalse(task.needs_conditional(100, stats))
+        state.u = range(80)
+        stats['calls_by_cert']['cond_slice'] = 2
         task.prefer_spectral = True
-        self.assertTrue(task.needs_conditional(100))
+        self.assertTrue(task.needs_conditional(120, stats))
         task.cond_done = True
-        self.assertFalse(task.needs_conditional(100))
+        self.assertFalse(task.needs_conditional(100, stats))
 
     @patch.object(s, '_ENUM_LIMIT', 0)
     def test_cutoff_between_children_keeps_live_parent(self):
@@ -308,6 +452,19 @@ class SwapCert(unittest.TestCase):
         finally:
             active = False
         self.assertEqual(launches, [])
+
+    def test_standalone_snapshot_uses_canonical_int64_for_file_replay(self):
+        c, p, d, w, b = asymmetric_case()
+        source = self.path.with_name('case.npz')
+        np.savez(source, C=c, P=p, D=d, W=w, B=np.int64(b))
+        digest = sha256(source.read_bytes()).hexdigest()
+        for dtype in (np.int32, object, list):
+            with self.subTest(dtype=dtype):
+                data = [a.tolist() if dtype is list else a.astype(dtype) for a in (c, p, d, w)]
+                result = s.solve_s(*data, np.int32(b) if dtype is np.int32 else b,
+                                   deadline=process_time()+5, warm_bits=[0]*9, warm_score=0,
+                                   proof_path=self.path)
+                self.check_replay(result, verify_proof_v2(source, digest, self.path))
 
     def test_n80_deadline_size_and_authenticated_replay(self):
         for density in (25, 100):

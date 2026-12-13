@@ -12,8 +12,9 @@ import gzip
 from hashlib import sha256
 from heapq import heappop
 from io import BytesIO
+from itertools import combinations
 import json
-from math import lcm
+from math import comb, lcm
 from pathlib import Path
 from time import process_time
 
@@ -124,16 +125,25 @@ class _Task:
     u_comb: int | None
     u_spec: int | None
     parent_ub: int | None
+    comb_done: bool = False
     cond_done: bool = False
     enum_skipped: bool = False
 
-    def needs_conditional(self, best):
+    def needs_conditional(self, best, stats):
         if self.cond_done:
             return False
-        if not self.depth or self.prefer_spectral:
+        if self.prefer_spectral:
             return True
+        calls = stats['calls_by_cert']['cond_slice']
+        if calls >= 2 and not stats['same_node_summary']['cond_wins']:
+            return False
+        cond_cpu = stats['cpu_by_cert']['cond_slice']
+        total = stats['cpu_by_cert']['comb'] + cond_cpu
+        if not self.depth:
+            return len(self.state.u) <= 55 and (calls < 2 or cond_cpu <= .20 * total)
         stalled = self.leaf['ub'] >= self.parent_ub - max(1, (self.parent_ub - best) // 20)
-        return stalled and len(self.state.u) <= 45 and self.depth % 3 == 0
+        return (stalled and len(self.state.u) <= 45 and self.depth % 4 == 0
+                and cond_cpu <= .15 * total)
 
 
 def _proof_nodes(node):
@@ -207,13 +217,64 @@ class _Search(h1._Search):
                 self.roots[k] = dict(rule='baseline_k', ub=ub)
 
     @staticmethod
+    def _expand(state):
+        # Update the anchor derivatives once per forced move. This avoids
+        # summing a full stack of cubic slices again at every shallow child.
+        a = state.anchor
+        if not (state.fm or state.fp) or len(state.fm) + len(state.fp) >= len(state.base):
+            return state.expand()
+        value, g, h = a.value, np.array(a.g, dtype=a.h.dtype), a.h.copy()
+        for items, sign in ((state.fm, -1), (state.fp, 1)):
+            for i in items:
+                value += sign * int(g[i])
+                g += sign * h[i]
+                h += sign * a.problem.d[i]
+        return value, g.tolist(), h
+
+    @staticmethod
     def _combinatorial(state):
-        return h1._nonspec(state, *state.expand())
+        value, g, h = _Search._expand(state)
+        if any(row and row[0] != row[-1] for row in state.costs):
+            return h1._nonspec(state, value, g, h)
+
+        # Costs are sorted within each side. Equal costs make the knapsack
+        # constraint redundant for fixed quotas, so two top sums replace DP.
+        u = np.asarray(state.u)
+        d = state.anchor.problem.d[u[:, None], u].take(u, axis=2)
+        quad, pair = h1._signed_rows(state, h[u[:, None], u], d)
+        signed = [-g[i] for i in state.um] + [g[i] for i in state.up]
+        m = len(state.um)
+        qm, qp = state.quotas
+
+        def top(coefficients, scale):
+            scores = [scale * x + y for x, y in zip(signed, coefficients)]
+            total = (sum(sorted(scores[:m], reverse=True)[:qm])
+                     + sum(sorted(scores[m:], reverse=True)[:qp]))
+            return value + total // scale
+
+        residual = top(quad, 2) + h1._cubic(state)
+        paired = top(pair, 6)
+        mode = 'quad_residual' if residual <= paired else 'pair_triple'
+        impact = [abs(y - 3*x) for x, y in zip(quad, pair)]
+        return dict(rule='nonspec_topsum', mode=mode, ub=min(residual, paired)), impact
+
+    def _comb_bound(self, state):
+        result = self._call('comb', self._combinatorial, state)
+        self.record('quad_residual')
+        self.record('pair_triple')
+        return result
 
     def _bound(self, state, depth, parent):
         qm, qp = state.quotas
         chosen = state.base.difference(state.um[:qm]).union(state.up[:qp])
-        self.offer(self.problem.expand(chosen)[0], chosen)
+        # Only the objective is needed for this feasible completion. Count
+        # each triple once in the symmetric tensor without building a Hessian.
+        p = self.problem
+        ids = np.asarray(list(chosen), dtype=np.intp)
+        i, j, k = h1._triple_indices(len(ids))
+        value = (int(p.c[ids].sum()) + int(p.p[ids[:, None], ids].sum()) // 2
+                 + int(p.d[ids[i], ids[j], ids[k]].sum()))
+        self.offer(value, chosen)
         baseline = None
         if depth:
             baseline = self._call('baseline', h1._baseline_node, state)
@@ -231,10 +292,10 @@ class _Search(h1._Search):
             if spec['ub'] <= self.best:
                 self._pruned('spec_global')
                 return spec, None
-        if not spectral or depth % 4 == 0:
-            comb, comb_impact = self._call('comb', self._combinatorial, state)
-            self.record('quad_residual')
-            self.record('pair_triple')
+        # Sweep every cardinality before spending combinatorial work on
+        # the highest open roots. Children follow the parent's faster route.
+        if depth and (not spectral or depth % 4 == 0):
+            comb, comb_impact = self._comb_bound(state)
             if spectral:
                 self._compare(state, comb['ub'], spec['ub'])
                 spectral = spec['ub'] < comb['ub']
@@ -248,7 +309,8 @@ class _Search(h1._Search):
         if baseline and baseline['ub'] < node['ub']:
             node = baseline
         task = _Task(state, depth, node, (), h1._pivot(state, impact), spectral,
-                     comb and comb['ub'], spec and spec['ub'], parent and parent.leaf['ub'])
+                     comb and comb['ub'], spec and spec['ub'], parent and parent.leaf['ub'],
+                     comb_done=depth > 0)
         return node, task
 
     def cell(self, state, depth, parent=None):
@@ -279,6 +341,64 @@ class _Search(h1._Search):
             node = reduction
         return node, task
 
+    def partition(self, anchor):
+        """Stop a competing anchor as soon as it cannot improve the first."""
+        previous = self.roots[len(anchor.inside)]
+        if previous['rule'] == 'min_of':
+            # swaps() retains the baseline alongside the winning partition.
+            previous = previous['children'][1]
+        if previous['rule'] != 'swap_partition':
+            return super().partition(anchor)
+
+        # The partition bound is a maximum. After mandatory enumeration,
+        # try the previous bottlenecks first, preserving radius order on disk.
+        old = previous['r_cells']
+        cells, tasks = [None] * len(old), [None] * len(old)
+        radii = sorted(range(2, len(old)), key=lambda r: old[r]['ub'] or 0, reverse=True)
+        for r in [*range(min(2, len(old))), *radii]:
+            node, task = self.cell(h1._State(anchor, r), 0)
+            if node['ub'] is not None and node['ub'] >= previous['ub']:
+                # swaps() only replaces a complete partition on strict improvement.
+                return previous, []
+            cells[r], tasks[r] = node, task
+        candidate = dict(rule='swap_partition', anchor=sorted(anchor.selected), r_cells=cells)
+        h1._refresh(candidate)
+        return candidate, [task for task in tasks if task is not None]
+
+    def _route_b_enum(self, state, size):
+        """Batch one free group when the exact count proves every choice fits."""
+        base, groups = h1._coordinates(state)
+        if len(groups) != 1 or self.problem.d.dtype == object:
+            return self.enumerate(state, True)
+        sign, items, _, q, _ = groups[0]
+        if size != comb(len(items), q):
+            return self.enumerate(state, True)
+
+        # A common sign gives positive pair terms and signed linear/cubic
+        # terms. _Problem's int64 range check covers the full Taylor sum.
+        value, g, h = self.problem.expand(base)
+        choices = combinations(items, q)
+        best = None
+        batch_size = 16_384
+        for start in range(0, size, batch_size):
+            _check(self.stop)
+            count = min(batch_size, size - start)
+            batch = np.fromiter(choices, dtype=(np.intp, q), count=count)
+            scores = sign * g[batch].sum(axis=1)
+            for i, j in combinations(batch.T, 2):
+                scores += h[i, j]
+            for i, j, k in combinations(batch.T, 3):
+                scores += sign * self.problem.d[i, j, k]
+            pos = int(scores.argmax())
+            score = value + int(scores[pos])
+            if best is None or score > best:
+                best = score
+                self.offer(best, base.symmetric_difference(batch[pos].tolist()))
+        self.stats['cells_enumerated'] += 1
+        self.stats['subsets_enumerated'] += size
+        self.stats['route_b_subsets'] += size
+        return dict(rule='enumerate', ub=best, expected_count=size)
+
     def route_b(self, task):
         """Try one whole frontier cell. Every refusal falls through to search."""
         remaining = _ROUTE_B_ENUM_TOTAL - self.stats['route_b_subsets']
@@ -294,7 +414,7 @@ class _Search(h1._Search):
             if size > limit or (open_k_count > 1 and size > 50_000):
                 task.enum_skipped = True
                 return False
-            node = self._call('enum', self.enumerate, task.state, True)
+            node = self._call('enum', self._route_b_enum, task.state, size)
             self.replace(task, node)
             self._pruned('enum')
             return True
@@ -302,7 +422,7 @@ class _Search(h1._Search):
             self.times['route_b'] += process_time() - start
 
     def refine(self, task, ceiling):
-        if not task.needs_conditional(self.best):
+        if not task.needs_conditional(self.best, self.stats):
             return False
         node, impact = self._call('cond_slice', _conditional, task.state, self.local_lam)
         self.record(node['variant'])
@@ -324,7 +444,23 @@ class _Search(h1._Search):
         while self.heap and -self.heap[0][0] > self.best:
             _check(self.stop)
             neg, _, task = heappop(self.heap)
-            if self.route_b(task) or self.refine(task, -neg):
+            if self.route_b(task):
+                continue
+            if not task.comb_done:
+                comb, impact = self._comb_bound(task.state)
+                self._compare(task.state, comb['ub'], task.u_spec)
+                task.u_comb = comb['ub']
+                task.comb_done = True
+                task.prefer_spectral = task.u_spec < task.u_comb
+                if task.u_comb < task.leaf['ub']:
+                    self.replace(task, comb)
+                    if task.u_comb <= self.best:
+                        self._pruned('comb')
+                    else:
+                        task.pivot = h1._pivot(task.state, impact)
+                        self.push(task, (), -neg)
+                    continue
+            if self.refine(task, -neg):
                 continue
             side, pivot = task.pivot
             yes, no = h1._children(task.state, side, pivot)
@@ -375,7 +511,12 @@ class _Search(h1._Search):
                 # Standalone array callers may have no original NPZ. Bind the
                 # canonical field order to a reproducible in-memory snapshot.
                 snapshot = BytesIO()
-                np.savez(snapshot, **dict(zip('CPDWB', self.data)))
+                data = self.data
+                # Canonical inputs are nonnegative. Keep arbitrary-precision
+                # inputs intact for array replay if they exceed the NPZ range.
+                if max(self.maxima + self.w + [self.b]) <= np.iinfo(np.int64).max:
+                    data = tuple(np.asarray(a, dtype=np.int64) for a in data[:4]) + (np.int64(self.b),)
+                np.savez(snapshot, **dict(zip('CPDWB', data)))
                 npz_sha256 = sha256(snapshot.getbuffer()).hexdigest()
             proof = dict(schema='ckp_stage2_proof_v2', arm='S', case_key=case_key,
                          npz_sha256=npz_sha256, n=len(bits), k_max=self.k_max,
@@ -410,7 +551,8 @@ def solve_s(C, P, D, W, B, *, deadline, warm_bits, warm_score,
     """Solve a canonical CKP up to an absolute process CPU deadline.
 
     Supply the source file's SHA-256 for file replay. In its absence the
-    proof binds an in-memory np.savez snapshot in C, P, D, W, B order.
+    proof binds an in-memory np.savez snapshot in C, P, D, W, B order
+    using int64 whenever the canonical inputs fit.
     """
     start = process_time()
     data = tuple(a if isinstance(a, np.ndarray) else np.asarray(a, dtype=object)
