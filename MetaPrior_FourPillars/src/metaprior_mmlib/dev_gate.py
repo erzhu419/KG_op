@@ -71,10 +71,14 @@ def producer_provenance(*, require_c=False):
                                        stderr=subprocess.DEVNULL, timeout=10).strip()
 
     digest = producer_digest()
-    try:
-        commit = git("rev-parse", "HEAD").decode("ascii")
-        dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
-    except (OSError, subprocess.SubprocessError):
+    has_git = any((p / ".git").exists() for p in (ROOT, *ROOT.parents))
+    if has_git:
+        try:
+            commit = git("rev-parse", "HEAD").decode("ascii")
+            dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
+        except (OSError, subprocess.SubprocessError):
+            commit, dirty = "unknown", None
+    else:
         manifest = _producer_manifest(digest)
         if manifest is not None:
             commit, dirty = manifest["git_commit"], manifest["git_dirty"]
