@@ -177,3 +177,144 @@ and uses simultaneous Bonferroni t limits across experts. The guarantee is in
 expectation. Fresh predictions average clipped prefix forecasts. The iid
 online-to-batch implication does not extend to balanced dependent designs,
 terminal refits, RMSE or decision regret.
+
+## Replaying Phase 0
+
+Development blocks 0–31 remain frozen. The V2 regression compares all 143
+block-0 cells, the canonical JSON summary and the Markdown report against
+SHA-256 hashes from `86ac8af7` (Python 3.10.12, NumPy 2.2.6, SciPy 1.15.3,
+single-threaded BLAS). V2 preserves the historical zero floor on maximum
+curvature. V3 records the exact maximum, including negative values.
+
+The reconciliation script regenerates only the reversal, partial-transfer
+and contamination inputs and fits the archive and two slope controls.
+It records the supplied historical assignment of `be783e36` to blocks 0–8
+and 10–31 and `54893e36` to block 9. It replays both solvers on each block.
+The ledger separates failed L-BFGS-B fits from the paired prediction, MSE
+and menu-index comparisons. Omitting the range replays all 32 blocks.
+
+```bash
+python3 scripts/reconcile_phase0_solver.py --block-start 0 --block-count 2 --out-json /tmp/reconcile_b0_1.json
+```
+
+## Phase 0.5 study
+
+The runner writes version-3 shards under a separate prefix. Smoke uses
+development block 0 by default and covers ten cells, including the strong
+archive arm and both spectral controls. Use a fresh directory for a new build.
+
+```bash
+python3 scripts/run_phase05_study.py --block-start 0 --smoke --out-dir /tmp/phase05_smoke_v2
+python3 scripts/summarize_phase05.py --out-dir /tmp/phase05_smoke_v2
+```
+
+The runner accepts `--experiment`, `--block-start`, `--block-count` and
+`--out-dir`. Smoke rejects reserved blocks 32–63. Full runs default to
+block 32 and require `--allow-dev-blocks` for any block below 32.
+Use disjoint worker ranges and keep smoke and full shards separate.
+
+### Producer identity
+
+Each V3 configuration fingerprint covers the experiment, schema, grid and
+a producer fingerprint over `source_digest`, `git_commit`, `git_dirty`,
+`solver_version`, `python_version`, `numpy_version` and `scipy_version`.
+The source SHA-256 covers every Python file recursively in `src/metaprior_var/`
+and both V3 scripts, sorted by relative POSIX path from this directory.
+Resume validates the current producer. Summaries require one identical
+producer record across every input, matching sources, complete grids and
+distinct block data.
+
+For a Git-free deployment, capture `code_provenance()` from the reviewed
+checkout before copying the sources. Ship that JSON as
+`src/metaprior_var/PRODUCER_MANIFEST.json` in the deployment. Only its Git
+commit and dirty flag are imported, after checking the source digest.
+A stale manifest stops execution. Runtime and solver versions are always
+measured locally. Without Git or a manifest, the Git fields are `unknown`
+and `null`.
+
+### Frozen designs
+
+| Experiment | Cells per full block | Shared draws and comparisons |
+|---|---:|---|
+| `exp05a_scale_allocation` | 40 | One pair, source signs, indexed source and target draws, panel and nuisance levels |
+| `exp05b_multipair_partial` | 40 | Three mains, three disjoint pairs, task and target signs, indexed draws, levels, panel and menu |
+| `exp05c_ladder_confirmation` | 24 | One archive per partial regime and one paid target and menu across all contamination cells |
+| `exp05d_spectral_diagnostic` | 2 | Low and high frequency negative controls on common schedules, noise and rotation |
+
+In A and B every block uses the two archive budgets 64 and 128, replication
+counts 2, 4, 8, 16 and 32, and amplitudes 0.25 and 0.40. Each experiment draws
+one pool of 64 sites and 32 standard-normal replications per source task,
+then takes the corresponding site and replication prefixes. Sites, signs,
+standardized noise and evaluation draws stay fixed across amplitudes.
+A sets source intercepts to zero or the same unit-normal draws. Its known
+and invariant decoders use the stated amplitude and fair sign prior.
+The latter integrates out scale and resolves numerical ties lexicographically.
+
+B scales source intercepts by 0.5. Both target budgets (14×4 and 16×2) share
+the archive fit, the indexed target sites and noise, and a 200-choice menu.
+The prespecified strong arm is `B=128, n_s=16, r_s=8, b=0.40`. The summary
+counts one pair-recall value per independent block and compares its mean
+with **0.80**. All low-recall cells remain in the analysis.
+
+B measures squared error on the three active Walsh coefficients. A full-rank
+solve recovers coefficients using the intercept, mains, explicit pair terms
+and cold pair kernel sections. The evaluator checks reconstruction before
+scoring. Protected methods use actual prefix weights and pre-clipping fresh
+predictions for this diagnostic. The rank-one floor applies in expectation
+over target signs for a single frozen direction. Realized losses can be lower.
+
+D compares the zero predictor with skew-corrected raw OAK, flat, decaying
+and permuted DCT priors and an independent orthogonal rotation with the
+same decay weights as DCT. The DCT, training-only FPCA and random-rotation
+linear fits each use eight coordinates and unit mean training energy.
+The random controls share a rotation. These negative controls are excluded
+from the materiality gate.
+
+### Predictors and ablations
+
+B and C share unconditional pooling, both signed two-slope controls
+(penalties 1e-6 and 0.5) and the complete ladder. Paired results isolate
+skew correction, removal of trace normalization, full versus diagonal Q
+under both fixed and calibrated borrowing, calibration under diagonal Q,
+and addition of the fourth state to each diagonal three-state model.
+
+Empty source blocks collapse to cold before fitting. The corresponding
+prior masses are summed for evidence, state probabilities and sequential
+penalties. A retained zero direction keeps the calibrated residual covariance.
+With zero observations the protected forecast is the exact prior mixture.
+Observed prefixes use predeclared clipping widths of 3.3 in B and 2.4 or
+1.9 in C. The intercept-only correction uses the intercept covariance
+of four. The centered correction is its complement in the full update.
+Both are invariant to unrelated prediction sites.
+
+Deployable predictors use the source fit, paid contrasts and prediction
+sites. B's support oracle uses unsigned columns with unit coefficient
+variance. Screened ridge uses variance 1/p for p retained features. C's
+block oracle uses a prespecified mask. Bias and spatial MSE use 256 fresh
+sites. All variance methods share one fitted full-dimensional target mean
+for operational scoring. Oracle and known-support means are diagnostics.
+
+### Materiality decision
+
+Only complete, non-smoke C blocks **32–63** can decide the gate. The
+primary endpoint is Gaussian 95% VaR regret with the shared `fitted_full_d`
+mean. Each independent block contributes one equal-cell mean across the
+eight partial and sixteen contamination cells. The paired difference
+subtracts the control. A, B and D are diagnostic.
+
+**Only `PRIMARY = DiagQ_4State_Skew` determines `gate["passed"]`.**
+The three-state calibrated and protected four-state results are diagnostic.
+Holm adjustment covers exactly **21 primary superiority contrasts**, three
+reported challengers × seven controls. The controls are corrected global
+calibration, global warm/cold, Bayesian two-slope, regularized signed
+two-slope, screened per-pair ridge, diagonal random effects and cold OAK.
+Each primary comparison requires Holm p ≤ 0.05 and a one-sided Student
+95% upper bound strictly below −0.025 with a 1e−12 equality guard.
+
+Separately, each challenger has five pointwise adverse checks against
+corrected cold OAK (support shift and each corruption averaged over
+ρ = 0.25, 0.5 and 1) and four pointwise vetoes at ρ = 1, one per corruption.
+Each upper bound must be ≤ +0.025. Across the three reported challengers
+these are 15 grouped checks and 12 vetoes outside the Holm family.
+The primary method must clear all seven superiority tests and all nine
+pointwise checks. Smoke and partial runs report **NO DECISION**.

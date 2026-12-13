@@ -8,10 +8,15 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
 import socket
+import subprocess
 from typing import Iterator
 import uuid
+
+import numpy as np
+import scipy
 
 from .benchmarks import (
     BUDGETS, COMPARATORS, CONTAMINATION, EXPERIMENTS, M, MEAN_MODELS, MENU, N_EVAL,
@@ -27,6 +32,62 @@ REVERSAL = (*TRANSFER, "FactorLaplace", "FactorQuadrature", "JointRaw", "BayesRa
             "BayesContrast", "FixedZeroBaseline")
 ALLOCATION = ("GammaEB", "TargetOnlyOAK", "DecodedGamma", "DecodedLog")
 SPECTRAL = (*SPECTRAL_KERNELS, "DCT8", "FPCA8")
+PRODUCER_FIELDS = ("source_digest", "git_commit", "git_dirty", "solver_version",
+                   "python_version", "numpy_version", "scipy_version")
+
+
+def source_digest() -> str:
+    """Hash all package sources and both V3 entry points relative to the study root."""
+    package = Path(__file__).resolve().parent
+    root = package.parents[1]
+    scripts = (root / "scripts" / name for name in ("run_phase05_study.py", "summarize_phase05.py"))
+    paths = {p.relative_to(root).as_posix(): p for p in (*package.rglob("*.py"), *scripts)}
+    digest = hashlib.sha256()
+    for name in sorted(paths):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(paths[name].read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def producer_manifest(digest: str) -> dict | None:
+    """Only the Git identity travels with a source-only deployment."""
+    path = Path(__file__).resolve().with_name("PRODUCER_MANIFEST.json")
+    if not path.exists():
+        return None
+    manifest = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+    if not isinstance(manifest, dict) or manifest.get("source_digest") != digest:
+        raise ValueError("stale PRODUCER_MANIFEST.json")
+    if (not isinstance(manifest.get("git_commit"), str)
+            or not re.fullmatch(r"[0-9a-f]{4,64}", manifest["git_commit"])
+            or type(manifest.get("git_dirty")) is not bool):
+        raise ValueError("invalid PRODUCER_MANIFEST.json Git identity")
+    return manifest
+
+
+def producer_fingerprint(provenance: dict) -> str:
+    return _digest({field: provenance[field] for field in PRODUCER_FIELDS})
+
+
+def code_provenance() -> dict:
+    """Record the producer environment, including for source-only cluster jobs."""
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "--no-optional-locks", *args], cwd=Path(__file__).resolve().parents[2],
+            stderr=subprocess.DEVNULL, timeout=10).strip()
+
+    digest = source_digest()
+    manifest = producer_manifest(digest)
+    if manifest is not None:
+        commit, dirty = manifest["git_commit"], manifest["git_dirty"]
+    else:
+        try:
+            commit = git("rev-parse", "HEAD").decode("ascii")
+            dirty = bool(git("status", "--porcelain", "--", "."))
+        except (OSError, subprocess.SubprocessError):
+            commit, dirty = "unknown", None
+    return dict(git_commit=commit, git_dirty=dirty, source_digest=digest,
+                solver_version="newton2d_v1_skew_v1", python_version=platform.python_version(),
+                numpy_version=np.__version__, scipy_version=scipy.__version__)
 
 
 def filename(experiment: str, block: int, smoke: bool) -> str:
@@ -132,6 +193,8 @@ def _check(value, schema, key: str) -> None:
         valid = value in STATES
     elif schema == "bit":
         valid = type(value) is int and value in (0, 1)
+    elif schema == "bool":
+        valid = type(value) is bool
     elif schema == "rank":
         valid = type(value) is int and 1 <= value <= (100 if key.endswith(".main") else 4950)
     elif schema == "float_loss":

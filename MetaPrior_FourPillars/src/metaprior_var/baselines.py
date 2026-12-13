@@ -1,4 +1,4 @@
-"""Phase-0 controls. Every predictor receives the same target contrasts."""
+"""Phase-0 and Phase-0.5 controls. Every predictor receives the same target contrasts."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -12,12 +12,16 @@ from scipy.special import expit, logsumexp, softmax
 
 from .archive import SourceArchive
 from .kernels import oak_blocks, pair_integral
-from .likelihood import contrast_data, fit_gamma_laplace, gamma_curvature, log_variance
+from .likelihood import (
+    _solve_sites, contrast_data, corrected_log_variance, fit_gamma_laplace, gamma_curvature,
+    log_variance,
+)
 from .transfer import BlockwiseGammaTransfer, EvidenceResult, Mask, SequentialResult
 
 Float = NDArray[np.float64]
 COLD = ("cold", "cold")
 SIGNED = ("signed", "signed")
+CALIBRATED = ("calibrated", "calibrated")
 
 
 def _intercept(y: Float, a: Float, offset: ArrayLike) -> float:
@@ -165,25 +169,108 @@ class Signed2SlopeGammaReg(Signed2SlopeGamma):
     ridge: float = 0.5
 
 
+def DecodedLogRidge(phi_train: ArrayLike, S2: ArrayLike, r: ArrayLike, phi_test: ArrayLike,
+                    prior_var: float = 1.0) -> Float:
+    """Posterior mean for the decoded Gaussian log-variance factor with known noise."""
+    if not 0 < prior_var < np.inf:
+        raise ValueError("prior_var must be positive and finite")
+    z, noise = corrected_log_variance(S2, r)
+    x = np.asarray(phi_train, float)
+    if x.ndim != 1 or x.shape != z.shape:
+        raise ValueError("one factor value required per site")
+    # Precision weighting also handles unequal replication counts.
+    weighted = x / noise
+    beta = (weighted @ z) / (weighted @ x + 1 / prior_var)
+    return beta * np.asarray(phi_test, float)
+
+
+def predict_gamma_kernel(K_train: ArrayLike, S2: ArrayLike, r: ArrayLike, K_cross: ArrayLike,
+                         *, skew_correct: bool = False) -> Float:
+    """Fixed zero-mean Gamma kernel, including singular basis and spectral priors."""
+    y, a = contrast_data(S2, r)
+    K, cross = np.asarray(K_train, float), np.asarray(K_cross, float)
+    if (y.ndim != 1 or K.shape != (len(y), len(y)) or cross.ndim != 2
+            or cross.shape[1] != len(y)):
+        raise ValueError("kernel dimensions do not match the target contrasts")
+    fit = _solve_sites(y, a, np.zeros(len(y)), K)
+    if skew_correct:
+        return fit.predict_skew(0.0, cross, 1.0)[0]
+    return cross @ fit.alpha
+
+
+def predict_gamma_basis(Phi_train: ArrayLike, S2: ArrayLike, r: ArrayLike, Phi_test: ArrayLike,
+                        *, skew_correct: bool = False) -> Float:
+    """Standard normal coefficients on pre-scaled features and a N(0, 4) intercept."""
+    train, test = np.asarray(Phi_train, float), np.asarray(Phi_test, float)
+    return predict_gamma_kernel(4 + train @ train.T, S2, r, 4 + test @ train.T,
+                                skew_correct=skew_correct)
+
+
+@dataclass
+class _FrozenBasis(ABC):
+    archive: SourceArchive
+    skew_correct: bool = True
+
+    @abstractmethod
+    def _design(self, x: Float) -> Float: ...
+
+    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike,
+                *, skew_correct: bool | None = None) -> Float:
+        train, test = (self._design(np.asarray(z, float)) for z in (X, X_test))
+        skew = self.skew_correct if skew_correct is None else skew_correct
+        return predict_gamma_basis(train, S2, r, test, skew_correct=skew)
+
+
+class Bayesian2SlopeGamma(_FrozenBasis):
+    """Independent standard-normal slopes on frozen scores, with zero residual."""
+
+    def _design(self, x: Float) -> Float:
+        return np.column_stack(self.archive.scores(x))
+
+
+class ScreenedPerPairGammaRidge(_FrozenBasis):
+    """Equal prior variance per retained main or pair feature."""
+
+    def _design(self, x: Float) -> Float:
+        basis = np.column_stack((self.archive.main.features(x), self.archive.pair.features(x)))
+        return basis / np.sqrt(max(1, basis.shape[1]))
+
+
+class DiagRE_Gamma(_FrozenBasis):
+    """Independent effects with variance equal to each source second moment."""
+
+    def _design(self, x: Float) -> Float:
+        return np.column_stack([
+            block.features(x) * np.sqrt(np.diag(block.V) + block.coef**2)
+            for block in (self.archive.main, self.archive.pair)
+        ])
+
+
 class _LatticeControl:
     masks: tuple[Mask, ...] | None = None
+    prior: tuple[float, ...] | None = None
     gaussian = False
 
-    def __init__(self, archive: SourceArchive | None = None):
+    def __init__(self, archive: SourceArchive | None = None, *, skew_correct: bool = False,
+                 structure_mode: str = "legacy_norm", merge_duplicates: bool = False):
         self.archive = archive
+        self.skew_correct = skew_correct
+        self.structure_mode = structure_mode
+        self.merge_duplicates = merge_duplicates
 
     def _model(self) -> BlockwiseGammaTransfer:
-        if self.masks is None:
-            return BlockwiseGammaTransfer(self.archive)
-        prior = np.full(len(self.masks), 1 / len(self.masks))
-        return BlockwiseGammaTransfer(self.archive, masks=list(self.masks), prior=prior)
+        return BlockwiseGammaTransfer(self.archive, masks=self.masks, prior=self.prior,
+                                      structure_mode=self.structure_mode,
+                                      merge_duplicates=self.merge_duplicates)
 
     def predict_eb(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike,
-                   X_test: ArrayLike) -> EvidenceResult:
-        return self._model().predict_eb(X, S2, r, X_test, gaussian=self.gaussian)
+                   X_test: ArrayLike, *, skew_correct: bool | None = None) -> EvidenceResult:
+        skew = self.skew_correct if skew_correct is None else skew_correct
+        return self._model().predict_eb(X, S2, r, X_test, gaussian=self.gaussian, skew_correct=skew)
 
-    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike) -> Float:
-        return self.predict_eb(X, S2, r, X_test).mean
+    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike,
+                *, skew_correct: bool | None = None) -> Float:
+        return self.predict_eb(X, S2, r, X_test, skew_correct=skew_correct).mean
 
 
 class TargetOnlyOAK(_LatticeControl):
@@ -200,9 +287,24 @@ class GlobalWarmCold(_LatticeControl):
     masks = (COLD, SIGNED)
 
     def predict_protected_sequential(
-        self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike, L: float
+        self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike, L: float,
+        *, a_max: float | None = None, skew_correct: bool | None = None
     ) -> SequentialResult:
-        return self._model().predict_protected_sequential(X, S2, r, X_test, L)
+        skew = self.skew_correct if skew_correct is None else skew_correct
+        return self._model().predict_protected_sequential(X, S2, r, X_test, L,
+                                                         a_max=a_max, skew_correct=skew)
+
+
+class GlobalCalibrated(GlobalWarmCold):
+    """Split global warm mass equally between fixed and calibrated directions."""
+
+    masks = (COLD, SIGNED, CALIBRATED)
+    prior = (0.5, 0.25, 0.25)
+
+
+class GlobalCalibrated2(GlobalWarmCold):
+    masks = (COLD, CALIBRATED)
+    prior = (0.5, 0.5)
 
 
 class LogVarGaussian_OAK(_LatticeControl):
@@ -212,8 +314,10 @@ class LogVarGaussian_OAK(_LatticeControl):
 
 
 class BlockOracle(_LatticeControl):
-    def __init__(self, archive: SourceArchive, mask: Mask):
-        super().__init__(archive)
+    def __init__(self, archive: SourceArchive, mask: Mask, *, skew_correct: bool = False,
+                 structure_mode: str = "legacy_norm", merge_duplicates: bool = False):
+        super().__init__(archive, skew_correct=skew_correct, structure_mode=structure_mode,
+                         merge_duplicates=merge_duplicates)
         self.masks = (mask,)
 
 
@@ -237,6 +341,7 @@ class _GammaGP(ABC):
     """Target-only empirical Bayes with common N(0, 4) intercept."""
 
     archive: SourceArchive | None = None
+    skew_correct: bool = False
 
     @abstractmethod
     def _initial(self, d: int) -> Float: ...
@@ -248,7 +353,8 @@ class _GammaGP(ABC):
     @abstractmethod
     def _kernel(self, x: Float, z: Float) -> Float: ...
 
-    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike) -> Float:
+    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike,
+                *, skew_correct: bool | None = None) -> Float:
         x, test = np.asarray(X, float), np.asarray(X_test, float)
         init = self._initial(x.shape[1])
         result = minimize(self._objective, init, args=(x, S2, r), jac=True,
@@ -257,7 +363,9 @@ class _GammaGP(ABC):
             raise ArithmeticError(result.message)
         self.theta = result.x
         fit = fit_gamma_laplace(S2, r, np.zeros(len(x)), 4 + self._kernel(x, x))
-        return (4 + self._kernel(test, x)) @ fit.alpha
+        cross = 4 + self._kernel(test, x)
+        skew = self.skew_correct if skew_correct is None else skew_correct
+        return fit.predict_skew(0.0, cross, 5.0)[0] if skew else cross @ fit.alpha
 
 
 class SKIMFA_Gamma(_GammaGP):

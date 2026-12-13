@@ -141,6 +141,33 @@ class LaplaceFit:
             variance += (cross @ self._mean_direction) ** 2
         return m + cross @ self.alpha, variance
 
+    def predict_skew(
+        self, m_test: ArrayLike, K_cross: ArrayLike, K_diag: ArrayLike, *, mode: str = "full",
+        intercept_var: float | None = None,
+    ) -> tuple[Array, Array]:
+        """Leading mean correction, including for singular K.
+
+        For partial corrections, an explicit intercept variance isolates its
+        covariance contribution. Otherwise decompose by the test panel mean.
+        """
+        if self._mean_direction is not None or self.f_mode is not None:
+            raise NotImplementedError("skew correction is only defined for fixed-mean Gamma contrast fits")
+        if mode not in ("full", "intercept_only", "centered_only"):
+            raise ValueError("invalid skew correction mode")
+        cross = np.asarray(K_cross, float)
+        mean, variance = self.predict(m_test, cross, K_diag)
+        if not self.mode.size or not mean.size:
+            return mean, variance
+        w = self._sqrt_w ** 2
+        v = w * np.diag(self.cov)
+        direction = v - w * (self.cov @ v)
+        delta = 0.5 * (cross @ direction)
+        if mode != "full":
+            delta_int = (0.5 * intercept_var * float(np.sum(direction))
+                         if intercept_var is not None else float(np.mean(delta)))
+            delta = delta_int if mode == "intercept_only" else delta - delta_int
+        return mean + delta, variance
+
 
 def _positive_definite(K: ArrayLike, n: int, jitter: float) -> tuple[Array, float]:
     K = np.asarray(K, float)
@@ -299,12 +326,23 @@ def fit_gamma_laplace_1d(
     variance: float = 1.0, c: ArrayLike = 0.0,
 ) -> FactorFit:
     s, a = contrast_data(S2, r)
-    return _fit_factor(s.ravel(), a.ravel(), phi, mean, variance, c)
+    return _fit_factor(s.ravel(), a.ravel(), phi, mean, variance, c)[0]
+
+
+def fit_gamma_laplace_1d_skew(
+    S2: ArrayLike, r: ArrayLike, phi: ArrayLike = 1.0, mean: float = 0.0,
+    variance: float = 1.0, c: ArrayLike = 0.0,
+) -> tuple[FactorFit, float]:
+    """Return the original fit and corrected coefficient using Cov(beta, g) = variance * phi."""
+    s, a = contrast_data(S2, r)
+    factor, fit, x = _fit_factor(s.ravel(), a.ravel(), phi, mean, variance, c)
+    beta, _ = fit.predict_skew(mean, variance * x[None, :], variance)
+    return factor, float(beta[0])
 
 
 def _fit_factor(
     s: Array, a: Array, phi: ArrayLike, mean: float, variance: float, c: ArrayLike
-) -> FactorFit:
+) -> tuple[FactorFit, LaplaceFit, Array]:
     if not (0 < variance < np.inf):
         raise ValueError("variance must be positive and finite")
     x = _vector(phi, s.size)
@@ -312,7 +350,7 @@ def _fit_factor(
     fit = _solve_sites(s, a, m, variance * np.outer(x, x))
     mode = mean + variance * (x @ fit.alpha)
     var = 1 / (1 / variance + np.sum((fit._sqrt_w * x) ** 2))
-    return FactorFit(float(mode), float(var), fit.log_Z)
+    return FactorFit(float(mode), float(var), fit.log_Z), fit, x
 
 
 def fit_joint_normal_gamma_1d(
@@ -321,7 +359,7 @@ def fit_joint_normal_gamma_1d(
 ) -> FactorFit:
     ybar, Q, r = replication_contrasts(Y)
     s = Q / r + (ybar - _vector(f, len(r))) ** 2
-    return _fit_factor(s, r / 2, phi, mean, variance, c)
+    return _fit_factor(s, r / 2, phi, mean, variance, c)[0]
 
 
 @dataclass(frozen=True)

@@ -200,11 +200,20 @@ def spectral_kernel(
     """
     x, y = np.asarray(X, dtype=float), np.asarray(Y, dtype=float)
     weights = spectral_weights(x.shape[1], control, decay, seed)
-    if not 0 <= main_fraction <= 1:
-        raise ValueError("Main fraction must lie in [0, 1]")
     if control not in RAW_CONTROLS:
         x = dct(x, type=2, axis=1, norm="ortho")
         y = dct(y, type=2, axis=1, norm="ortho")
+    kernel = weighted_spectral_kernel(x, y, weights, main_fraction, lengthscale)
+    if control == "raw_oak_depnorm":
+        kernel /= raw_oak_deployment_variance(x.shape[1], main_fraction, lengthscale)
+    return kernel
+
+
+def weighted_spectral_kernel(x: Array, y: Array, weights: Array,
+                             main_fraction: float = 0.5, lengthscale: float = 1.0) -> Array:
+    """Apply the same OAK spectrum in any supplied final coordinate system."""
+    if not 0 <= main_fraction <= 1:
+        raise ValueError("Main fraction must lie in [0, 1]")
     pair_mass = pair_integral(weights)
     if not pair_mass and main_fraction < 1:
         raise ValueError("Pair variance requires at least two nonzero loadings")
@@ -213,7 +222,4 @@ def spectral_kernel(
         x, y, main_fraction * weights, weights, pair_scale,
         measure="uniform_cube", lengthscale=lengthscale,
     )
-    kernel = main + pairs
-    if control == "raw_oak_depnorm":
-        kernel /= raw_oak_deployment_variance(x.shape[1], main_fraction, lengthscale)
-    return kernel
+    return main + pairs

@@ -176,7 +176,9 @@ def _evaluate(src: SourceArchive, target: Target, surface: Surface, L: float,
               oracle: Mask) -> tuple[dict, dict[str, Float]]:
     pred, seq, info = _predict(src, target, L, oracle)
     truth = surface(target.X)
-    info["protected"] = {m: v.diagnostics(truth, target.Y.shape[1]) for m, v in seq.items()}
+    info["protected"] = {
+        m: v.diagnostics(truth, target.Y.shape[1], legacy_zero_floor=True) for m, v in seq.items()
+    }
     _record_losses(info, pred, surface(target.test[:N_EVAL]), L)
     return info, pred
 
@@ -237,14 +239,20 @@ def _screen_diagnostics(src: SourceArchive, count: int, pair_shift: int = 0) -> 
     return dict(screen_recall=recall, screen_ranks=ranks)
 
 
-def _partial(block: int, smoke: bool) -> Iterator[dict]:
+def _partial_tasks(source: Generator, count: int, random_signs: bool) -> list[Task]:
+    tasks = []
+    for _ in range(M):
+        signs = source.choice([-1., 1.], count) if random_signs else np.ones(count)
+        tasks.append(_source(source, 100, lambda X: _effects(X, 1, signs)))
+    return tasks
+
+
+def _partial_cases(block: int) -> Iterator[tuple[SourceArchive, Target, Surface, Mask, dict]]:
+    """Yield the Phase-0 inputs independently of which predictors are replayed."""
     for j, regime in enumerate(REGIMES):
         source, design, noise, panel, _ = _streams(EXPERIMENTS[1], block, j)
         count = 3 if j >= 2 else 2
-        tasks = []
-        for _ in range(M):
-            signs = source.choice([-1., 1.], count) if j == 2 else np.ones(count)
-            tasks.append(_source(source, 100, lambda X: _effects(X, 1, signs)))
+        tasks = _partial_tasks(source, count, j == 2)
         src = fit_source_archive(tasks)
         screen = _screen_diagnostics(src, count, pair_shift=10 if j == 3 else 0)
         main = -1 if j == 1 else 1
@@ -252,7 +260,7 @@ def _partial(block: int, smoke: bool) -> Iterator[dict]:
         mask = (("signed", "structure"), ("structure", "signed"),
                 ("signed", "structure"), ("signed", "cold"))[j]
 
-        def surface(X):
+        def surface(X, j=j, main=main, pairs=pairs):
             if j == 3:
                 # Keep all three mains and move the three pairs, preserving energy.
                 return 0.15 * X[:, :3].sum(axis=1) + _effects(X, 0, pairs, shift=10)
@@ -261,11 +269,16 @@ def _partial(block: int, smoke: bool) -> Iterator[dict]:
         for N, r in BUDGETS:
             X = cube(design, N, 100)
             target = Target(X, _raw(noise, surface(X), r), cube(panel, N_EVAL, 100))
-            row, _ = _evaluate(src, target, surface, 2.4, mask)
-            yield dict(cell=dict(regime=regime, N=N, r=r), archive_hash=_digest(tasks),
-                       **screen, **row)
-            if smoke:
-                return
+            meta = dict(cell=dict(regime=regime, N=N, r=r), archive_hash=_digest(tasks), **screen)
+            yield src, target, surface, mask, meta
+
+
+def _partial(block: int, smoke: bool) -> Iterator[dict]:
+    for src, target, surface, mask, meta in _partial_cases(block):
+        row, _ = _evaluate(src, target, surface, 2.4, mask)
+        yield dict(**meta, **row)
+        if smoke:
+            return
 
 
 def _allocation(block: int, smoke: bool) -> Iterator[dict]:
@@ -332,7 +345,7 @@ def _spectral(block: int) -> Iterator[dict]:
         yield row
 
 
-def _var_regret(pred: dict[str, Float], target: Target, g: Float, f: Float) -> dict:
+def _var_decisions(pred: dict[str, Float], target: Target, f: Float) -> dict:
     """Share each menu mean across methods. Only the oracle sees the true mean."""
     X, menu = target.X, target.test[-MENU:]
     y = target.Y.mean(axis=1)
@@ -346,16 +359,45 @@ def _var_regret(pred: dict[str, Float], target: Target, g: Float, f: Float) -> d
     known = np.column_stack([np.ones(MENU), menu[:, -2:]]) @ np.linalg.solve(
         A.T @ A + np.eye(3), A.T @ y)
     means = dict(zip(MEAN_MODELS, (full, known, f)))
-    cost = f + 1.64485 * np.exp(g / 2)
     result = {}
     for name, estimate in pred.items():
         premium = 1.64485 * np.exp(estimate[-MENU:] / 2)
-        result[name] = {key: float(cost[np.argmin(mu + premium)] - cost.min())
-                        for key, mu in means.items()}
+        result[name] = {key: int(np.argmin(mu + premium)) for key, mu in means.items()}
     return result
 
 
-def _contamination(block: int) -> Iterator[dict]:
+def _var_regret(pred: dict[str, Float], target: Target, g: Float, f: Float) -> dict:
+    decisions = _var_decisions(pred, target, f)
+    cost = f + 1.64485 * np.exp(g / 2)
+    return {name: {key: float(cost[index] - cost.min()) for key, index in choices.items()}
+            for name, choices in decisions.items()}
+
+
+def _contamination_tasks(source: Generator, kind: str, rho: float) -> list[Task]:
+    """Preserve the Phase-0 corruption ordering, random draws and final shuffle."""
+    def clean(X):
+        return _effects(X, 1, np.ones(2))
+
+    tasks = []
+    for s in range(M):
+        if s >= int(M * rho):
+            surface = clean
+        elif kind == "coherent_adversarial":
+            surface = lambda X: -clean(X)
+        elif kind == "wrong_support":
+            surface = lambda X: _effects(X, 1, np.ones(2), shift=10)
+        elif kind == "indep_sign_flip":
+            polarities = source.choice([-1., 1.], 5)
+            surface = lambda X: (0.15 * X[:, :3] @ polarities[:3]
+                                 + 0.25 * (X[:, 3:7:2] * X[:, 4:7:2]) @ polarities[3:])
+        else:
+            surface = lambda X: source.normal(0, 1.0, size=len(X))
+        tasks.append(_source(source, 100, surface))
+    source.shuffle(tasks)
+    return tasks
+
+
+def _contamination_cases(block: int) -> Iterator[tuple[SourceArchive, Target, Surface, Mask, dict, Float]]:
     N, r, d = 16, 2, 100
 
     def clean(X):
@@ -372,30 +414,20 @@ def _contamination(block: int) -> Iterator[dict]:
     target = Target(X, _raw(noise, clean(X), r, f(X)), test)
     for index, (kind, rho) in enumerate((k, p) for k in CONTAMINATION for p in RATES):
         source, *_ = _streams(EXPERIMENTS[3], block, index + 1)
-        tasks = []
-        for s in range(M):
-            if s >= int(M * rho):
-                surface = clean
-            elif kind == "coherent_adversarial":
-                surface = lambda X: -clean(X)
-            elif kind == "wrong_support":
-                surface = lambda X: _effects(X, 1, np.ones(2), shift=10)
-            elif kind == "indep_sign_flip":
-                polarities = source.choice([-1., 1.], 5)
-                surface = lambda X: (0.15 * X[:, :3] @ polarities[:3]
-                                     + 0.25 * (X[:, 3:7:2] * X[:, 4:7:2]) @ polarities[3:])
-            else:
-                surface = lambda X: source.normal(0, 1.0, size=len(X))
-            tasks.append(_source(source, d, surface))
-        source.shuffle(tasks)
+        tasks = _contamination_tasks(source, kind, rho)
         src = fit_source_archive(tasks)
         state = ("signed" if not rho else
                  "structure" if kind in ("indep_sign_flip", "coherent_adversarial") else "cold")
-        row, pred = _evaluate(src, target, clean, 1.9, (state, state))
-        row.update(_screen_diagnostics(src, 2))
-        row["regret"] = _var_regret(pred, target, clean(candidates), f(candidates))
-        yield dict(cell=dict(part="contamination", kind=kind, rho=rho, N=N, r=r),
-                   archive_hash=_digest(tasks), **row)
+        meta = dict(cell=dict(part="contamination", kind=kind, rho=rho, N=N, r=r),
+                    archive_hash=_digest(tasks), **_screen_diagnostics(src, 2))
+        yield src, target, clean, (state, state), meta, f(candidates)
+
+
+def _contamination(block: int) -> Iterator[dict]:
+    for src, target, clean, mask, meta, mean in _contamination_cases(block):
+        row, pred = _evaluate(src, target, clean, 1.9, mask)
+        row["regret"] = _var_regret(pred, target, clean(target.test[-MENU:]), mean)
+        yield dict(**meta, **row)
 
 
 def run_block(experiment: str, block: int, smoke: bool = False) -> list[dict]:
