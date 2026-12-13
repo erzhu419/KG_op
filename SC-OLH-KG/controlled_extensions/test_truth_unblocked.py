@@ -39,8 +39,8 @@ def allocation(total, start, end, workers):
 class Problem:
     """Counter semantics of the sealed simulator, with no simulation."""
 
-    def __init__(self, cell, calls):
-        self.cell, self.calls = cell, calls
+    def __init__(self, cell, calls, measurements):
+        self.cell, self.calls, self.measurements = cell, calls, measurements
         self.search_calls = self.verification_calls = self.audit_calls = 0
         self.attempted_calls = {}
 
@@ -48,28 +48,32 @@ class Problem:
         return anchor_policy(self.cell)
 
     def audit_ground_truth(self, x, *, n_eval, seed, split):
-        self.calls.append((w.audit_request(self.cell, x, split)["key"], seed, n_eval))
+        key = w.audit_request(self.cell, x, split)["key"]
+        self.calls.append((key, seed, n_eval))
         self.audit_calls += n_eval
         self.attempted_calls["audit"] = self.audit_calls
-        return h._measure(n_eval, split, 2., .02)
+        return h._measure(n_eval, split, *self.measurements.get(key, (2., .02)))
 
 
 class Campaign(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        self.base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.base = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "campaign"
+        self.base.mkdir()
         self.run_root = self.base / "run"
         self.out = self.base / "truth_resolved"
         self.index = self.base / "history/historical.json"
         self.index.parent.mkdir()
         self.calls = []
+        self.measurements = {}
         rosters = {c.META: (GRID, GRID2), c.FAC: (FAC,)}
         for obj, name, value in (
             (e, "CAMPAIGN", self.base), (e, "_runtime", lambda: {}),
             (e, "_scheduled", lambda: dict(node="node001", task="synthetic")),
             (e, "_plan_b", lambda: True), (h, "_accept", lambda doc: None),
-            (w.a, "_guard", lambda: None), (w, "_problem", lambda cell, pb: Problem(cell, self.calls)),
+            (w.a, "_guard", lambda: None),
+            (w, "_problem", lambda cell, pb: Problem(cell, self.calls, self.measurements)),
             (c, "cells", rosters.__getitem__), (c, "check_roster", lambda group, cells: None),
             (c, "ARCHIVES", {GRID.family: "stub"}), (c, "STRUCTURE", c.STRUCTURE[:2]),
             (c, "FALLBACK", c.FALLBACK[:1]), (t, "_release", lambda: None),
@@ -121,7 +125,20 @@ class Campaign(unittest.TestCase):
                 parent = source.seal(stage, parent)["seal"]
         self.parent = parent
         self.args = self.run_root, self.run_sha, self.parent, self.out
-        self.db = t.TruthStore(*self.args)
+        arms = ("NoWhitening", "Unary36")
+        self.amendment = dict(
+            t.AMENDMENT, run_sha=self.run_sha, verification_seal=self.parent,
+            historical_index_sha=pin, audit_index_sha=digest, non_anchor=7, brand_new=2,
+            corroborated_historical=2, quarantined_cache_miss=3, quarantined_streams=3, fresh=5,
+            logical_draws=100000, physical_draws_min=28000, physical_draws_max=28000,
+            quarantined_draws=dict(operating=10000, law=8000),
+            quarantined_profile=(
+                (FAC.family, ("SingleSharedFallback-Trace",), "audit", ("deployed",), 2000),
+                (GRID.family, arms, "audit", ("deployed",), 8000),
+                (GRID.family, arms, "verification", ("law",), 8000),
+            ),
+        )
+        self.db = t.TruthStore(*self.args, amendment=self.amendment)
         self.before = snapshot(self.run_root, self.index.parent)
         self.indices = list(range(5))
         self.key = w.audit_request(GRID, POINTS[1], "audit")["key"]
@@ -131,6 +148,92 @@ class Campaign(unittest.TestCase):
         self.db.describe()
         self.db.run(self.indices)
         return self.db.seal()
+
+    @contextlib.contextmanager
+    def matching_analysis(self):
+        """Verify real tiny receipts, stubbing only the full panel size and inference."""
+        self.measurements[self.key] = (5., .1)
+        seal = self.full()["truth_seal"]
+        completed = a._completed
+
+        def tiny_panel(db, digest):
+            rows, costs = completed(db, digest)
+            costs["stages"]["source_fit"]["attempts"] = 16
+            return rows + [None] * (784 - len(rows)), costs
+
+        with (patch.object(a, "_completed", side_effect=tiny_panel),
+              patch.object(a, "_history", return_value=([None]*708, {})),
+              patch.object(a, "_source_charges", return_value={}),
+              patch.object(a, "_report", return_value={}) as report):
+            yield seal, report
+
+    def test_amendment_required_by_default_and_cli_for_all_commands(self):
+        with self.assertRaisesRegex(ValueError, "run_sha"):
+            t.TruthStore(*self.args)
+        for action, extra in (("describe", []), ("run", ["--indices", "0"]), ("status", []), ("seal", []),
+                              ("analyze", ["--truth-seal", "x", "--output", "file"])):
+            argv = [action, "--run-root", str(self.run_root), "--out-root", str(self.out),
+                    "--run-sha", self.run_sha, "--verification-seal", self.parent, *extra]
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "run_sha"):
+                t.main(argv)
+            with patch.object(t, "AMENDMENT", None), self.assertRaisesRegex(ValueError, "amendment"):
+                t.main(argv)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.calls)
+
+    def test_amendment_rejects_identity_or_tolerance_drift(self):
+        changes = dict.fromkeys(("release_sha256", "run_sha", "verification_seal",
+                                 "historical_index_sha", "audit_index_sha"), "f"*64)
+        changes.update(id="other", float_abs_tol=1e-6)
+        for field, value in changes.items():
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                t.TruthStore(*self.args, amendment=dict(self.amendment, **{field: value}))
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.calls)
+
+    def test_amendment_rejects_each_inventory_mismatch_before_publication(self):
+        changes = {k: self.amendment[k] + 1 for k in (
+            "non_anchor", "brand_new", "corroborated_historical", "quarantined_cache_miss",
+            "quarantined_streams", "fresh", "logical_draws")}
+        profile = json.loads(e._json(self.amendment["quarantined_profile"]))
+        profile[1][3].append("primary")
+        changes.update(physical_draws_min=28001, physical_draws_max=27999,
+                       quarantined_draws=dict(operating=8000, law=10000), quarantined_profile=profile)
+        for field, value in changes.items():
+            db = t.TruthStore(*self.args, amendment=dict(self.amendment, **{field: value}))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Amendment"):
+                db.describe()
+            self.assertFalse(self.out.exists())
+        self.assertFalse(self.calls)
+
+    def test_inventory_aggregates_all_roles_for_a_shared_key(self):
+        verified_keys = w.verified_keys
+
+        def shared(cell, arm, payload):
+            keys = verified_keys(cell, arm, payload)
+            if cell == GRID and arm == "Unary36":
+                keys = dict(keys, primary=keys["deployed"])
+            return keys
+
+        amendment = json.loads(e._json(self.amendment))
+        amendment["quarantined_profile"][1][3].append("primary")
+        db = t.TruthStore(*self.args, amendment=amendment)
+        with patch.object(w, "verified_keys", side_effect=shared):
+            inventory, _ = db._inventory(db.source._parents("truth", self.parent))
+        self.assertEqual(inventory["quarantined_profile"], amendment["quarantined_profile"])
+        self.assertEqual(inventory["quarantined_draws"], amendment["quarantined_draws"])
+
+    def test_dispatch_rechecks_amendment_on_rehashed_preflight(self):
+        self.db.describe()
+        manifest, marker = self.out / "manifest.json", self.out / "ready.json"
+        doc = json.loads(manifest.read_bytes())
+        doc["inventory"]["fresh"] += 1
+        manifest.write_bytes(e._json(doc))
+        ready = json.loads(marker.read_bytes())
+        marker.write_bytes(e._json(dict(ready, manifest_sha256=e._hash(manifest))))
+        with self.assertRaisesRegex(ValueError, "fresh"):
+            self.db.run([0])
+        self.assertFalse(self.calls)
 
     def test_describe_verified_inventory_idempotent_and_read_only(self):
         with self.assertRaisesRegex(ValueError, "quarantined"):
@@ -143,6 +246,14 @@ class Campaign(unittest.TestCase):
                                           "quarantined_cache_miss", "fresh", "quarantined_streams")],
                          [3, 7, 2, 2, 3, 5, 3])
         self.assertEqual(inv["projected_physical"], dict(operating=20000, law=8000, total=28000))
+        self.assertEqual(inv["logical_draws"], 100000)
+        self.assertEqual(inv["quarantined_draws"], dict(operating=10000, law=8000))
+        self.assertEqual(inv["quarantined_profile"], json.loads(e._json(self.amendment["quarantined_profile"])))
+        manifest = json.loads((self.out / "manifest.json").read_bytes())
+        self.assertEqual(manifest["inventory"], inv)
+        self.assertEqual(manifest["amendment_id"], self.amendment["id"])
+        self.assertEqual(manifest["amendment_sha256"], e._sha(e._json(self.amendment)))
+        self.assertEqual(manifest["audit_index_sha"], self.amendment["audit_index_sha"])
         self.assertEqual(report["pending"], self.indices)
         self.assertFalse(self.calls)
         self.assertEqual(self.db.describe(), report)
@@ -175,17 +286,25 @@ class Campaign(unittest.TestCase):
         self.assertEqual(len({key for key, _, _ in self.calls}), 5)
         self.assertIn((self.law_key, GRID.audit_seed+500009, 8000), self.calls)
         records = json.loads(c.checked(self.out / t.RECONCILIATION, summary["reconciliation_sha256"]))
-        self.assertEqual(records["exact_matches"], 1)
+        self.assertEqual(records["comparable_exact_matches"], 2)
+        self.assertEqual(records["comparable_within_tolerance"], 2)
+        self.assertEqual(records["not_comparable_objective_count"], 1)
+        self.assertEqual(records["material_discrepancies"], 1)
+        self.assertIs(records["gate_passed"], False)
+        self.assertEqual(records["tolerance_policy"],
+                         dict(float_abs_tol=1e-12, int_exact=True, class_exact=True,
+                              missing_grid_law_objective="not_comparable"))
         by_key = {r["key"]: r for r in records["records"]}
         op, law = by_key[self.key], by_key[self.law_key]
         self.assertEqual(op["indices"], [0, 1])
-        self.assertEqual((op["obj_diff"], op["count_diff"], op["exact_match"]), (-3., -640, False))
+        self.assertEqual((op["obj_diff"], op["count_diff"], op["comparable_exact_match"]), (-3., -640, False))
         self.assertAlmostEqual(op["prob_diff"], -.08)
         self.assertFalse(op["matches"]["safety_audit_class"])
         self.assertIsNone(law["historical"]["mc_objective_mean"])
         self.assertIsNone(law["obj_diff"])
         self.assertEqual(law["fresh"]["mc_objective_mean"], 2.)
-        self.assertFalse(law["exact_match"])
+        self.assertTrue(op["material_discrepancy"])
+        self.assertTrue(law["comparable_exact_match"])
         self.assertTrue(law["matches"]["mc_violation_prob"])
         slot = self.out / "audits" / self.key
         meta = json.loads((slot / "complete.json").read_bytes())
@@ -194,6 +313,50 @@ class Campaign(unittest.TestCase):
         self.assertIs(meta["quarantined_cache_miss"], True)
         self.assertTrue(t._witness(slot))
         self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_material_discrepancy_seals_receipts_but_withholds_inference(self):
+        summary = self.full()
+        self.assertEqual(summary["records"], 5)
+        self.assertEqual(summary["physical"], e._sum([dict(operating=20000, law=8000)]))
+        self.assertEqual(e._digest(json.loads((self.out / "seal.json").read_bytes())), summary["truth_seal"])
+        records = json.loads(c.checked(self.out / t.RECONCILIATION, summary["reconciliation_sha256"]))
+        self.assertEqual(records["material_discrepancies"], 1)
+        self.assertFalse(records["gate_passed"])
+        self.assertEqual([r["obj_diff"] for r in records["records"] if r["material_discrepancy"]], [-3.])
+        before = snapshot(self.out)
+        output = self.out / "diagnostics.json"
+        with (patch.object(a, "_history") as history, patch.object(a, "_report") as report,
+              self.assertRaisesRegex(ValueError, "official Holm inference withheld")):
+            self.db.analyze(summary["truth_seal"], output)
+        history.assert_not_called()
+        report.assert_not_called()
+        self.assertFalse(output.exists())
+        self.assertEqual(snapshot(self.out), before)
+        self.assertEqual(self.db.seal(), summary)
+        self.assertEqual(len(self.calls), 5)
+
+    def test_missing_grid_law_objective_is_not_comparable_and_allows_analysis(self):
+        output = self.out / "diagnostics.json"
+        with self.matching_analysis() as (seal, report):
+            summary = self.db.analyze(seal, output)
+            report.assert_called_once()
+        result = json.loads(c.checked(output, summary["report_sha256"]))
+        records = result["quarantined_reconciliation"]
+        self.assertEqual(records, json.loads((self.out / t.RECONCILIATION).read_bytes()))
+        self.assertTrue(records["gate_passed"])
+        self.assertEqual(records["material_discrepancies"], 0)
+        self.assertEqual(records["comparable_exact_matches"], 3)
+        self.assertEqual(records["comparable_within_tolerance"], 3)
+        self.assertEqual(records["not_comparable_objective_count"], 1)
+        law = next(r for r in records["records"] if r["key"] == self.law_key)
+        self.assertEqual(law["not_comparable_fields"], ["mc_objective_mean"])
+        self.assertEqual(law["comparable_fields"], ["mc_violation_prob", "mc_violation_count", "safety_audit_class"])
+        self.assertIsNone(law["matches"]["mc_objective_mean"])
+        self.assertIsNone(law["within_tolerance"]["mc_objective_mean"])
+        self.assertTrue(law["historical_objective_missing"])
+        self.assertTrue(law["comparable_exact_match"])
+        self.assertTrue(law["comparable_within_tolerance"])
+        self.assertFalse(law["material_discrepancy"])
 
     def test_sealed_replay_reads_and_decodes_once_but_checks_every_row(self):
         self.full()
@@ -239,8 +402,8 @@ class Campaign(unittest.TestCase):
         for root in (self.run_root, self.index.parent, self.base, alias / "sub",
                      self.run_root / "truth", self.index.parent / "x", self.base / "dispatch/x",
                      self.base / "preflight-attempts/x", self.base / "pretruth_report_v1/x"):
-            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "overlap"):
-                t.TruthStore(*self.args[:3], root)
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "overlap|Indirect"):
+                t.TruthStore(*self.args[:3], root, amendment=self.amendment)
         self.out.mkdir()
         (self.out / "items").symlink_to(self.run_root)
         with self.assertRaisesRegex(ValueError, "Indirect"):
@@ -263,18 +426,102 @@ class Campaign(unittest.TestCase):
         parent_alias.symlink_to(self.base)
         for root in (alias, parent_alias / self.out.name):
             with self.subTest(root=root), self.assertRaisesRegex(ValueError, "Indirect"):
-                t.TruthStore(*self.args[:3], root)
+                t.TruthStore(*self.args[:3], root, amendment=self.amendment)
         for name in ("dispatch", "preflight-attempts", "pretruth_report_v1", "truth_resolved"):
             path = self.base / name
             path.symlink_to(other)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Indirect"):
-                t.TruthStore(*self.args)
+                t.TruthStore(*self.args, amendment=self.amendment)
             if path == self.out:
                 with self.assertRaisesRegex(ValueError, "Indirect"):
-                    t.TruthStore(*self.args[:3], other)
+                    t.TruthStore(*self.args[:3], other, amendment=self.amendment)
             path.unlink()
         self.assertFalse(list(other.iterdir()))
         self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_destination_compares_to_literal_sibling_during_resolution(self):
+        other = self.base / "alternate"
+        other.mkdir()
+        resolve = Path.resolve
+
+        def swap_on_resolve(path, *args, **kwargs):
+            if path == self.out and not path.is_symlink():
+                path.symlink_to(other)
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", swap_on_resolve), self.assertRaisesRegex(ValueError, "truth_resolved"):
+            t.TruthStore(*self.args, amendment=self.amendment)
+        self.assertEqual(list(other.iterdir()), [])
+        self.assertFalse(self.calls)
+
+    def test_preflight_never_follows_output_swap_during_inventory(self):
+        original = self.run_root / "truth"
+        inventory = self.db._inventory
+
+        def swap(parents):
+            result = inventory(parents)
+            self.out.symlink_to(original)
+            return result
+
+        with patch.object(self.db, "_inventory", side_effect=swap), self.assertRaises(OSError) as error:
+            self.db.describe()
+        self.assertIn(error.exception.errno, (errno.ENOTDIR, errno.ELOOP))
+        self.assertEqual(list(original.iterdir()), [])
+        self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+        self.assertFalse(self.calls)
+
+    def test_preflight_publication_stays_in_open_directory_during_link(self):
+        original = self.base / "original"
+        protected = self.run_root / "truth"
+        link = os.link
+
+        def swap(tmp, name, **kwargs):
+            if name == "manifest.json":
+                self.out.rename(original)
+                self.out.symlink_to(protected)
+            return link(tmp, name, **kwargs)
+
+        with patch.object(os, "link", side_effect=swap), self.assertRaisesRegex(ValueError, "Indirect"):
+            self.db.describe()
+        self.assertEqual({p.name for p in original.iterdir()}, {"manifest.json", "items", "audits"})
+        self.assertEqual(list(protected.iterdir()), [])
+        self.assertFalse(self.calls)
+
+    def test_output_open_rejects_replaced_registered_run_or_campaign(self):
+        for path in (self.run_root, self.base):
+            original = path.with_name("original")
+            path.rename(original)
+            self.run_root.mkdir(parents=True)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "registered"):
+                self.db._open_out_dir(create=True)
+            self.assertFalse(self.out.exists())
+            self.run_root.rmdir()
+            if path == self.base:
+                self.base.rmdir()
+            original.rename(path)
+
+    def test_competing_original_claims_rejected_at_every_barrier(self):
+        self.db.describe()
+        output = self.out / "diagnostics.json"
+        for name in ("truth", "audits"):
+            original = self.run_root / name
+            claim = original / "claim"
+            claim.touch()
+            for operation in (self.db.describe, self.db._ready, lambda: self.db.run([0]), self.db.seal,
+                              lambda: self.db.analyze("a"*64, output)):
+                with self.subTest(name=name, operation=operation), self.assertRaisesRegex(ValueError, f"run/{name}"):
+                    operation()
+            claim.unlink()
+            saved = self.base / name
+            original.rename(saved)
+            original.symlink_to(saved)
+            with self.assertRaisesRegex(ValueError, f"Indirect original {name}"):
+                self.db.describe()
+            original.unlink()
+            saved.rename(original)
+        self.assertEqual(list((self.out / "items").iterdir()), [])
+        self.assertFalse(self.calls)
+        self.assertFalse(output.exists())
 
     def test_diagnostics_reject_nested_symlinked_and_reserved_paths_before_reduction(self):
         self.out.mkdir()
@@ -301,18 +548,55 @@ class Campaign(unittest.TestCase):
 
         def swap_after_open(path, flags, *args, **kwargs):
             fd = real_open(path, flags, *args, **kwargs)
-            if path == self.out:
+            if path == self.out.name and kwargs.get("dir_fd") is not None:
                 self.out.rename(original)
                 self.out.symlink_to(self.run_root)
             return fd
 
-        with patch.object(os, "open", side_effect=swap_after_open):
-            self.db._publish_diagnostics(output, b"{}")
+        with patch.object(os, "open", side_effect=swap_after_open), contextlib.ExitStack() as stack:
+            dfd = self.db._open_out_dir()
+            stack.callback(os.close, dfd)
+            t._publish_at(dfd, output.name, b"{}", prefix=".diagnostics-")
         self.assertEqual(list(original.iterdir()), [original / output.name])
         self.assertEqual((original / output.name).read_bytes(), b"{}")
         with self.assertRaises(OSError):
-            self.db._publish_diagnostics(output, b"{}")
+            self.db._open_out_dir()
         self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_diagnostics_keep_original_descriptor_across_campaign_swap_during_reduction(self):
+        original = self.base.with_name("original")
+        output = self.out / "diagnostics.json"
+        with self.matching_analysis() as (seal, _):
+            completed = a._completed
+
+            def swap(*args):
+                result = completed(*args)
+                self.base.rename(original)
+                self.out.mkdir(parents=True)
+                return result
+
+            with patch.object(a, "_completed", side_effect=swap):
+                summary = self.db.analyze(seal, output)
+        actual = original / self.out.name / output.name
+        self.assertEqual(e._hash(actual), summary["report_sha256"])
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_stop_in_retained_directory_blocks_diagnostics_after_swap(self):
+        original = self.base.with_name("original")
+        output = self.out / "diagnostics.json"
+
+        def swap(*args):
+            self.base.rename(original)
+            self.out.mkdir(parents=True)
+            (original / self.out.name / "STOP").touch()
+            return {}
+
+        with self.matching_analysis() as (seal, report):
+            report.side_effect = swap
+            with self.assertRaisesRegex(ValueError, "stopped"):
+                self.db.analyze(seal, output)
+        self.assertFalse((original / self.out.name / output.name).exists())
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_diagnostics_replay_refuses_leaf_symlink_inserted_at_link_time(self):
         self.out.mkdir()
@@ -325,14 +609,33 @@ class Campaign(unittest.TestCase):
             output.symlink_to(target)
             return real_link(*args, **kwargs)
 
-        with patch.object(os, "link", side_effect=insert_link), self.assertRaises(OSError) as error:
-            self.db._publish_diagnostics(output, b"{}")
+        with contextlib.ExitStack() as stack:
+            dfd = self.db._open_out_dir()
+            stack.callback(os.close, dfd)
+            with patch.object(os, "link", side_effect=insert_link), self.assertRaises(OSError) as error:
+                t._publish_at(dfd, output.name, b"{}", prefix=".diagnostics-")
         self.assertEqual(error.exception.errno, errno.ELOOP)
         self.assertEqual(list(self.out.iterdir()), [output])
         self.assertTrue(output.is_symlink())
 
+    def test_diagnostics_replay_rejects_prefilled_fifo_before_read(self):
+        self.out.mkdir()
+        output = self.out / "diagnostics.json"
+        raw = b'{"status":"complete"}'
+        os.mkfifo(output)
+        with contextlib.ExitStack() as stack:
+            writer = os.open(output, os.O_RDWR | os.O_NONBLOCK)
+            stack.callback(os.close, writer)
+            os.write(writer, raw)
+            dfd = self.db._open_out_dir()
+            stack.callback(os.close, dfd)
+            with self.assertRaisesRegex(ValueError, "Non-regular file"):
+                t._publish_at(dfd, output.name, raw, prefix=".diagnostics-")
+            self.assertEqual(os.read(writer, len(raw)), raw)
+        self.assertEqual(list(self.out.iterdir()), [output])
+
     def test_no_draw_on_parent_preflight_or_anchor_drift(self):
-        wrong = t.TruthStore(self.run_root, self.run_sha, "b"*64, self.out)
+        wrong = t.TruthStore(self.run_root, self.run_sha, "b"*64, self.out, amendment=None)
         with self.assertRaises(ValueError):
             wrong.describe()
         with self.assertRaises(FileNotFoundError):
@@ -357,6 +660,28 @@ class Campaign(unittest.TestCase):
             self.assertFalse(original.exists())
             lost.rename(original)
         self.assertEqual(len(self.calls), 2)
+
+    def test_partial_preflight_never_recreates_missing_tree_over_claims(self):
+        self.db.describe()
+        (self.out / "ready.json").rename(self.base / "marker")
+        (self.out / "items").rmdir()
+        (self.out / "audits/claim").touch()
+        with self.assertRaisesRegex(ValueError, "existing claims"):
+            self.db.describe()
+        self.assertFalse((self.out / "items").exists())
+        self.assertFalse((self.out / "ready.json").exists())
+        self.assertFalse(self.calls)
+
+    def test_preflight_rejects_nonregular_manifest_or_marker(self):
+        self.db.describe()
+        for name in ("manifest.json", "ready.json"):
+            path, saved = self.out / name, self.base / name
+            path.rename(saved)
+            os.mkfifo(path)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Non-regular file"):
+                self.db.run([0])
+            saved.replace(path)
+        self.assertFalse(self.calls)
 
     def test_interrupted_grid_call_keeps_journal_stop_and_reserve(self):
         self.db.describe()
@@ -391,9 +716,44 @@ class Campaign(unittest.TestCase):
         self.assertIsNone(state["physical_upper"])
         with self.assertRaisesRegex(ValueError, "Existing claim"):
             self.db.run([0])
-        with self.assertRaisesRegex(ValueError, "Unfinished"):
+        with self.assertRaisesRegex(ValueError, "stopped"):
             self.db.describe()
         self.assertEqual(len(self.calls), 2)
+
+    def test_unfinished_existing_claim_stops_sibling_shard_before_draws(self):
+        self.db.describe()
+        sibling = t.TruthStore(*self.args, amendment=self.amendment)
+        item = self.db._dir("truth", 0)
+        item.mkdir()
+        with allocation(5, 0, 1, 1), self.assertRaisesRegex(ValueError, "Existing claim"):
+            self.db.run(start=0, end=1, workers=1)
+        stop = json.loads((self.out / "STOP").read_bytes())
+        self.assertEqual(stop["kind"], "ExistingClaim")
+        self.assertEqual(stop["job"], self.db.jobs()[0])
+        self.assertEqual(stop["error"], "Existing claim. Never retry automatically")
+        self.assertGreater(stop["ended_ns"], 0)
+        self.assertTrue(sibling.status()["stopped"])
+        with allocation(5, 1, 2, 1), self.assertRaisesRegex(ValueError, "stopped"):
+            sibling.run(start=1, end=2, workers=1)
+        self.assertEqual(list(item.iterdir()), [])
+        self.assertFalse(sibling._dir("truth", 1).exists())
+        self.assertFalse(self.calls)
+
+    def test_concurrent_claim_at_mkdir_preserves_first_stop(self):
+        self.db.describe()
+        item = self.db._dir("truth", 0)
+        mkdir = Path.mkdir
+
+        def race(path, *args, **kwargs):
+            if path == item:
+                mkdir(path)
+                (self.out / "STOP").write_bytes(b"first failure")
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, "mkdir", race), self.assertRaisesRegex(ValueError, "Existing claim"):
+            self.db.run([0])
+        self.assertEqual((self.out / "STOP").read_bytes(), b"first failure")
+        self.assertFalse(self.calls)
 
     def test_sparse_recovery_checks_census_order_and_prior_hash(self):
         self.db.describe()
@@ -452,6 +812,7 @@ class Campaign(unittest.TestCase):
         def local_stub(fn, *args):
             self.assertIs(fn, t._shard)
             self.assertEqual(args[:4], self.args)
+            self.assertEqual(args[-1], self.amendment)
             result = fn(*args)
             return Mock(result=lambda: result)
 
@@ -464,6 +825,7 @@ class Campaign(unittest.TestCase):
         self.assertEqual(self.db.seal()["physical"]["operating"], 20000)
 
     def test_verify_recomputes_reconciliation_and_seal_before_analysis(self):
+        self.measurements[self.key] = (5., .1)
         digest = self.full()["truth_seal"]
         output = self.out / "diagnostics_resolved.json"
         with self.assertRaisesRegex(ValueError, "Untrusted"):
@@ -565,10 +927,11 @@ class Campaign(unittest.TestCase):
                         "--run-sha", self.run_sha, "--verification-seal", self.parent, *extra])
             return json.loads(stdout.getvalue())
 
-        self.assertEqual(cli("describe")["n_jobs"], 5)
-        self.assertEqual(cli("run", "--indices", "0,1,2,3,4")["completed"], self.indices)
-        self.assertEqual(cli("status")["complete"], self.indices)
-        self.assertEqual(cli("seal")["quarantined_evaluated"], 3)
+        with patch.object(t, "AMENDMENT", self.amendment):
+            self.assertEqual(cli("describe")["n_jobs"], 5)
+            self.assertEqual(cli("run", "--indices", "0,1,2,3,4")["completed"], self.indices)
+            self.assertEqual(cli("status")["complete"], self.indices)
+            self.assertEqual(cli("seal")["quarantined_evaluated"], 3)
 
 
 class SharedAudit(unittest.TestCase):
@@ -652,6 +1015,62 @@ class SharedAudit(unittest.TestCase):
         self.never.assert_not_called()
 
 
+class Protocol(unittest.TestCase):
+    def test_production_constants_match_truth_amendment_v1_and_published_profile(self):
+        # The frozen amendment specifies one entry per exceptional key, including duplicates.
+        evidence = c.ROOT / "controlled_evidence"
+        provenance = json.loads(c.checked(evidence / "provenance.json",
+            "f1540a7a4d79966561bfcb96330c380da6b281d884a4a8c596886a11dbb2f588"))
+        profile = tuple(sorted((row["domain"], (row["arm"],), row["split"],
+                                tuple(sorted(row["requested_for"])), row["draws"])
+                               for row in provenance["support"]))
+        self.assertEqual(t.QUARANTINED_PROFILE, profile)
+        self.assertEqual(t.RELEASE, e._hash(evidence / "server/release.sha256"))
+        self.assertEqual(t.RECONCILIATION_ABS_TOL, 1e-12)
+        self.assertEqual(t.AMENDMENT, dict(
+            id="TRUTH_AMENDMENT_V1",
+            release_sha256="e6bdf33701b97d43c9604bd2f6dcca7ed0d3f36ee9558836efd1cabe87760c41",
+            run_sha="b57e5607ced8134b421607c9fe65cf1ea1e5feac7def0273ccb4ff5301ce304a",
+            verification_seal="cf2f1e6664ee707f1977b11d8601db6c639b1fe93cb183a6998623067f73b2ce",
+            historical_index_sha="8f64f93938ceed8887b1b7618ee6d2ba551320c3ec4ec5b050362e3eb43c3f7f",
+            audit_index_sha="488362569e65a3b7c849c92718ca16adc669a9f2a316f6542a08f0c573c75e11",
+            non_anchor=1133, brand_new=1093, corroborated_historical=32, quarantined_cache_miss=8,
+            quarantined_streams=7, fresh=1101, logical_draws=3_894_000,
+            physical_draws_min=3_102_000, physical_draws_max=3_696_000,
+            quarantined_draws=dict(operating=20_000, law=8_000), quarantined_profile=profile,
+            float_abs_tol=1e-12,
+        ))
+
+    def test_float_tolerance_is_absolute_inclusive_and_logged_separately(self):
+        req = w.audit_request(GRID, POINTS[1], "audit")
+        old = h._measure(8000, "audit", 0., 0.)
+        for field in ("mc_objective_mean", "mc_violation_prob"):
+            for diff, within in ((1e-12, True), (1.01e-12, False)):
+                with self.subTest(field=field, diff=diff):
+                    row = t._compare(req, old, dict(old, **{field: diff}), [0])
+                    self.assertIs(row["matches"][field], False)
+                    self.assertIs(row["within_tolerance"][field], within)
+                    self.assertFalse(row["comparable_exact_match"])
+                    self.assertEqual(row["comparable_within_tolerance"], within)
+                    self.assertEqual(row["material_discrepancy"], not within)
+        large = dict(old, mc_objective_mean=1e9)
+        self.assertTrue(t._compare(req, large, dict(large, mc_objective_mean=1e9 + .001), [0])
+                        ["material_discrepancy"])
+        with self.assertRaisesRegex(ValueError, "operating objective"):
+            t._compare(req, dict(old, mc_objective_mean=None), old, [0])
+
+    def test_count_and_class_are_exact_even_for_missing_law_objective(self):
+        req = w.audit_request(GRID, POINTS[1], "verification")
+        old = h._measure(8000, "verification", None, .02)
+        fresh = h._measure(8000, "verification", 2., .02)
+        for field, value in (("mc_violation_count", 161), ("safety_audit_class", "different")):
+            with self.subTest(field=field):
+                row = t._compare(req, old, dict(fresh, **{field: value}), [0], abs_tol=2.)
+                self.assertIs(row["matches"][field], False)
+                self.assertIs(row["within_tolerance"][field], False)
+                self.assertTrue(row["material_discrepancy"])
+
+
 class Reduction(unittest.TestCase):
     def test_all_commands_guarded_before_open(self):
         with patch.object(e.socket, "gethostname", return_value="local"), patch.object(e, "Store") as store:
@@ -726,9 +1145,11 @@ class Reduction(unittest.TestCase):
                                      rosters=rosters, index_sha="a"*64, _live=lambda: None)
             stack.enter_context(patch.object(e, "Store", return_value=source))
             stack.enter_context(patch.object(e, "_scheduled"))
-            db = t.TruthStore(source.root, "b"*64, "c"*64, root/"truth_resolved")
+            source.root.mkdir()
+            db = t.TruthStore(source.root, "b"*64, "c"*64, root/"truth_resolved", amendment=None)
             db.root.mkdir()
-            db.reconciliation = dict(records=[dict(split="audit", n_eval=2000)])
+            db.reconciliation = dict(records=[dict(split="audit", n_eval=2000)],
+                                     gate_passed=True, material_discrepancies=0)
             stack.enter_context(patch.object(a, "_completed", side_effect=lambda *_: (new, deepcopy(costs))))
             stack.enter_context(patch.object(a, "_history", return_value=(history, {"prior": 1})))
             stack.enter_context(patch.object(a, "_source_charges", return_value={"source": 2}))

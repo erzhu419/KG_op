@@ -11,10 +11,12 @@ No attempt expires. An interrupted claim requires external reconciliation.
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import pickle
+import stat
 import time
 
 from . import analysis as a
@@ -28,6 +30,39 @@ COHORTS = {"structure": (688, 4_992_000), "facsize": (96, 384_000)}
 CAP = 5_376_000
 RELEASE = "e6bdf33701b97d43c9604bd2f6dcca7ed0d3f36ee9558836efd1cabe87760c41"
 RECONCILIATION = "quarantined_reconciliation.json"
+RECONCILIATION_ABS_TOL = 1e-12
+QUARANTINED_PROFILE = (
+    ("FACSIZE-Ext", ("SingleSharedFallback-Trace",), "audit", ("deployed",), 2000),
+    ("FACSIZE-Ext", ("SingleSharedFallback-Trace",), "audit", ("deployed", "primary"), 2000),
+    ("FACSIZE-Ext", ("SingleSharedFallback-Trace",), "audit", ("deployed", "primary"), 2000),
+    ("OPSD_EuroGrid", ("NoLowpass",), "audit", ("deployed", "primary"), 8000),
+    ("OPSD_EuroGrid", ("NoLowpass",), "verification", ("law",), 8000),
+    ("Traffic_Ingolstadt", ("NoLowpass",), "audit", ("primary",), 2000),
+    ("Traffic_Ingolstadt", ("NoWhitening",), "audit", ("primary",), 2000),
+    ("Traffic_Ingolstadt", ("Unary36",), "audit", ("deployed",), 2000),
+)
+AMENDMENT = dict(
+    id="TRUTH_AMENDMENT_V1",
+    release_sha256=RELEASE,
+    run_sha="b57e5607ced8134b421607c9fe65cf1ea1e5feac7def0273ccb4ff5301ce304a",
+    verification_seal="cf2f1e6664ee707f1977b11d8601db6c639b1fe93cb183a6998623067f73b2ce",
+    historical_index_sha="8f64f93938ceed8887b1b7618ee6d2ba551320c3ec4ec5b050362e3eb43c3f7f",
+    audit_index_sha="488362569e65a3b7c849c92718ca16adc669a9f2a316f6542a08f0c573c75e11",
+    non_anchor=1133,
+    brand_new=1093,
+    corroborated_historical=32,
+    quarantined_cache_miss=8,
+    quarantined_streams=7,
+    fresh=1101,
+    logical_draws=3_894_000,
+    physical_draws_min=3_102_000,
+    physical_draws_max=3_696_000,
+    quarantined_draws=dict(operating=20_000, law=8_000),
+    quarantined_profile=QUARANTINED_PROFILE,
+    float_abs_tol=RECONCILIATION_ABS_TOL,
+)
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def _release():
@@ -39,20 +74,56 @@ def _release():
 
 def _destination(path, source):
     campaign = source.root.parent
-    canonical = campaign / "truth_resolved"
+    _require(not campaign.is_symlink() and campaign == campaign.resolve(), "Indirect campaign directory")
+    expected = campaign / "truth_resolved"
     path = Path(path)
-    _require(not canonical.is_symlink() and not path.is_symlink(), "Indirect truth output directory")
-    expected = canonical.resolve()
-    root = path.resolve()
+    _require(not expected.is_symlink() and not path.is_symlink()
+             and not any(parent.is_symlink() for parent in path.parents), "Indirect truth output directory")
+    requested = path.resolve()
     for protected in (source.root, source.index.parent, campaign / "preflight-attempts",
                       campaign / "dispatch", campaign / "pretruth_report_v1"):
         _require(not protected.is_symlink(), f"Indirect protected directory {protected}")
         protected = protected.resolve()
-        _require(not root.is_relative_to(protected) and not protected.is_relative_to(root),
+        _require(all(not root.is_relative_to(protected) and not protected.is_relative_to(root)
+                     for root in (requested, expected)),
                  "Output overlaps a protected campaign directory")
-    _require(root == expected, "Use the unique campaign truth_resolved directory")
-    _require(not any(parent.is_symlink() for parent in path.parents), "Indirect truth output directory")
-    return root
+    _require(path.name == expected.name and path.parent.resolve() == campaign and requested == expected,
+             "Use the unique campaign truth_resolved directory")
+    return expected
+
+
+def _exists_at(dfd, name):
+    try:
+        os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _read_at(dfd, name, size=-1):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    try:
+        _require(stat.S_ISREG(os.fstat(fd).st_mode), f"Non-regular file {name}")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(size)
+    finally:
+        os.close(fd)
+
+
+def _publish_at(dfd, name, raw, *, prefix=".tmp-"):
+    """Publish once, checking replays and cleaning up in the same directory."""
+    with ExitStack() as stack:
+        tmp = f"{prefix}{os.urandom(16).hex()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        stack.callback(os.unlink, tmp, dir_fd=dfd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        except FileExistsError:
+            _require(_read_at(dfd, name, len(raw) + 1) == raw, f"Refusing to replace {name}")
 
 
 def _bucket(split):
@@ -144,15 +215,30 @@ class Attempt(e.Attempt):
         return value, hit
 
 
-def _compare(req, old, fresh, indices):
+def _compare(req, old, fresh, indices, *, abs_tol=RECONCILIATION_ABS_TOL):
     fields = ("mc_objective_mean", "mc_violation_prob", "mc_violation_count", "safety_audit_class")
     before, after = ({k: value[k] for k in fields} for value in (old, fresh))
-    matches = {k: before[k] == after[k] for k in fields}
     # An unsupported Grid law objective is absent from the archive. Do not impute it.
     missing = before["mc_objective_mean"] is None
+    _require(not missing or req["split"] == "verification", "Missing historical operating objective")
+    matches, within_tolerance = {}, {}
+    for k in fields:
+        if k == "mc_objective_mean" and missing:
+            matches[k] = within_tolerance[k] = None
+            continue
+        matches[k] = before[k] == after[k]
+        within_tolerance[k] = matches[k]
+        if k in ("mc_objective_mean", "mc_violation_prob"):
+            within_tolerance[k] = matches[k] or abs(after[k] - before[k]) <= abs_tol
+    comparable = [k for k in fields if matches[k] is not None]
+    within = all(within_tolerance[k] is True for k in comparable)
     return dict(key=req["key"], family=req["family"], task_id=req["task_id"], split=req["split"],
                 seed=req["seed"], n_eval=req["n_eval"], indices=indices, historical=before, fresh=after,
-                historical_objective_missing=missing, matches=matches, exact_match=all(matches.values()),
+                comparable_fields=comparable, not_comparable_fields=[k for k in fields if matches[k] is None],
+                matches=matches, within_tolerance=within_tolerance,
+                comparable_exact_match=all(matches[k] is True for k in comparable),
+                comparable_within_tolerance=within, material_discrepancy=not within,
+                historical_objective_missing=missing,
                 obj_diff=None if missing else after["mc_objective_mean"] - before["mc_objective_mean"],
                 prob_diff=after["mc_violation_prob"] - before["mc_violation_prob"],
                 count_diff=after["mc_violation_count"] - before["mc_violation_count"])
@@ -178,22 +264,59 @@ class TruthStore:
     Only item claims, audit slots and downstream publications use self.root.
     """
 
-    def __init__(self, run_root, run_sha, verification_seal, out_root):
+    def __init__(self, run_root, run_sha, verification_seal, out_root, *, amendment=AMENDMENT):
         e._scheduled()
         self.source = e.Store(run_root, run_sha)
+        self._campaign_stat = os.stat(self.source.root.parent, follow_symlinks=False)
+        self._run_stat = os.stat(self.source.root, follow_symlinks=False)
         self.root = _destination(out_root, self.source)
         self.run_sha, self.parent = run_sha, verification_seal
         self.pairs = self.source.pairs
         self._recovery_cache = {}
+        self.amendment = amendment = deepcopy(amendment)
         self.binding = dict(schema=1, run_sha=run_sha, run_root=str(self.source.root),
                             verification_seal=self.parent, historical_index_sha=self.source.index_sha,
                             out_root=str(self.root), companion_sha256=e._hash(Path(__file__)),
                             release_sha256=RELEASE)
+        if amendment is not None:
+            audit_sha = self.source.historical().doc["truth_sha"]
+            self.binding.update(audit_index_sha=audit_sha)
+            for field in ("release_sha256", "run_sha", "verification_seal", "historical_index_sha",
+                          "audit_index_sha"):
+                _require(self.binding[field] == amendment[field], f"Amendment mismatch for {field}")
+            _require(amendment["id"] == "TRUTH_AMENDMENT_V1", "Unknown amendment id")
+            _require(amendment["float_abs_tol"] == RECONCILIATION_ABS_TOL, "Amendment mismatch for float_abs_tol")
+            self.binding.update(amendment_id=amendment["id"], amendment_sha256=_sha(_json(amendment)))
 
-    def _live(self):
+    def _open_out_dir(self, *, create=False):
+        """Anchor the output to the campaign and run registered when this store opened."""
+        campaign_dfd = os.open(self.root.parent, _DIR_FLAGS)
+        try:
+            campaign = os.fstat(campaign_dfd)
+            run = os.stat(self.source.root.name, dir_fd=campaign_dfd, follow_symlinks=False)
+            _require(os.path.samestat(campaign, self._campaign_stat)
+                     and os.path.samestat(campaign, os.stat(self.source.root.parent))
+                     and os.path.samestat(run, self._run_stat)
+                     and os.path.samestat(run, os.stat(self.source.root)), "Changed registered campaign or run")
+            if create:
+                try:
+                    os.mkdir(self.root.name, dir_fd=campaign_dfd)
+                except FileExistsError:
+                    pass
+            return os.open(self.root.name, _DIR_FLAGS, dir_fd=campaign_dfd)
+        finally:
+            os.close(campaign_dfd)
+
+    def _live(self, out_dfd=None):
         self.source._live()
+        for name in ("truth", "audits"):
+            orig = self.source.root / name
+            _require(not orig.is_symlink(), f"Indirect original {name} directory")
+            if orig.exists():
+                _require(orig.is_dir() and not any(orig.iterdir()), f"Original run/{name} is not empty")
         _require(not self.root.is_symlink(), "Indirect truth output directory")
-        _require(not (self.root / "STOP").exists(), "Campaign stopped. Review retained attempts")
+        _require(not (self.root / "STOP").exists() and (out_dfd is None or not _exists_at(out_dfd, "STOP")),
+                 "Campaign stopped. Review retained attempts")
         for name in ("items", "audits"):
             _require(not (self.root / name).is_symlink(), "Indirect output directory")
 
@@ -231,7 +354,7 @@ class TruthStore:
         records = history._outcomes()["records"]
         anchors, unique, requests = set(), {}, []
         groups = {name: dict(streams=0, logical=0) for name in COHORTS}
-        affected = set()
+        affected, exceptions = set(), {}
         for i, ((arm, cell), row) in enumerate(zip(self.pairs, parents, strict=True)):
             payload = self.source._input("verification", i, row)
             keys = verified_keys(cell, arm, payload)
@@ -251,12 +374,17 @@ class TruthStore:
                 kind = "brand_new"
                 if item is not None:
                     req = item["request"]
-                    _require(req["key"] == key and req["n_eval"] == n and _bucket(req["split"]) == bucket,
+                    _require(req["key"] == key and req["family"] == cell.family
+                             and req["n_eval"] == n and _bucket(req["split"]) == bucket,
                              "Wrong historical request")
                     _, quarantine = _origin(history, req)
                     kind = "corroborated_historical" if quarantine is None else "quarantined_cache_miss"
                     if quarantine is not None:
                         affected.add(i)
+                        _, arms, _, roles, _ = exceptions.setdefault(
+                            key, (cell.family, set(), req["split"], set(), n))
+                        arms.add(arm)
+                        roles.update(role for role in ("primary", "deployed", "law") if keys.get(role) == key)
                 entry = kind, bucket, n
                 _require(unique.setdefault(key, entry) == entry, "Conflicting audit identity")
         for name, (count, cap) in COHORTS.items():
@@ -264,37 +392,81 @@ class TruthStore:
                      "Wrong roster or logical draw budget")
         counts = dict(anchor=len(anchors), brand_new=0, corroborated_historical=0, quarantined_cache_miss=0)
         draws = dict(operating=0, law=0)
+        quarantined_draws = dict(operating=0, law=0)
         for kind, bucket, n in unique.values():
             counts[kind] += 1
             if kind != "corroborated_historical":
                 draws[bucket] += n
+            if kind == "quarantined_cache_miss":
+                quarantined_draws[bucket] += n
         draws["total"] = sum(draws.values())
         _require(draws["total"] <= CAP, "Projected draw budget exceeded")
-        return dict(**counts, non_anchor=len(unique), quarantined_streams=len(affected),
-                    fresh=counts["brand_new"] + counts["quarantined_cache_miss"],
-                    projected_physical=draws, groups=groups, requests_sha256=_sha(_json(requests))), requests
+        profile = sorted([family, sorted(arms), split, sorted(roles), n]
+                         for family, arms, split, roles, n in exceptions.values())
+        inventory = dict(**counts, non_anchor=len(unique), quarantined_streams=len(affected),
+                         fresh=counts["brand_new"] + counts["quarantined_cache_miss"],
+                         logical_draws=sum(g["logical"] for g in groups.values()),
+                         quarantined_profile=profile, quarantined_draws=quarantined_draws,
+                         projected_physical=draws, groups=groups, requests_sha256=_sha(_json(requests)))
+        self._check_inventory(inventory)
+        return inventory, requests
+
+    def _check_inventory(self, inventory):
+        amendment = self.amendment
+        if amendment is None:
+            return
+        for field in ("non_anchor", "brand_new", "corroborated_historical", "quarantined_cache_miss",
+                      "quarantined_streams", "fresh", "logical_draws", "quarantined_draws",
+                      "quarantined_profile"):
+            # Compare the same JSON representation for tuple pins and persisted lists.
+            _require(_json(inventory[field]) == _json(amendment[field]), f"Amendment mismatch for {field}")
+        draws = inventory["projected_physical"]
+        _require(draws["operating"] + draws["law"] == draws["total"]
+                 and amendment["physical_draws_min"] <= draws["total"] <= amendment["physical_draws_max"],
+                 "Amendment physical draw bounds exceeded")
 
     def _ready(self, inventory=None, *, publish=False):
-        manifest = self.root / "manifest.json"
-        marker = self.root / "ready.json"
-        if inventory is None:
-            inventory = json.loads(manifest.read_bytes())["inventory"]
-        raw = _json(dict(self.binding, inventory=inventory))
-        ready = _json(dict(run=self.run_sha, verification=self.parent, manifest_sha256=_sha(raw)))
-        if publish and not marker.exists():
-            self.root.mkdir(parents=True, exist_ok=True)
-            _require(manifest.exists() or not any(self.root.iterdir()), "Unregistered output directory")
-            e._publish(manifest, raw)
+        with ExitStack() as stack:
+            out_dfd = self._open_out_dir(create=publish)
+            stack.callback(os.close, out_dfd)
+            self._live(out_dfd)
+            manifest, marker = "manifest.json", "ready.json"
+            if inventory is None:
+                inventory = json.loads(_read_at(out_dfd, manifest))["inventory"]
+            self._check_inventory(inventory)
+            raw = _json(dict(self.binding, inventory=inventory))
+            ready = _json(dict(run=self.run_sha, verification=self.parent, manifest_sha256=_sha(raw)))
+            initialize = publish and not _exists_at(out_dfd, marker)
+            if initialize:
+                _require(_exists_at(out_dfd, manifest) or not os.listdir(out_dfd), "Unregistered output directory")
+                _publish_at(out_dfd, manifest, raw)
+
+            def check_directory(name):
+                child = os.open(name, _DIR_FLAGS, dir_fd=out_dfd)
+                stack.callback(os.close, child)
+                if initialize:
+                    _require(not os.listdir(child), "Missing preflight for existing claims")
+
+            # Check both trees for claims before creating either missing directory.
+            missing = []
             for name in ("items", "audits"):
-                directory = self.root / name
-                _require(not directory.exists() or not any(directory.iterdir()),
-                         "Missing preflight for existing claims")
-            for name in ("items", "audits"):
-                (self.root / name).mkdir(exist_ok=True)
-            e._publish(marker, ready)
-        _require(manifest.read_bytes() == raw and marker.read_bytes() == ready
-                 and all((self.root / name).is_dir() for name in ("items", "audits")),
-                 "Missing or changed truth preflight")
+                if _exists_at(out_dfd, name):
+                    check_directory(name)
+                else:
+                    _require(initialize, "Missing or changed truth preflight")
+                    missing.append(name)
+            for name in missing:
+                try:
+                    os.mkdir(name, dir_fd=out_dfd)
+                except FileExistsError:
+                    pass
+                check_directory(name)
+            if initialize:
+                self._live(out_dfd)
+                _publish_at(out_dfd, marker, ready)
+            _require(_read_at(out_dfd, manifest, len(raw) + 1) == raw
+                     and _read_at(out_dfd, marker, len(ready) + 1) == ready,
+                     "Missing or changed truth preflight")
 
     def status(self):
         self.source._parents("truth", self.parent)
@@ -339,7 +511,11 @@ class TruthStore:
             plan = _json(dict(run=self.run_sha, stage="truth", parent=self.parent, indices=indices,
                               completed=completed, tasks=tasks, exits_sha=exits_sha))
             digest = _sha(plan)
-            e._publish(self.root / f"recovery-{digest}.json", plan)
+            with ExitStack() as stack:
+                out_dfd = self._open_out_dir()
+                stack.callback(os.close, out_dfd)
+                self._live(out_dfd)
+                _publish_at(out_dfd, f"recovery-{digest}.json", plan)
             report.update(recovery_sha=digest, recovery_indices=indices)
         return report
 
@@ -390,7 +566,7 @@ class TruthStore:
             return self._run(parts[0], recovery_sha)
         with ProcessPoolExecutor(max_workers=len(parts)) as pool:
             futures = [pool.submit(_shard, self.source.root, self.run_sha, self.parent, self.root,
-                                   part, recovery_sha) for part in parts]
+                                   part, recovery_sha, self.amendment) for part in parts]
             results = [f.result() for f in futures]
         return dict(stage="truth", workers=len(parts), **owner, **{
             k: sorted(i for result in results for i in result[k]) for k in ("completed", "reused")})
@@ -411,14 +587,26 @@ class TruthStore:
         for i in indices:
             self._live()
             path = self._dir("truth", i)
-            if sealed_rows is not None or path.exists() or path.with_suffix(".started").exists():
-                _require((path / "complete.json").is_file(), "Existing claim. Never retry automatically")
+            existing = sealed_rows is not None or path.exists() or path.with_suffix(".started").exists()
+            if not existing:
+                try:
+                    path.mkdir()
+                except FileExistsError:
+                    existing = True
+            if existing:
+                if not (path / "complete.json").is_file():
+                    error = "Existing claim. Never retry automatically"
+                    failure = _json(dict(job=jobs[i], kind="ExistingClaim", error=error, ended_ns=time.time_ns()))
+                    try:
+                        e._new(self.root / "STOP", failure)
+                    except FileExistsError:
+                        pass
+                    raise ValueError(error)
                 row, _ = self._check(jobs[i], self.parent, parents)
                 if sealed_rows is not None:
                     _require(_json(sealed_rows[i]) == _json(row), "Sealed item drift")
                 reused.append(i)
                 continue
-            path.mkdir()
             started = time.monotonic()
             try:
                 identity = dict(owner, run=self.run_sha, parent=self.parent, job=jobs[i],
@@ -443,6 +631,7 @@ class TruthStore:
         return dict(stage="truth", completed=completed, reused=reused, **owner)
 
     def _audit_owners(self, metadata):
+        abs_tol = self.amendment["float_abs_tol"] if self.amendment is not None else RECONCILIATION_ABS_TOL
         refs = {}
         for i, meta in enumerate(metadata):
             for ref in meta["audits"]:
@@ -466,10 +655,21 @@ class TruthStore:
                      "Missing owner or duplicate audit payment")
             values[key] = value
             if quarantine is not None:
-                comparisons.append(_compare(req, quarantine["value"], value, [i for i, _ in uses]))
-        return values, dict(truth_source="fresh", difference="fresh minus historical",
-                            quarantined_evaluated=len(comparisons),
-                            exact_matches=sum(r["exact_match"] for r in comparisons), records=comparisons)
+                comparisons.append(_compare(req, quarantine["value"], value, [i for i, _ in uses],
+                                            abs_tol=abs_tol))
+        reconciliation = dict(
+            truth_source="fresh", difference="fresh minus historical",
+            tolerance_policy=dict(float_abs_tol=abs_tol, int_exact=True, class_exact=True,
+                                  missing_grid_law_objective="not_comparable"),
+            quarantined_evaluated=len(comparisons),
+            comparable_exact_matches=sum(r["comparable_exact_match"] for r in comparisons),
+            comparable_within_tolerance=sum(r["comparable_within_tolerance"] for r in comparisons),
+            material_discrepancies=sum(r["material_discrepancy"] for r in comparisons),
+            not_comparable_objective_count=sum(r["historical_objective_missing"] for r in comparisons),
+            gate_passed=all(not r["material_discrepancy"] for r in comparisons),
+            records=comparisons,
+        )
+        return values, reconciliation
 
     def _bind_results(self, rows, metadata, requests, values):
         """Bind each payload to the verified policies and the actual cached measurements."""
@@ -529,12 +729,15 @@ class TruthStore:
         reconciliation.update(run_sha=self.run_sha, verification_seal=self.parent, truth_seal=seal,
                               historical_index_sha=self.source.index_sha)
         raw = _json(reconciliation)
-        self._live()
-        for name, data in ((RECONCILIATION, raw), ("seal.json", _json(rows))):
-            if expected is None:
-                e._publish(self.root / name, data)
-            else:
-                _require((self.root / name).read_bytes() == data, f"Changed {name}")
+        with ExitStack() as stack:
+            out_dfd = self._open_out_dir()
+            stack.callback(os.close, out_dfd)
+            self._live(out_dfd)
+            for name, data in ((RECONCILIATION, raw), ("seal.json", _json(rows))):
+                if expected is None:
+                    _publish_at(out_dfd, name, data)
+                else:
+                    _require(_read_at(out_dfd, name, len(data) + 1) == data, f"Changed {name}")
         summary = dict(stage="truth", parent=self.parent, truth_seal=seal, records=len(rows),
                        reconciliation_sha256=_sha(raw), logical=e._sum(rows), physical=physical,
                        audit_hits=sum(ref["hit"] for m in metadata for ref in m["audits"]),
@@ -550,52 +753,38 @@ class TruthStore:
         for i, row in enumerate(rows):
             yield self._input("truth", i, row)
 
-    def _publish_diagnostics(self, path, raw):
-        """Keep publication, replay checks and cleanup in the same opened directory."""
-        with ExitStack() as stack:
-            dfd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            stack.callback(os.close, dfd)
-            tmp = f".diagnostics-{os.urandom(16).hex()}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
-            stack.callback(os.unlink, tmp, dir_fd=dfd)
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-                f.flush()
-                os.fsync(f.fileno())
-            try:
-                os.link(tmp, path.name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
-            except FileExistsError:
-                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
-                with os.fdopen(fd, "rb") as f:
-                    _require(f.read(len(raw) + 1) == raw, f"Refusing to replace {path}")
-
     def analyze(self, truth_seal, output):
         path = Path(output).absolute()
-        _require(not self.root.is_symlink() and not path.is_symlink() and path.is_relative_to(self.root)
-                 and len(path.relative_to(self.root).parts) == 1 and path.parent.resolve() == self.root,
+        _require(not self.root.is_symlink() and not path.is_symlink() and path.name != ".."
+                 and path.parent == self.root and path.parent.resolve() == self.root,
                  "Diagnostics must be a direct file inside out-root")
         _require(path.name not in ("items", "audits", "STOP", "manifest.json", "ready.json", "seal.json",
                                    RECONCILIATION) and not path.name.startswith(("recovery-", "admission-")),
                  "Reserved truth path")
         _require(not path.exists() or path.is_file(), "Diagnostics must be a regular file")
-        # Includes verified_truth, verified_keys, _new (including the historical
-        # Grid omission proof), and _reuse_sources from the pinned reducer.
-        new, costs = a._completed(self, truth_seal)
-        history, historical_audits = a._history(self.source.rosters)
-        _require(len(new) == 784 and len(history) == 708 and costs["stages"]["source_fit"]["attempts"] == 16,
-                 "Wrong cohort or source-fit count")
-        _budgets(costs["groups"])
-        _split_charges(costs, self.reconciliation)
-        report = a._report(new, history, self.source.rosters)
-        report.update(status="complete", run_sha=self.run_sha, truth_seal=truth_seal,
-                      verification_seal=self.parent, historical_index_sha=self.source.index_sha,
-                      ledger_sha=c.LEDGER, facsize_compact_sha=a.COMPACT, new_charges=costs,
-                      historical_audits=historical_audits, historical_u3_sources=a._source_charges(),
-                      quarantined_reconciliation=self.reconciliation,
-                      reconciliation_sha256=_sha(_json(self.reconciliation)))
-        self._live()
-        raw = _json(report) + b"\n"
-        self._publish_diagnostics(path, raw)
+        with ExitStack() as stack:
+            out_dfd = self._open_out_dir(create=False)
+            stack.callback(os.close, out_dfd)
+            self._live(out_dfd)
+            # The pinned reducer consumes verified_truth and recomputes reconciliation.
+            new, costs = a._completed(self, truth_seal)
+            _require(self.reconciliation["gate_passed"] and self.reconciliation["material_discrepancies"] == 0,
+                     "Material quarantined reconciliation discrepancy; official Holm inference withheld")
+            history, historical_audits = a._history(self.source.rosters)
+            _require(len(new) == 784 and len(history) == 708 and costs["stages"]["source_fit"]["attempts"] == 16,
+                     "Wrong cohort or source-fit count")
+            _budgets(costs["groups"])
+            _split_charges(costs, self.reconciliation)
+            report = a._report(new, history, self.source.rosters)
+            report.update(status="complete", run_sha=self.run_sha, truth_seal=truth_seal,
+                          verification_seal=self.parent, historical_index_sha=self.source.index_sha,
+                          ledger_sha=c.LEDGER, facsize_compact_sha=a.COMPACT, new_charges=costs,
+                          historical_audits=historical_audits, historical_u3_sources=a._source_charges(),
+                          quarantined_reconciliation=self.reconciliation,
+                          reconciliation_sha256=_sha(_json(self.reconciliation)))
+            self._live(out_dfd)
+            raw = _json(report) + b"\n"
+            _publish_at(out_dfd, path.name, raw, prefix=".diagnostics-")
         return dict(status="complete", report_sha256=_sha(raw), truth_seal=truth_seal)
 
 
@@ -614,8 +803,9 @@ def _split_charges(costs, reconciliation):
                  "Audit origins do not reconcile")
 
 
-def _shard(run_root, run_sha, verification_seal, out_root, indices, recovery_sha):
-    return TruthStore(run_root, run_sha, verification_seal, out_root)._run(indices, recovery_sha)
+def _shard(run_root, run_sha, verification_seal, out_root, indices, recovery_sha, amendment):
+    store = TruthStore(run_root, run_sha, verification_seal, out_root, amendment=amendment)
+    return store._run(indices, recovery_sha)
 
 
 def main(argv=None):
@@ -640,7 +830,9 @@ def main(argv=None):
             p.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     e._scheduled()
-    store = TruthStore(args.run_root, args.run_sha, args.verification_seal, args.out_root)
+    amendment = AMENDMENT
+    _require(amendment is not None, "The CLI requires a frozen truth amendment")
+    store = TruthStore(args.run_root, args.run_sha, args.verification_seal, args.out_root, amendment=amendment)
     if args.action == "describe":
         result = store.describe(exits=args.exits, exits_sha=args.exits_sha)
     elif args.action == "run":
