@@ -32,14 +32,12 @@ for _variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
 import highspy
 import numpy as np
 
+from experiments.or_upgrade_design import GRAPHS, SCIP_GRAPHS, STAGES, stage_items
+from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2, _round_unit_up
 from src.benchmarks import first_delivery_runner as fd
 from src.benchmarks import solver_backends as sb
 from src.benchmarks.public_or_topologies import generate_public_mcnf_instance, verify_raw_manifest
 
-GRAPHS = ("canad_r02.1", "sndlib_abilene", "sndlib_polska", "canad_r05.5",
-          "canad_r07.5", "sndlib_pdh", "sndlib_geant", "sndlib_france",
-          "canad_r08.9", "siouxfalls_hop_scaled")
-SCIP_GRAPHS = ("canad_r05.5", "sndlib_geant", "sndlib_france", "canad_r08.9")
 HORIZONS = (48, 200, 500, 1000)
 OWNERS = ("none", "train_only", "train_and_cal")
 CONTRACTS = ("binary_marginal", "ub_crc_expected")
@@ -47,8 +45,6 @@ PREFIXES = (58, 59, 60, 78, 79, 80, 98, 99)
 ARMS = ("Cold", "Retrieval", "WarmFullDomain", "CS-Warm-Fixed", "Grid",
         "Screened-Whole", "UB-CRC-Grid", "UB-CRC-Probed")
 PAIRED = ("Cold", "Retrieval", "Screened-Whole", "UB-CRC-Grid")
-STAGES = ("stage1-train", "stage1-fit", "stage2-cal", "stage2-seal",
-          "stage3-target-highs", "stage4-target-scip", "aggregate")
 LIMIT_SEC = 28 * 3600
 SMOKE_PYTHON = "/home/erzhu419/anaconda3/envs/p3-scip-py310/bin/python"
 SMOKE_FILE = ROOT / "experiments/or_upgrade_micro_smoke_receipt.json"
@@ -65,28 +61,6 @@ def _instance(family, split, i, micro):
     return generate_public_mcnf_instance(family, seed_for(family, split, i, micro))
 
 
-def stage_items(stage, n_target=48, *, micro=False):
-    gs = GRAPHS[:1] if micro else GRAPHS
-    if stage == "aggregate":
-        return [("all", 0)]
-    if stage not in STAGES:
-        raise ValueError("unknown stage")
-    if stage == "stage4-target-scip" and not micro:
-        gs = SCIP_GRAPHS
-    counts = {}
-    for g in gs:
-        if stage == "stage1-train":
-            counts[g] = 12 if micro else 60
-        elif stage == "stage2-cal":
-            counts[g] = 6 if micro else (99 if g in SCIP_GRAPHS else 59)
-        elif stage.startswith(("stage3", "stage4")):
-            counts[g] = n_target
-        else:
-            counts[g] = 1
-    # Round robin by graph, including the hard pair in every complete round.
-    return [(g, i) for i in range(max(counts.values())) for g in gs if i < counts[g]]
-
-
 def _json(obj):
     return json.dumps(obj, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
 
@@ -97,6 +71,8 @@ def digest(obj):
 
 def _code_hash():
     files = [Path(__file__), Path(fd.__file__), Path(sb.__file__),
+             ROOT / "experiments/or_upgrade_design.py",
+             ROOT / "experiments/dispatch_or_upgrade_cluster.py",
              ROOT / "experiments/OR_UPGRADE_PREREGISTRATION.md"]
     files.extend(ROOT / "src" / name for name in (
         "benchmarks/public_or_topologies.py", "benchmarks/optionc_loose_lp_families.py",
@@ -171,6 +147,7 @@ def _train(root, g, micro):
     model["cs"] = fd.fit_cs(rows, model, seed_for(g, "cs", micro=micro), micro)
     train = dict(cv={k: v for k, v in cv.items() if k != "folds"},
                  train_sec=math.fsum(r["wall_sec"] for r in rows), fit_sec=fit_sec,
+                 eb_fit_sec=fit_sec - model["retrieval_index_sec"],
                  retrieval_sec=model["retrieval_setup_sec"], cs_fit_sec=model["cs"].train_wall_sec)
     edges = np.column_stack((rows[0]["inst"].arc_u, rows[0]["inst"].arc_v)).tolist()
     return dict(train=train, model=model, folds=cv["folds"], edges=edges,
@@ -203,35 +180,13 @@ def _settings():
 
 
 def _standalone_v2(c):
-    """Match ExAntePolicySelectorV2 on the complete inputs generated here."""
-    n = c["horizon_N"]
-    cal = Fraction(c["cal_setup_sec"]) if c["refs_owned"] != "train_and_cal" else 0
-    cold, ret = Fraction(c["est_cold_sec"]), Fraction(c["est_retrieval_sec"])
-    outside = "retrieval" if ret < cold else "cold"
-    binary = c["contract"] == CONTRACTS[0]
-    pins = c["stage2_n_pinned"]
-    if binary and pins is not None and pins >= (c["n_cal"] + 1) // 20:
-        return outside, "fallback_pinned"
-    if c["mean_lp_gap"] is None:
-        return outside, "missing_training_forecast"
-    if c["mean_lp_gap"] <= .02:
-        return outside, "tight_lp"
-    if c["oof_expected_fix_frac"] < .15:
-        return outside, "low_fixing"
-    margin = Fraction(1, 4)
-    net = Fraction(c["est_probe_gain_sec"]) - Fraction(c["est_probe_cost_sec"]) / n
-    grid = Fraction(c["est_loc_grid_sec"])
-    total = grid + cal / n - (net if net > margin else 0)
-    if pins is None and min(cold, ret) - total <= margin:
-        return outside, "insufficient_saving"
-    if net > margin:
-        return ("screened_whole" if binary else "ub_crc_probed"), "probe_saving"
-    return ("grid" if binary else "ub_crc_grid"), "probe_cost"
+    """Compatibility entry point using the same exact selector as the suite."""
+    context = ExAnteContextV2(**c)
+    result = ExAntePolicySelectorV2(n_cal=context.n_cal).select(context)
+    return result.policy, result.reason
 
 
 def _policy(train, contract, horizon, owner, preprobe=None):
-    from src.stalactite import or_upgrade as upgrade
-
     cv = train["cv"]
     expected = contract == CONTRACTS[1]
     c = dict(contract=contract, horizon_N=horizon, refs_owned=owner, n_cal=cv["n_cal"],
@@ -248,12 +203,8 @@ def _policy(train, contract, horizon, owner, preprobe=None):
                  ub_crc_grid="UB-CRC-Grid", ub_crc_probed="UB-CRC-Probed")
 
     def select():
-        if hasattr(upgrade, "ExAntePolicySelectorV2"):
-            result = upgrade.ExAntePolicySelectorV2(n_cal=cv["n_cal"]).select(
-                upgrade.ExAnteContextV2(**c))
-            return names[result.policy], result.reason
-        action, reason = _standalone_v2(c)
-        return names[action], reason
+        result = ExAntePolicySelectorV2(n_cal=cv["n_cal"]).select(ExAnteContextV2(**c))
+        return names[result.policy], result.reason
 
     # Stage 0 commits to a paid training trial when the archive is absent.
     train_fee = train["train_sec"] if owner == "none" else 0.
@@ -274,7 +225,7 @@ def selector_seal(train, preprobe=None):
     """Replayable decision boundary. Inputs are measured records, never new clocks."""
     choices = {key: _policy(train, c, n, owner, preprobe)
                for key, c, n, owner in _settings()}
-    payload = dict(schema="ExAntePolicySelectorV2", train=train,
+    payload = dict(schema=ExAntePolicySelectorV2.__name__, train=train,
                    preprobe=preprobe, choices=choices)
     return dict(payload, sha256=digest(payload))
 
@@ -308,6 +259,7 @@ def _calibrate(root, g, micro):
     return dict(policy=decision, plans=plans, prefix=prefix, scores=scores,
                 kappa=fd.cs_threshold(scores), cal_sec=sum(r["wall_sec"] for r in rows),
                 cal_map_sec=sum(r["map_sec"] + r["load_sec"] for r in rows),
+                cal_load_sec=sum(r["load_sec"] for r in rows),
                 cs_cal_sec=sum(r["cs_run"]["return_wall_sec"] for r in rows),
                 cal_no_prediction=sum(not any(t["g_hat"] is not None for t in r["cs_run"]["ticks"])
                                       for r in rows))
@@ -322,6 +274,28 @@ def _audit_run(inst, run):
             or receipt["instance_sha256"] != sb.instance_sha256(inst)
             or receipt["solver_backend"] != run["backend"]):
         raise ValueError("receipt identity mismatch")
+    # Recompute the first eligible decision from the retained effective bounds.
+    last, crossed = 0., False
+    for tick in run["crossing_history"]:
+        t = tick["elapsed_sec"]
+        u, lower = tick["u"], tick["l"]
+        source = tick["l_source"]
+        if (crossed or not last <= tick["event_sec"] <= t
+                or (lower is None) != (source is None)
+                or (lower is not None and source not in fd.BOUND_SOURCES[receipt["bound_scope"]])
+                or (source == "initial_full_lp" and lower != inp["z_lp"])):
+            raise ValueError("inconsistent crossing history")
+        last = t
+        eligible = fd.certified(u, lower, restricted=restricted, bound_scope=receipt["bound_scope"])
+        if run["arm"] == "CS-Warm-Fixed":
+            eligible = fd.cs_warm_should_stop(u, lower, tick["prediction"], run["kappa"]) is not None
+        crossed = eligible and t <= 30.
+        if crossed != tick["certified"] or (crossed and (
+                (t, u, lower, source) != (receipt["issue_time_sec"], receipt["u_verified"],
+                                          receipt["l_verified"], receipt["l_source"]))):
+            raise ValueError("non-reproducible crossing")
+    if crossed != receipt["issued"]:
+        raise ValueError("missing or spurious crossing")
     if receipt["issued"]:
         a = sb.verify_mcnf_primal_solution(inst, receipt["col_values"], inp["lb"], inp["ub"])
         if not (a["primal_verified"] and a["cost"] == receipt["u_verified"]
@@ -369,6 +343,13 @@ def _target(root, g, i, micro, scip):
     return dict(seed=inst.seed, order=order, runs=runs, **extra)
 
 
+def _mean_loss_bracket(scores, field):
+    # Retain the rational endpoints through aggregation, including unresolved [0, 1].
+    cells = [s[field].get("loss_exact", s[field]["loss"]) for s in scores]
+    lo, hi = [sum(map(Fraction, endpoints)) / len(cells) for endpoints in zip(*cells)]
+    return [float(lo), _round_unit_up(hi)]
+
+
 def _arm_summary(runs, refs):
     scores = [fd.grade_run(r, ref) for r, ref in zip(runs, refs, strict=True)]
     first = [r["first_delivery"] for r in runs]
@@ -379,14 +360,15 @@ def _arm_summary(runs, refs):
                 service_sec=fmean(s["service_sec"] for s in scores),
                 ambiguity_as_good=fmean(r["issue_time_sec"] if s["grade"] == "AMBIGUOUS"
                                         else s["service_sec"] for s, r in zip(scores, first)),
-                loss_bracket=[fmean(s["first"]["loss"][i] for s in scores) for i in range(2)],
-                terminal_loss_bracket=[fmean(s["terminal"]["loss"][i] for s in scores)
-                                       for i in range(2)],
+                loss_bracket=_mean_loss_bracket(scores, "first"),
+                terminal_loss_bracket=_mean_loss_bracket(scores, "terminal"),
                 return_sec=fmean(r["return_wall_sec"] for r in first),
                 overtime=sum(r["return_wall_sec"] > 30 for r in first),
                 statistical=sum(r["cert_type"] == "conformal_early_stop" for r in first),
                 certificates=dict(Counter(r["cert_type"] or "unissued" for r in first)),
-                failures=sum(r["warm_start_accepted"] is False for r in runs),
+                warm_hint_rejected_count=sum(r["warm_start_accepted"] is False for r in runs),
+                solver_failure_count=sum(fd.solver_failed(r) for r in runs),
+                terminal_missing_count=sum(not s["terminal_verified"] for s in scores),
                 scores=scores)
 
 
@@ -402,25 +384,31 @@ def _economics(cal, scores, load_sec):
         mapping = cal["cal_map_sec"] + cal["plans"][grid]["wall_sec"]
         initial = decision["train_fee"]
         fixed_fee = {"Cold": 0., "Retrieval": initial + train["retrieval_sec"]}
+        # The adaptive trial buys both components of fit_sec. Fixed EB arms
+        # never build a retrieval index.
+        eb_fit = train.get("eb_fit_sec", train["fit_sec"] - train["retrieval_sec"])
         for a in (grid, probed, "WarmFullDomain", "CS-Warm-Fixed"):
-            fixed_fee[a] = initial + train["fit_sec"] + load_sec
+            fixed_fee[a] = initial + eb_fit + load_sec
         fixed_fee[grid] += paid_cal + mapping
         fixed_fee[probed] += paid_cal + mapping + cal["plans"][probed]["wall_sec"]
-        fixed_fee["CS-Warm-Fixed"] += paid_cal + train["cs_fit_sec"] + cal["cs_cal_sec"]
-        if c != CONTRACTS[0]:
+        if c == CONTRACTS[0]:
+            fixed_fee["CS-Warm-Fixed"] += (paid_cal + train["cs_fit_sec"]
+                                           + cal["cal_load_sec"] + cal["cs_cal_sec"])
+        else:
             del fixed_fee["CS-Warm-Fixed"]
         costs = {a: scores[a]["service_sec"] + fee / n for a, fee in fixed_fee.items()}
-        # Keep all three increments even when the chosen service reverts to outside.
+        # Retain sunk costs on abstention and expose deployment as a fourth increment.
         setup = [decision["policy_fee"], (paid_cal + mapping) if decision["buy_cal"] else 0.,
-                 cal["plans"][probed]["wall_sec"] if decision["buy_probe"] else 0.]
-        fee = sum(setup) + (load_sec if action in (grid, probed) else 0.)
+                 cal["plans"][probed]["wall_sec"] if decision["buy_probe"] else 0.,
+                 load_sec if action in (grid, probed) else 0.]
+        fee = sum(setup)
         policy_total = scores[action]["service_sec"] + fee / n
         outside_total = scores[outside]["service_sec"] + decision["outside_fee"] / n
         diff = outside_total - policy_total
         def optimistic(a):
             return scores[a]["ambiguity_as_good"] - scores[a]["service_sec"]
         results[key] = dict(action=action, outside=outside, reason=decision["reason"],
-                            setup_increments=setup, outside_fee=decision["outside_fee"],
+                            setup_increments=setup, setup_sec=fee, outside_fee=decision["outside_fee"],
                             policy_total=policy_total, outside_total=outside_total,
                             saving=diff, saving_ambiguity_as_good=diff + optimistic(outside) - optimistic(action),
                             regret=policy_total - min(costs.values()), fixed_arm_costs=costs)
@@ -642,19 +630,19 @@ def _trigger_control(root, backend="highs"):
     model = _load(root, STAGES[1], GRAPHS[0])["model"]["cs"]
     inst = _instance(GRAPHS[0], "target", 0, True)
     started = time.monotonic()
-    lp = extract_mcnf_predecision_features(inst).z_lp
-    monitor = fd.CSWarmFixed(model, lp, kappa=1.)
+    lp = extract_mcnf_predecision_features(inst, deadline_monotonic=started + 30.).z_lp
+    monitor = fd.CSWarmFixed(model, lp, kappa=1., origin_mono=started)
     result = sb.solve_mcnf_unified(
         inst, backend=backend, solver_seed=inst.seed, warm_start_y=np.ones(inst.n_arcs),
         require_pyscipopt=True, cs_callback=monitor,
-        initial_full_lp_bound=lp, pre_elapsed_sec=time.monotonic() - started)
+        initial_full_lp_bound=lp, origin_mono=started)
     r = result.first_delivery
     if not (r.issued and r.cert_type == "conformal_early_stop" and r.trigger_source == "callback"
             and 0 <= r.pred_gap_at_issue < 1 and not fd.certified(r.u_verified, r.l_verified)
             and sb.verify_mcnf_primal_solution(inst, r.col_values)["cost"] == r.u_verified):
         raise RuntimeError("live CS control failed")
     return dict(kappa=1., hint="all-open", seed=inst.seed, ticks=len(monitor.ticks),
-                status=result.status, receipt=_compact(asdict(r)))
+                status=result.status, receipt=_compact(asdict(r)), crossing_history=result.crossing_history)
 
 
 def _compact(receipt):
@@ -676,6 +664,7 @@ def _smoke_receipts(root):
                 shared = run["shared_input"]
                 mask = "".join("." if l != u else str(int(l)) for l, u in zip(shared["lb"], shared["ub"]))
                 entries.append(dict(seed=item["seed"], arm=a, receipt=_compact(run["first_delivery"]),
+                                    crossing_history=run["crossing_history"],
                                     mask=mask, warm_start_lp_obj=run["warm_start_lp_obj"],
                                     warm_start_accepted=run["warm_start_accepted"],
                                     n_primal=run["n_primal_callbacks"], n_dual=run["n_dual_callbacks"]))
@@ -719,13 +708,15 @@ def micro_smoke():
             raise ValueError("selector changed with targets present")
         report = json.loads((root / "report.json").read_bytes())
         cal = _load(root, STAGES[3], g)
+        seals = {s: _read_seal(root, s) for s in STAGES}
         summary = dict(formal=False, family=g, seed_base=999000, n_trn=12, n_cal=6, n_target=4,
+                       code_hash=_code_hash(), v2_selector_active=train["schema"] == "ExAntePolicySelectorV2",
                        folds=3, selector_before_targets=before, selector_after_targets=after,
                        selector_invariant=True, cv=train["train"]["cv"], cs_kappa=cal["kappa"],
                        cs_control=_trigger_control(root), backends=_smoke_receipts(root),
                        scip_cs_control=json.loads((root / "scip-control.json").read_bytes()),
                        calibration=report["graphs"][g]["calibration"],
-                       stage_sha256={s: _read_seal(root, s)["sha256"] for s in STAGES})
+                       stage_summaries=seals, stage_sha256={s: seal["sha256"] for s, seal in seals.items()})
     summary["wall_sec"] = time.monotonic() - start
     if summary["wall_sec"] >= 60:
         raise TimeoutError("micro smoke exceeded 60 seconds")
@@ -737,13 +728,15 @@ def micro_smoke():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=(*STAGES, "micro-smoke", "_smoke-scip"))
+    stage = parser.add_mutually_exclusive_group(required=True)
+    stage.add_argument("stage", nargs="?", choices=(*STAGES, "micro-smoke", "_smoke-scip"))
+    stage.add_argument("--micro-smoke", action="store_true")
     parser.add_argument("--family", choices=(*GRAPHS, "all"))
     parser.add_argument("--item-idx", type=int, default=0)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--started", type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.stage == "micro-smoke":
+    if args.micro_smoke or args.stage == "micro-smoke":
         micro_smoke()
         return
     if args.root is None:

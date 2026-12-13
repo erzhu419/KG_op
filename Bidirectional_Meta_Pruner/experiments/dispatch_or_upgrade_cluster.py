@@ -8,6 +8,7 @@ Only compact coordination records cross the transport on return.
 from __future__ import annotations
 
 import argparse
+import fcntl
 from hashlib import sha256
 import io
 import json
@@ -20,6 +21,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,12 +31,13 @@ REMOTE = WORK / "BMP_paper2_cluster/or_upgrade_v2"
 CODE, OUT, LEDGER = REMOTE / "code", REMOTE / "out", REMOTE / "ledger"
 SCRIPT = "experiments/dispatch_or_upgrade_cluster.py"
 RELEASE = ["src", "data/public_or_raw", "experiments/sioux_topology.json",
-           SCRIPT, "experiments/run_or_upgrade_suite.py",
+           SCRIPT, "experiments/run_or_upgrade_suite.py", "experiments/or_upgrade_design.py",
            "experiments/OR_UPGRADE_PREREGISTRATION.md"]
 NODES = tuple(f"node00{i}" for i in range(1, 7))
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
            "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 BUDGET_SEC = 28 * 3600
+SHUTDOWN_MARGIN_SEC = 10
 
 
 def stage_counts(n_target=48):
@@ -61,7 +64,7 @@ def worker_cap_sec(spent_sec, total, size, workers, completed=()):
         remaining -= math.ceil(charge)
         total -= width
     cap = remaining * size // (total * workers)
-    if cap <= 5:
+    if cap <= SHUTDOWN_MARGIN_SEC:
         raise ValueError("insufficient worker-seconds for safe admission")
     return cap
 
@@ -181,7 +184,8 @@ def admission(stage, pin):
         prior = digest(raw)
         spent, targets = record["spent_sec"], record["n_target"]
     total = stage_counts(targets)[stage]
-    worker_cap_sec(spent, total, 1, 1)
+    # Test feasibility before the scheduler supplies actual shard geometry.
+    worker_cap_sec(spent, total, total, 1)
     return dict(stage=stage, release=pin, prior=prior, spent_sec=spent,
                 n_target=targets, total=total)
 
@@ -198,13 +202,28 @@ def check_admission(args):
 def completed(stage, plan):
     used, charges = set(), []
     for path in (LEDGER / stage).glob("done-*.json"):
-        row = json.loads(path.read_bytes())
+        # A link may be visible on another client before the publisher
+        # receives the NFS acknowledgement and checks the final clock.
+        with path.open("rb") as record:
+            try:
+                fcntl.flock(record, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            row = json.load(record)
+            settled = path.with_suffix(".settled").exists()
+            if path.with_suffix(".overrun").exists():
+                raise ValueError(f"shard publication overrun {path}")
         indices = range(row["start"], row["end"])
         if (row["admission"] != digest(encode(plan)) or not row["success"]
                 or not 0 <= indices.start < indices.stop <= plan["total"]
                 or used.intersection(indices) or not 1 <= row["workers"] <= len(indices)
-                or not 0 < row["wall_sec"] <= row["cap_sec"]):
+                or not 0 < row["reaped_sec"]
+                or row["wall_sec"] != row["reaped_sec"] + SHUTDOWN_MARGIN_SEC
+                or not row["wall_sec"] <= row["cap_sec"]):
             raise ValueError(f"failed or invalid shard {path}")
+        # A writer blocked in save() cannot release any of its allocation.
+        if not settled:
+            continue
         used.update(indices)
         charges.append((len(indices), row["wall_sec"] * row["workers"]))
     return charges
@@ -242,13 +261,98 @@ def _run_item(stage, family, index):
 
 def run_pool(args, plan):
     import multiprocessing
-    from experiments import run_or_upgrade_suite as suite
-    items = list(suite.stage_items(args.stage, plan["n_target"]))
+    from experiments.or_upgrade_design import stage_items
+    items = stage_items(args.stage, plan["n_target"])
     if len(items) != plan["total"] or len(set(items)) != len(items):
         raise ValueError("invalid item schedule")
     jobs = [(args.stage, *item) for item in items[args.start:args.end]]
-    with multiprocessing.get_context("fork").Pool(args.workers) as pool:
+    with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
         pool.starmap(_run_item, jobs, chunksize=1)
+
+
+def _kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _run_guarded(cmd, began, row, budget):
+    """Guard the process group even if a settlement read stalls the caller."""
+    deadline = began + row["cap_sec"] - SHUTDOWN_MARGIN_SEC
+    lock = threading.Lock()
+    stopped = threading.Event()
+
+    def watchdog():
+        while True:
+            with lock:
+                if stopped.is_set():
+                    return
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    _kill_group(proc)
+                    stopped.set()
+                    return
+            stopped.wait(left)
+
+    guard = threading.Thread(target=watchdog, daemon=True)
+    if time.monotonic() >= deadline:
+        raise TimeoutError("allocation exhausted before pool start")
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    try:
+        guard.start()
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("worker allocation exhausted")
+            try:
+                status = proc.wait(timeout=left - 3 if left > 3 else left)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("worker allocation exhausted")
+                cap = budget()  # No filesystem operations under the watchdog lock.
+                with lock:
+                    if stopped.is_set() or time.monotonic() >= deadline:
+                        raise TimeoutError("settlement arrived too late")
+                    if cap > row["cap_sec"]:
+                        row["cap_sec"] = cap
+                        deadline = began + cap - SHUTDOWN_MARGIN_SEC
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError("worker allocation exhausted")
+            if status:
+                raise RuntimeError("shard failed")
+            row["success"] = True
+            return
+    finally:
+        with lock:
+            if not row["success"] and not stopped.is_set():
+                _kill_group(proc)
+            stopped.set()
+        if guard.is_alive():
+            guard.join()
+        if not row["success"]:
+            proc.wait()
+
+
+def _publish_shard(path, began, row):
+    # Charge the entire margin on every shard. A done record releases no
+    # refund until publication has returned within the reserved interval.
+    row["reaped_sec"] = time.monotonic() - began
+    row["wall_sec"] = row["reaped_sec"] + SHUTDOWN_MARGIN_SEC
+    row["success"] &= row["wall_sec"] <= row["cap_sec"]
+    save(path, row)
+    print(encode(row).decode(), flush=True)
+    # NFS requires a writable descriptor for the exclusive advisory lock.
+    with path.open("r+b") as record:
+        fcntl.flock(record, fcntl.LOCK_EX)
+        if row["success"] and time.monotonic() - began <= row["wall_sec"]:
+            os.link(path, path.with_suffix(".settled"))
+        elapsed = time.monotonic() - began
+        if elapsed > row["wall_sec"] or elapsed > row["cap_sec"]:
+            row.update(success=False, wall_sec=elapsed)
+            save(path.with_suffix(".overrun"), row)
+            raise TimeoutError("shard publication exceeded reservation")
 
 
 def shard(args, began):
@@ -277,38 +381,23 @@ def shard(args, began):
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, terminate)
+    # Even the first settlement read must finish within the original share.
+    # A delayed response cannot revive an expired reservation.
+    base_cap = worker_cap_sec(plan["spent_sec"], plan["total"], width, args.workers)
     row = dict(start=args.start, end=args.end, workers=args.workers, node=node,
-               admission=args.admission, cap_sec=budget(), success=False)
+               admission=args.admission, cap_sec=base_cap, success=False)
     save(stage / f"start-{args.start}.json", row)
-    proc = None
     try:
+        cap = budget()
+        if time.monotonic() >= began + base_cap - SHUTDOWN_MARGIN_SEC:
+            raise TimeoutError("initial settlement arrived too late")
+        row["cap_sec"] = cap
         for i in range(args.start, args.end):
             (stage / f"claim-{i}").mkdir()
         cmd = [sys.executable, "-B", SCRIPT, *sys.argv[1:], "--pool"]
-        proc = subprocess.Popen(cmd, start_new_session=True)
-        # Shorter siblings can refund unused reservations. Never assume a refund.
-        while True:
-            left = row["cap_sec"] - (time.monotonic() - began)
-            if left <= 3:
-                raise TimeoutError("worker allocation exhausted")
-            try:
-                if proc.wait(timeout=left - 3):
-                    raise RuntimeError("shard failed")
-                row["success"] = True
-                break
-            except subprocess.TimeoutExpired:
-                row["cap_sec"] = budget()
+        _run_guarded(cmd, began, row, budget)
     finally:
-        if proc is not None and not row["success"]:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-        row["wall_sec"] = time.monotonic() - began
-        row["success"] &= row["wall_sec"] <= row["cap_sec"]
-        save(stage / f"done-{args.start}.json", row)
-        print(encode(row).decode(), flush=True)
+        _publish_shard(stage / f"done-{args.start}.json", began, row)
     if not row["success"]:
         raise ValueError("reservation overrun")
 
@@ -337,7 +426,8 @@ def main():
         targets = args.n_target or 48
         stages = [args.stage] if args.stage else list(stage_counts(targets))
         for stage in stages:
-            worker_cap_sec(args.spent_sec or 0, stage_counts(targets)[stage], 1, 1)
+            total = stage_counts(targets)[stage]
+            worker_cap_sec(args.spent_sec or 0, total, total, 1)
         print(json.dumps(dict(dry_run=True, budget_core_hours=28.0,
               nodes=NODES, vram=0, n_target=targets, sync=sync_command("RELEASE_SHA256"),
               commands={stage: batch_command(stage, targets, "RELEASE_SHA256",

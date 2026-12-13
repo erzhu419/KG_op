@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from decimal import Decimal, localcontext
+from decimal import Decimal, MAX_EMAX, MIN_EMIN, ROUND_CEILING, localcontext
 from fractions import Fraction
-from typing import Literal, Mapping, Sequence
+from typing import Callable, Literal, Mapping, Sequence
 
 import numpy as np
 
@@ -122,6 +122,7 @@ def bernoulli_kl(q: Scalar, p: Scalar) -> float:
 
 def collapse_cliff_kl_upper_bound(n_cal: int, delta: Scalar, p_fail: float) -> float:
     """Finite-n Chernoff bound at the integer failure threshold h."""
+    _levels(delta, p_fail)
     k = conformal_rank(n_cal, delta)
     n = int(n_cal)
     h = n + 1 - k
@@ -129,10 +130,28 @@ def collapse_cliff_kl_upper_bound(n_cal: int, delta: Scalar, p_fail: float) -> f
         return 1.
     if p_fail == 0:
         return 0.
-    q = Fraction(h, n)
-    if q <= _exact_fraction(p_fail):
+    q, p = Fraction(h, n), _exact_fraction(p_fail)
+    if q <= p:
         return 1.
-    return math.exp(-n * bernoulli_kl(q, p_fail))
+    # exp(-n D(q||p)) = (p/q)^h ((1-p)/(1-q))^(n-h). Integer
+    # powers allow directed rounding throughout, including when h == n.
+    with localcontext() as ctx:
+        ctx.prec = 60
+        # The two factors can be far outside binary64 even when their
+        # product is near one for a large n and p close to the threshold.
+        ctx.Emin, ctx.Emax = MIN_EMIN, MAX_EMAX
+        ctx.rounding = ROUND_CEILING
+
+        def power(ratio: Fraction, exponent: int) -> Decimal:
+            return (Decimal(ratio.numerator) / ratio.denominator) ** exponent
+
+        bound = power(p / q, h)
+        if h < n:
+            bound *= power((1 - p) / (1 - q), n - h)
+        rounded = float(min(bound, Decimal(1)))
+        if Decimal.from_float(rounded) < bound and rounded < 1.:
+            rounded = math.nextafter(rounded, math.inf)
+        return rounded
 
 
 def classify_collapse_regime(p_fail: float, delta: Scalar = DELTA_EXACT) -> dict:
@@ -268,8 +287,8 @@ def zero_voi_screen_indices(rows: Sequence[dict], full_idx: int, k: int) -> dict
                 probe_count=0, wall_sec=0.)
 
 
-def _advance_saved_probe(i: int, mid: int, probe: dict | None,
-                         lo: list[int], hi: list[int], trace: list[dict]) -> None:
+def _saved_reply(i: int, mid: int, probe: dict | None, lower: Scalar | None,
+                 trace: list[dict]) -> dict:
     if probe is None or probe.get("i", i) != i or probe.get("grid_idx", mid) != mid:
         raise ValueError(f"missing or mismatched probe at {(i, mid)}")
     if probe.get("probe_status") not in ("found", "proven_excluded", "unresolved"):
@@ -278,11 +297,14 @@ def _advance_saved_probe(i: int, mid: int, probe: dict | None,
     if hit != probe.get("feasible", hit) or (hit and probe.get("overdue", False)):
         raise ValueError("inconsistent probe evidence")
     _nonnegative(probe["wall_sec"], probe.get("step_sec", probe["wall_sec"]))
-    if hit:
-        hi[i] = mid
-    else:
-        lo[i] = mid + 1
-    trace.append(probe)
+    upper = probe.get("u_best")
+    inverted = (probe.get("inverted", False) or
+                (upper is not None and lower is not None
+                 and _exact_fraction(upper) < _exact_fraction(lower)))
+    # Charge and retain even a contradictory witness. A void schedule must
+    # never consume a subsequent reply or use the witness for certification.
+    trace.append(dict(probe, inverted=True) if inverted else probe)
+    return dict(hit=hit and not inverted, inverted=inverted)
 
 
 def _probe_costs(trace: list[dict]) -> dict:
@@ -312,67 +334,90 @@ def replay_screened_whole_on_block(rows: Sequence[dict], saved_whole_trace: Sequ
                 p = next(stream, None)
                 if p is None or (p.get("i"), p.get("grid_idx")) != (i, mid):
                     raise ValueError(f"missing or mismatched Whole probe at {(i, mid)}")
-                _advance_saved_probe(i, mid, p, lo, hi, retained)
+                reply = _saved_reply(i, mid, p, rows[i].get("l_ref"), retained)
+                if reply["inverted"]:
+                    lo[:] = hi[:] = [full_idx] * len(rows)
+                elif reply["hit"]:
+                    hi[i] = mid
+                else:
+                    lo[i] = mid + 1
         out["cutoff_idx"] = sorted(hi)[k - 1]
-    out.update(_probe_costs(retained))
+    out.update(contradicted=any(p.get("inverted") for p in retained),
+               **_probe_costs(retained))
     return out
+
+
+def defer_df(lo: list[int], hi: list[int], k: int, full_idx: int,
+             probe: Callable[[int, int], dict]) -> int:
+    """Resolve rank k in place, returning the number of phase-one purchases.
+
+    Visit full rows in archive order until fallback is decided. A first hit
+    pauses the row. Then sort once by the updated upper endpoints (descending,
+    archive order on ties) and resume those intervals depth-first. Test rank
+    resolution after every reply, including midway through a cached row.
+    """
+    n = len(lo)
+    if len(hi) != n or not n or not 1 <= k <= n + 1:
+        raise ValueError("invalid DeferDF intervals or rank")
+    if k == n + 1:
+        return 0
+    phase1_count = 0
+    for phase in (1, 2):
+        for i in sorted(range(n), key=lambda j: (-hi[j], j)):
+            while lo[i] < hi[i] and (phase == 2 or hi[i] == full_idx):
+                upper = sorted(hi)[k - 1]
+                if sorted(lo)[k - 1] == upper:
+                    return phase1_count
+                if phase == 1:
+                    if upper < full_idx:
+                        break
+                    phase1_count += 1
+                mid = (lo[i] + hi[i] - 1) // 2
+                reply = probe(i, mid)
+                if reply.get("inverted"):
+                    lo[:] = hi[:] = [full_idx] * n
+                    return phase1_count
+                if reply["hit"]:
+                    hi[i] = mid
+                else:
+                    lo[i] = mid + 1
+    return phase1_count
 
 
 def deferred_hit_df_replay(rows: Sequence[dict], saved_probe_lookup: Mapping[tuple[int, int], dict],
                            k: int = 58, full_idx: int = 15) -> dict:
     """Replay DeferDF on fixed replies keyed by (row, grid index).
 
-    Only invalid references start pinned. While collapse remains possible,
-    one hit suffices to move a row below full. On collapse this prefix is
-    contained in both Whole and Partial under a common order and depth.
-    Resuming a cached interval incurs no extra setup charge in this replay.
+    Only invalid references start pinned. Wide brackets start at full even
+    when the unconditional witness maps to a smaller index. Resuming a cached
+    interval incurs no extra setup charge in this replay.
     """
     _integer(full_idx, 0)
     _integer(k)
-    n = len(rows)
-    if not n or k > n + 1:
-        raise ValueError("rank out of range")
-    lo = [0 if row["ref_valid"] else full_idx for row in rows]
-    hi = [row["idx_wit"] if row["ref_valid"] else full_idx for row in rows]
-    for idx in hi:
+    lo, hi, invalid = [], [], 0
+    for row in rows:
+        valid = row["ref_valid"]
+        verified = row.get("verified_1pct", True)
+        if "u_ref" in row and "l_ref" in row:
+            valid = valid and _valid_bounds(row["u_ref"], row["l_ref"])
+            verified = valid and is_relative_gap_certified(row["u_ref"], row["l_ref"], R_CUT_EXACT)
+        idx = row["idx_wit"] if valid and verified else full_idx
         _integer(idx, 0)
         if idx > full_idx:
             raise ValueError("witness index beyond full domain")
+        invalid += int(not valid)
+        lo.append(0 if valid else full_idx)
+        hi.append(idx)
     trace = []
 
-    def probe(i: int) -> None:
-        mid = (lo[i] + hi[i] - 1) // 2
-        _advance_saved_probe(i, mid, saved_probe_lookup.get((i, mid)), lo, hi, trace)
+    def probe(i: int, mid: int) -> dict:
+        return _saved_reply(i, mid, saved_probe_lookup.get((i, mid)), rows[i].get("l_ref"), trace)
 
-    invalid = sum(not row["ref_valid"] for row in rows)
-    remaining = n + 1 - k - invalid
-    candidates = [i for i in range(n) if lo[i] < hi[i] == full_idx]
-    hits_needed = len(candidates) - remaining + 1
-    for i in candidates:  # initial upper endpoints all tie at F
-        if remaining <= 0 or hits_needed <= 0:
-            break
-        while lo[i] < hi[i] == full_idx:
-            probe(i)
-        if lo[i] == full_idx:
-            remaining -= 1
-        else:
-            hits_needed -= 1
-
-    phase1_count = len(trace)
-
-    def result(cutoff: int) -> dict:
-        return dict(cutoff_idx=cutoff, lo=lo, hi=hi, trace=trace, n_invalid_ref=invalid,
-                    phase1_probe_count=phase1_count, **_probe_costs(trace))
-
-    if remaining <= 0:
-        return result(full_idx)
-    for i in sorted(range(n), key=lambda j: (-hi[j], j)):
-        while lo[i] < hi[i]:
-            upper = sorted(hi)[k - 1]
-            if sorted(lo)[k - 1] == upper:
-                return result(upper)
-            probe(i)
-    return result(sorted(hi)[k - 1])
+    phase1_count = defer_df(lo, hi, k, full_idx, probe)
+    cutoff = sorted(hi)[k - 1] if k <= len(rows) else full_idx
+    return dict(cutoff_idx=cutoff, lo=lo, hi=hi, trace=trace, n_invalid_ref=invalid,
+                phase1_probe_count=phase1_count, contradicted=any(p.get("inverted") for p in trace),
+                **_probe_costs(trace))
 
 
 def stochastic_call_vs_clock_comparison(
@@ -510,19 +555,21 @@ def compute_ub_crc_loss_curve(
     l_ref: Scalar | None, u_ref: Scalar | None, ref_valid: bool,
     idx_ref_uncond: int | None, probe_witnesses: Sequence[tuple[int, Scalar | None]] = (),
     grid_len: int = 16, r_cut: Scalar = R_CUT_EXACT, m_sev: Scalar = M_SEV_EXACT,
+    *, rounded: bool = False,
 ) -> np.ndarray:
     """Pathwise upper bounds from feasible incumbents and a common dual.
 
     For j <= m, z*_m <= z*_j <= u_j and L <= z*. Hence u_j/L >= z*_m/z*.
     Each witness bounds every later column, as does their prefix minimum.
     The unrestricted domain has zero true excess even with a missing dual.
+    Keep Fraction cells for calibration. Use rounded=True only for display.
     """
     _integer(grid_len)
     _nonnegative(r_cut, m_sev)
-    losses = np.ones(grid_len, dtype=np.float64)
-    losses[-1] = 0.
+    losses = np.full(grid_len, Fraction(1), dtype=object)
+    losses[-1] = Fraction(0)
     if not ref_valid or not _valid_bounds(u_ref, l_ref):
-        return losses
+        return losses.astype(float) if rounded else losses
     lower = _exact_fraction(l_ref)
     cutoff = (1 + _exact_fraction(r_cut)) * lower
     scale = _exact_fraction(m_sev) * lower
@@ -542,13 +589,14 @@ def compute_ub_crc_loss_curve(
             loss = Fraction(1)
         else:
             loss = min(Fraction(1), (upper - cutoff) / scale)
-        losses[j] = min(losses[j], _round_unit_up(loss))
+        losses[j] = min(losses[j], loss)
 
     if idx_ref_uncond is not None:
         register(idx_ref_uncond, u_ref)
     for idx, upper in probe_witnesses:
         register(idx, upper)
-    return np.minimum.accumulate(losses)
+    curve = np.minimum.accumulate(losses)
+    return np.fromiter(map(_round_unit_up, curve), float) if rounded else curve
 
 
 def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: Scalar = ALPHA_EXACT) -> dict:
@@ -560,13 +608,13 @@ def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: Scalar = ALPHA_EXACT) -> di
         raise ValueError("expected bounded non-increasing rows ending in zero")
     n, width = mat.shape
     curve = np.empty(width, dtype=np.float64)
-    threshold = _exact_fraction(alpha) * (n + 1)
+    threshold = _exact_fraction(alpha)
     idx = width - 1
     for j, col in enumerate(mat.T):
-        numerator = sum(_exact_fraction(v) for v in col) + 1
-        if numerator <= threshold and j < idx:
+        risk = sum(map(_exact_fraction, col), Fraction(1)) / (n + 1)
+        if risk <= threshold and j < idx:
             idx = j
-        curve[j] = _round_unit_up(numerator / (n + 1))
+        curve[j] = _round_unit_up(risk)
     return dict(idx=idx, emp_risk_upper_at_idx=float(curve[idx]),
                 emp_risk_upper_curve=curve, n_cal=n, alpha=alpha,
                 fell_back_to_full=idx == width - 1)
@@ -645,12 +693,16 @@ def ub_crc_aligned_binary_alpha(n_cal: int, delta: Scalar = DELTA_EXACT,
     Binary delivery additionally needs the tighter online factor
     (1 + r_target)/(1 + r_cut + s). The usual 102/101 is insufficient.
     """
-    k = conformal_rank(n_cal, delta)
+    rank = conformal_rank(n_cal, delta)
     total = int(n_cal) + 1
+    k = total - rank
     margin, scale = _exact_fraction(margin_s), _exact_fraction(m_sev)
-    if not 0 < margin <= scale:
-        raise ValueError("require 0 < margin_s <= m_sev")
-    return (1 + (total - k) * margin / scale) / total
+    if k < 1 or not 0 < margin < scale:
+        raise ValueError("require floor((n_cal + 1) delta) >= 1 and 0 < margin_s < m_sev")
+    alpha = (1 + k * margin / scale) / total
+    if ub_crc_sharp_tail_bound(n_cal, alpha, scale, margin) > _exact_fraction(delta):
+        raise ValueError("aligned alpha exceeds the binary tail budget")
+    return alpha
 
 
 @dataclass(frozen=True)
@@ -945,8 +997,9 @@ def cs_warm_should_stop(u_best: float, l_best: float, g_hat: float | None,
     return None
 
 
-def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float,
-                               eps: Scalar = R_TARGET_EXACT, tol: Scalar = TOL_EXACT) -> float:
+def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float | None,
+                               eps: Scalar = R_TARGET_EXACT, tol: Scalar = TOL_EXACT,
+                               *, time_limit_sec: float = 30.) -> float:
     """Conservative strict-crossing score for a best-so-far incumbent trace.
 
     Deployment can cross only with ordered bounds and a finite nonnegative prediction.
@@ -955,21 +1008,26 @@ def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float,
     over this empty set is +inf. Otherwise include the discovery tick as in
     the sealed score and assign zero to unresolved traces.
     """
-    _nonnegative(eps, tol)
-    running = math.inf
-    seen_dual = False
+    _nonnegative(eps, tol, time_limit_sec)
+    last, best, dual, running = 0., math.inf, -math.inf, math.inf
     for tick in ticks:
+        elapsed = tick.get("elapsed")
+        decision = tick.get("decision_sec", elapsed)
         u, lower = tick.get("u_best"), tick.get("l_best")
-        seen_dual = seen_dual or _positive_finite(lower)
-        prediction = _eligible_cs_prediction(u, lower, tick.get("g_hat"))
-        if _positive_finite(u) and _positive_finite(lower) and prediction is None:
-            return 0.  # broken monitoring or inverted solver bounds
-        if prediction is not None:
+        if (elapsed is None or decision is None or not last <= elapsed <= decision <= time_limit_sec
+                or tick.get("bound_scope") != "full_domain" or not _positive_finite(u)
+                or u > best or lower is None or not dual <= lower <= u
+                or (l_ref is not None and l_ref > u)):
+            return 0.
+        last, best, dual = decision, u, lower
+        if lower > 0:
+            prediction = _eligible_cs_prediction(u, lower, tick.get("g_hat"))
+            if prediction is None:
+                return 0.
             running = min(running, prediction)
-        ref_safe = is_relative_gap_certified(u, l_ref, eps, tol)
-        det_safe = is_relative_gap_certified(u, lower, eps, tol)
-        if ref_safe or det_safe:
-            if not seen_dual:
-                return math.inf
-            return running if math.isfinite(running) else 0.
+        elif tick.get("g_hat") is not None:
+            return 0.
+        if (is_relative_gap_certified(u, l_ref, eps, tol)
+                or is_relative_gap_certified(u, lower, eps, tol)):
+            return running
     return 0.

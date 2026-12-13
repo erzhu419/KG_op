@@ -33,6 +33,7 @@
         "n_valid_wide_bracket": 2,
         "n_verified_mapped_full": 0,
         "n_pinned": 4,
+        "final_full": 4,
         "defer_df": {
           "probes": 4,
           "hits": 0,
@@ -76,6 +77,7 @@
         "n_valid_wide_bracket": 2,
         "n_verified_mapped_full": 0,
         "n_pinned": 2,
+        "final_full": 2,
         "defer_df": {
           "probes": 19,
           "hits": 4,
@@ -119,6 +121,7 @@
         "n_valid_wide_bracket": 6,
         "n_verified_mapped_full": 0,
         "n_pinned": 8,
+        "final_full": 8,
         "defer_df": {
           "probes": 4,
           "hits": 0,
@@ -162,6 +165,7 @@
         "n_valid_wide_bracket": 1,
         "n_verified_mapped_full": 0,
         "n_pinned": 1,
+        "final_full": 1,
         "defer_df": {
           "probes": 24,
           "hits": 6,
@@ -205,6 +209,7 @@
         "n_valid_wide_bracket": 8,
         "n_verified_mapped_full": 0,
         "n_pinned": 9,
+        "final_full": 9,
         "defer_df": {
           "probes": 8,
           "hits": 0,
@@ -248,6 +253,7 @@
         "n_valid_wide_bracket": 3,
         "n_verified_mapped_full": 0,
         "n_pinned": 3,
+        "final_full": 3,
         "defer_df": {
           "probes": 12,
           "hits": 0,
@@ -291,6 +297,7 @@
         "n_valid_wide_bracket": 4,
         "n_verified_mapped_full": 0,
         "n_pinned": 4,
+        "final_full": 4,
         "defer_df": {
           "probes": 12,
           "hits": 0,
@@ -334,6 +341,7 @@
         "n_valid_wide_bracket": 0,
         "n_verified_mapped_full": 0,
         "n_pinned": 0,
+        "final_full": 0,
         "defer_df": {
           "probes": 44,
           "hits": 18,
@@ -366,6 +374,11 @@
     ],
     "identical_cutoffs": 8,
     "totals": {
+      "n_invalid_ref": 5,
+      "n_valid_wide_bracket": 26,
+      "n_verified_mapped_full": 0,
+      "n_pinned": 31,
+      "final_full": 31,
       "whole": {
         "probes": 127,
         "hits": 28,
@@ -409,6 +422,11 @@
       6
     ],
     "fallback_totals": {
+      "n_invalid_ref": 5,
+      "n_valid_wide_bracket": 23,
+      "n_verified_mapped_full": 0,
+      "n_pinned": 28,
+      "final_full": 28,
       "whole": {
         "probes": 40,
         "hits": 0,
@@ -445,6 +463,11 @@
       }
     },
     "nonfallback_totals": {
+      "n_invalid_ref": 0,
+      "n_valid_wide_bracket": 3,
+      "n_verified_mapped_full": 0,
+      "n_pinned": 3,
+      "final_full": 3,
       "whole": {
         "probes": 87,
         "hits": 28,
@@ -518,6 +541,7 @@
       "n_valid_wide_bracket": 59,
       "n_verified_mapped_full": 0,
       "n_pinned": 59,
+      "final_full": 59,
       "original_idx": 15,
       "screened_idx": 15,
       "probes_with_fixing": 181,
@@ -529,6 +553,11 @@
       }
     },
     "totals_including_sioux_replay": {
+      "n_invalid_ref": 5,
+      "n_valid_wide_bracket": 85,
+      "n_verified_mapped_full": 0,
+      "n_pinned": 90,
+      "final_full": 90,
       "whole": {
         "probes": 139,
         "hits": 28,
@@ -687,7 +716,7 @@
         },
         "kl_upper_bounds": {
           "38": 0.7027730213385972,
-          "59": 0.08052788778048828,
+          "59": 0.0805278877804883,
           "99": 0.015442737785417328
         },
         "sizing": {
@@ -756,8 +785,8 @@
         },
         "kl_upper_bounds": {
           "38": 0.9654008508515463,
-          "59": 0.36485948110424765,
-          "99": 0.19029049617310617
+          "59": 0.36485948110424776,
+          "99": 0.1902904961731062
         },
         "sizing": {
           "48": {
@@ -825,7 +854,7 @@
         },
         "kl_upper_bounds": {
           "38": 1.0,
-          "59": 0.6933560245050807,
+          "59": 0.6933560245050808,
           "99": 0.551017382913767
         },
         "sizing": {
@@ -1102,7 +1131,7 @@
           {
             "block": 3,
             "n_probe_witnesses": 10,
-            "risk_at_witness": 0.026999886995560593,
+            "risk_at_witness": 0.02699988699556059,
             "risk_at_probed": 0.04339332961851141,
             "realized": {
               "grid": {
@@ -1248,8 +1277,8 @@
           {
             "block": 5,
             "n_probe_witnesses": 0,
-            "risk_at_witness": 0.02751511318372082,
-            "risk_at_probed": 0.02751511318372082,
+            "risk_at_witness": 0.027515113183720817,
+            "risk_at_probed": 0.027515113183720817,
             "realized": {
               "grid": {
                 "n": 48,
@@ -3074,7 +3103,7 @@
           "block": 0,
           "idx_ub_crc_witness": 15,
           "idx_direct_binary_at_r_cut_plus_s": 15,
-          "risk_at_12": 0.05743707622695976
+          "risk_at_12": 0.05743707622695975
         },
         {
           "block": 1,

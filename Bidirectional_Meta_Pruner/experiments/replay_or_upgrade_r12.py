@@ -88,8 +88,10 @@ def measured(trace: list, setup: float = 0.) -> dict:
 
 
 def pin_counts(screened: dict) -> dict:
-    return {name: screened[name] for name in (
-        "n_invalid_ref", "n_valid_wide_bracket", "n_verified_mapped_full", "n_pinned")}
+    return dict(n_invalid_ref=screened["n_invalid_ref"],
+                n_valid_wide_bracket=screened["n_valid_wide_bracket"],
+                n_verified_mapped_full=screened["n_verified_mapped_full"],
+                n_pinned=screened["n_pinned"], final_full=screened["hi"].count(FULL))
 
 
 def sioux_search(s: dict) -> dict:
@@ -154,7 +156,9 @@ def zero_voi(b: dict, s: dict) -> dict:
         records.append(record)
 
     def totals(rows: list) -> dict:
-        out = {}
+        out = {key: sum(row[key] for row in rows)
+               for key in ("n_invalid_ref", "n_valid_wide_bracket", "n_verified_mapped_full",
+                           "n_pinned", "final_full")}
         for arm in ("whole", "partial", "screened_whole", "defer_df"):
             out[arm] = {key: sum(row[arm][key] for row in rows)
                         for key in ("probes", "hits", "wall_sec", "probe_wall_sec")}

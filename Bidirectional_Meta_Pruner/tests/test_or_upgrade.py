@@ -34,6 +34,19 @@ from src.stalactite.or_upgrade import (
 
 
 class CollapseCliff(unittest.TestCase):
+    def test_integer_kl_bound_directed_up_even_under_binary64_underflow(self):
+        for n, delta, p in ((1, .5, .003), (59, .05, 1e-150), (59, .05, .01),
+                            (38, .05, .001), (99, .05, .05)):
+            h = n + 1 - conformal_rank(n, delta)
+            q, p = Fraction(h, n), Fraction(p)
+            exact = (p / q) ** h
+            if h < n:
+                exact *= ((1 - p) / (1 - q)) ** (n - h)
+            bound = collapse_cliff_kl_upper_bound(n, delta, float(p))
+            self.assertGreater(bound, 0.)
+            self.assertGreaterEqual(Fraction(bound), exact)
+            self.assertLessEqual(bound, math.nextafter(float(exact), math.inf))
+
     def test_integer_kl_threshold_inside_tooth(self):
         p = .001
         exact = 1 - Fraction(999, 1000)**38
@@ -193,6 +206,8 @@ class ScreeningAndAcquisition(unittest.TestCase):
             rows = sorted((x for x in blocks["refs"] if x["block"] == block),
                           key=lambda x: x["i"])
             whole = record["arms"]["whole"]
+            lookup = {(p["i"], p["grid_idx"]): p for p in whole["trace"]}
+            self.assert_deferred_parity(rows, lookup)
             screened = replay_screened_whole_on_block(rows, whole["trace"])
             self.assertEqual(screened["cutoff_idx"], whole["idx"])
             retained = [p for p in whole["trace"] if rows[p["i"]]["verified_1pct"]]
@@ -246,6 +261,42 @@ class ScreeningAndAcquisition(unittest.TestCase):
         return dict(i=i, grid_idx=mid, feasible=hit, wall_sec=1 if hit else 6,
                     probe_status="found" if hit else "unresolved")
 
+    def assert_deferred_parity(self, rows, lookup, full=15):
+        from src.benchmarks import first_delivery_runner as runner
+
+        def buy(i, j):
+            saved = lookup[i, j]
+            upper = saved.get("u_best", 100 if saved["feasible"] else None)
+            return dict(instance_id=i, grid_idx=j, u_best=upper, mask_sha256="a"*64,
+                        wall_sec=saved["wall_sec"], overdue=False, primal_verified=upper is not None)
+
+        archive = [dict(row, instance_id=i) for i, row in enumerate(rows)]
+        replay = deferred_hit_df_replay(rows, lookup, k=conformal_rank(len(rows)), full_idx=full)
+        with patch.object(runner, "OPTSET_GAMMA_GRID", OPTSET_GAMMA_GRID[:full+1]):
+            formal = runner.calibrate(archive, "DeferDF", buy)
+        for key in ("cutoff_idx", "probe_count", "phase1_probe_count", "lo", "hi",
+                    "contradicted", "probe_wall_sec"):
+            self.assertEqual(replay[key], formal[key], key)
+        self.assertEqual([(p["i"], p["grid_idx"]) for p in replay["trace"]],
+                         [(p["i"], p["grid_idx"]) for p in formal["trace"]])
+        return replay
+
+    def test_deferred_eleven_calls_and_inverted_witness_void_both_schedules(self):
+        rows = [dict(ref_valid=True, verified_1pct=True, l_ref=100, u_ref=100,
+                     idx_wit=15 if i < 3 else 0) for i in range(59)]
+        lookup = {(i, j): self.saved_reply(i, j, j >= 10) for i in range(3) for j in range(15)}
+        # A twelfth purchase would encounter this contradictory witness.
+        lookup[0, 10] = dict(lookup[0, 10], u_best=99)
+        replay = self.assert_deferred_parity(rows, lookup)
+        self.assertEqual((replay["cutoff_idx"], replay["probe_count"]), (10, 11))
+        self.assertFalse(replay["contradicted"])
+        lookup[0, 7] = dict(self.saved_reply(0, 7, True), u_best=99)
+        replay = self.assert_deferred_parity(rows, lookup)
+        self.assertTrue(replay["contradicted"])
+        self.assertEqual((replay["cutoff_idx"], replay["probe_count"], replay["wall_sec"]),
+                         (15, 1, 1.))
+        self.assertEqual(replay["lo"], [15] * 59)
+
     def test_exact_deferred_dominance_with_both_whole_price_models(self):
         rows = [dict(ref_valid=True, verified_1pct=False, idx_wit=7)] * 4
         totals = [0] * 6
@@ -262,6 +313,12 @@ class ScreeningAndAcquisition(unittest.TestCase):
             lookup = {(i, j): self.saved_reply(i, j, not miss)
                       for i, miss in enumerate(path) for j in ((3, 5, 6) if miss else (3,))}
             df = deferred_hit_df_replay(rows, lookup, k=3, full_idx=7)
+            # Thirty-five zero rows preserve the active rank of three in
+            # the formal 5% design, with the same depth-three bisection.
+            formal_rows = [dict(r, u_ref=102, l_ref=100) for r in rows]
+            formal_rows += [dict(ref_valid=True, idx_wit=0, u_ref=100, l_ref=100)] * 35
+            paired = self.assert_deferred_parity(formal_rows, lookup, full=7)
+            self.assertEqual((paired["trace"], paired["wall_sec"]), (df["trace"], df["wall_sec"]))
             self.assertEqual((df["cutoff_idx"], df["probe_count"], df["phase1_probe_count"]),
                              (7, 6 + successes, 6 + successes))
             wm, wh = 6, 3 * successes
@@ -387,6 +444,28 @@ class ScreeningAndAcquisition(unittest.TestCase):
 
 
 class UpperBoundCRC(unittest.TestCase):
+    def test_exact_fraction_cells_at_59_row_add_one_boundary(self):
+        from src.benchmarks.first_delivery_runner import calibrate
+        rows = [dict(ref_valid=True, l_ref=100, u_ref=102 if i < 20 else 100, idx_wit=0)
+                for i in range(59)]
+        curves = np.stack([compute_ub_crc_loss_curve(100, r["u_ref"], True, 0) for r in rows])
+        self.assertEqual(curves[0, 0], Fraction(1, 10))
+        self.assertEqual((1 + sum(curves[:, 0])) / 60, ALPHA_EXACT)
+        replay = calibrate_ub_crc(curves)
+        formal = calibrate(rows, "UB-CRC-Grid")
+        self.assertEqual((replay["idx"], formal["cutoff_idx"]), (0, 0))
+        self.assertEqual(replay["emp_risk_upper_curve"].tolist(), formal["emp_risk_upper_curve"])
+
+    def test_aligned_binary_guards_and_exact_tail_budget(self):
+        for n, kwargs in ((18, dict(delta=.05)), (59, dict(margin_s=.01, m_sev=.01)),
+                          (59, dict(margin_s=.02, m_sev=.01)), (59, dict(margin_s=0))):
+            with self.assertRaises(ValueError):
+                ub_crc_aligned_binary_alpha(n, **kwargs)
+        for n in (19, 59, 60, 99):
+            for s in (1e-50, R_CUT_EXACT, Fraction(99, 1000)):
+                alpha = ub_crc_aligned_binary_alpha(n, margin_s=s)
+                self.assertLessEqual(ub_crc_sharp_tail_bound(n, alpha, M_SEV_EXACT, s), DELTA_EXACT)
+
     def assert_rounded_up(self, actual, exact):
         self.assertGreaterEqual(Fraction(float(actual)), exact)
         self.assertLess(Fraction(math.nextafter(actual, -math.inf)), exact)
@@ -397,13 +476,13 @@ class UpperBoundCRC(unittest.TestCase):
         np.testing.assert_array_equal(binary, [1., 0.])
         t = math.ulp(0.)
         curve = compute_ub_crc_loss_curve(
-            51*t, 51*t, True, 1, [(0, 52*t)], grid_len=2, m_sev=.1)
+            51*t, 51*t, True, 1, [(0, 52*t)], grid_len=2, m_sev=.1, rounded=True)
         # Cancel the common subnormal unit before computing the reference value.
         self.assert_rounded_up(curve[0], (Fraction(1, 51) - R_CUT_EXACT) / Fraction(.1))
         self.assertEqual(curve[1], 0.)
         self.assertEqual(calibrate_ub_crc(np.tile(curve, (19, 1)))["idx"], 1)
         # The nearest float to 1/3 is too small, also for a reference witness.
-        third = compute_ub_crc_loss_curve(3., 4., True, 0, grid_len=2, r_cut=0., m_sev=1.)
+        third = compute_ub_crc_loss_curve(3., 4., True, 0, grid_len=2, r_cut=0., m_sev=1., rounded=True)
         self.assert_rounded_up(third[0], Fraction(1, 3))
 
     def test_exact_add_one_risk_is_invariant_to_row_order(self):
@@ -443,10 +522,10 @@ class UpperBoundCRC(unittest.TestCase):
 
     def test_partial_losses_invalid_refs_and_dominated_probes(self):
         probes = [(3, 102.), (2, 112.), (1, 105.), (3, None), (0, -1.)]
-        curve = compute_ub_crc_loss_curve(100., 104., True, 2, probes, grid_len=6)
+        curve = compute_ub_crc_loss_curve(100., 104., True, 2, probes, grid_len=6, rounded=True)
         np.testing.assert_allclose(curve, [1., .4, .3, .1, .1, 0.])
         np.testing.assert_array_equal(
-            compute_ub_crc_loss_curve(100., 104., True, 2, probes[::-1], grid_len=6), curve)
+            compute_ub_crc_loss_curve(100., 104., True, 2, probes[::-1], grid_len=6, rounded=True), curve)
         for lower, upper, valid in ((None, None, False), (100., 100., False),
                                     (0., 100., True), (101., 100., True)):
             lost = compute_ub_crc_loss_curve(lower, upper, valid, 0, [(0, 101.)], grid_len=3)
@@ -513,7 +592,7 @@ class UpperBoundCRC(unittest.TestCase):
             result = calibrate_ub_crc(np.array(curves), alpha=.05)
             self.assertEqual(result["idx"], expected)
             self.assertEqual(result["fell_back_to_full"], expected == 15)
-            empirical = (np.sum(curves, axis=0) + 1) / (n + 1)
+            empirical = (np.sum(curves, axis=0, dtype=float) + 1) / (n + 1)
             np.testing.assert_allclose(result["emp_risk_upper_curve"], empirical)
             misses = sum(score > expected for score in scores)
             self.assert_rounded_up(result["emp_risk_upper_at_idx"], Fraction(misses + 1, n + 1))
@@ -540,7 +619,7 @@ class UpperBoundCRC(unittest.TestCase):
             self.assertEqual(_exact_fraction(value), Fraction(*value.as_integer_ratio()))
             self.assertEqual(conformal_rank(59, value), 60 - int(_exact_fraction(value)*60))
         for kwargs in ({}, dict(r_cut=R_CUT_EXACT, m_sev=M_SEV_EXACT)):
-            result = compute_ub_crc_loss_curve(11, 12, True, 0, **kwargs)
+            result = compute_ub_crc_loss_curve(11, 12, True, 0, rounded=True, **kwargs)
             self.assert_rounded_up(result[0], Fraction(89, 110))
         with self.assertRaises(ValueError):
             compute_ub_crc_loss_curve(100, 101, True, 1, [(0, 99)])
@@ -567,7 +646,9 @@ class UpperBoundCRC(unittest.TestCase):
     def test_expected_loss_can_issue_above_two_percent_on_every_task(self):
         restricted, issued = Fraction(1013, 10), Fraction(1022, 10)
         curve = compute_ub_crc_loss_curve(100, restricted, True, 0, grid_len=2)
-        self.assert_rounded_up(curve[0], Fraction(3, 100))
+        self.assertEqual(curve[0], Fraction(3, 100))
+        display = compute_ub_crc_loss_curve(100, restricted, True, 0, grid_len=2, rounded=True)
+        self.assert_rounded_up(display[0], curve[0])
         for n in (59, 99):
             self.assertEqual(calibrate_ub_crc(np.tile(curve, (n, 1)))["idx"], 0)
             self.assertTrue(is_restricted_gap_certified(issued, restricted))
@@ -629,7 +710,7 @@ class UpperBoundCRC(unittest.TestCase):
     def test_large_loss_scale_preserves_dominance(self):
         # The product m_sev * L overflows float64 here, although the loss is finite.
         curve = compute_ub_crc_loss_curve(1e308, 1.5e308, True, 0, grid_len=2,
-                                           r_cut=0., m_sev=2.)
+                                           r_cut=0., m_sev=2., rounded=True)
         np.testing.assert_allclose(curve, [.25, 0.])
 
     def test_malformed_matrix_is_rejected(self):
@@ -980,6 +1061,11 @@ class FrozenSummary(unittest.TestCase):
 
     def test_recorded_and_replayed_costs(self):
         audit = self.summary["zero_voi_r12_replay"]
+        fields = ("n_invalid_ref", "n_valid_wide_bracket", "n_verified_mapped_full",
+                  "n_pinned", "final_full")
+        self.assertEqual([audit["totals"][field] for field in fields], [5, 26, 0, 31, 31])
+        for field in fields:
+            self.assertEqual(audit["totals"][field], sum(r[field] for r in audit["blocks"]))
         sf = audit["sioux_falls"]
         self.assertEqual([sf[a]["probes"] for a in ("recorded_search", "whole", "partial",
                                                      "screened_whole")], [240, 12, 180, 0])
@@ -1029,6 +1115,22 @@ class FrozenSummary(unittest.TestCase):
 
 
 class SafeWarmScore(unittest.TestCase):
+    @staticmethod
+    def tick(u_best, l_best, g_hat):
+        return dict(elapsed=.1, bound_scope="full_domain", u_best=u_best, l_best=l_best, g_hat=g_hat)
+
+    def test_scoring_rejects_late_and_restricted_ticks_in_both_paths(self):
+        from src.benchmarks import first_delivery_runner as runner
+
+        tick = self.tick(100, 99, .001)
+        self.assertEqual(compute_safe_cs_warm_score([tick], 99), .001)
+        self.assertEqual(compute_safe_cs_warm_score([tick], 99, time_limit_sec=.05), 0.)
+        for change in (dict(elapsed=31.), dict(decision_sec=31.), dict(elapsed=None),
+                       dict(bound_scope="restricted_domain"), dict(bound_scope=None)):
+            ticks = [dict(tick, **change)]
+            self.assertEqual(compute_safe_cs_warm_score(ticks, 99), 0.)
+            self.assertEqual(runner.compute_safe_cs_warm_score(ticks, 99), 0.)
+
     def test_strict_contracts_invalid_ticks_and_negative_predictions(self):
         for upper, lower in ((110, 111), (110, 0), (math.inf, 100), (100, math.nan)):
             self.assertFalse(is_relative_gap_certified(upper, lower))
@@ -1037,8 +1139,7 @@ class SafeWarmScore(unittest.TestCase):
         for pred in (-1., math.nan, math.inf, None):
             self.assertIsNone(cs_warm_should_stop(110, 100, pred, .01))
             self.assertEqual(compute_safe_cs_warm_score([
-                dict(u_best=110, l_best=100, g_hat=pred),
-                dict(u_best=101, l_best=100, g_hat=.05)], 100), 0.)
+                self.tick(110, 100, pred), self.tick(101, 100, .05)], 100), 0.)
         self.assertEqual(cs_warm_should_stop(110, 100, 0., .01), "conformal_early_stop")
         self.assertIsNone(cs_warm_should_stop(110, 100, .01, .01))
         self.assertTrue(is_relative_gap_certified(102, 100))
@@ -1047,8 +1148,7 @@ class SafeWarmScore(unittest.TestCase):
             self.assertFalse(is_relative_gap_certified(u, 100))
             self.assertFalse(is_restricted_gap_certified(u, 101))
             self.assertIsNone(cs_warm_should_stop(u, 100, .05, .01))
-            self.assertEqual(compute_safe_cs_warm_score([dict(u_best=u, l_best=100, g_hat=.05)],
-                                                        100), 0.)
+            self.assertEqual(compute_safe_cs_warm_score([self.tick(u, 100, .05)], 100), 0.)
 
     def test_late_terminal_is_distinct_from_the_in_budget_incumbent(self):
         from src.benchmarks import solver_backends as backend
@@ -1066,8 +1166,7 @@ class SafeWarmScore(unittest.TestCase):
 
     def test_exact_certification_before_and_after_dual_arrival(self):
         u = 102.00000000010002
-        ticks = [dict(u_best=u, l_best=-math.inf, g_hat=0.),
-                 dict(u_best=u, l_best=90., g_hat=.01)]
+        ticks = [self.tick(u, -math.inf, None), self.tick(u, 90., .01)]
         self.assertFalse(is_relative_gap_certified(u, 100., .02, 1e-12))
         self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), 0.)
         # A usable dual at the same boundary must also fail certification.
@@ -1084,16 +1183,15 @@ class SafeWarmScore(unittest.TestCase):
     def test_predual_safe_start_has_empty_unsafe_set(self):
         # Since L_ref <= z*, u_0 <= (1+eps)L_ref certifies every later
         # incumbent. The infimum over eligible unsafe ticks is +infinity.
-        for lower in (-math.inf, math.nan, 0., -1.):
-            ticks = [dict(u_best=102., l_best=lower, g_hat=0.),
-                     dict(u_best=101., l_best=100., g_hat=.001)]
+        for lower in (-math.inf, 0., -1.):
+            ticks = [self.tick(102., lower, None), self.tick(101., 100., .001)]
             self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), math.inf)
+        for bad in (self.tick(102., math.nan, None), self.tick(102., -math.inf, 0.)):
+            self.assertEqual(compute_safe_cs_warm_score([bad], 100.), 0.)
 
     def test_unsafe_start_then_finite_dual(self):
-        ticks = [dict(u_best=120., l_best=-math.inf, g_hat=0.),
-                 dict(u_best=115., l_best=80., g_hat=.012),
-                 dict(u_best=105., l_best=90., g_hat=.009),
-                 dict(u_best=101., l_best=95., g_hat=.02)]
+        ticks = [self.tick(120., -math.inf, None), self.tick(115., 80., .012),
+                 self.tick(105., 90., .009), self.tick(101., 95., .02)]
         self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), .009)
         self.assertEqual(compute_safe_cs_warm_score(ticks[:-1], 100.), 0.)
 
@@ -1101,11 +1199,10 @@ class SafeWarmScore(unittest.TestCase):
         # Exchangeability makes the held-out index uniform. An unsafe stop
         # requires an eligible predictor strictly below the calibration
         # threshold. A tie at that threshold cannot cause a stop.
-        traces = [[dict(u_best=100., l_best=-math.inf, g_hat=0.)] for _ in range(5)]
+        traces = [[self.tick(100., -math.inf, None)] for _ in range(5)]
         for i in range(15):
-            traces.append([dict(u_best=113., l_best=-math.inf, g_hat=0.),
-                           dict(u_best=111., l_best=90., g_hat=(i//2 + 1) / 1000),
-                           dict(u_best=101., l_best=95., g_hat=.02)])
+            traces.append([self.tick(113., -math.inf, None),
+                           self.tick(111., 90., (i//2 + 1) / 1000), self.tick(101., 95., .02)])
         scores = [compute_safe_cs_warm_score(t, 100.) for t in traces]
         rank = conformal_rank(len(traces)-1, .10)
         errors = 0
@@ -1114,7 +1211,8 @@ class SafeWarmScore(unittest.TestCase):
             kappa = calibration[len(calibration)-rank]
             self.assertGreater(kappa, 0.)
             errors += any(t["u_best"] > 102. and
-                          cs_warm_should_stop(**t, kappa=kappa) == "conformal_early_stop"
+                          cs_warm_should_stop(t["u_best"], t["l_best"], t["g_hat"], kappa)
+                          == "conformal_early_stop"
                           for t in ticks)
         self.assertEqual(errors, 2)
         self.assertLessEqual(errors / len(traces), .10)
@@ -1124,7 +1222,7 @@ class SafeWarmScore(unittest.TestCase):
         curve_sev = compute_ub_crc_loss_curve(
             15., 15., True, 1, [(0, np.int64(16))], grid_len=2, m_sev=.1
         )
-        self.assertGreaterEqual(curve_sev[0], 0.5666666666666666)
+        self.assertEqual(curve_sev[0], (Fraction(16, 15) - 1 - R_CUT_EXACT) / Fraction(.1))
         self.assertEqual(curve_sev[1], 0.)
         curve_bin = compute_ub_crc_loss_curve(
             np.int64(15), np.int64(15), True, 1, [(0, np.int64(16))], grid_len=2, m_sev=0.

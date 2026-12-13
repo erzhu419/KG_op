@@ -14,30 +14,36 @@ import numpy as np
 
 from . import solver_backends as sb
 from .optionc_loose_lp_families import mcnf_context_vector
+from src.stalactite import or_upgrade as upgrade
 from src.stalactite.or_upgrade import OPTSET_GAMMA_GRID, witness_grid_index_unconditional
+
+BOUND_SOURCES = {
+    "full_domain": ("initial_full_lp", "native_full_dual"),
+    "restricted_domain": ("native_restricted_dual",),
+}
 
 
 def valid_pair(u, lower):
-    return (u is not None and lower is not None and 0 < lower <= u
-            and math.isfinite(u))
+    return upgrade._valid_bounds(u, lower)
 
 
 def certified(u, lower, *, restricted=False, bound_scope="full_domain"):
     expected = "restricted_domain" if restricted else "full_domain"
-    return (bound_scope == expected and valid_pair(u, lower)
-            and (101 if restricted else 100) * Fraction(u) <= 102 * Fraction(lower))
+    return bound_scope == expected and sb.delivery_gap_ok(u, lower, restricted)
 
 
-def _severity(u, lower, upper, valid):
+def _severity(u, lower, upper, valid, *, issued=True):
     """Bracket excess over 2% and upper/lower clipped loss at d=102/101."""
-    if u is None:
+    if not issued:
         return {"severity": [0., 0.], "loss": [0., 0.]}
-    if not valid or u < lower:
+    if not valid or not valid_pair(u, lower):
         return {"severity": [0., None], "loss": [0., 1.]}
-    excess = [max(Fraction(0), Fraction(u) / Fraction(z) - Fraction(102, 100))
+    u = upgrade._exact_fraction(u)
+    excess = [max(Fraction(0), u / upgrade._exact_fraction(z) - Fraction(102, 100))
               for z in (upper, lower)]
     losses = [min(Fraction(1), e * Fraction(1010, 102)) for e in excess]
-    return {"severity": list(map(float, excess)), "loss": list(map(float, losses)),
+    return {"severity": list(map(float, excess)),
+            "loss": [float(losses[0]), upgrade._round_unit_up(losses[1])],
             "loss_exact": list(map(str, losses)), "severity_exact": list(map(str, excess))}
 
 
@@ -50,6 +56,8 @@ def grade_run(run, reference):
     valid = reference["ref_valid"] and valid_pair(u_ref, l_ref)
     issued = receipt["issued"]
     u = receipt["u_verified"] if issued else None
+    grade = "UNCERTIFIED"
+    consistent = valid
     if issued:
         scope = receipt["bound_scope"]
         restricted = scope == "restricted_domain"
@@ -58,25 +66,31 @@ def grade_run(run, reference):
         stat = reason == "conformal_early_stop"
         deterministic = "restricted_conformal" if restricted else "deterministic_global"
         if not (receipt["primal_verified"] and 0 <= receipt["issue_time_sec"] <= 30
-                and scope == receipt["l_source"] and valid_pair(u, lower)
+                and receipt["l_source"] in BOUND_SOURCES.get(scope, ()) and valid_pair(u, lower)
+                and (receipt["l_source"] != "initial_full_lp" or lower == receipt.get("initial_full_lp_bound"))
                 and ((reason == deterministic and certified(
                     u, lower, restricted=restricted, bound_scope=scope))
                     or (stat and scope == "full_domain"
                         and cs_warm_should_stop(u, lower, receipt["pred_gap_at_issue"],
                                                 run["kappa"]) == reason))):
             raise ValueError("inconsistent first-delivery evidence")
-    grade = "UNCERTIFIED"
-    if issued:
+        # A restricted dual bounds a different optimum. Only a full-domain
+        # dual must also be consistent with the independent primal witness.
+        consistent = (valid and valid_pair(u, l_ref)
+                      and (restricted or valid_pair(u_ref, lower)))
         grade = "AMBIGUOUS"
-        if valid and l_ref <= u:
+        if consistent:
             if certified(u, l_ref):
                 grade = "GOOD"
-            elif 100 * Fraction(u) > 102 * Fraction(u_ref):
+            elif 100 * upgrade._exact_fraction(u) > 102 * upgrade._exact_fraction(u_ref):
                 grade = "BAD"
-    first = _severity(u, l_ref, u_ref, valid)
-    terminal = _severity(run.get("terminal_verified_u"), l_ref, u_ref, valid)
+    first = _severity(u, l_ref, u_ref, consistent, issued=issued)
+    terminal_u = run.get("terminal_verified_u")
+    terminal_verified = valid_pair(terminal_u, terminal_u)
+    terminal = _severity(terminal_u, l_ref, u_ref, valid and terminal_verified)
     return dict(grade=grade, service_sec=receipt["issue_time_sec"] if grade == "GOOD" else 30.,
-                first=first, terminal=terminal, expected_delivery_loss=first["loss"][1])
+                first=first, terminal=terminal, terminal_verified=terminal_verified,
+                terminal_loss_bracket=terminal["loss"], expected_delivery_loss=first["loss"][1])
 
 
 def cs_warm_should_stop(u, lower, g_hat, kappa, *, bound_scope="full_domain"):
@@ -91,24 +105,7 @@ def cs_warm_should_stop(u, lower, g_hat, kappa, *, bound_scope="full_domain"):
 
 def compute_safe_cs_warm_score(ticks, l_ref, *, limit=30.):
     """Include the discovery tick. A provably empty unsafe prefix scores +inf."""
-    last, best, dual, score = 0., math.inf, -math.inf, math.inf
-    for tick in ticks:
-        t, u, lower, pred = (tick.get(k) for k in ("elapsed", "u_best", "l_best", "g_hat"))
-        if (t is None or not last <= t <= tick.get("decision_sec", t) <= limit
-                or not valid_pair(u, u) or u > best
-                or tick.get("bound_scope") != "full_domain" or lower is None
-                or not dual <= lower <= u or (l_ref is not None and l_ref > u)):
-            return 0.
-        last, best, dual = tick.get("decision_sec", t), u, lower
-        if lower > 0:
-            if pred is None or not 0 <= pred < math.inf:
-                return 0.
-            score = min(score, pred)
-        elif pred is not None:
-            return 0.
-        if certified(u, l_ref) or certified(u, lower):
-            return score
-    return 0.
+    return upgrade.compute_safe_cs_warm_score(ticks, l_ref, time_limit_sec=limit)
 
 
 def cs_threshold(scores):
@@ -125,14 +122,16 @@ class CSWarmFixed:
     suffice for the baseline's longest trailing window at its default dt.
     """
 
-    def __init__(self, model, z_lp, kappa=0., *, calibrating=False):
+    def __init__(self, model, z_lp, kappa=0., *, calibrating=False, origin_mono=None):
         self.model, self.z_lp = model, z_lp
+        self.origin_mono = origin_mono
         self.kappa = 0. if calibrating else kappa
         self.ticks = []
         self.state = None
 
     def __call__(self, elapsed, u, lower, nodes):
-        started = time.monotonic()
+        if self.origin_mono is None:
+            self.origin_mono = time.monotonic() - elapsed
         import torch
         from src.baselines.conformal_early_stopping import build_clarke_stellato_covariates
 
@@ -149,7 +148,7 @@ class CSWarmFixed:
             if valid_pair(u, lower):
                 tick["g_hat"] = float(gaps[-1] * torch.sigmoid(raw).item())
         reason = cs_warm_should_stop(u, lower, tick["g_hat"], self.kappa)
-        tick["decision_sec"] = elapsed + (time.monotonic() - started)
+        tick["decision_sec"] = time.monotonic() - self.origin_mono
         return reason, tick["g_hat"]
 
 
@@ -181,16 +180,19 @@ def fit_predictor(rows, seed, micro=False):
     usable = [r for r in rows if r["y_vec"] is not None]
     if len(usable) < 5:
         raise ValueError("insufficient verified training witnesses")
+    # Each standalone fit needs the labels. Only the index is exclusive to Retrieval.
     t = time.monotonic()
     ys = np.array([r["y_vec"] for r in usable], dtype=float)
+    index_start = time.monotonic()
     ctx = np.stack([mcnf_context_vector(r["inst"]) for r in usable])
     mu, sd = ctx.mean(axis=0), np.maximum(ctx.std(axis=0), 1e-6)
     retrieval = dict(ys=ys, ctx=(ctx - mu) / sd, mu=mu, sd=sd)
-    ret_time = time.monotonic() - t
+    index_end = time.monotonic()
     features = [extract_mcnf_predecision_features(r["inst"]) for r in usable]
     ensemble = train_mcnf_ensemble(features, ys, seeds=[seed + s for s in (11, 48, 85)],
                                    include_backbone_prior=True, epochs=2 if micro else 160)
-    return dict(ensemble=ensemble, retrieval=retrieval, retrieval_setup_sec=ret_time,
+    return dict(ensemble=ensemble, retrieval=retrieval, retrieval_setup_sec=index_end - t,
+                retrieval_index_sec=index_end - index_start,
                 lp_values={r["instance_id"]: f.z_lp for r, f in zip(usable, features)})
 
 
@@ -242,21 +244,21 @@ def _mask(p, idx):
 
 def probe_row(row, grid_idx):
     """Run a fresh one-second restricted search. Even a binary miss may help CRC."""
-    t = time.monotonic()
+    origin_mono = time.monotonic()
     inst = row["inst"]
     if row["instance_sha256"] != sb.instance_sha256(inst):
         raise ValueError("probe instance mismatch")
     lb, ub, n = _mask(row["p_arc"], grid_idx)
     res = sb.solve_mcnf_unified(inst, time_limit=1., mip_rel_gap=0., fixed_lb=lb,
                                 fixed_ub=ub, restricted_domain=n > 0, stop_on_delivery=False,
-                                solver_seed=row["solver_seed"], pre_elapsed_sec=time.monotonic() - t)
+                                solver_seed=row["solver_seed"], origin_mono=origin_mono)
     a = res.in_budget_audit or {}
     if a and not (a["primal_verified"] and a["elapsed_sec"] <= 1.
                   and res.first_delivery.mask_sha256 == sb.mask_sha256(lb, ub)):
         raise ValueError("unverified probe")
     inverted = bool(a and a["cost"] < row["l_ref"])
-    return dict(u_best=None if inverted else a.get("cost"), inverted=inverted,
-                wall_sec=time.monotonic() - t,
+    return dict(u_best=a.get("cost"), inverted=inverted,
+                wall_sec=time.monotonic() - origin_mono,
                 primal_verified=bool(a), grid_idx=grid_idx, instance_id=inst.instance_id,
                 instance_sha256=row["instance_sha256"], mask_sha256=sb.mask_sha256(lb, ub),
                 elapsed_sec=a.get("elapsed_sec"), overdue=not a and res.wall_sec > 1.,
@@ -269,7 +271,7 @@ def _retrieve(inst, archive, deadline):
     best, warm = math.inf, None
     for i in peers:
         y = archive["ys"][i]
-        cols, cost = sb._complete_warm_start_lp(inst, y, deadline - time.monotonic())
+        cols, cost = sb._complete_warm_start_lp(inst, y, deadline=deadline)
         if cols is not None and cost < best:
             best, warm = cost, y
     return warm
@@ -278,7 +280,11 @@ def _retrieve(inst, archive, deadline):
 def online_run(inst, arm, bundle, solver_seed, cutoff_idx=None, *, kappa=0.,
                calibrating=False, shared_input=None):
     """Stage 4 consumes only stage 3's frozen mask, hint and preprocessing time."""
-    start = time.monotonic()
+    entered = time.monotonic()
+    prior_elapsed_sec = 0. if shared_input is None else shared_input["pre_elapsed_sec"]
+    if not 0 <= prior_elapsed_sec < math.inf:
+        raise ValueError("invalid paired preprocessing duration")
+    origin_mono = entered - prior_elapsed_sec
     monitor = None
     lp = None
     warm = None
@@ -286,46 +292,53 @@ def online_run(inst, arm, bundle, solver_seed, cutoff_idx=None, *, kappa=0.,
     if shared_input is None:
         try:
             if arm == "Retrieval":
-                warm = _retrieve(inst, bundle["retrieval"], start + 30.)
+                warm = _retrieve(inst, bundle["retrieval"], origin_mono + 30.)
             elif arm != "Cold":
                 from src.stalactite.mcnf_localization import extract_mcnf_predecision_features
 
-                feats = extract_mcnf_predecision_features(inst, deadline_monotonic=start + 30.)
+                feats = extract_mcnf_predecision_features(inst, deadline_monotonic=origin_mono + 30.)
                 lp = feats.z_lp
                 p = bundle["ensemble"].predict_p_arc(feats)
                 warm = (p >= .5).astype(int)
                 if arm == "CS-Warm-Fixed":
-                    monitor = CSWarmFixed(bundle["cs"], lp, kappa, calibrating=calibrating)
+                    monitor = CSWarmFixed(bundle["cs"], lp, kappa, calibrating=calibrating,
+                                          origin_mono=origin_mono)
                 elif arm != "WarmFullDomain":
                     lb, ub, _ = _mask(p, cutoff_idx)
         except TimeoutError:
-            if time.monotonic() - start < 30.:
+            if time.monotonic() - origin_mono < 30.:
                 raise
-        pre, backend = time.monotonic() - start, "highs"
+        backend = "highs"
     else:
         if arm != shared_input["arm"] or shared_input["instance_sha256"] != sb.instance_sha256(inst):
             raise ValueError("unpaired backend input")
         lb, ub = np.array(shared_input["lb"]), np.array(shared_input["ub"])
         warm, lp = shared_input["warm"], shared_input["z_lp"]
-        pre, backend = shared_input["pre_elapsed_sec"] + (time.monotonic() - start), "scip"
+        backend = "scip"
     restricted = bool(np.any(lb == ub))
+    # Keep the common duration for paired replay only. No clock is restarted.
+    pre = time.monotonic() - origin_mono
     result = sb.solve_mcnf_unified(
         inst, backend=backend, time_limit=30., mip_rel_gap=(1 if restricted else 2) / 102,
         fixed_lb=lb, fixed_ub=ub, warm_start_y=warm, restricted_domain=restricted,
         solver_seed=solver_seed, require_pyscipopt=backend == "scip", cs_callback=monitor,
-        pre_elapsed_sec=pre, stop_on_delivery=True,
+        origin_mono=origin_mono, stop_on_delivery=True,
         initial_full_lp_bound=None if restricted else lp)
     receipt = asdict(result.first_delivery)
     if receipt["y_vec"] is not None:
         receipt["y_vec"] = list(receipt["y_vec"])
     terminal = result.terminal_audit or {}
+    terminal_verified = bool(terminal.get("primal_verified"))
     inputs = dict(lb=lb.tolist(), ub=ub.tolist(), arm=arm, pre_elapsed_sec=pre, z_lp=lp,
                   warm=None if warm is None else list(map(int, warm)),
                   instance_sha256=sb.instance_sha256(inst))
     return dict(arm=arm, solver_seed=solver_seed, backend=backend, scip_binding=result.scip_binding,
                 shared_input=inputs, first_delivery=receipt, z_lp=lp,
                 fix_frac=result.n_fixed_binaries / inst.n_arcs, return_wall_sec=result.wall_sec,
-                terminal_verified_u=terminal.get("cost") if terminal.get("primal_verified") else None,
+                crossing_history=result.crossing_history,
+                has_verified_incumbent=bool(result.in_budget_audit),
+                terminal_verified=terminal_verified,
+                terminal_verified_u=terminal["cost"] if terminal_verified else None,
                 terminal_audit=terminal, terminal_raw_u=result.u_final, terminal_raw_l=result.l_final,
                 status=result.status, n_primal_callbacks=result.n_primal_callbacks,
                 n_dual_callbacks=result.n_dual_callbacks, warm_start_accepted=result.warm_start_accepted,
@@ -333,6 +346,14 @@ def online_run(inst, arm, bundle, solver_seed, cutoff_idx=None, *, kappa=0.,
                 ticks=monitor.ticks if monitor else [])
 
 
+def solver_failed(run):
+    """Separate solver errors and lack of any verified incumbent from a rejected hint."""
+    receipt = run["first_delivery"]
+    status = run.get("status", receipt.get("solver_status", "")).lower()
+    if any(word in status for word in ("error", "fail", "infeasible", "unbounded", "invalid", "abnormal")):
+        return True
+    return not (receipt["issued"] or run.get("has_verified_incumbent")
+                or run.get("terminal_verified_u") is not None)
 
 
 # Calibration. Each acquisition sees only its own requested replies. In particular
@@ -343,22 +364,10 @@ CRC_PROBE_LIMIT = 3
 
 
 def _cal_number(x):
-    if isinstance(x, Fraction):
-        return x
-    if type(x) is int or isinstance(x, np.integer):
-        return Fraction(int(x))
-    if type(x) in (float, np.float64) and math.isfinite(x):
-        return Fraction(x)
-    return None
-
-
-def _crc_excess(u, lower):
-    return min(Fraction(1), max(Fraction(0), 10 * (u / lower - Fraction(101, 100))))
-
-
-def _crc_upper_float(x):
-    f = float(x)
-    return math.nextafter(f, math.inf) if Fraction(f) < x else f
+    try:
+        return upgrade._exact_fraction(x)
+    except ValueError:
+        return None
 
 
 def calibrate(rows, order, probe=None):
@@ -413,7 +422,7 @@ def calibrate(rows, order, probe=None):
                 raise ValueError("probe mask mismatch")
         u = _cal_number(reply["u_best"])
         if reply["u_best"] is not None and (
-                u is None or not reply["primal_verified"] or reply["overdue"] or u < lowers[i]):
+                u is None or not reply["primal_verified"] or reply["overdue"]):
             raise ValueError("inconsistent probe witness")
         if u is not None and ("audit" in reply or "instance_sha256" in row):
             audit = reply.get("audit", {})
@@ -421,20 +430,22 @@ def calibrate(rows, order, probe=None):
                     and 0 <= reply["elapsed_sec"] <= 1.
                     and audit.get("elapsed_sec") == reply["elapsed_sec"]):
                 raise ValueError("probe audit mismatch")
-        hit = u is not None and 100 * u <= 101 * lowers[i]
+        if u is not None and u < lowers[i]:
+            if order != "DeferDF" and not reply.get("inverted"):
+                raise ValueError("inconsistent probe witness")
+            reply = dict(reply, inverted=True)
+        hit = not reply.get("inverted") and u is not None and 100 * u <= 101 * lowers[i]
         trace.append(dict(reply, i=i, hit=hit))
         return u
 
     if order in CRC_ORDERS:
         # Exact rational envelope through selection. Rounding is for display only.
-        curves = []
-        for j, l_ref, u_ref in zip(indices, lowers, uppers):
-            loss = _crc_excess(u_ref, l_ref) if l_ref else Fraction(1)
-            curves.append([Fraction(1)] * j + [loss] * (full - j) + [Fraction(0)])
+        curves = [upgrade.compute_ub_crc_loss_curve(l, u, l is not None, j)
+                  for j, l, u in zip(indices, lowers, uppers)]
         attempts = set()
         while True:
-            risk = [(1 + sum(col)) / (n + 1) for col in zip(*curves)]
-            cutoff = next((j for j, v in enumerate(risk) if 20 * v <= 1), full)
+            risk = upgrade.calibrate_ub_crc(curves)
+            cutoff = risk["idx"]
             if (order == "UB-CRC-Grid" or h == 0 or cutoff == 0
                     or len(attempts) == CRC_PROBE_LIMIT):
                 break
@@ -450,26 +461,28 @@ def calibrate(rows, order, probe=None):
                 cutoff = full
                 break
             if u is not None:
-                loss = _crc_excess(u, lowers[i])
-                for t in range(j, full):
-                    curves[i][t] = min(curves[i][t], loss)
+                witness = upgrade.compute_ub_crc_loss_curve(lowers[i], u, True, j)
+                curves[i] = np.minimum(curves[i], witness)
         out.update(n_pinned=invalid, final_full=sum(c[-2] == 1 for c in curves),
-                   emp_risk_upper_curve=list(map(_crc_upper_float, risk)))
+                   emp_risk_upper_curve=risk["emp_risk_upper_curve"].tolist())
     else:
         hi = [j if v else full for j, v in zip(indices, verified)]
         # Screened-Whole conservatively freezes valid wide brackets.
         lo = [full if l is None or (order == "Screened-Whole" and not v) else 0
               for l, v in zip(lowers, verified)]
         depth = [0] * n
-        initial_order = sorted(range(n), key=lambda i: (-hi[i], i))
 
         def rank(endpoints):
             return sorted(endpoints)[k - 1] if h else full
 
-        def step(i):
-            j = (lo[i] + hi[i] - 1) // 2
+        def buy(i, j):
             request(i, j)
             depth[i] += 1
+            return trace[-1]
+
+        def step(i):
+            j = (lo[i] + hi[i] - 1) // 2
+            buy(i, j)
             if trace[-1].get("inverted"):
                 # A contradicted lower bound voids this schedule. Stop buying,
                 # preserve the contradictory evidence and charge every request.
@@ -486,16 +499,10 @@ def calibrate(rows, order, probe=None):
                 upper = rank(hi)
                 choices = (i for i in range(n) if lo[i] < upper <= hi[i])
                 step(min(choices, key=lambda i: (depth[i], -hi[i], i)))
+        elif order == "DeferDF":
+            out["phase1_probe_count"] = upgrade.defer_df(lo, hi, k, full, buy)
         elif order != "Grid":
-            if order == "DeferDF":
-                # First hit removes this row from the fallback race. Keep
-                # its exact interval, then resume only if fallback is ruled out.
-                for i in initial_order:
-                    if rank(lo) == full or rank(hi) < full:
-                        break
-                    while lo[i] < hi[i] == full:
-                        step(i)
-            for i in initial_order:
+            for i in sorted(range(n), key=lambda i: (-hi[i], i)):
                 if rank(lo) == rank(hi):
                     break
                 while lo[i] < hi[i]:

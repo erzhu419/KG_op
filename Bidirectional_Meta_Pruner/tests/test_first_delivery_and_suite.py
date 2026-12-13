@@ -4,6 +4,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 import zlib
 from fractions import Fraction
+from itertools import chain, repeat
 import json
 import math
 from pathlib import Path
@@ -13,6 +14,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+import warnings
 from unittest.mock import patch
 
 import numpy as np
@@ -25,6 +27,7 @@ from src.benchmarks import first_delivery_runner as fd
 from src.benchmarks import solver_backends as sb
 from src.benchmarks.optionc_loose_lp_families import MCNFInstance
 from src.benchmarks.public_or_topologies import generate_public_mcnf_instance
+from src.stalactite import or_upgrade as upgrade
 
 
 def toy():
@@ -115,27 +118,151 @@ class DeliveryTests(unittest.TestCase):
                              expected)
             self.assertEqual(sb.delivery_gap_ok(102, lo, True), expected)
 
+    def test_numpy_integer_predicates_do_not_overflow(self):
+        u, l = np.int64(10**17), np.int64(1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            for fixed in (True, False):
+                scope = "restricted_domain" if fixed else "full_domain"
+                self.assertFalse(sb.delivery_gap_ok(u, l, fixed))
+                self.assertFalse(fd.certified(u, l, restricted=fixed, bound_scope=scope))
+            self.assertFalse(sb._certified_gap(u, l, 2 / 102))
+
+    def test_absolute_service_probe_and_paired_clocks(self):
+        inst = toy()
+        ref = dict(ref_valid=True, l_ref=99., u_ref=99.)
+
+        def feasible(*args):
+            return args[-1].finish("Optimal", 99., 99., col_values=[1, 1, 0])
+
+        # Previously the solver reset elapsed to .01 at absolute time 31
+        # and awarded GOOD for a feasible terminal vector at 31.1.
+        with (patch.object(fd, "time", SimpleNamespace(monotonic=iter([0., .01]).__next__)),
+              patch.object(sb, "monotonic", side_effect=chain([31.], repeat(31.1))),
+              patch.object(sb, "_highs", side_effect=feasible) as native):
+            run = fd.online_run(inst, "Cold", None, inst.seed)
+        native.assert_not_called()
+        suite._audit_run(inst, run)
+        self.assertFalse(run["first_delivery"]["issued"])
+        self.assertEqual(run["return_wall_sec"], 31.1)
+        score = fd.grade_run(run, ref)
+        self.assertEqual((score["grade"], score["service_sec"]), ("UNCERTIFIED", 30.))
+
+        # Replay 29s of Stage 3. Both the paired-input check and backend
+        # entry take place on the same absolute clock starting at 100 - 29.
+        shared = dict(run["shared_input"], pre_elapsed_sec=29.)
+        with (patch.object(fd, "time", SimpleNamespace(monotonic=iter([100., 100.01]).__next__)),
+              patch.object(sb, "monotonic", side_effect=[101., 101.1]),
+              patch.object(sb, "_optional", return_value=object()),
+              patch.object(sb, "_pyscipopt") as scip):
+            paired = fd.online_run(inst, "Cold", None, inst.seed, shared_input=shared)
+        scip.assert_not_called()
+        self.assertFalse(paired["first_delivery"]["issued"])
+        self.assertAlmostEqual(paired["return_wall_sec"], 30.1)
+
+        row = dict(ref, inst=inst, p_arc=np.array([.5]), solver_seed=inst.seed,
+                   instance_sha256=sb.instance_sha256(inst))
+        with (patch.object(fd, "time", SimpleNamespace(monotonic=iter([0., 1.1]).__next__)),
+              patch.object(sb, "monotonic", side_effect=[1., 1.1]),
+              patch.object(sb, "_highs", side_effect=feasible) as native):
+            result = fd.probe_row(row, 15)
+        native.assert_not_called()
+        self.assertTrue(result["overdue"])
+        self.assertIsNone(result["u_best"])
+
+    def test_full_bracket_contradiction_and_restricted_dual(self):
+        inst = replace(toy(), outsource_penalty=100.5)
+        ref = dict(l_ref=100., u_ref=100., ref_valid=True)
+        for restricted in (False, True):
+            t = sb._Trace("highs", int(restricted), 30., start=0., inst=inst,
+                          ub=np.array([0. if restricted else 1.]))
+            with patch.object(sb, "monotonic", return_value=.2):
+                r = t.finish("Optimal", 100.5, 100.5, col_values=[0, 0, 1])
+            run = dict(first_delivery=asdict(r.first_delivery))
+            self.assertTrue(r.first_delivery.issued)
+            score = fd.grade_run(run, ref)
+            self.assertEqual(score["grade"], "GOOD" if restricted else "AMBIGUOUS")
+            self.assertEqual(score["service_sec"], .2 if restricted else 30.)
+            self.assertEqual(score["first"]["loss"], [0., 0.] if restricted else [0., 1.])
+            below = math.nextafter(100.5, -math.inf)
+            above = math.nextafter(100.5, math.inf)
+            for bound in ([above] if restricted else [below, above]):
+                s = fd.grade_run(run, dict(ref, l_ref=bound, u_ref=bound))
+                self.assertEqual((s["grade"], s["service_sec"], s["first"]["loss"]),
+                                 ("AMBIGUOUS", 30., [0., 1.]))
+
+    def test_first_crossing_sources_and_reconstruction(self):
+        for initial, restricted, source in ((99., False, "initial_full_lp"),
+                                            (90., False, "native_full_dual"),
+                                            (None, True, "native_restricted_dual")):
+            t = trace(initial_full_lp_bound=initial, restricted_domain=restricted)
+            with patch.object(sb, "monotonic", return_value=.1):
+                t.record(-math.inf, 100., col_values=[0, 0, 1], callback=False)
+            with patch.object(sb, "monotonic", return_value=.2):
+                t.record(90., math.inf)
+            with patch.object(sb, "monotonic", return_value=.3):
+                t.record(100., math.inf)
+            with patch.object(sb, "monotonic", return_value=1.5):
+                result = t.finish("Time limit reached")
+            receipt = result.first_delivery
+            self.assertEqual(receipt.l_source, source)
+            self.assertEqual(receipt.issue_time_sec, .2 if initial == 99 else .3)
+            matching = [e for e in result.crossing_history
+                        if sb.delivery_gap_ok(e["u"], e["l"], restricted)]
+            self.assertEqual(len(matching), 1)
+            self.assertTrue(matching[0]["certified"])
+            self.assertEqual(matching[0]["l_source"], receipt.l_source)
+            self.assertEqual(matching[0]["elapsed_sec"], receipt.issue_time_sec)
+            json.dumps(result.crossing_history, allow_nan=False)
+
     def test_separate_grades_and_expected_loss(self):
         t = trace()
         with patch.object(sb, "monotonic", return_value=.8):
             t.record(99., 100., col_values=[0, 0, 1])
         run = dict(first_delivery=asdict(t.first_delivery), terminal_verified_u=99)
         for lower, upper, valid, grade in ((99, 99, True, "GOOD"), (98, 99, True, "AMBIGUOUS"),
-                                            (98, 98, True, "BAD"), (99, 99, False, "AMBIGUOUS")):
+                                            (98, 98, True, "AMBIGUOUS"), (99, 99, False, "AMBIGUOUS")):
             ref = dict(l_ref=lower, u_ref=upper, ref_valid=valid)
             s = fd.grade_run(run, ref)
             self.assertEqual(s["grade"], grade)
             self.assertEqual(s["service_sec"], .8 if grade == "GOOD" else 30.)
-            if grade == "BAD":
-                exact = (Fraction(100, 98) - Fraction(102, 100)) * Fraction(1010, 102)
-                self.assertEqual(Fraction(s["first"]["loss_exact"][1]), exact)
-                self.assertEqual(s["terminal"]["loss"], [0., 0.])
+        fixed = trace(restricted_domain=True)
+        with patch.object(sb, "monotonic", return_value=.8):
+            fixed.record(100., 100., col_values=[0, 0, 1])
+        bad = fd.grade_run(dict(run, first_delivery=asdict(fixed.first_delivery)),
+                           dict(l_ref=98, u_ref=98, ref_valid=True))
+        self.assertEqual((bad["grade"], bad["service_sec"]), ("BAD", 30.))
+        exact = (Fraction(100, 98) - Fraction(102, 100)) * Fraction(1010, 102)
+        self.assertEqual(Fraction(bad["first"]["loss_exact"][1]), exact)
+        self.assertEqual(bad["terminal"]["loss"], [0., 0.])
+        loss = fd._severity(103, 100, 100, True)["loss"][1]
+        self.assertGreaterEqual(Fraction(loss), Fraction(101, 1020))
+        self.assertEqual(loss, upgrade.ub_crc_online_delivery_loss(103, 100, True))
         run["first_delivery"]["l_source"] = "restricted_domain"
         with self.assertRaises(ValueError):
             fd.grade_run(run, ref)
         run["first_delivery"] = asdict(trace().first_delivery)
         score = fd.grade_run(run, ref)
         self.assertEqual((score["grade"], score["expected_delivery_loss"]), ("UNCERTIFIED", 0.))
+
+    def test_missing_terminal_solver_failure_and_hint_rejection_are_distinct(self):
+        ref = dict(l_ref=99, u_ref=99, ref_valid=True)
+        cold = dict(first_delivery=asdict(trace().first_delivery), status="Time limit reached",
+                    warm_start_accepted=None, terminal_verified_u=None, has_verified_incumbent=False)
+        summary = suite._arm_summary([cold], [ref])
+        self.assertFalse(summary["scores"][0]["terminal_verified"])
+        self.assertEqual(summary["loss_bracket"], [0., 0.])
+        self.assertEqual(summary["terminal_loss_bracket"], [0., 1.])
+        self.assertEqual(summary["terminal_missing_count"], 1)
+        self.assertEqual(summary["solver_failure_count"], 1)
+        self.assertEqual(summary["warm_hint_rejected_count"], 0)
+        for run, expected in (
+                (dict(cold, warm_start_accepted=False, terminal_verified_u=99.), (1, 0, 0)),
+                (dict(cold, has_verified_incumbent=True), (0, 0, 1)),
+                (dict(cold, status="Solve error", terminal_verified_u=99.), (0, 1, 0))):
+            s = suite._arm_summary([run], [ref])
+            self.assertEqual((s["warm_hint_rejected_count"], s["solver_failure_count"],
+                              s["terminal_missing_count"]), expected)
 
     def test_predual_safe_only_and_strict_crossing(self):
         tick = dict(elapsed=.1, u_best=100, l_best=-math.inf, g_hat=None, bound_scope="full_domain")
@@ -181,11 +308,11 @@ class DeliveryTests(unittest.TestCase):
             with self.subTest(backend=backend):
                 start = time.monotonic()
                 lp = extract_mcnf_predecision_features(inst).z_lp
-                monitor = fd.CSWarmFixed(model, lp, kappa=1.)
+                monitor = fd.CSWarmFixed(model, lp, kappa=1., origin_mono=start)
                 r = sb.solve_mcnf_unified(
                     inst, backend, warm_start_y=np.ones(inst.n_arcs), solver_seed=inst.seed,
                     cs_callback=monitor, initial_full_lp_bound=lp, require_pyscipopt=True,
-                    pre_elapsed_sec=time.monotonic() - start)
+                    origin_mono=start)
                 first = r.first_delivery
                 self.assertEqual(r.solver_seed, inst.seed)
                 self.assertTrue(r.warm_start_accepted and r.has_preterminal_events)
@@ -353,6 +480,89 @@ class AcquisitionTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_component_measurements_keep_only_the_shared_fit_and_cs_loads(self):
+        family = suite.GRAPHS[0]
+        row = dict(inst=toy(), wall_sec=1., map_sec=2., load_sec=3., cs_score=0.,
+                   cs_run=dict(return_wall_sec=4., ticks=[]))
+        bundle = dict(retrieval_index_sec=2., retrieval_setup_sec=2.5)
+        with (patch.object(suite, "_load", return_value=row),
+              patch.object(suite, "_recover", side_effect=lambda row, *_: row),
+              patch.object(suite, "time", SimpleNamespace(monotonic=iter([1., 8.]).__next__)),
+              patch.object(fd, "run_in_training_voi_cv", return_value={"folds": []}),
+              patch.object(fd, "fit_predictor", return_value=bundle),
+              patch.object(fd, "fit_cs", return_value=SimpleNamespace(train_wall_sec=1.)),
+              patch.object(suite, "selector_seal", return_value={})):
+            fit = suite._train(None, family, True)
+        train = fit["train"]
+        self.assertEqual((train["fit_sec"], train["eb_fit_sec"], train["retrieval_sec"]),
+                         (7., 5., 2.5))
+        with (tempfile.TemporaryDirectory() as d,
+              patch.object(suite, "_load", side_effect=[fit] + [row] * 6),
+              patch.object(suite, "_recover", side_effect=lambda row, *_: row),
+              patch.object(suite, "selector_seal", return_value={}),
+              patch.object(fd, "calibrate", return_value=dict(n_pinned=0, cutoff_idx=15))):
+            cal = suite._calibrate(Path(d), family, True)
+        self.assertEqual((cal["cal_load_sec"], cal["cal_map_sec"], cal["cs_cal_sec"]),
+                         (18., 30., 24.))
+
+    def test_selector_boundary_and_deployment_expenses(self):
+        cv = dict(n_cal=59, est_cal_ref_sec=8., oof_sim_wall_sec=4., oof_outside_wall_sec=1.,
+                  est_cold_sec=1.25, est_retrieval_sec=1.5, mean_lp_gap=.1,
+                  est_loc_grid_sec=1.5, est_probe_gain_sec=.6,
+                  est_probe_cost_sec=19.99999999999999, oof_expected_fix_frac=.5,
+                  est_ub_grid_sec=1., est_ub_probe_gain_sec=1.,
+                  est_ub_probe_cost_sec=10., oof_ub_expected_fix_frac=.5)
+        train = dict(cv=cv, train_sec=10., fit_sec=7., eb_fit_sec=5., retrieval_sec=2., cs_fit_sec=11.)
+        key = "binary_marginal/200/train_and_cal"
+        seal = suite.selector_seal(train, dict(pinned=0))
+        pre = suite.selector_seal(train)["choices"][key]
+        self.assertEqual(pre["action"], "Screened-Whole")
+        self.assertEqual(suite._standalone_v2(pre["context"]), ("screened_whole", "probe_saving"))
+        tie = dict(pre["context"], est_probe_cost_sec=20.)
+        self.assertEqual(suite._standalone_v2(tie), ("cold", "insufficient_saving"))
+        plans = {a: dict(wall_sec=2.) for a in fd.BINARY_ORDERS + fd.CRC_ORDERS}
+        cal = dict(policy=seal, plans=plans, cal_sec=8., cal_map_sec=9.,
+                   cal_load_sec=6., cs_cal_sec=13.)
+        scores = {a: dict(service_sec=1., ambiguity_as_good=1.) for a in suite.ARMS}
+        ledger = suite._economics(cal, scores, 3.)
+        self.assertEqual(len(ledger), 24)
+        for name, _, n, owner in suite._settings():
+            row = ledger[name]
+            residual = row["policy_total"] - (1. + sum(row["setup_increments"]) / n)
+            self.assertEqual(residual, 0.)
+            self.assertEqual(row["setup_increments"][-1],
+                             0. if row["action"] in ("Cold", "Retrieval") else 3.)
+            fees = row["fixed_arm_costs"]
+            training = 10. if owner == "none" else 0.
+            refs = 0. if owner == "train_and_cal" else 8.
+            eb = training + (7. - 2.) + 3.
+            self.assertEqual(fees["WarmFullDomain"], 1. + eb / n)
+            self.assertEqual(fees["Retrieval"], 1. + (training + 2.) / n)
+            if "CS-Warm-Fixed" in fees:
+                self.assertEqual(fees["CS-Warm-Fixed"], 1. + (eb + refs + 11. + 6. + 13.) / n)
+            for grid, probed in (("Grid", "Screened-Whole"), fd.CRC_ORDERS):
+                if grid in fees:
+                    self.assertEqual(fees[grid], 1. + (eb + refs + 9. + 2.) / n)
+                    self.assertEqual(fees[probed], 1. + (eb + refs + 9. + 4.) / n)
+        self.assertEqual(ledger[key]["setup_increments"], [11., 11., 2., 3.])
+        cal["policy"] = suite.selector_seal(train, dict(pinned=3))
+        abstain = suite._economics(cal, scores, 3.)[key]
+        self.assertEqual(abstain["action"], "Cold")
+        self.assertEqual(abstain["setup_increments"], [11., 11., 0., 0.])
+
+    def test_roadmap_tied_minimizers_and_saturated_bound(self):
+        # At zero acquisition cost and gain the interior n=20 ties n=19.
+        losses = [n * 0. / 200 + 0. * upgrade.collapse_cliff_probability(n, .05, .01)
+                  for n in (19, 20, 39)]
+        choice = upgrade.optimal_calibration_size(200, .05, .01, 0, 0, 19, 39)
+        self.assertEqual(losses, [choice["min_expected_loss_sec"]] * 3)
+        self.assertEqual(choice["recommended_n_cal"], 0)
+        for total_gap, sharp, markov in ((2, Fraction(1, 3), .5), (6, Fraction(1, 15), .1),
+                                         (11, Fraction(1, 20), .05)):
+            excess = Fraction(total_gap, 100) - upgrade.R_CUT_EXACT
+            self.assertEqual(upgrade.ub_crc_sharp_tail_bound(59, excess_tau=excess), sharp)
+            self.assertEqual(upgrade.ub_crc_markov_tail_bound(excess_tau=excess), markov)
+
     def test_gates_and_design(self):
         self.assertEqual(suite.target_gate(1000., 500.)[0], 48)
         self.assertEqual(suite.target_gate(60000., 900.)[0], 32)
@@ -417,6 +627,21 @@ class ProtocolTests(unittest.TestCase):
 
     def test_smoke_receipt(self):
         data = json.loads(suite.SMOKE_FILE.read_bytes())
+        self.assertEqual(data["code_hash"], suite._code_hash())
+        self.assertIs(data["v2_selector_active"], True)
+        parent = data["code_hash"]
+        for stage in suite.STAGES:
+            seal = dict(data["stage_summaries"][stage])
+            signature = seal.pop("sha256")
+            self.assertEqual(signature, data["stage_sha256"][stage])
+            self.assertEqual(suite.digest(seal), signature)
+            self.assertEqual(seal["code"], data["code_hash"])
+            self.assertEqual(seal["parent"], parent)
+            self.assertTrue(seal["micro"])
+            keys = {suite._key(*item) for item in suite.stage_items(stage, 4, micro=True)}
+            self.assertEqual(set(seal["items"]), keys)
+            self.assertEqual(set(seal["telemetry"]), keys)
+            parent = signature
         self.assertEqual([data[k] for k in ("formal", "seed_base", "n_trn", "n_cal", "n_target")],
                          [False, 999000, 12, 6, 4])
         self.assertEqual(data["selector_before_targets"], data["selector_after_targets"])
@@ -432,6 +657,12 @@ class ProtocolTests(unittest.TestCase):
             for entry in b["entries"]:
                 r = entry["receipt"]
                 if r["issued"]:
+                    history = entry["crossing_history"]
+                    self.assertEqual([t["elapsed_sec"] for t in history if t["certified"]],
+                                     [r["issue_time_sec"]])
+                    self.assertEqual(history[-1]["l_source"], r["l_source"])
+                    self.assertIn(r["l_source"], ("initial_full_lp", "native_full_dual",
+                                                  "native_restricted_dual"))
                     self.assertEqual(r["n_columns"], 935)
                     self.assertTrue(r["primal_verified"])
                     raw = zlib.decompress(base64.b64decode(r["columns_f64le_zlib_base64"]))
@@ -443,6 +674,205 @@ class ProtocolTests(unittest.TestCase):
                     a = sb.verify_mcnf_primal_solution(inst, np.frombuffer(raw, "<f8"), lb, ub)
                     self.assertEqual(a["cost"], r["u_verified"])
                     self.assertEqual(a["y_vec"], r["y_vec"])
+
+
+class AllocationTests(unittest.TestCase):
+    def test_initial_settlement_cannot_revive_expired_allocation(self):
+        args = SimpleNamespace(stage="stage1-fit", start=0, end=1, workers=1,
+                               admission="pin", pool=False)
+        env = dict.fromkeys(dispatch.THREADS, "1")
+        env.update(SCHEDULEURM_CPU_SHARD_START="0", SCHEDULEURM_CPU_SHARD_END="1",
+                   SCHEDULEURM_CPU_WORKERS="1")
+        plan = dict(total=2, spent_sec=99600)
+        clock = [0.]
+
+        def late(*args):
+            clock[0] = 600. - dispatch.SHUTDOWN_MARGIN_SEC
+            return [(1, 10)]
+
+        with (tempfile.TemporaryDirectory() as d, patch.object(dispatch, "LEDGER", Path(d)),
+              patch.dict(dispatch.os.environ, env), patch.object(dispatch.signal, "signal"),
+              patch.object(dispatch.socket, "gethostname", return_value="node001"),
+              patch.object(dispatch, "check_admission", return_value=plan),
+              patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+              patch.object(dispatch, "completed", side_effect=late),
+              patch.object(dispatch.subprocess, "Popen") as start, patch("builtins.print")):
+            stage = Path(d) / args.stage
+            stage.mkdir()
+            with self.assertRaises(TimeoutError):
+                dispatch.shard(args, 0.)
+            start.assert_not_called()
+            failed = json.loads((stage / "done-0.json").read_bytes())
+            self.assertFalse(failed["success"])
+            self.assertEqual(failed["cap_sec"], 600)
+
+    def test_stage_admission_uses_feasible_shards(self):
+        for spent, forecast, n in ((98800, 20, 48), (99000, 25, 32)):
+            self.assertEqual(suite.target_gate(spent, forecast)[0], n)
+            with (tempfile.TemporaryDirectory() as d,
+                  patch.object(dispatch, "LEDGER", Path(d)),
+                  patch.object(dispatch, "OUT", Path(d))):
+                prior = None
+                for i, stage in enumerate(suite.STAGES[:4]):
+                    path = Path(d) / stage
+                    path.mkdir()
+                    data = dict(stage=stage, n_target=n if i == 3 else 48,
+                                spent_sec=spent if i == 3 else i + 1)
+                    seal = dispatch.encode(dict(data, micro=False))
+                    (Path(d) / f"{stage}.json").write_bytes(seal)
+                    raw = dispatch.encode(dict(data, prior=prior, release="pin",
+                                               seal=dispatch.digest(seal)))
+                    (path / "settlement.json").write_bytes(raw)
+                    prior = dispatch.digest(raw)
+                plan = dispatch.admission(suite.STAGES[4], "pin")
+                total = plan["total"]
+                self.assertEqual(total, 10 * n)
+                self.assertEqual(dispatch.worker_cap_sec(spent, total, total // 4, 10),
+                                 50 if n == 48 else 45)
+                with self.assertRaises(ValueError):
+                    dispatch.worker_cap_sec(spent, total, 1, 1)
+        with self.assertRaises(ValueError):
+            dispatch.worker_cap_sec(100800 - dispatch.SHUTDOWN_MARGIN_SEC, 1, 1, 1)
+
+    def test_watchdog_kills_during_six_second_settlement_read(self):
+        import threading
+        clock = [0.]
+        fired, killed = threading.Event(), threading.Event()
+        # Advance the real watchdog's sleep on the same simulated clock as
+        # the caller. Returning from the NFS read depends on the kill signal.
+        class Alarm(threading.Event):
+            def wait(self, timeout):
+                return fired.wait(2.)
+
+        def wait(timeout=None):
+            if timeout is None:
+                return -9
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired("pool", timeout)
+
+        def completed(stage, plan):
+            start = clock[0]
+            clock[0] = start + 3
+            fired.set()
+            self.assertTrue(killed.wait(2.), "watchdog blocked on the settlement read")
+            clock[0] = start + 6
+            return []
+
+        plan = dict(total=1, spent_sec=100200)
+        row = dict(cap_sec=dispatch.worker_cap_sec(plan["spent_sec"], 1, 1, 1), success=False)
+        proc = SimpleNamespace(pid=123, wait=wait)
+        threads = SimpleNamespace(Event=Alarm, Thread=threading.Thread, Lock=threading.Lock)
+        signals = []
+        def kill(pid, sig):
+            signals.append((clock[0], pid, sig))
+            killed.set()
+
+        with (patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+              patch.object(dispatch, "threading", threads),
+              patch.object(dispatch.subprocess, "Popen", return_value=proc),
+              patch.object(dispatch.os, "killpg", side_effect=kill),
+              patch.object(dispatch, "completed", side_effect=completed),
+              self.assertRaises(TimeoutError)):
+            dispatch._run_guarded(["pool"], 0., row, lambda: dispatch.worker_cap_sec(
+                plan["spent_sec"], 1, 1, 1, dispatch.completed("aggregate", plan)))
+        self.assertEqual(signals, [(600 - dispatch.SHUTDOWN_MARGIN_SEC, 123, dispatch.signal.SIGKILL)])
+        self.assertEqual(row, dict(cap_sec=600, success=False))
+
+    def test_refund_requires_strictly_early_read(self):
+        for slack in (1, 0):
+            clock = [0.]
+            row = dict(cap_sec=600, success=False)
+            def budget():
+                clock[0] = 600 - dispatch.SHUTDOWN_MARGIN_SEC - slack
+                return 1000
+
+            def wait(timeout=None):
+                if timeout is not None and not clock[0]:
+                    clock[0] = timeout
+                    raise subprocess.TimeoutExpired("pool", timeout)
+                if timeout is not None:
+                    clock[0] = 900.
+                return 0
+
+            proc = SimpleNamespace(pid=123, wait=wait)
+            with (patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+                  patch.object(dispatch.subprocess, "Popen", return_value=proc),
+                  patch.object(dispatch.os, "killpg") as kill):
+                if slack:
+                    dispatch._run_guarded(["pool"], 0., row, budget)
+                    kill.assert_not_called()
+                    self.assertEqual(row, dict(cap_sec=1000, success=True))
+                else:
+                    with self.assertRaises(TimeoutError):
+                        dispatch._run_guarded(["pool"], 0., row, budget)
+                    kill.assert_called_once()
+                    self.assertEqual(row, dict(cap_sec=600, success=False))
+
+    def test_six_second_publication_is_charged_and_overrun_fails_closed(self):
+        plan = dict(total=1, spent_sec=100200)
+        save = dispatch.save
+        for reaped, delay in ((587, 6), (597, 6), (589, 12)):
+            clock = [float(reaped)]
+            row = dict(admission=dispatch.digest(dispatch.encode(plan)), start=0, end=1,
+                       workers=1, cap_sec=600, success=True)
+            def publish(path, data):
+                save(path, data)
+                if path.suffix == ".json":
+                    if data["success"]:
+                        self.assertEqual(dispatch.completed("aggregate", plan), [])
+                    clock[0] += delay
+
+            with (tempfile.TemporaryDirectory() as d,
+                  patch.object(dispatch, "LEDGER", Path(d)),
+                  patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+                  patch.object(dispatch, "save", side_effect=publish),
+                  patch("builtins.print")):
+                path = Path(d) / "aggregate" / "done-0.json"
+                path.parent.mkdir()
+                if reaped + delay <= 600:
+                    dispatch._publish_shard(path, 0., row)
+                    self.assertGreaterEqual(row["wall_sec"], clock[0])
+                    self.assertEqual(dispatch.completed("aggregate", plan), [(1, row["wall_sec"])])
+                else:
+                    with self.assertRaises(TimeoutError):
+                        dispatch._publish_shard(path, 0., row)
+                    self.assertFalse(row["success"])
+                    self.assertEqual(row["wall_sec"], clock[0])
+                    with self.assertRaises(ValueError):
+                        dispatch.completed("aggregate", plan)
+
+    def test_refund_waits_for_settlement_acknowledgement(self):
+        clock = [589.]
+        plan = dict(total=1, spent_sec=100200)
+        row = dict(admission=dispatch.digest(dispatch.encode(plan)), start=0, end=1,
+                   workers=1, cap_sec=600, success=True)
+        link = dispatch.os.link
+
+        def delayed_ack(source, target):
+            link(source, target)
+            if target.suffix == ".settled":
+                self.assertEqual(dispatch.completed("aggregate", plan), [])
+                clock[0] += 12
+
+        with (tempfile.TemporaryDirectory() as d, patch.object(dispatch, "LEDGER", Path(d)),
+              patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+              patch.object(dispatch.os, "link", side_effect=delayed_ack), patch("builtins.print")):
+            path = Path(d) / "aggregate" / "done-0.json"
+            path.parent.mkdir()
+            with self.assertRaises(TimeoutError):
+                dispatch._publish_shard(path, 0., row)
+            self.assertFalse(row["success"])
+            with self.assertRaises(ValueError):
+                dispatch.completed("aggregate", plan)
+
+    def test_pool_spawns_with_registered_item_order(self):
+        args = SimpleNamespace(stage=suite.STAGES[4], start=6, end=12, workers=2)
+        with patch("multiprocessing.get_context") as context:
+            dispatch.run_pool(args, dict(n_target=32, total=320))
+        context.assert_called_once_with("spawn")
+        pool = context.return_value.Pool.return_value.__enter__.return_value
+        jobs = [(args.stage, *item) for item in suite.stage_items(args.stage, 32)[6:12]]
+        pool.starmap.assert_called_once_with(dispatch._run_item, jobs, chunksize=1)
 
 
 if __name__ == "__main__":

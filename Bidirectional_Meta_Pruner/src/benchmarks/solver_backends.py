@@ -112,13 +112,25 @@ class UnifiedSolveResult:
     terminal_audit: dict | None
     in_budget_audit: dict | None
     solver_seed: int | None
+    crossing_history: list[dict] = field(default_factory=list)
+
+
+def _evidence_fraction(value):
+    # Fraction(np.int64(...)) retains a fixed-width numerator on some Python
+    # versions. Promote before doing any multiplication or subtraction.
+    if isinstance(value, np.integer):
+        return Fraction(int(value))
+    if isinstance(value, np.floating):
+        return Fraction(*value.as_integer_ratio())
+    return Fraction(value)
 
 
 def delivery_gap_ok(upper, lower, restricted_domain=False):
     """Apply the decimal contract exactly to the supplied solver evidence."""
-    if upper is None or lower is None or not 0 < lower <= upper < inf:
+    if upper is None or lower is None or not (0 < lower < inf and 0 < upper < inf):
         return False
-    return (101 if restricted_domain else 100) * Fraction(upper) <= 102 * Fraction(lower)
+    upper, lower = _evidence_fraction(upper), _evidence_fraction(lower)
+    return lower <= upper and (101 if restricted_domain else 100) * upper <= 102 * lower
 
 
 def _scaled_integers(*vectors):
@@ -283,10 +295,10 @@ def _relative_gap(lower, upper):
 
 
 def _certified_gap(lower, upper, gap):
-    if not 0 < lower <= upper < inf:
+    if not (0 < lower < inf and 0 < upper < inf):
         return False
-    u = Fraction(upper)
-    return u - Fraction(lower) <= Fraction(gap) * u
+    upper, lower = _evidence_fraction(upper), _evidence_fraction(lower)
+    return lower <= upper and upper - lower <= _evidence_fraction(gap) * upper
 
 
 def _configure_highs_gap(model, gap):
@@ -327,6 +339,8 @@ class _Trace:
     n_dual_callbacks: int = 0
     incumbents: list[tuple[float, float]] = field(default_factory=list)
     bounds: list[tuple[float, float, float]] = field(default_factory=list)
+    l_source: str | None = None
+    crossing_history: list[dict] = field(default_factory=list)
     inst: MCNFInstance | None = None
     lb: np.ndarray | None = None
     ub: np.ndarray | None = None
@@ -367,9 +381,29 @@ class _Trace:
     def remaining(self):
         return self.limit - (monotonic() - self.start)
 
-    def _consider(self, elapsed, nodes, terminal):
+    def _log_crossing(self, event, decision, trigger, prediction=None, certified=False):
+        """Keep effective changes through first issue, including pre-dual ticks."""
+        if self.inst is None or not (self.bounds or self.incumbents):
+            return
+        upper = self.incumbents[-1][1] if self.incumbents else None
+        lower = self.bounds[-1][1] if self.bounds else None
+        if self.crossing_history:
+            last = self.crossing_history[-1]
+            if (last["u"] == upper and last["l"] == lower and last["prediction"] == prediction
+                    and last["trigger_source"] == trigger and last["certified"] == certified):
+                return
+        self.crossing_history.append(dict(
+            event_sec=event, elapsed_sec=decision, u=upper, l=lower, l_source=self.l_source,
+            prediction=None if prediction is None else float(prediction),
+            trigger_source=trigger, certified=bool(certified)))
+
+    def _consider(self, elapsed, nodes, terminal, callback):
         audit = self.in_budget_audit
-        if audit is None or self.first_delivery.issued:
+        if self.first_delivery.issued:
+            return elapsed
+        trigger = "terminal" if terminal else "callback" if callback else "warm_start_lp"
+        if audit is None:
+            self._log_crossing(elapsed, elapsed, trigger)
             return elapsed
         upper = audit["cost"]
         lower = self.bounds[-1][1] if self.bounds else -inf
@@ -386,20 +420,21 @@ class _Trace:
         # Read the clock only after completing the independent audit, exact
         # predicate and prediction. A callback can itself cross the deadline.
         now = monotonic() - self.start
-        if now < elapsed or now > self.limit:
-            return now
-        if (self.stop_on_delivery or terminal) and (deterministic or statistical):
+        certified = (elapsed <= now <= self.limit and (self.stop_on_delivery or terminal)
+                     and (deterministic or statistical))
+        self._log_crossing(elapsed, now, trigger, prediction, certified)
+        if certified:
             kind = "restricted_conformal" if self.restricted_domain else "deterministic_global"
             self.first_delivery = replace(
                 self.first_delivery, issued=True, issue_time_sec=now,
                 cert_type=kind if deterministic else "conformal_early_stop",
-                u_verified=upper, l_verified=lower, l_source=self.first_delivery.bound_scope,
+                u_verified=upper, l_verified=lower, l_source=self.l_source,
                 pred_gap_at_issue=prediction, y_vec=audit["y_vec"],
                 outsource_total=audit["outsource_total"],
                 max_primal_violation=audit["max_primal_violation"],
                 integrality_error=audit["integrality_error"], primal_verified=True,
                 col_values=audit["col_values"], incumbent_time_sec=audit["elapsed_sec"],
-                trigger_source="terminal" if terminal else "callback",
+                trigger_source=trigger,
                 repaired_witness=audit["repaired_witness"])
         return now
 
@@ -417,13 +452,16 @@ class _Trace:
                 self.terminal_audit = audit
         if not self.last_elapsed <= elapsed <= self.limit:
             return elapsed
+        source = "native_restricted_dual" if self.restricted_domain else "native_full_dual"
         if callback:
             self.n_primal_callbacks += int(col_values is not None)
             self.n_dual_callbacks += int(isfinite(lower))
             # Full-domain EB arms share the same lower bound. The unfixed
             # feature LP provides a valid initial full-domain lower bound.
-            if self.initial_full_lp_bound is not None:
-                lower = max(lower, self.initial_full_lp_bound)
+            if self.initial_full_lp_bound is not None and (
+                    not isfinite(lower) or lower < self.initial_full_lp_bound):
+                lower = self.initial_full_lp_bound
+                source = "initial_full_lp"
         if self.inst is not None:
             # Scalar progress can improve a dual, never create a primal.
             upper = audit["cost"] if audit and audit["primal_verified"] else inf
@@ -434,7 +472,8 @@ class _Trace:
             self.in_budget_audit = audit
         if isfinite(lower) and (not self.bounds or lower > self.bounds[-1][1]):
             self.bounds.append((elapsed, float(lower), int(nodes)))
-        self.last_elapsed = self._consider(elapsed, nodes, terminal)
+            self.l_source = source
+        self.last_elapsed = self._consider(elapsed, nodes, terminal, callback)
         return self.last_elapsed
 
     def finish(self, status="Time limit reached", lower=-inf, upper=inf, y=None, v=None, nodes=0,
@@ -466,18 +505,17 @@ class _Trace:
             scip_binding=self.scip_binding, warm_start_lp_obj=self.warm_start_lp_obj,
             warm_start_accepted=self.warm_start_accepted, first_delivery=delivery,
             terminal_audit=self.terminal_audit, in_budget_audit=self.in_budget_audit,
-            solver_seed=self.solver_seed,
+            solver_seed=self.solver_seed, crossing_history=self.crossing_history,
         )
 
 
-def _complete_warm_start_lp(inst, warm_y, remaining_sec, solver_seed=None):
+def _complete_warm_start_lp(inst, warm_y, *, deadline, solver_seed=None):
     """Return the optimal fixed-y columns [y, x (arc-major), v] and objective.
 
     Charge imports and LP construction before passing the residual time to
     the solver. An incomplete LP never supplies a partial hint.
     """
-    deadline = monotonic() + remaining_sec
-    if remaining_sec <= 0:
+    if monotonic() >= deadline:
         return None, inf
     if _optional("highspy") is not None:
         from .optionc_loose_lp_families import build_mcnf_highs, solve_lp_value
@@ -538,11 +576,7 @@ def _highs(inst, lb, ub, cols, gap, trace):
     import highspy
     from .optionc_loose_lp_families import build_mcnf_highs
 
-    upper = trace.warm_start_lp_obj if cols is not None else inf
     errors = []
-
-    def timeout():
-        return trace.finish(upper=upper, col_values=cols)
 
     def callback(event, improving=False):
         if not errors and not trace.first_delivery.issued:
@@ -559,7 +593,7 @@ def _highs(inst, lb, ub, cols, gap, trace):
             event.interrupt()
 
     if trace.remaining() <= 0:
-        return timeout()
+        return trace.finish()
     model, _ = build_mcnf_highs(inst, bin_lb_ub=(lb, ub))
     if trace.solver_seed is not None:
         if model.setOptionValue("random_seed", trace.solver_seed) != highspy.HighsStatus.kOk:
@@ -573,7 +607,7 @@ def _highs(inst, lb, ub, cols, gap, trace):
     _configure_highs_gap(model, gap)
     remaining = trace.remaining()
     if remaining <= 0:
-        return timeout()
+        return trace.finish()
     model.setOptionValue("time_limit", remaining)
     run_status = model.run()
     if errors:
@@ -582,11 +616,12 @@ def _highs(inst, lb, ub, cols, gap, trace):
         raise RuntimeError("HiGHS failed to solve the FC-MCNF model")
     info = model.getInfo()
     status = model.modelStatusToString(model.getModelStatus())
-    if info.primal_solution_status == highspy.kSolutionStatusFeasible:
-        upper = info.objective_function_value
-        cols = model.getSolution().col_value
-    return trace.finish(status, info.mip_dual_bound, upper, nodes=info.mip_node_count,
-                        col_values=cols)
+    # The LP hint can be a verified in-budget incumbent even when the solver
+    # returns no terminal vector. Keep those two kinds of evidence separate.
+    if info.primal_solution_status != highspy.kSolutionStatusFeasible:
+        return trace.finish(status, info.mip_dual_bound, nodes=info.mip_node_count)
+    return trace.finish(status, info.mip_dual_bound, info.objective_function_value,
+                        nodes=info.mip_node_count, col_values=model.getSolution().col_value)
 
 
 def _build_scip(inst, lb, ub, variable, add, quicksum):
@@ -746,6 +781,7 @@ def solve_mcnf_unified(
     require_pyscipopt: bool = False,
     solver_seed: int | None = None,
     cs_callback: CSCallback | None = None,
+    origin_mono: float | None = None,
     pre_elapsed_sec: float = 0.0,
     stop_on_delivery: bool | None = None,
     initial_full_lp_bound: float | None = None,
@@ -759,18 +795,24 @@ def solve_mcnf_unified(
     OR-Tools exposes terminal evidence only and hint acceptance there
     means matching or beating the LP objective.
 
-    CS may supply the optimal unfixed feature LP objective on this same
-    instance as initial_full_lp_bound. Its solve belongs in pre_elapsed_sec.
+    Pass origin_mono from before preprocessing to charge all intervening
+    time. The legacy pre_elapsed_sec offset is only for standalone callers
+    with no shared origin. Unfixed arms may supply the optimal feature LP
+    objective on this same instance as initial_full_lp_bound.
     Incorporate it starting at the first native MIP event, identically for
     calibration and deployment. As with MIP duals, solver validity is assumed.
     """
-    start = monotonic()
+    entry = monotonic()
     if backend not in ("highs", "scip"):
         raise ValueError(f"Unknown backend {backend!r}")
     if not 0 <= time_limit < inf or not 0 <= mip_rel_gap < 1:
         raise ValueError("require finite time_limit >= 0 and 0 <= mip_rel_gap < 1")
     if not 0 <= pre_elapsed_sec < inf:
         raise ValueError("require finite pre_elapsed_sec >= 0")
+    if origin_mono is None:
+        origin_mono = entry - pre_elapsed_sec
+    elif pre_elapsed_sec or not isfinite(origin_mono) or origin_mono > entry:
+        raise ValueError("require a finite past origin_mono without pre_elapsed_sec")
     if solver_seed is not None:
         if not isinstance(solver_seed, (int, np.integer)) or not 0 <= solver_seed < 2**31:
             raise ValueError("solver_seed must be a nonnegative signed 32-bit integer")
@@ -790,10 +832,9 @@ def solve_mcnf_unified(
         raise ValueError("fixed_lb exceeds fixed_ub")
     warm = None if warm_start_y is None else np.clip(binary(warm_start_y, "warm_start_y"), lb, ub)
     trace = _Trace(backend, int(np.count_nonzero(lb == ub)), float(time_limit),
-                   start=start - pre_elapsed_sec, gap=float(mip_rel_gap), inst=inst, lb=lb, ub=ub,
+                   start=origin_mono, gap=float(mip_rel_gap), inst=inst, lb=lb, ub=ub,
                    solver_seed=solver_seed, cs_callback=cs_callback, restricted_domain=restricted_domain,
-                   stop_on_delivery=stop_on_delivery, initial_full_lp_bound=initial_full_lp_bound,
-                   warm_start_accepted=None if warm is None else False)
+                   stop_on_delivery=stop_on_delivery, initial_full_lp_bound=initial_full_lp_bound)
     if stop_on_delivery:
         trace.gap = min(trace.gap, (1 if trace.restricted_domain else 2) / 102)
     if backend == "scip":
@@ -801,11 +842,12 @@ def solve_mcnf_unified(
         if scip is None and (require_pyscipopt or cs_callback is not None):
             raise ImportError("PySCIPOpt is required for this SCIP run")
         trace.scip_binding = "pyscipopt" if scip is not None else "ortools_scip"
-    if trace.remaining() <= 0:
+    if entry - origin_mono >= time_limit or trace.remaining() <= 0:
         return trace.finish()
     cols = None
     if warm is not None:
-        cols, upper = _complete_warm_start_lp(inst, warm, trace.remaining(), solver_seed)
+        cols, upper = _complete_warm_start_lp(inst, warm, deadline=origin_mono + time_limit,
+                                              solver_seed=solver_seed)
         if cols is not None:
             trace.warm_start_lp_obj = upper
             if trace.scip_binding != "ortools_scip":
