@@ -1068,16 +1068,22 @@ class SchedulerReconciliationTests(unittest.TestCase):
 
         with (ThreadPoolExecutor(max_workers=1) as pool,
               patch.object(suite, "finish_stage", side_effect=during_seal) as seal):
-            with self.assertRaisesRegex(ValueError, "pending"):
-                dispatch.finish(self.request(low))
+            dispatch.finish(self.request(low))
             with self.assertRaisesRegex(ValueError, "over-budget"):
                 self.retry.result(timeout=3)
             seal.assert_called_once()
+        actual = json.loads((self.stage / "observed-wall.json").read_bytes())
+        self.assertEqual(actual, self.previous | scheduler_result(high))
+        record = json.loads((self.stage / "settlement.json").read_bytes())
+        self.assertNotEqual(record["observed_wall_sha256"],
+                            dispatch.digest((self.stage / "observed-wall.json").read_bytes()))
         if stage == "aggregate":
             self.assertEqual(self.plan["spent_sec"] + high, after)
-            self.assert_blocked(scheduler_result(high))
+            with self.assertRaisesRegex(ValueError, "over-budget"):
+                dispatch.finish(self.request(low))
         else:
-            self.assert_blocked(scheduler_result(high), after)
+            with self.assertRaisesRegex(ValueError, "unconfirmed"):
+                dispatch.admission("aggregate", "pin", [[0, 1, 1]])
 
     def test_aggregate_overlapping_observations(self):
         self.overlap("aggregate", 599, 601, 100799, 100801)
