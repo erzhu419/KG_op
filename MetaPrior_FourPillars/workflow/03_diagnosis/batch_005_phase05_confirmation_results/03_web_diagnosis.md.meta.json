@@ -1,0 +1,102 @@
+{
+  "job_id": "4757eab1206541bc",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622395895,
+  "thread_url": "https://chatgpt.com/c/6b1e4e29-c6b8-83ec-9677-610bab61ea9a",
+  "client_id": "prof-mx01rcqe-o3jy3ctc",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": {
+    "repo_url": "https://github.com/erzhu419/KG_op",
+    "branch": "paper4/four-meta-priors",
+    "commit": "b43b78f1c98f",
+    "unpushed_hint": false
+  },
+  "repo_context_injected": true,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "MetaPrior-FourPillars-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622395895,
+    "client_id": "prof-mx01rcqe-o3jy3ctc",
+    "thread_url": "https://chatgpt.com/c/6b1e4e29-c6b8-83ec-9677-610bab61ea9a",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_005_phase05_confirmation_results/01_handoff.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper4_Phase05_Decision.pdf",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_005_phase05_confirmation_results/attachments/Paper4_Phase05_Decision.pdf",
+      "size_bytes": 195823,
+      "sha256": "934100b8c516393378af26879f3da5e1fab06e25ec98597e1de1b56403a580f1",
+      "mime": "application/pdf"
+    },
+    {
+      "name": "Paper4_Phase05_Decision.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_005_phase05_confirmation_results/attachments/Paper4_Phase05_Decision.md",
+      "size_bytes": 33201,
+      "sha256": "ecd36802da0ec6fe1f92d0e9087cdebcceac2d522a3a44c1266ce38f45c4d728",
+      "mime": "text/markdown"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_005_phase05_confirmation_results/03_web_diagnosis.md",
+  "response_chars": 27199,
+  "response_sha256": "7e1c74d01489c44c96103da79b8046ff2a9cc5b3f2fd3bbe319bbfca358deed5",
+  "duration_sec": 1099.7,
+  "captured_at": "2026-12-13T19:23:37+0800",
+  "assistant_turns_count": 2,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/4529b70a-57b1-4987-b9ab-45f8b969d4b8",
+      "attempts": [
+        "tab(include):ok:195823B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/97f2e4f4-459b-4ee0-9fa4-01e35075fdbe",
+      "attempts": [
+        "tab(include):ok:33201B"
+      ]
+    }
+  ]
+}
