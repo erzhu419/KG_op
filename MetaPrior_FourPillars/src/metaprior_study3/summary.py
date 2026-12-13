@@ -189,7 +189,7 @@ def _menu_lb(L, C):
 def _variance_ub(L, C):
     # One good group needs L-1 comparisons, one bad group needs only one.
     df = C // L - 1
-    return Decimal(1) if df < 1 else L * f_cdf_dec(df) / 2
+    return Decimal(1) if df < 1 else (Decimal(L) / 2) * f_cdf_dec(df)
 
 
 @lru_cache(maxsize=None)

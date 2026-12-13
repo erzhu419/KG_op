@@ -958,3 +958,13 @@ def test_decoder_failure_tampering_rejected_by_replay_and_verify_only(synthetic_
         runner.replay_shards(directory, manifest_path=freeze)
     with pytest.raises(ValueError, match="failed_draws"):
         runpy.run_path(script, run_name="__main__")
+
+
+def test_two_group_delayed_infinite_horizon_exact_zero_gain_upper_bound():
+    row = sm._delayed(sm._advance(2, math.inf, Decimal("0.9"), 48, {}), math.inf)
+    assert row["G"][1] == 0.0
+    assert row["price_ceiling"][1] == 0.0
+    assert row["net_value"][1] == -1.0
+    assert row["sunk_net"][1] == 0.0
+    assert row["payback_weak"] == ["inf", "inf"]
+    assert row["payback_strict"] == ["inf", "inf"]

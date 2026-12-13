@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 43,
+  "state_version": 44,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
@@ -787,7 +787,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-14T01:44:49+0800",
+  "updated_at": "2026-12-14T02:14:10+0800",
   "active_batch": "03_diagnosis/batch_008_study3_and_code_stage_closure",
   "codex_routing_last": {
     "selected": {
@@ -796,9 +796,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 39.0,
-      "reserved_pct": 30.0,
-      "remaining_pct": 31.0,
+      "used_pct": 41.0,
+      "reserved_pct": 15.0,
+      "remaining_pct": 44.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797722235.0,
@@ -806,22 +806,22 @@
       "resets_at": 1797722235,
       "resets_at_str": "12-20 07:17",
       "wave_index": 1,
-      "rho_natural_per_day": 0.0498,
-      "rho_voucher_chain_per_day": 0.0248,
-      "score": 80.4975,
+      "rho_natural_per_day": 0.0708,
+      "rho_voucher_chain_per_day": 0.0352,
+      "score": 80.7085,
       "available_vouchers": 1,
       "credits_balance": 34865.72968,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 07:17), burn_rate=5.0%/d (rem 31%) [reserved=30%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 07:17), burn_rate=7.1%/d (rem 44%) [reserved=15%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 39.0,
-        "reserved_pct": 30.0,
-        "remaining_pct": 31.0,
+        "used_pct": 41.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 44.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-20 07:17"
@@ -848,7 +848,7 @@
       }
     ],
     "expected_demand_windows": 0.225,
-    "auth_epoch": 1184,
+    "auth_epoch": 1189,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -863,7 +863,7 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-14T01:44:49+0800"
+    "resolved_at": "2026-12-14T02:14:10+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {
