@@ -1,14 +1,16 @@
 """Stage 5 for a sealed controlled A+B run, on private shared storage.
 
 Run python -B -m controlled_extensions.truth_unblocked with describe, run,
-status, seal or analyze. Use the same --run-root, --run-sha, --verification-seal
-and --out-root throughout. Retain the returned truth_seal independently.
+status, seal or analyze. Use the same --run-root, --run-sha and --verification-seal
+throughout. Set --out-root to the run's truth_resolved sibling and --output to
+a file directly inside it. Retain the returned truth_seal independently.
 Scheduler offsets index the full roster or the ordered recovery list.
 No attempt expires. An interrupted claim requires external reconciliation.
 """
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -36,13 +38,20 @@ def _release():
 
 
 def _destination(path, source):
-    root = Path(path).resolve()
-    for protected in (source.root, source.index.parent):
+    campaign = source.root.parent
+    canonical = campaign / "truth_resolved"
+    path = Path(path)
+    _require(not canonical.is_symlink() and not path.is_symlink(), "Indirect truth output directory")
+    expected = canonical.resolve()
+    root = path.resolve()
+    for protected in (source.root, source.index.parent, campaign / "preflight-attempts",
+                      campaign / "dispatch", campaign / "pretruth_report_v1"):
+        _require(not protected.is_symlink(), f"Indirect protected directory {protected}")
         protected = protected.resolve()
         _require(not root.is_relative_to(protected) and not protected.is_relative_to(root),
-                 "Output overlaps the sealed run or history")
-    for name in ("preflight-attempts", "dispatch", "pretruth_report_v1"):
-        _require(not root.is_relative_to(source.root.parent / name), "Protected campaign directory")
+                 "Output overlaps a protected campaign directory")
+    _require(root == expected, "Use the unique campaign truth_resolved directory")
+    _require(not any(parent.is_symlink() for parent in path.parents), "Indirect truth output directory")
     return root
 
 
@@ -175,6 +184,7 @@ class TruthStore:
         self.root = _destination(out_root, self.source)
         self.run_sha, self.parent = run_sha, verification_seal
         self.pairs = self.source.pairs
+        self._recovery_cache = {}
         self.binding = dict(schema=1, run_sha=run_sha, run_root=str(self.source.root),
                             verification_seal=self.parent, historical_index_sha=self.source.index_sha,
                             out_root=str(self.root), companion_sha256=e._hash(Path(__file__)),
@@ -182,6 +192,7 @@ class TruthStore:
 
     def _live(self):
         self.source._live()
+        _require(not self.root.is_symlink(), "Indirect truth output directory")
         _require(not (self.root / "STOP").exists(), "Campaign stopped. Review retained attempts")
         for name in ("items", "audits"):
             _require(not (self.root / name).is_symlink(), "Indirect output directory")
@@ -293,6 +304,7 @@ class TruthStore:
         return state
 
     def describe(self, *, exits=None, exits_sha=None):
+        self._recovery_cache.clear()
         self._live()
         _release()
         self.source.verify("verification", self.parent)
@@ -333,12 +345,17 @@ class TruthStore:
 
     def _recovery_plan(self, stage, parent, digest):
         _require(s.SHA.fullmatch(digest or ""), "Sparse execution requires a recovery digest")
+        key = stage, parent, digest
+        if key in self._recovery_cache:
+            return self._recovery_cache[key]
         plan = json.loads(c.checked(self.root / f"recovery-{digest}.json", digest))
         _require((plan["run"], plan["stage"], plan["parent"]) == (self.run_sha, stage, parent),
                  "Wrong recovery plan")
+        self._recovery_cache[key] = plan
         return plan
 
     def run(self, indices=None, *, start=None, end=None, workers=None, recovery_sha=None):
+        self._recovery_cache.clear()
         owner = e._scheduled()
         self._live()
         self.source._parents("truth", self.parent)
@@ -387,14 +404,18 @@ class TruthStore:
         e._validate_indices(indices, len(jobs))
         completed, reused = [], []
         sealed = self.root / "seal.json"
+        sealed_rows = None
+        if sealed.exists():
+            sealed_rows = json.loads(sealed.read_bytes())
+            _require(isinstance(sealed_rows, list) and len(sealed_rows) == len(jobs), "Invalid truth seal")
         for i in indices:
             self._live()
             path = self._dir("truth", i)
-            if path.exists() or path.with_suffix(".started").exists() or sealed.exists():
+            if sealed_rows is not None or path.exists() or path.with_suffix(".started").exists():
                 _require((path / "complete.json").is_file(), "Existing claim. Never retry automatically")
                 row, _ = self._check(jobs[i], self.parent, parents)
-                if sealed.exists():
-                    _require(_json(json.loads(sealed.read_bytes())[i]) == _json(row), "Sealed item drift")
+                if sealed_rows is not None:
+                    _require(_json(sealed_rows[i]) == _json(row), "Sealed item drift")
                 reused.append(i)
                 continue
             path.mkdir()
@@ -469,6 +490,7 @@ class TruthStore:
                 _require(packet[field] == value, "Truth measurement differs from verified audit")
 
     def _review(self, expected=None):
+        self._recovery_cache.clear()
         self._live()
         _release()
         self.source.verify("verification", self.parent)
@@ -528,13 +550,34 @@ class TruthStore:
         for i, row in enumerate(rows):
             yield self._input("truth", i, row)
 
+    def _publish_diagnostics(self, path, raw):
+        """Keep publication, replay checks and cleanup in the same opened directory."""
+        with ExitStack() as stack:
+            dfd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, dfd)
+            tmp = f".diagnostics-{os.urandom(16).hex()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            stack.callback(os.unlink, tmp, dir_fd=dfd)
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.link(tmp, path.name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+            except FileExistsError:
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+                with os.fdopen(fd, "rb") as f:
+                    _require(f.read(len(raw) + 1) == raw, f"Refusing to replace {path}")
+
     def analyze(self, truth_seal, output):
-        path = Path(output).resolve()
-        _require(path != self.root and path.is_relative_to(self.root), "Diagnostics must be inside out-root")
-        first = path.relative_to(self.root).parts[0]
-        _require(first not in ("items", "audits", "STOP", "manifest.json", "ready.json", "seal.json",
-                               RECONCILIATION) and not first.startswith(("recovery-", "admission-")),
+        path = Path(output).absolute()
+        _require(not self.root.is_symlink() and not path.is_symlink() and path.is_relative_to(self.root)
+                 and len(path.relative_to(self.root).parts) == 1 and path.parent.resolve() == self.root,
+                 "Diagnostics must be a direct file inside out-root")
+        _require(path.name not in ("items", "audits", "STOP", "manifest.json", "ready.json", "seal.json",
+                                   RECONCILIATION) and not path.name.startswith(("recovery-", "admission-")),
                  "Reserved truth path")
+        _require(not path.exists() or path.is_file(), "Diagnostics must be a regular file")
         # Includes verified_truth, verified_keys, _new (including the historical
         # Grid omission proof), and _reuse_sources from the pinned reducer.
         new, costs = a._completed(self, truth_seal)
@@ -552,8 +595,7 @@ class TruthStore:
                       reconciliation_sha256=_sha(_json(self.reconciliation)))
         self._live()
         raw = _json(report) + b"\n"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        e._publish(path, raw)
+        self._publish_diagnostics(path, raw)
         return dict(status="complete", report_sha256=_sha(raw), truth_seal=truth_seal)
 
 

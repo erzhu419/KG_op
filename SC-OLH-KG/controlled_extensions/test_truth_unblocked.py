@@ -3,6 +3,7 @@
 import contextlib
 from copy import deepcopy
 from dataclasses import replace
+import errno
 import io
 import json
 import os
@@ -59,7 +60,7 @@ class Campaign(unittest.TestCase):
         self.addCleanup(stack.close)
         self.base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.run_root = self.base / "run"
-        self.out = self.base / "resolved"
+        self.out = self.base / "truth_resolved"
         self.index = self.base / "history/historical.json"
         self.index.parent.mkdir()
         self.calls = []
@@ -194,6 +195,26 @@ class Campaign(unittest.TestCase):
         self.assertTrue(t._witness(slot))
         self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
 
+    def test_sealed_replay_reads_and_decodes_once_but_checks_every_row(self):
+        self.full()
+        seal = self.out / "seal.json"
+        raw = seal.read_bytes()
+        with (patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read,
+              patch.object(json, "loads", wraps=json.loads) as decode):
+            self.assertEqual(self.db.run(self.indices)["reused"], self.indices)
+        self.assertEqual(sum(call.args == (seal,) for call in read.call_args_list), 1)
+        self.assertEqual(sum(call.args == (raw,) for call in decode.call_args_list), 1)
+
+        rows = json.loads(raw)
+        rows[-1]["output"] = "0"*64
+        seal.write_bytes(e._json(rows))
+        with self.assertRaisesRegex(ValueError, "Sealed item drift"):
+            self.db.run(self.indices)
+        seal.write_bytes(b"null")
+        with self.assertRaisesRegex(ValueError, "Invalid truth seal"):
+            self.db.run(self.indices)
+        self.assertEqual(len(self.calls), 5)
+
     def test_pinned_reduction_grid_law_and_disjoint_fees(self):
         seal = self.full()["truth_seal"]
         with patch.object(a, "_new", wraps=a._new) as new:
@@ -216,7 +237,8 @@ class Campaign(unittest.TestCase):
         alias = self.base / "alias"
         alias.symlink_to(self.index.parent)
         for root in (self.run_root, self.index.parent, self.base, alias / "sub",
-                     self.run_root / "truth", self.index.parent / "x"):
+                     self.run_root / "truth", self.index.parent / "x", self.base / "dispatch/x",
+                     self.base / "preflight-attempts/x", self.base / "pretruth_report_v1/x"):
             with self.subTest(root=root), self.assertRaisesRegex(ValueError, "overlap"):
                 t.TruthStore(*self.args[:3], root)
         self.out.mkdir()
@@ -227,6 +249,87 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.db.analyze("0"*64, path)
         self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_unique_out_root_and_no_symlinked_campaign_directories(self):
+        other = self.base / "alt_resolved"
+        with self.assertRaisesRegex(ValueError, "truth_resolved"):
+            t.main(["describe", "--run-root", str(self.run_root), "--out-root", str(other),
+                    "--run-sha", self.run_sha, "--verification-seal", self.parent])
+        self.assertFalse(other.exists())
+        other.mkdir()
+        alias = self.base / "alias"
+        alias.symlink_to(self.out)
+        parent_alias = self.base / "campaign-alias"
+        parent_alias.symlink_to(self.base)
+        for root in (alias, parent_alias / self.out.name):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "Indirect"):
+                t.TruthStore(*self.args[:3], root)
+        for name in ("dispatch", "preflight-attempts", "pretruth_report_v1", "truth_resolved"):
+            path = self.base / name
+            path.symlink_to(other)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Indirect"):
+                t.TruthStore(*self.args)
+            if path == self.out:
+                with self.assertRaisesRegex(ValueError, "Indirect"):
+                    t.TruthStore(*self.args[:3], other)
+            path.unlink()
+        self.assertFalse(list(other.iterdir()))
+        self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_diagnostics_reject_nested_symlinked_and_reserved_paths_before_reduction(self):
+        self.out.mkdir()
+        (self.out / "reports").mkdir()
+        (self.out / "link.json").symlink_to(self.out / "result.json")
+        with patch.object(a, "_completed") as completed:
+            for name in ("reports/result.json", "reports/../result.json", "reports", "link.json",
+                         "items", "audits", "STOP", "manifest.json", "ready.json", "seal.json",
+                         t.RECONCILIATION, "recovery-x.json", "admission-x.json"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    self.db.analyze("0"*64, self.out / name)
+            self.out.rename(self.base / "previous")
+            self.out.symlink_to(self.run_root)
+            with self.assertRaises(ValueError):
+                self.db.analyze("0"*64, self.out / "result.json")
+            completed.assert_not_called()
+        self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_diagnostics_publication_stays_in_open_directory_after_root_swap(self):
+        self.out.mkdir()
+        original = self.base / "original"
+        output = self.out / "diagnostics_resolved.json"
+        real_open = os.open
+
+        def swap_after_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if path == self.out:
+                self.out.rename(original)
+                self.out.symlink_to(self.run_root)
+            return fd
+
+        with patch.object(os, "open", side_effect=swap_after_open):
+            self.db._publish_diagnostics(output, b"{}")
+        self.assertEqual(list(original.iterdir()), [original / output.name])
+        self.assertEqual((original / output.name).read_bytes(), b"{}")
+        with self.assertRaises(OSError):
+            self.db._publish_diagnostics(output, b"{}")
+        self.assertEqual(snapshot(self.run_root, self.index.parent), self.before)
+
+    def test_diagnostics_replay_refuses_leaf_symlink_inserted_at_link_time(self):
+        self.out.mkdir()
+        output = self.out / "diagnostics_resolved.json"
+        target = self.base / "other.json"
+        target.write_bytes(b"{}")
+        real_link = os.link
+
+        def insert_link(*args, **kwargs):
+            output.symlink_to(target)
+            return real_link(*args, **kwargs)
+
+        with patch.object(os, "link", side_effect=insert_link), self.assertRaises(OSError) as error:
+            self.db._publish_diagnostics(output, b"{}")
+        self.assertEqual(error.exception.errno, errno.ELOOP)
+        self.assertEqual(list(self.out.iterdir()), [output])
+        self.assertTrue(output.is_symlink())
 
     def test_no_draw_on_parent_preflight_or_anchor_drift(self):
         wrong = t.TruthStore(self.run_root, self.run_sha, "b"*64, self.out)
@@ -317,7 +420,8 @@ class Campaign(unittest.TestCase):
             describe()
         proof["indices"] = indices
         digest = describe()["recovery_sha"]
-        self.assertEqual(e._hash(self.out/f"recovery-{digest}.json"), digest)
+        recovery = self.out / f"recovery-{digest}.json"
+        self.assertEqual(e._hash(recovery), digest)
         with self.assertRaisesRegex(ValueError, "order"):
             self.db.run(indices[::-1], recovery_sha=digest)
         path = self.db._dir("truth", 0) / "complete.json"
@@ -326,8 +430,18 @@ class Campaign(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Previous receipt"):
             self.db.run(indices, recovery_sha=digest)
         path.write_bytes(raw)
-        self.assertEqual(self.db.run(indices, recovery_sha=digest)["completed"], indices)
-        self.assertEqual(self.db.seal()["records"], 5)
+        with patch.object(c, "checked", wraps=c.checked) as checked:
+            self.assertEqual(self.db.run(indices, recovery_sha=digest)["completed"], indices)
+            self.assertEqual(sum(call.args == (recovery, digest) for call in checked.call_args_list), 1)
+            checked.reset_mock()
+            self.assertEqual(self.db.seal()["records"], 5)
+            self.assertEqual(sum(call.args == (recovery, digest) for call in checked.call_args_list), 1)
+        for stage, parent in (("search", self.parent), ("truth", "0"*64)):
+            with self.subTest(stage=stage, parent=parent), self.assertRaisesRegex(ValueError, "Wrong recovery"):
+                self.db._recovery_plan(stage, parent, digest)
+        recovery.write_bytes(recovery.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.db.seal()
         self.assertEqual(len(self.calls), 5)
 
     def test_batch_shards_reopen_store_with_compact_arguments(self):
@@ -612,7 +726,8 @@ class Reduction(unittest.TestCase):
                                      rosters=rosters, index_sha="a"*64, _live=lambda: None)
             stack.enter_context(patch.object(e, "Store", return_value=source))
             stack.enter_context(patch.object(e, "_scheduled"))
-            db = t.TruthStore(source.root, "b"*64, "c"*64, root/"out")
+            db = t.TruthStore(source.root, "b"*64, "c"*64, root/"truth_resolved")
+            db.root.mkdir()
             db.reconciliation = dict(records=[dict(split="audit", n_eval=2000)])
             stack.enter_context(patch.object(a, "_completed", side_effect=lambda *_: (new, deepcopy(costs))))
             stack.enter_context(patch.object(a, "_history", return_value=(history, {"prior": 1})))
