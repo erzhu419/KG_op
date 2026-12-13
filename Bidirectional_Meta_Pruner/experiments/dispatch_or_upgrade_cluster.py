@@ -27,6 +27,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,13 +123,18 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
-def save(path, obj):
-    # Exclusive NFS publication. Leave partial records after a crash.
+def _write_partial(path, data):
     tmp = path.with_suffix(".partial")
     with tmp.open("xb") as f:
-        f.write(encode(obj))
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
+    return tmp
+
+
+def save(path, obj):
+    # Exclusive NFS publication. Leave partial records after a crash.
+    tmp = _write_partial(path, encode(obj))
     os.link(tmp, path)
     tmp.unlink()
 
@@ -185,24 +191,24 @@ def _ledger_entries(root):
     return names
 
 
-def _observation_hash(root):
-    path = root / "observed-wall.json"
-    return digest(path.read_bytes()) if path.exists() else None
-
-
 def _stage_inputs(stage, pin):
     """Check each predecessor against its recorded bytes before opening a new stage."""
     spent, targets, prior = 0, 48, None
     for name in stage_counts():
         if name == stage:
             break
-        raw = (LEDGER / name / "settlement.json").read_bytes()
-        record = json.loads(raw)
+        root = LEDGER / name
+        with (root / ".settle.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            raw = (root / "settlement.json").read_bytes()
+            record = json.loads(raw)
+            observed_bytes = (root / "observed-wall.json").read_bytes()
+            if (_ledger_entries(root) is None
+                    or record.get("observed_wall_sha256") != digest(observed_bytes)):
+                raise ValueError(f"unconfirmed scheduler observations at {name}")
         sealed = (OUT / f"{name}.json").read_bytes()
         manifest = json.loads(sealed)
         if (record["release"] != pin or record["prior"] != prior
-                or _ledger_entries(LEDGER / name) is None
-                or record.get("observed_wall_sha256") != _observation_hash(LEDGER / name)
                 or record["seal"] != digest(sealed) or record["stage"] != name
                 or manifest["stage"] != name or manifest["micro"]
                 or manifest["n_target"] != record["n_target"]
@@ -272,28 +278,65 @@ def check_admission(args):
 
 
 def _observations(plan, observed):
-    if observed is None:
-        return {}
     if not isinstance(observed, dict):
-        raise ValueError("expected scheduler wall seconds keyed by shard start")
+        raise ValueError("expected scheduler results keyed by shard start")
     starts = {str(start) for start, _, _ in plan["geometry"]}
     values = {}
-    for key, wall in observed.items():
-        if (str(key) not in starts or str(key) in values or type(wall) not in (int, float)
+    for key, report in observed.items():
+        key = str(key)
+        # Legacy wall-only observations count towards cost but cannot confirm exit.
+        wall, code = report, None
+        if isinstance(report, dict):
+            if set(report) != {"observed_wall_sec", "exit_code"}:
+                raise ValueError("expected scheduler wall time and exit code")
+            wall, code = report["observed_wall_sec"], report["exit_code"]
+        if (key not in starts or key in values or type(wall) not in (int, float)
+                or (code is not None and type(code) is not int)
                 or not 0 <= wall < math.inf):
-            raise ValueError("invalid scheduler wall time")
-        values[str(key)] = wall
+            raise ValueError("invalid scheduler observation")
+        values[key] = dict(observed_wall_sec=wall, exit_code=code)
     return values
+
+
+def _observation_snapshot(root, plan, updates=None):
+    """Read once under the stage lock. Only the exclusive owner may merge updates."""
+    path = root / "observed-wall.json"
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raw = b"{}"
+    if updates is None:
+        return raw
+    merged = _observations(plan, _parse_observations(raw))
+    for key, report in _observations(plan, updates).items():
+        if key in merged:
+            prev = merged[key]
+            report["observed_wall_sec"] = max(prev["observed_wall_sec"], report["observed_wall_sec"])
+            if prev["exit_code"] or report["exit_code"] is None:
+                report["exit_code"] = prev["exit_code"]
+        merged[key] = report
+    snapshot = encode(merged)
+    if snapshot != raw:
+        os.replace(_write_partial(path, snapshot), path)
+    return snapshot
 
 
 def completed(stage, plan, active_start=None):
     """Release only verified reservations. A pending transaction grants no credit."""
     root = LEDGER / stage
+    with (root / ".settle.lock").open("a+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return []
+        return _charges(root, plan, _observation_snapshot(root, plan), active_start)
+
+
+def _charges(root, plan, observed_bytes, active_start=None):
     files = _ledger_entries(root)
     if files is None:
         return []
-    observed = (_observations(plan, json.loads((root / "observed-wall.json").read_bytes()))
-                if "observed-wall.json" in files else {})
+    observed = _observations(plan, _parse_observations(observed_bytes))
     allocations = allocation_plan(plan["spent_sec"], plan["total"], plan["geometry"])
     expected = {f"{kind}-{start}.json" for start, *_ in allocations
                 for kind in ("start", "done", "settled")}
@@ -331,26 +374,30 @@ def completed(stage, plan, active_start=None):
                 or settled != dict(done, settled_wall_sec=elapsed, wall_sec=wall)
                 or wall != max(done["reaped_wall_sec"], elapsed) or not wall <= cap):
             raise ValueError(f"invalid shard settlement at {start}")
-        charges.append((end - start, workers * Fraction(max(wall, observed.get(str(start), 0)))))
+        report = observed.get(str(start))
+        if not report or report["exit_code"] != 0 or report["observed_wall_sec"] > cap:
+            return []
+        charges.append((end - start, workers * Fraction(max(wall, report["observed_wall_sec"]))))
     # Discard a scan that raced another publication or an interrupted write.
     return charges if files == _ledger_entries(root) else []
 
 
 def finish(args):
     stage = LEDGER / args.stage
-    plan = check_admission(args)
-    observed = _observations(plan, getattr(args, "observed_wall_sec", None))
-    if observed:
-        # Preserve even an over-budget observation across a retry without flags.
-        path = stage / "observed-wall.json"
-        if not path.exists():
-            save(path, observed)
-        if path.read_bytes() != encode(observed):
-            raise ValueError("changed scheduler observations")
-    charges = completed(args.stage, plan)
+    with (stage / ".settle.lock").open("a+b") as lock:
+        # A waiting update must also block admission between successive lock owners.
+        with tempfile.NamedTemporaryFile(dir=stage, prefix=".reconcile-", suffix=".partial"):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            plan = check_admission(args)
+            observed_bytes = _observation_snapshot(stage, plan, getattr(args, "observed_wall_sec", None))
+        _settle(stage, args, plan, observed_bytes)
+
+
+def _settle(stage, args, plan, observed_bytes):
+    charges = _charges(stage, plan, observed_bytes)
     exact = Fraction(plan["spent_sec"]) + sum(c for _, c in charges)
     if sum(k for k, _ in charges) != plan["total"] or exact > BUDGET_SEC:
-        raise ValueError("incomplete or over-budget batch")
+        raise ValueError("incomplete, unconfirmed or over-budget batch")
     spent = float(exact)
     if spent < exact:
         spent = math.nextafter(spent, math.inf)
@@ -362,13 +409,15 @@ def finish(args):
         raise ValueError("unexpected stage decision")
     record = dict(stage=args.stage, release=args.release, prior=plan["prior"],
                   n_target=targets, spent_sec=spent,
-                  observed_wall_sha256=_observation_hash(stage),
+                  observed_wall_sha256=digest(observed_bytes),
                   seal=digest((OUT / f"{args.stage}.json").read_bytes()))
+    if _ledger_entries(stage) is None:
+        raise ValueError("pending settlement update")
     path = stage / "settlement.json"
     if not path.exists():
         save(path, record)
-    if path.read_bytes() != encode(record):
-        raise ValueError("changed settlement")
+    if path.read_bytes() != encode(record) or _ledger_entries(stage) is None:
+        raise ValueError("changed or pending settlement")
     print(encode(record).decode())
 
 
@@ -516,9 +565,8 @@ def _publish_shard(path, began, row, arm=None):
         print(encode(row).decode(), flush=True)
         if time.monotonic() - began > row["wall_sec"]:
             raise TimeoutError("shard settlement exceeded reservation")
+        # Unlink last. Only the scheduler can confirm survival through its acknowledgement.
         pending.unlink()
-        if time.monotonic() - began > row["wall_sec"]:
-            raise TimeoutError("shard publication exceeded cap")
     except BaseException:
         row.update(success=False, wall_sec=time.monotonic() - began)
         settled.unlink(missing_ok=True)
@@ -624,7 +672,7 @@ def _parse_observations(text):
 
     result = json.loads(text, object_pairs_hook=unique)
     if not isinstance(result, dict):
-        raise ValueError("expected scheduler wall times keyed by shard start")
+        raise ValueError("expected scheduler results keyed by shard start")
     return result
 
 
@@ -642,7 +690,8 @@ def main():
     parser.add_argument("--geometry", type=json.loads,
                         help="JSON [[start,end,workers], ...] for a single-stage dry run")
     parser.add_argument("--observed-wall-sec", type=_parse_observations,
-                        help='scheduler wall seconds by shard start for --finish, e.g. {"0":123.5}')
+                        help='scheduler results by shard start for --finish, e.g. '
+                             '{"0":{"observed_wall_sec":123.5,"exit_code":0}}')
     parser.add_argument("--allocation-plan", type=json.loads, help=argparse.SUPPRESS)
     for name in ("start", "end", "workers"):
         parser.add_argument("--" + name, type=int, help=argparse.SUPPRESS)

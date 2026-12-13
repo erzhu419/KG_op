@@ -297,6 +297,38 @@ class ScreeningAndAcquisition(unittest.TestCase):
         self.assertTrue(all(p["probe_status"] == "found" and not p["hit"]
                             for p in replay["trace"]))
 
+    def test_failed_primal_evidence_cannot_turn_numeric_bounds_into_hits(self):
+        from src.benchmarks import first_delivery_runner as runner
+
+        rows = [dict(instance_id=i, ref_valid=True, l_ref=100, u_ref=100,
+                     idx_wit=15 if i < 3 else 0) for i in range(59)]
+
+        def reply(i, j, **evidence):
+            return dict(self.saved_reply(i, j, True), l_ref=100, instance_id=i, mask_sha256="a"*64,
+                        overdue=False, primal_verified=True) | evidence
+
+        for status in ("unresolved", "proven_excluded", "infeasible", "failed", "error", "invalid"):
+            with self.subTest(status=status):
+                lookup = {(i, j): reply(i, j, probe_status=status, feasible=False,
+                                        primal_verified=False, audit=dict(valid=False))
+                          for i in range(3) for j in range(15)}
+                saved = deferred_hit_df_replay(rows, lookup, k=conformal_rank(len(rows)))
+                formal = runner.calibrate(rows, "DeferDF", lambda i, j: lookup[i, j])
+                for result in (saved, formal):
+                    self.assertEqual((result["probe_count"], result["cutoff_idx"]), (12, 15))
+                    self.assertEqual(result["probe_wall_sec"], 12)
+                    self.assertFalse(any(p["hit"] for p in result["trace"]))
+
+        for bad in (dict(primal_verified=False), dict(feasible=False), dict(primal_audit_ok=False),
+                    dict(audit_ok=False), dict(audit=dict(valid=False)),
+                    dict(audit=dict(primal_verified=False))):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "inconsistent probe"):
+                    deferred_hit_df_replay(rows, {(0, 7): reply(0, 7, **bad)},
+                                           k=conformal_rank(len(rows)))
+                with self.assertRaisesRegex(ValueError, "inconsistent probe"):
+                    runner.calibrate(rows, "DeferDF", lambda i, j: reply(i, j, **bad))
+
     def test_saved_found_requires_numeric_evidence(self):
         row = dict(ref_valid=True, idx_wit=15, l_ref=100, u_ref=100)
         probe = self.saved_reply(0, 7, True)

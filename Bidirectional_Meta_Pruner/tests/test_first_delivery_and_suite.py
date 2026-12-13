@@ -729,6 +729,54 @@ class ProtocolTests(unittest.TestCase):
                         crossing_history=history))
 
 
+def scheduler_result(wall, code=0):
+    return {"0": dict(observed_wall_sec=wall, exit_code=code)}
+
+
+def seal_predecessors(root, stages, spent, n=48):
+    prior = None
+    for i, stage in enumerate(stages):
+        path = root / stage
+        path.mkdir()
+        data = dict(stage=stage, n_target=n if i >= 3 else 48,
+                    spent_sec=spent if stage == stages[-1] else i + 1)
+        seal = dispatch.encode(dict(data, micro=False))
+        (root / f"{stage}.json").write_bytes(seal)
+        observed = dispatch.encode(scheduler_result(1))
+        (path / "observed-wall.json").write_bytes(observed)
+        raw = dispatch.encode(dict(data, prior=prior, release="pin", seal=dispatch.digest(seal),
+                                   observed_wall_sha256=dispatch.digest(observed)))
+        (path / "settlement.json").write_bytes(raw)
+        prior = dispatch.digest(raw)
+
+
+def interrupt_publication(stage, marker):
+    # Use a real kernel timer. Delay acknowledgement after the filesystem unlink.
+    code = """from experiments import dispatch_or_upgrade_cluster as d
+import json, signal, sys, time
+root = d.Path(sys.argv[1])
+start = root / "start-0.json"
+d._hold_until_exit(start)
+row = dict(json.loads(start.read_bytes()), success=True)
+timer, unlink = signal.setitimer, d.Path.unlink
+def speed_up(which, left):
+    if not 8 < left <= 9:
+        raise ValueError("lost the exit margin")
+    timer(which, .25)
+def hang(path, *args, **kwargs):
+    unlink(path, *args, **kwargs)
+    if path.name == sys.argv[2]:
+        signal.pause()
+signal.setitimer, d.Path.unlink = speed_up, hang
+d._publish_shard(root / "done-0.json", time.monotonic() - 578., row, d._arm_parent_deadline)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", code, str(stage), marker],
+                            cwd=ROOT, timeout=3, stdout=subprocess.DEVNULL)
+    if result.returncode != -dispatch.signal.SIGALRM:
+        raise AssertionError(f"expected SIGALRM, got {result.returncode}")
+    return 128 - result.returncode
+
+
 class SettlementTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -789,6 +837,7 @@ class SettlementTests(unittest.TestCase):
         self.assert_blocked()
 
     def test_crash_during_overrun_or_incomplete_start_never_refunds(self):
+        dispatch.save(self.stage / "observed-wall.json", scheduler_result(599))
         self.assert_blocked()
         dispatch._publish_shard(self.done, 0., self.row)
         self.assertEqual(dispatch.completed("aggregate", self.plan), [(1, 599)])
@@ -827,6 +876,8 @@ class SettlementTests(unittest.TestCase):
 
     def test_verify_matching_settlement_and_wait_for_parent_exit(self):
         dispatch._publish_shard(self.done, 0., self.row)
+        self.assert_blocked()
+        dispatch.save(self.stage / "observed-wall.json", scheduler_result(599))
         with (self.stage / "start-0.json").open("r+b") as parent:
             dispatch.fcntl.flock(parent, dispatch.fcntl.LOCK_EX)
             self.assert_blocked()
@@ -838,21 +889,27 @@ class SettlementTests(unittest.TestCase):
 
     def test_reconcile_scheduler_walls_and_retain_over_budget_observations(self):
         dispatch._publish_shard(self.done, 0., self.row)
-        for obs in ({"1": 599}, {"0": -1}, {"0": math.nan}, {"0": True}, {"0": math.inf}):
+        for obs in ({"1": 599}, {"0": -1}, {"0": math.nan}, {"0": True}, {"0": math.inf},
+                    scheduler_result(599, False), scheduler_result(599, "0"), {"0": {"exit_code": 0}}):
             self.args.observed_wall_sec = obs
             with self.assertRaises(ValueError):
                 dispatch.finish(self.args)
+        self.args.observed_wall_sec = {"0": 598.}
+        self.assert_blocked()
         for observed in (598., 600.):
-            self.args.observed_wall_sec = {"0": observed}
+            self.args.observed_wall_sec = scheduler_result(observed)
             expected = 100200 + max(599., observed)
             (self.stage.parent / "aggregate.json").write_bytes(b"seal")
             with patch.object(suite, "finish_stage",
                               return_value=dict(n_target=48, spent_sec=expected)) as finish:
                 dispatch.finish(self.args)
                 finish.assert_called_once_with(self.stage.parent, "aggregate", expected)
+            record = json.loads((self.stage / "settlement.json").read_bytes())
+            self.assertEqual(record["observed_wall_sha256"], dispatch.digest(
+                (self.stage / "observed-wall.json").read_bytes()))
             for name in ("settlement.json", "observed-wall.json"):
                 (self.stage / name).unlink()
-        self.args.observed_wall_sec = {"0": math.nextafter(600., math.inf)}
+        self.args.observed_wall_sec = scheduler_result(math.nextafter(600., math.inf))
         with self.assertRaisesRegex(ValueError, "over-budget"):
             dispatch.finish(self.args)
         self.args.observed_wall_sec = None
@@ -905,29 +962,8 @@ class SettlementTests(unittest.TestCase):
         self.assertEqual(row, dict(cap_sec=600, success=False))
 
     def test_kernel_deadline_survives_hung_publication_and_cleanup(self):
-        # Exercise the real default SIGALRM disposition in an isolated process.
-        # Compress only the kernel wait. No solver is launched.
-        code = """from experiments import dispatch_or_upgrade_cluster as d
-import json, signal, sys, time
-root = d.Path(sys.argv[1])
-start = root / "start-0.json"
-d._hold_until_exit(start)
-row = dict(json.loads(start.read_bytes()), success=True)
-timer, save = signal.setitimer, d.save
-def speed_up(which, left):
-    if not 8 < left <= 9:
-        raise ValueError("lost the exit margin")
-    timer(which, .25)
-def hang(path, data):
-    save(path, data)
-    if path.name == "settled-0.json":
-        signal.pause()
-signal.setitimer, d.save = speed_up, hang
-d._publish_shard(root / "done-0.json", time.monotonic() - 589., row, d._arm_parent_deadline)
-"""
         self.assertGreater(dispatch.PARENT_EXIT_SLACK_SEC, 0)
-        result = subprocess.run([sys.executable, "-B", "-c", code, str(self.stage)], cwd=ROOT, timeout=3)
-        self.assertEqual(result.returncode, -dispatch.signal.SIGALRM)
+        self.assertEqual(interrupt_publication(self.stage, "settled-0.partial"), 142)
         self.assertTrue(self.settled.exists())
         self.assertTrue((self.stage / "publishing-0.partial").exists())
         self.assert_blocked()
@@ -944,6 +980,145 @@ d._publish_shard(root / "done-0.json", time.monotonic() - 589., row, d._arm_pare
         failure = json.loads((self.stage / "failed-start-0.json").read_bytes())
         self.assertEqual(failure["charged_sec"], 1000.)
         self.assert_blocked()
+
+
+class SchedulerReconciliationTests(unittest.TestCase):
+    def prepare(self, stage="stage4-target-scip", *, publish=True):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for mock in (patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
+                     patch("builtins.print")):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.stage = root / stage
+        self.stage.mkdir()
+        spent = 100200 if stage == "aggregate" else 96000
+        seal_predecessors(root, suite.STAGES[:suite.STAGES.index(stage)], spent)
+        geometry = [[0, 1, 1]] if stage == "aggregate" else [[0, 96, 4], [96, 192, 4]]
+        self.plan = dispatch.admission(stage, "pin", geometry)
+        dispatch.save(self.stage / "admission.json", self.plan)
+        self.previous = {}
+        for start, end, workers in geometry:
+            row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=start, end=end,
+                       workers=workers, cap_sec=600, success=False)
+            dispatch.save(self.stage / f"start-{start}.json", row)
+            if start == 0 and not publish:
+                continue
+            # At 588 s the first shard could release 12 s to its sibling.
+            # A later correction exceeds the stage budget within both individual caps.
+            if start:
+                row["cap_sec"] = dispatch.worker_cap_sec(spent, 192, 96, 4, [(96, 4 * 588)])
+            reaped = 589 if stage == "aggregate" else (594 if start else 578)
+            with patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: reaped)):
+                dispatch._publish_shard(self.stage / f"done-{start}.json", 0., dict(row, success=True))
+        if len(geometry) == 2:
+            self.previous = {"96": dict(observed_wall_sec=604, exit_code=0)}
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                dispatch.finish(SimpleNamespace(stage=stage, release="pin", admission=None,
+                                                observed_wall_sec=self.previous))
+            self.assertEqual(dispatch.completed(stage, self.plan), [])
+
+    def request(self, wall, code=0):
+        return SimpleNamespace(stage=self.stage.name, release="pin", admission=None,
+                               observed_wall_sec=scheduler_result(wall, code))
+
+    @staticmethod
+    def seal(root, stage, spent):
+        data = dict(stage=stage, n_target=48, spent_sec=spent, micro=False)
+        dispatch.save(root / f"{stage}.json", data)
+        return data
+
+    def assert_blocked(self, expected, total=None):
+        actual = json.loads((self.stage / "observed-wall.json").read_bytes())
+        self.assertEqual(actual, self.previous | expected)
+        charges = dispatch.completed(self.stage.name, self.plan)
+        if total is None:
+            self.assertEqual(charges, [])
+        else:
+            self.assertEqual(self.plan["spent_sec"] + sum(c for _, c in charges), total)
+        self.assertFalse((self.stage / "settlement.json").exists())
+        if self.stage.name != "aggregate":
+            with self.assertRaises(FileNotFoundError):
+                dispatch.admission("aggregate", "pin", [[0, 1, 1]])
+
+    def overlap(self, stage, low, high, before, after):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        self.prepare(stage)
+        waiting = threading.Event()
+        flock = dispatch.fcntl.flock
+
+        def contend(lock, mode):
+            if mode == dispatch.fcntl.LOCK_EX:
+                with self.assertRaises(BlockingIOError):
+                    flock(lock, mode | dispatch.fcntl.LOCK_NB)
+                waiting.set()
+            flock(lock, mode)
+
+        def during_seal(root, name, spent):
+            self.assertEqual(spent, before)
+            with patch.object(dispatch.fcntl, "flock", contend):
+                self.retry = pool.submit(dispatch.finish, self.request(high))
+                self.assertTrue(waiting.wait(3))
+                self.assertEqual(json.loads((self.stage / "observed-wall.json").read_bytes()),
+                                 self.previous | scheduler_result(low))
+            return self.seal(root, name, spent)
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(suite, "finish_stage", side_effect=during_seal) as seal):
+            with self.assertRaisesRegex(ValueError, "pending"):
+                dispatch.finish(self.request(low))
+            with self.assertRaisesRegex(ValueError, "over-budget"):
+                self.retry.result(timeout=3)
+            seal.assert_called_once()
+        if stage == "aggregate":
+            self.assertEqual(self.plan["spent_sec"] + high, after)
+            self.assert_blocked(scheduler_result(high))
+        else:
+            self.assert_blocked(scheduler_result(high), after)
+
+    def test_aggregate_overlapping_observations(self):
+        self.overlap("aggregate", 599, 601, 100799, 100801)
+
+    def test_stage4_overlapping_observations_block_aggregate(self):
+        self.overlap("stage4-target-scip", 588, 600, 100768, 100816)
+
+    def test_lower_retry_cannot_erase_100808_and_settle_at_100768(self):
+        self.prepare()
+        with patch.object(suite, "finish_stage") as seal:
+            for wall in (598, 588):
+                with self.assertRaisesRegex(ValueError, "over-budget"):
+                    dispatch.finish(self.request(wall))
+                self.assert_blocked(scheduler_result(598), 100808)
+            seal.assert_not_called()
+
+    def test_late_failure_invalidates_previously_clean_settlement(self):
+        self.prepare()
+        with patch.object(suite, "finish_stage", side_effect=self.seal):
+            dispatch.finish(self.request(588))
+        plan = dispatch.admission("aggregate", "pin", [[0, 1, 1]])
+        self.assertEqual(plan["spent_sec"], 100768)
+        with self.assertRaises(ValueError):
+            dispatch.finish(self.request(587, 142))
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            dispatch.admission("aggregate", "pin", [[0, 1, 1]])
+
+    def test_sigalrm_after_unlink_cannot_release_or_advance(self):
+        self.prepare(publish=False)
+        code = interrupt_publication(self.stage, "publishing-0.partial")
+        self.assertEqual(code, 142)
+        self.assertFalse(list(self.stage.glob("*.partial")))
+        for kind in ("done", "settled"):
+            self.assertTrue(json.loads((self.stage / f"{kind}-0.json").read_bytes())["success"])
+        self.assertEqual(dispatch.completed(self.stage.name, self.plan), [])
+        with patch.object(suite, "finish_stage") as seal:
+            for request in (self.request(579, code), self.request(578)):
+                with self.assertRaises(ValueError):
+                    dispatch.finish(request)
+                self.assert_blocked(scheduler_result(579, code))
+            seal.assert_not_called()
 
 
 class AllocationTests(unittest.TestCase):
@@ -985,18 +1160,7 @@ class AllocationTests(unittest.TestCase):
             with (tempfile.TemporaryDirectory() as d,
                   patch.object(dispatch, "LEDGER", Path(d)),
                   patch.object(dispatch, "OUT", Path(d))):
-                prior = None
-                for i, stage in enumerate(suite.STAGES[:4]):
-                    path = Path(d) / stage
-                    path.mkdir()
-                    data = dict(stage=stage, n_target=n if i == 3 else 48,
-                                spent_sec=spent if i == 3 else i + 1)
-                    seal = dispatch.encode(dict(data, micro=False))
-                    (Path(d) / f"{stage}.json").write_bytes(seal)
-                    raw = dispatch.encode(dict(data, prior=prior, release="pin",
-                                               seal=dispatch.digest(seal)))
-                    (path / "settlement.json").write_bytes(raw)
-                    prior = dispatch.digest(raw)
+                seal_predecessors(Path(d), suite.STAGES[:4], spent, n)
                 width = 10 * n // 4
                 plan = dispatch.admission(suite.STAGES[4], "pin",
                                           [(i * width, (i + 1) * width, 10) for i in range(4)])
@@ -1109,6 +1273,8 @@ class AllocationTests(unittest.TestCase):
                     dispatch._publish_shard(path, 0., row)
                     self.assertEqual(row["settled_wall_sec"], reaped + delay)
                     self.assertGreaterEqual(row["wall_sec"], clock[0])
+                    self.assertEqual(dispatch.completed("aggregate", plan), [])
+                    save(path.parent / "observed-wall.json", scheduler_result(clock[0]))
                     self.assertEqual(dispatch.completed("aggregate", plan), [(1, row["wall_sec"])])
                 else:
                     with self.assertRaises(TimeoutError):

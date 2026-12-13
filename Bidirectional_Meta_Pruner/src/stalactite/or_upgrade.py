@@ -288,25 +288,42 @@ def zero_voi_screen_indices(rows: Sequence[dict], full_idx: int, k: int) -> dict
                 probe_count=0, wall_sec=0.)
 
 
+def probe_has_witness(probe: Mapping, *, saved: bool) -> bool:
+    """Archived probes require 'found'. Live probes require primal_verified."""
+    status = probe.get("probe_status", None if saved else "found")
+    found = status == "found"
+    if not found and status not in ("unresolved", "proven_excluded", "infeasible",
+                                    "failed", "error", "invalid"):
+        raise ValueError("unknown probe status")
+    if found != probe.get("feasible", found):
+        raise ValueError("inconsistent probe evidence")
+    if not found:
+        return False
+    audit = probe.get("audit", {})
+    if not (probe.get("primal_verified", saved) is True
+            and probe.get("primal_audit_ok", True) is True and probe.get("audit_ok", True) is True
+            and isinstance(audit, Mapping) and audit.get("valid", True) is True
+            and audit.get("primal_verified", True) is True):
+        raise ValueError("inconsistent probe witness")
+    return True
+
+
 def _saved_reply(i: int, mid: int, probe: dict | None, lower: Scalar | None,
                  trace: list[dict]) -> dict:
     if probe is None or probe.get("i", i) != i or probe.get("grid_idx", mid) != mid:
         raise ValueError(f"missing or mismatched probe at {(i, mid)}")
-    if probe.get("probe_status") not in ("found", "proven_excluded", "unresolved"):
-        raise ValueError("unknown probe status")
-    found = probe["probe_status"] == "found"
-    overdue = probe.get("overdue", False)
-    if found != probe.get("feasible", found) or (found and overdue):
+    found = probe_has_witness(probe, saved=True)
+    if found and probe.get("overdue", False):
         raise ValueError("inconsistent probe evidence")
     _nonnegative(probe["wall_sec"], probe.get("step_sec", probe["wall_sec"]))
-    upper = probe.get("u_best")
-    if (found and upper is None) or (upper is not None and lower is None):
+    upper = probe.get("u_best") if found else None
+    if found and (upper is None or lower is None):
         raise ValueError("saved witness lacks numeric evidence for exact replay")
     inverted = (probe.get("inverted", False) or
                 (upper is not None and _exact_fraction(upper) < _exact_fraction(lower)))
     # Preserve the historical status for audit. Its rounded 1.01 * L test
     # can accept a binary64 incumbent strictly above the rational threshold.
-    hit = (not inverted and not overdue and upper is not None
+    hit = (found and not inverted
            and is_relative_gap_certified(upper, lower, R_CUT_EXACT))
     # Charge and retain even a contradictory witness. A void schedule must
     # never consume a subsequent reply or use the witness for certification.

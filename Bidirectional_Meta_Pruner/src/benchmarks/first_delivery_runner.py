@@ -431,10 +431,11 @@ def calibrate(rows, order, probe=None):
             lb, ub, _ = _mask(row["p_arc"], j)
             if reply["mask_sha256"] != sb.mask_sha256(lb, ub):
                 raise ValueError("probe mask mismatch")
-        u = _cal_number(reply["u_best"])
-        if reply["u_best"] is not None and (
-                u is None or not reply["primal_verified"] or reply["overdue"]):
-            raise ValueError("inconsistent probe witness")
+        u = None
+        if reply["u_best"] is not None and upgrade.probe_has_witness(reply, saved=False):
+            u = _cal_number(reply["u_best"])
+            if u is None or reply["overdue"]:
+                raise ValueError("inconsistent probe witness")
         if u is not None and ("audit" in reply or "instance_sha256" in row):
             audit = reply.get("audit", {})
             if not (audit.get("primal_verified") and _cal_number(audit.get("cost")) == u
@@ -445,7 +446,7 @@ def calibrate(rows, order, probe=None):
             if order != "DeferDF" and not reply.get("inverted"):
                 raise ValueError("inconsistent probe witness")
             reply = dict(reply, inverted=True)
-        hit = not reply.get("inverted") and upgrade.is_relative_gap_certified(
+        hit = u is not None and not reply.get("inverted") and upgrade.is_relative_gap_certified(
             u, lowers[i], upgrade.R_CUT_EXACT)
         trace.append(dict(reply, i=i, hit=hit))
         return u

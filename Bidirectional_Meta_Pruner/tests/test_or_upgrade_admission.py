@@ -89,7 +89,8 @@ class AdmissionTests(unittest.TestCase):
                 dispatch.check_admission(args)
 
     def test_finish_forwards_scheduler_observations(self):
-        obs = {"0": 123.4, "240": 567.8}
+        obs = {"0": dict(observed_wall_sec=123.4, exit_code=0),
+               "240": dict(observed_wall_sec=567.8, exit_code=142)}
         argv = ["dispatch", "--finish", "--stage", self.stage, "--observed-wall-sec", json.dumps(obs)]
         with (patch.object(sys, "argv", argv),
               patch.object(dispatch, "release_archive", return_value=(b"", "pin")),
