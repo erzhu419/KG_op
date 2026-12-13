@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import asdict, replace
+from fractions import Fraction
 import gzip
 import hashlib
 import json
@@ -17,6 +18,7 @@ from statistics import fmean, median
 import sys
 
 import numpy as np
+from scipy.stats import binomtest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,11 +30,11 @@ DATA = ROOT / "replication_package" / "data"
 OUTPUT = Path(__file__).with_name("or_upgrade_frozen_replay_summary.json")
 HORIZONS = (48, 200, 500, 1000)
 OWNERSHIPS = ("none", "train_only", "train_and_cal")
-SEVERITIES = (.05, .10, .15)
+SEVERITIES = (Fraction(1, 20), upgrade.M_SEV_EXACT, Fraction(3, 20))
 ARMS = ("grid", "whole", "partial")
 GRID = upgrade.OPTSET_GAMMA_GRID
 FULL = len(GRID) - 1
-DELTA = .05
+DELTA = upgrade.DELTA_EXACT
 
 
 def require(condition: bool, message: str) -> None:
@@ -85,6 +87,11 @@ def measured(trace: list, setup: float = 0.) -> dict:
                 wall_sec=math.fsum([setup] + [p.get("step_sec", p["wall_sec"]) for p in trace]))
 
 
+def pin_counts(screened: dict) -> dict:
+    return {name: screened[name] for name in (
+        "n_invalid_ref", "n_valid_wide_bracket", "n_verified_mapped_full", "n_pinned")}
+
+
 def sioux_search(s: dict) -> dict:
     """Price rank-stop orders using prefixes of the exhaustive recorded paths."""
     rows, k = s["cal"], s["cutoff"]["k"]
@@ -102,10 +109,14 @@ def sioux_search(s: dict) -> dict:
     probes = [p for row in rows for p in row["probes"]]
     whole = [t for path in paths[:r] for t in path]
     partial = [path[d] for d in range(3) for path in paths] + [path[-1] for path in paths[:r]]
-    return dict(note="One measured exhaustive search. Whole and Partial are reconstructed "
+    lookup = {(row["i"], p["grid_idx"]): p for row in rows for p in row["probes"]}
+    deferred = upgrade.deferred_hit_df_replay(rows, lookup, k=k)
+    require(deferred["cutoff_idx"] == s["cutoff"]["best_idx"], "Sioux DeferDF cutoff changed")
+    return dict(note="One measured exhaustive search. Whole, Partial and DeferDF are reconstructed "
                      "rank-stop orders at recorded per-probe prices, without setup fees.",
                 recorded_search=measured(probes), whole=measured(whole), partial=measured(partial),
-                screened_whole=measured([]), n_unverified=screened["n_unrescuable"],
+                defer_df=measured(deferred["trace"]), defer_df_idx=deferred["cutoff_idx"],
+                screened_whole=measured([]), n_unverified=screened["n_pinned"], **pin_counts(screened),
                 original_idx=s["cutoff"]["best_idx"], screened_idx=screened["cutoff_idx"],
                 probes_with_fixing=sum(p["n_fix"] > 0 for p in probes),
                 saved_vs_exhaustive=measured(probes))
@@ -113,13 +124,19 @@ def sioux_search(s: dict) -> dict:
 
 def zero_voi(b: dict, s: dict) -> dict:
     records = []
-    for cal, refs in calibration_blocks(b):
+    for cal, refs, targets in blocks(b):
         whole, partial = (cal["arms"][a] for a in ("whole", "partial"))
         screened = upgrade.replay_screened_whole_on_block(refs, whole["trace"])
         require(screened["cutoff_idx"] == whole["idx"], "screened cutoff changed")
+        lookup = {(p["i"], p["grid_idx"]): p for p in whole["trace"]}
+        deferred = upgrade.deferred_hit_df_replay(refs, lookup)
+        require(deferred["cutoff_idx"] == whole["idx"], "DeferDF cutoff changed")
         record = dict(block=cal["block"], indices=dict(cal["indices"],
-                      screened_whole=screened["cutoff_idx"]),
-                      n_unverified=screened["n_unrescuable"],
+                      screened_whole=screened["cutoff_idx"], defer_df=deferred["cutoff_idx"]),
+                      n_unverified=screened["n_pinned"], **pin_counts(screened),
+                      defer_df=measured(deferred["trace"], whole["setup_sec"]
+                                        if deferred["probe_count"] else 0.),
+                      defer_df_phase1_probes=deferred["phase1_probe_count"],
                       short_circuit=screened["short_circuit_fallback"])
         for name, arm in (("whole", whole), ("partial", partial)):
             record[name] = measured(arm["trace"], arm["setup_sec"])
@@ -129,11 +146,16 @@ def zero_voi(b: dict, s: dict) -> dict:
             kept = []
         require(len(kept) == screened["probe_count"], "unexpected retained trace")
         record["screened_whole"] = measured(kept, whole["setup_sec"] if kept else 0.)
+        service_delta = math.fsum(t["arms"]["whole"]["score_s"] - t["arms"]["grid"]["score_s"]
+                                  for t in targets)
+        record["screened_minus_grid_sec_per_job"] = (
+            service_delta + record["screened_whole"]["wall_sec"]) / len(targets)
+        record["shared_sec_per_job"] = math.fsum(r["shared_sec"] for r in refs) / len(targets)
         records.append(record)
 
     def totals(rows: list) -> dict:
         out = {}
-        for arm in ("whole", "partial", "screened_whole"):
+        for arm in ("whole", "partial", "screened_whole", "defer_df"):
             out[arm] = {key: sum(row[arm][key] for row in rows)
                         for key in ("probes", "hits", "wall_sec", "probe_wall_sec")}
         for arm in ("whole", "partial"):
@@ -142,12 +164,21 @@ def zero_voi(b: dict, s: dict) -> dict:
         return out
 
     fallback = [r for r in records if r["short_circuit"]]
+    differences = [r["screened_minus_grid_sec_per_job"] for r in records]
     sioux = sioux_search(s)
     return dict(
         clock="R12 charges setup and retained step_sec on active streams. Short circuits buy "
-              "nothing. probe_wall_sec excludes setup and step overhead. No screening CPU is imputed.",
+              "nothing. probe_wall_sec excludes setup and step overhead. DeferDF reorders fixed "
+              "Whole replies with free resumption. No screening CPU is imputed.",
+        screened_service_projection=dict(
+            mean_screened_minus_grid_sec_per_job=fmean(differences),
+            favorable_blocks=sum(d < 0 for d in differences),
+            mean_shared_sec_per_job=fmean(r["shared_sec_per_job"] for r in records),
+            note="Reuses Whole service at identical cutoffs, adding screened fees over 48 jobs. "
+                 "Shared reference and prediction costs cancel against Grid."),
         blocks=records, identical_cutoffs=len(records), totals=totals(records),
         fallback_blocks=[r["block"] for r in fallback], fallback_totals=totals(fallback),
+        nonfallback_totals=totals([r for r in records if not r["short_circuit"]]),
         sioux_falls=sioux, totals_including_sioux_replay=totals(records + [sioux]))
 
 
@@ -172,21 +203,30 @@ def cliff_audit(refs: list, prior_scores: dict) -> dict:
     n, unit = len(refs), fmean(r["ref_wall_sec"] for r in refs)
     gain = prior_scores["retrieval"] - prior_scores["optset_eb"]
     p = len(bad) / n
+    interval = binomtest(len(bad), n).proportion_ci(confidence_level=.95, method="exact")
+    p_value = binomtest(len(bad), n, p=float(DELTA), alternative="greater").pvalue
     cases = {}
     for name, rate in (("r12", p), ("0.01", .01), ("0.02", .02), ("0.03", .03)):
         cases[name] = dict(
             p_fail=rate, **upgrade.classify_collapse_regime(rate, DELTA),
             cliff_probabilities={str(c): upgrade.collapse_cliff_probability(c, DELTA, rate)
-                                 for c in (30, 60, 100, 120, 200, 500)},
+                                 for c in (30, 58, 59, 60, 78, 79, 80, 98, 99, 100, 120, 200, 500)},
+            kl_upper_bounds={str(c): upgrade.collapse_cliff_kl_upper_bound(c, DELTA, rate)
+                             for c in (38, 59, 99)},
             sizing={str(N): upgrade.optimal_calibration_size(N, DELTA, rate, unit, gain)
                     for N in HORIZONS})
     k = upgrade.conformal_rank(60, DELTA)
-    return dict(n=n, n_unverified=len(bad), p_fail=p, timeout_count=len(timeout),
+    return dict(n=n, n_unverified=len(bad), p_fail=p,
+                clopper_pearson_95=list(interval), one_sided_p_value_vs_delta=p_value,
+                interpretation="Under an iid Bernoulli model for R12 policy pinning, the point "
+                               "estimate exceeds 5%. The exact one-sided test does not establish "
+                               "supercriticality at 5%. Pinning is a proxy for full-index failure.",
+                timeout_count=len(timeout),
                 timeout_rate=len(timeout)/n, timeout_median_gap=median(
                     r["u_ref"]/r["l_ref"]-1 for r in timeout),
                 optimal_inversions=len(inverted), inversion_rate=len(inverted)/n,
                 inversion_ulps=[(r["l_ref"]-r["u_ref"])/math.ulp(r["l_ref"]) for r in inverted],
-                delta=DELTA, n_cal=60, k=k, max_allowed_misses=60-k, critical_misses=61-k,
+                delta=float(DELTA), n_cal=60, k=k, max_allowed_misses=60-k, critical_misses=61-k,
                 ref_cost_sec=unit, gain_per_job_sec=gain, cases=cases,
                 sizing_basis="Sensitivity only. R12 mean reference clock and Study 2B ID "
                              "retrieval minus OptSet-Coord-EB service. No selector uses this gain. "
@@ -198,51 +238,110 @@ def fixing(refs: list, idx: int) -> float:
     return float(np.mean(np.abs(np.log(p / (1-p))) >= GRID[idx] - upgrade.EPS_FP))
 
 
-def realized(rows: list, arm: str, severity: float) -> dict:
+def restricted_ratios(row: dict, arm: dict) -> tuple[Fraction, Fraction] | None:
+    """Bound z*_R/z* using the stored IEEE inputs exactly, conditional on valid bounds."""
+    if not arm["n_fixed_binaries"]:
+        return Fraction(1), Fraction(1)
+    if not row["ref_valid"] or not 0 < row["l_ref"] <= row["u_ref"] < math.inf:
+        return None
+    upper = min(arm["u_final"], row["u_ref"]) if arm["witness_retained"] else arm["u_final"]
+    if upper < row["l_ref"] or (arm["l_final"] is not None and arm["l_final"] > upper):
+        return None
+    lo = max(Fraction(1), Fraction(arm["l_final"] or 0) / Fraction(row["u_ref"]))
+    hi = Fraction(upper) / Fraction(row["l_ref"])
+    return (lo, hi) if lo <= hi else None
+
+
+def loss(ratio: Fraction, severity: Fraction) -> Fraction:
+    return min(Fraction(1), max(Fraction(0), (ratio - 1 - upgrade.R_CUT_EXACT) / severity))
+
+
+def realized(rows: list, arm: str, severity: Fraction) -> dict:
     """All final incumbents vs archived reference incumbents, plus bounds on true loss."""
     losses, lower, upper = [], [], []
+    unavailable = 0
     for row in rows:
         a = row["arms"][arm]
-        losses.append(loss(a["u_final"], row["u_ref"], severity))
-        if a["n_fixed_binaries"] == 0:
-            lo = hi = 0.
-        elif not row["ref_valid"]:
-            lo, hi = 0., 1.
+        losses.append(loss(Fraction(a["u_final"]) / Fraction(row["u_ref"]), severity))
+        ratios = restricted_ratios(row, a)
+        if ratios is None:
+            unavailable += 1
+            lo, hi = Fraction(0), Fraction(1)
         else:
-            lo = loss(a["l_final"], row["u_ref"], severity) if a["l_final"] else 0.
-            u = min(a["u_final"], row["u_ref"]) if a["witness_retained"] else a["u_final"]
-            hi = loss(u, row["l_ref"], severity)
-        require(lo <= hi + 1e-12, "inconsistent loss bracket")
+            lo, hi = (loss(r, severity) for r in ratios)
         lower.append(lo)
         upper.append(hi)
     return dict(n=len(rows), mean_incumbent_loss=fmean(losses),
                 positive=sum(x > 0 for x in losses), saturated=sum(x >= 1 for x in losses),
+                n_unavailable_restricted_brackets=unavailable,
                 mean_restricted_optimum_loss_bracket=[fmean(lower), fmean(upper)])
 
 
-def loss(u: float, baseline: float, severity: float) -> float:
-    return min(1., max(0., (u - 1.01 * baseline) / (severity * baseline)))
-
-
-def target37(targets: list, severity: float) -> dict:
+def target37(targets: list, severity: Fraction) -> dict:
     row = next(r for r in targets if r["block"] == 1 and r["i"] == 37)
     arms = {}
     for name, a in row["arms"].items():
+        ratios = restricted_ratios(row, a)
+        require(ratios is not None and a["primary_quality_label"] == "BAD",
+                "Target 37 restricted bounds or quality label changed")
+        bracket = [loss(r, severity) for r in ratios]
+        ratio = Fraction(a["u_final"]) / Fraction(row["u_ref"])
+        terminal = loss(ratio, severity)
+        first = a["primary_receipt"]["incumbent_u"]
+        # First-claim delivery uses the online 2% excess and d*M scale. The
+        # historical terminal statistic uses 1% excess and M, as in calibration.
+        delivery = [loss(Fraction(first) / Fraction(z) / upgrade.D_RESTRICTED_EXACT, severity)
+                    for z in (row["u_ref"], row["l_ref"])]
         arms[name] = dict(idx=a["idx"], score_s=a["score_s"], u_final=a["u_final"],
-                          relative_gap=a["u_final"] / row["u_ref"] - 1,
-                          restricted_ratio_lower=a["l_final"] / row["u_ref"],
-                          loss=loss(a["u_final"], row["u_ref"], severity))
-    return dict(l_ref=row["l_ref"], u_ref=row["u_ref"], arms=arms)
+                          l_final=a["l_final"], relative_gap=float(ratio - 1),
+                          relative_gap_exact=str(ratio - 1), loss=float(terminal),
+                          loss_exact=str(terminal), restricted_ratio_lower=float(ratios[0]),
+                          restricted_ratio_bracket_exact=list(map(str, ratios)),
+                          restricted_optimum_loss_bracket_exact=list(map(str, bracket)),
+                          first_claim_u=first, first_claim_delivery_loss_bracket_exact=list(
+                              map(str, delivery)))
+    return dict(l_ref=row["l_ref"], u_ref=row["u_ref"], arms=arms,
+                note="Rational endpoints use the exact stored binary values. Terminal loss "
+                     "uses 1% excess over u_ref. First-claim delivery loss uses 2% excess "
+                     "over z* scaled by (102/101)M. All three historical claims were BAD.")
 
 
-def calibrated(refs: list, indices: list, probes: dict, severity: float) -> dict:
+def archived_delivery(rows: list, arm: str) -> dict:
+    """Apply the new loss to archived first claims and keep terminal tails separate."""
+    first_gaps, final_gaps, upper = [], [], []
+    unavailable = 0
+    for row in rows:
+        a = row["arms"][arm]
+        receipt = a["primary_receipt"]
+        final_gaps.append(Fraction(a["u_final"]) / Fraction(row["u_ref"]) - 1)
+        first = receipt["incumbent_u"] if receipt else None
+        if first is not None:
+            first_gaps.append(Fraction(first) / Fraction(row["u_ref"]) - 1)
+        valid = row["ref_valid"] and (first is None or first >= row["l_ref"])
+        unavailable += int(first is not None and not valid)
+        upper.append(upgrade.ub_crc_online_delivery_loss(
+            first, row["l_ref"] if valid else None, issued=receipt is not None))
+
+    def tails(gaps: list) -> dict:
+        return dict(n=len(gaps), worst_relative_gap=float(max(gaps)),
+                    count_above_pct={str(p): sum(g > Fraction(p, 100) for g in gaps)
+                                     for p in (5, 10, 50, 100)})
+
+    return dict(first_claim=tails(first_gaps), terminal=tails(final_gaps),
+                first_claim_unavailable_bounds=unavailable,
+                mean_first_claim_delivery_loss_upper=upgrade._round_unit_up(
+                    sum(map(Fraction, upper)) / len(rows)))
+
+
+def calibrated(refs: list, indices: list, probes: dict, severity: Fraction,
+               alpha: Fraction = upgrade.ALPHA_EXACT, r_cut: Fraction = upgrade.R_CUT_EXACT) -> dict:
     curves = [upgrade.compute_ub_crc_loss_curve(
         row["l_ref"], row["u_ref"], row["ref_valid"], idx, probes.get(row["i"], ()),
-        m_sev=severity) for row, idx in zip(refs, indices, strict=True)]
-    return upgrade.calibrate_ub_crc(np.stack(curves), DELTA)
+        m_sev=severity, r_cut=r_cut) for row, idx in zip(refs, indices, strict=True)]
+    return upgrade.calibrate_ub_crc(np.stack(curves), alpha)
 
 
-def crc_block(cal: dict, refs: list, targets: list, severity: float) -> dict:
+def crc_block(cal: dict, refs: list, targets: list, severity: Fraction) -> dict:
     indices = [upgrade.witness_grid_index_unconditional(row["p"], row["y_ref"]) for row in refs]
     require(all(j == r["idx_wit"] for j, r in zip(indices, refs) if r["verified_1pct"]),
             "strict witness map differs from sealed verified witnesses")
@@ -274,7 +373,7 @@ def crc_block(cal: dict, refs: list, targets: list, severity: float) -> dict:
     return result
 
 
-def sioux_crc(s: dict, severity: float) -> dict:
+def sioux_crc(s: dict, severity: Fraction) -> dict:
     refs = s["cal"]
     # These rows lack p. For unknown witness indices, even giving every primal
     # the most favorable possible location yields a test for forced fallback.
@@ -292,9 +391,30 @@ def sioux_crc(s: dict, severity: float) -> dict:
                 optimistic_risk_before_full=float(best["emp_risk_upper_curve"][-2]))
 
 
+def tail_matched_r12(b: dict) -> dict:
+    """Witness-only stress test, with the same evidence for direct binary calibration."""
+    n, margin = 60, Fraction(1, 100)
+    alpha = upgrade.ub_crc_aligned_binary_alpha(n, margin_s=margin)
+    records = []
+    for cal, refs in calibration_blocks(b):
+        indices = [upgrade.witness_grid_index_unconditional(r["p"], r["y_ref"]) for r in refs]
+        matched = calibrated(refs, indices, {}, upgrade.M_SEV_EXACT, alpha=alpha)
+        binary = calibrated(refs, indices, {}, Fraction(0), alpha=DELTA,
+                            r_cut=upgrade.R_CUT_EXACT + margin)
+        require(binary["idx"] <= matched["idx"], "direct binary tail comparison violated")
+        records.append(dict(block=cal["block"], idx_ub_crc_witness=matched["idx"],
+                            idx_direct_binary_at_r_cut_plus_s=binary["idx"],
+                            risk_at_12=float(matched["emp_risk_upper_curve"][12])))
+    return dict(n_cal=n, alpha=float(alpha), alpha_exact=str(alpha), margin_s=float(margin),
+                m_sev=float(upgrade.M_SEV_EXACT), blocks=records,
+                note="At s=1%, a 2% binary delivery guarantee also requires a zero restricted "
+                     "gap. This is a calibration sensitivity analysis. The smaller B5/B6 "
+                     "witness cutoffs at alpha=5% depend on the expected-loss contract.")
+
+
 def crc_audit(b: dict, s: dict) -> dict:
-    gaps = [r["u_ref"]/r["l_ref"]-1 for r in s["cal"]]
-    wide = [g for g in gaps if g > .01]
+    gaps = [Fraction(r["u_ref"]) / Fraction(r["l_ref"]) - 1 for r in s["cal"]]
+    wide = [g for g in gaps if g > upgrade.R_CUT_EXACT]
     cases = {}
     for sev in SEVERITIES:
         records = [crc_block(*args, sev) for args in blocks(b)]
@@ -306,18 +426,35 @@ def crc_audit(b: dict, s: dict) -> dict:
                        and r["idx_ub_crc_" + variant] < FULL]
             case["rescued_" + variant] = rescued
             case["n_rescued_" + variant] = len(rescued)
-        cases[f"{sev:.2f}"] = case
-    return dict(alpha=DELTA, r_cut=.01, severity=cases,
+        cases[f"{float(sev):.2f}"] = case
+    def tails(offset: Fraction) -> dict:
+        return {str(n): {
+            gap: str(upgrade.ub_crc_sharp_tail_bound(n, excess_tau=Fraction(gap) - offset))
+            for gap in ("0.02", "0.06", "0.11")} for n in (59, 99)}
+
+    return dict(alpha=float(upgrade.ALPHA_EXACT), r_cut=float(upgrade.R_CUT_EXACT), severity=cases,
+                sharp_tail_bounds=tails(Fraction(0)),
+                sharp_tail_bounds_total_gap=tails(upgrade.R_CUT_EXACT),
+                tail_matched_r12=tail_matched_r12(b),
+                archived_delivery={a: archived_delivery(b["targets"], a) for a in ARMS},
                 n_target_invalid_brackets=sum(not r["ref_valid"] for r in b["targets"]),
-                sioux_falls=dict(n=len(gaps), n_wide=len(wide), median_gap=median(gaps),
-                                 wide_range=[min(wide), max(wide)]),
+                sioux_falls=dict(n=len(gaps), n_wide=len(wide), median_gap=float(median(gaps)),
+                                 wide_range=[float(min(wide)), float(max(wide))]),
                 conventions=[
+                    "sharp_tail_bounds uses strict excess tau over 1+r_cut. "
+                    "sharp_tail_bounds_total_gap uses total relative gap r_cut+tau. "
+                    "Both use alpha=1/20 and m_sev=1/10. The expected-loss contract "
+                    "alone gives no 2% binary delivery guarantee.",
                     "Null gamma is the unrestricted domain. Probed pools both recorded "
-                    "R12 streams with audited u_best. No new responses or walls are inferred.",
+                    "R12 streams with audited u_best. This retrospective evidence pool "
+                    "does not represent an independently purchased probing policy.",
                     "Expected fixing uses all 60 calibration probability vectors. Actual "
                     "target masks exist only at recorded cutoffs. No target p is archived.",
+                    "Archived delivery scores historical binary arms only. Gaps compare to "
+                    "u_ref. Mean first-claim loss uses m_sev=1/10, zero when unissued and "
+                    "one for missing or inconsistent bounds on an issued claim.",
                     "Realized incumbent loss compares u_final to u_ref on all targets. "
-                    "Restricted optimum loss uses endpoint brackets, [0,1] if invalid, "
+                    "Restricted optimum loss uses endpoint brackets, [0,1] if invalid or inverted, "
                     "and zero on full domains. Timeouts do not identify exact optima.",
                     "Sioux Falls lacks p. Only saved witnesses count. A separate optimistic "
                     "check gives all incumbents, even late probes, index zero."])
@@ -327,18 +464,28 @@ def reversal_audit(b: dict, zero: dict) -> dict:
     """Keep the paired measurements separate from the conditional model."""
     by_row = defaultdict(list)
     times = defaultdict(list)
+    post_hit = defaultdict(list)
     for cal in b["cal"]:
         for arm in ("whole", "partial"):
             for t in cal["arms"][arm]["trace"]:
                 times[t["feasible"]].append(t["wall_sec"])
                 if arm == "whole":
-                    by_row[cal["block"], t["i"]].append(t["feasible"])
+                    history = by_row[cal["block"], t["i"]]
+                    if any(history):
+                        post_hit[t["feasible"]].append(t["wall_sec"])
+                    history.append(t["feasible"])
     hit, miss = fmean(times[True]), fmean(times[False])
     w, p = (zero["totals"][a] for a in ("whole", "partial"))
     saved_hits = w["hits"] - p["hits"]
     extra_misses = (p["probes"] - w["probes"]) + saved_hits
+    paired_reversals = sum(r["partial"]["probes"] < r["whole"]["probes"]
+                           and r["partial"]["wall_sec"] > r["whole"]["wall_sec"]
+                           for r in zero["blocks"])
     observed = dict(whole_calls=w["probes"], partial_calls=p["probes"],
                     whole_wall=w["wall_sec"], partial_wall=p["wall_sec"],
+                    within_block_reversals=paired_reversals, n_blocks=len(zero["blocks"]),
+                    whole_post_hit_calls=dict(misses=len(post_hit[False]), hits=len(post_hit[True]),
+                                              mean_miss_sec=fmean(post_hit[False])),
                     partial_minus_whole_sec=p["wall_sec"]-w["wall_sec"],
                     hits_saved=saved_hits, extra_misses=extra_misses,
                     critical_ratio_at_pooled_prices=saved_hits/extra_misses,
@@ -371,7 +518,10 @@ def reversal_audit(b: dict, zero: dict) -> dict:
                 assumptions="Pooled probe wall_sec prices. Illustrative first-hit frequencies "
                             "from complete four-call Whole records, including nonfallback blocks. "
                             "Whole prices subsequent calls as hits, Partial drops that row. "
-                            "A null ratio means no extra misses. Actual fallback trials had no hits.")
+                            "DeferDF pauses immediately at the first hit. A null ratio means "
+                            "no extra misses. Actual fallback trials had no hits. Reversal was "
+                            "observed only after pooling blocks. Pooled prices account for "
+                            "only part of the observed wall difference.")
 
 
 def selector_plans(data: dict) -> dict:
@@ -544,7 +694,7 @@ def selector_audit(data: dict, zero: dict) -> dict:
                     row[key + "_regret_sec"] = selected - row["winner_loss_sec"]
                 row[key + "_agrees"] = match
                 counters[key]["unobserved" if match is None else "match" if match else "miss"] += 1
-    return dict(thresholds=asdict(selector), defaults=asdict(upgrade.ExAnteContext()),
+    return dict(version="v1", thresholds=asdict(selector), defaults=asdict(upgrade.ExAnteContext()),
                 planning_inputs=plans, realized_train_cal_sec=costs,
                 service_and_fee_sec=menus, decisions=decisions,
                 comparisons=dict(counters),

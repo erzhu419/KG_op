@@ -1,13 +1,16 @@
 """Deterministic checks of the OR upgrade, including a solver-free sealed replay."""
+from collections import Counter
 from dataclasses import fields, replace
 from fractions import Fraction
 import gzip
+import hashlib
 import itertools
 import json
 import math
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -15,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.stalactite.mcnf_localization import OPTSET_GAMMA_GRID, export_optset_gamma_cuts
 from src.stalactite.or_upgrade import (
+    ALPHA_EXACT, DELTA_EXACT, D_RESTRICTED_EXACT, M_SEV_EXACT, R_CUT_EXACT, R_TARGET_EXACT,
+    TOL_EXACT, ExAnteContextV2, ExAntePolicySelectorV2, _exact_fraction, bernoulli_kl,
+    collapse_cliff_kl_upper_bound, deferred_hit_df_replay, is_restricted_gap_certified,
+    optimal_multilevel_calibration_size, ub_crc_aligned_binary_alpha,
+    ub_crc_online_delivery_loss, ub_crc_sharp_tail_bound,
     ExAnteContext, ExAntePolicySelector, calibrate_ub_crc, classify_collapse_regime,
     collapse_cliff_probability, compute_safe_cs_warm_score, compute_ub_crc_loss_curve,
     conformal_rank, cs_warm_should_stop, is_relative_gap_certified,
@@ -26,6 +34,59 @@ from src.stalactite.or_upgrade import (
 
 
 class CollapseCliff(unittest.TestCase):
+    def test_integer_kl_threshold_inside_tooth(self):
+        p = .001
+        exact = 1 - Fraction(999, 1000)**38
+        self.assertEqual(39 - conformal_rank(38), 1)
+        self.assertAlmostEqual(collapse_cliff_probability(38, DELTA_EXACT, p), float(exact))
+        wrong = math.exp(-38 * classify_collapse_regime(p, DELTA_EXACT)["kl_divergence"])
+        bound = collapse_cliff_kl_upper_bound(38, DELTA_EXACT, p)
+        self.assertLess(wrong, exact)
+        self.assertLessEqual(exact, bound)
+        self.assertAlmostEqual(bound, math.exp(-38 * bernoulli_kl(1/38, p)))
+        for n, rate, expected in ((18, 0., 1.), (19, 0., 0.), (19, 1., 1.),
+                                  (38, .05, 1.), (59, .051, 1.)):
+            self.assertEqual(collapse_cliff_kl_upper_bound(n, DELTA_EXACT, rate), expected)
+        for n in (1, 18, 19, 20, 38, 39, 58, 59, 60, 98, 99):
+            for rate in (0., .01, .04, .05, .10, 1.):
+                self.assertLessEqual(collapse_cliff_probability(n, DELTA_EXACT, rate),
+                                     collapse_cliff_kl_upper_bound(n, DELTA_EXACT, rate))
+        self.assertAlmostEqual(collapse_cliff_kl_upper_bound(1, .5, .2), .2)
+
+    def test_zero_cost_and_critical_sizing(self):
+        for p in (0., .01, .05, .1, 1.):
+            sizes = range(25, 81)
+            risks = [1.] + [collapse_cliff_probability(n, DELTA_EXACT, p) for n in sizes]
+            choice = optimal_calibration_size(100, DELTA_EXACT, p, 0, 1, 25, 80)
+            self.assertEqual(choice["recommended_n_cal"], [0, *sizes][risks.index(min(risks))])
+            self.assertFalse(optimal_calibration_size(100, DELTA_EXACT, p, 0, 0)["should_buy_calibration"])
+
+    def test_multilevel_sizing_against_every_three_level_path(self):
+        # The middle mask is cheaper than either extreme. Counting equiprobable
+        # atoms independently also checks repeated CDF values and forced full.
+        for atoms in ((0, 0, 1, 2), (0, 2), (1, 1, 1), (2,)):
+            cdf = [Fraction(sum(a <= j for a in atoms), len(atoms)) for j in range(3)]
+            prices = (8, 1, 6)
+            for delta in (Fraction(1, 4), Fraction(2, 3)):
+                options = [(Fraction(9), 0)]
+                for n in range(1, 7):
+                    k = n + 1 - int((n+1) * delta)
+                    counts = Counter(sorted((*x, 2))[k-1]
+                                     for x in itertools.product(atoms, repeat=n))
+                    pmf = [Fraction(counts[j], len(atoms)**n) for j in range(3)]
+                    expected = sum(c*w for c, w in zip(prices, pmf)) + Fraction(n, 10)
+                    options.append((expected, n))
+                    result = optimal_multilevel_calibration_size(10, delta, cdf, prices, 1, 9, n, n)
+                    self.assertEqual(result["cutoff_probabilities"], list(map(float, pmf)))
+                    self.assertEqual(result["min_expected_loss_sec"], float(expected))
+                result = optimal_multilevel_calibration_size(10, delta, cdf, prices, 1, 9, 1, 6)
+                self.assertEqual(result["recommended_n_cal"], min(options)[1])
+        tie = optimal_multilevel_calibration_size(1, DELTA_EXACT, [1], [1], 0, 1)
+        self.assertEqual(tie["recommended_n_cal"], 0)
+        for bad in ([], [.3, .9], [.8, .1, 1.], [-.1, 1.]):
+            with self.assertRaises(ValueError):
+                optimal_multilevel_calibration_size(10, DELTA_EXACT, bad, [1]*len(bad), 0, 2)
+
     def test_brute_force_every_failure_pattern(self):
         self.assertEqual(conformal_rank(60, .05), 58)
         for n in range(1, 9):
@@ -111,8 +172,9 @@ class ScreeningAndAcquisition(unittest.TestCase):
         rows[4]["ref_valid"] = False
         result = zero_voi_screen_indices(rows, 7, 3)
         self.assertFalse(result["short_circuit_fallback"])
-        self.assertEqual(result["n_unrescuable"], 2)
-        self.assertEqual(list(result["unrescuable_bracket"]), [1, 4])
+        self.assertEqual(result["n_pinned"], 2)
+        self.assertEqual(result["pinned_by_policy"], [1, 4])
+        self.assertNotIn("unrescuable_bracket", result)
         self.assertEqual(list(result["lo"]), [0, 7, 0, 0, 7])
         self.assertEqual(list(result["hi"]), [2, 7, 2, 2, 7])
         for k in (4, 6):
@@ -165,12 +227,104 @@ class ScreeningAndAcquisition(unittest.TestCase):
         rows = [dict(ref_valid=True, verified_1pct=True, idx_wit=3)]
         with self.assertRaises(ValueError):
             replay_screened_whole_on_block(rows, [], k=1, full_idx=7)
+        with self.assertRaises(ValueError):
+            deferred_hit_df_replay(rows, {}, k=1, full_idx=7)
+
+    def test_policy_pinning_does_not_freeze_verified_full_rows(self):
+        rows = [dict(ref_valid=False), dict(ref_valid=True, verified_1pct=False),
+                dict(ref_valid=True, verified_1pct=True, idx_wit=7)]
+        state = zero_voi_screen_indices(rows, 7, 1)
+        self.assertEqual([state[name] for name in ("n_invalid_ref", "n_valid_wide_bracket",
+                                                  "n_verified_mapped_full", "n_pinned")],
+                         [1, 1, 1, 2])
+        self.assertEqual(state["pinned_by_policy"], [0, 1])
+        self.assertEqual(state["lo"], [7, 7, 0])
+        self.assertFalse(state["short_circuit_fallback"])
+
+    @staticmethod
+    def saved_reply(i, mid, hit):
+        return dict(i=i, grid_idx=mid, feasible=hit, wall_sec=1 if hit else 6,
+                    probe_status="found" if hit else "unresolved")
+
+    def test_exact_deferred_dominance_with_both_whole_price_models(self):
+        rows = [dict(ref_valid=True, verified_1pct=False, idx_wit=7)] * 4
+        totals = [0] * 6
+        mass = 0
+        for path in itertools.product((0, 1), repeat=4):
+            failures = sum(path)
+            if failures < 2:
+                continue
+            w = 3**(4 - failures)
+            mass += w
+            stop = next(i for i in range(2, 5) if sum(path[:i]) == 2)
+            successes = stop - 2
+            # Deliberately omit post-hit steps. They cannot be requested.
+            lookup = {(i, j): self.saved_reply(i, j, not miss)
+                      for i, miss in enumerate(path) for j in ((3, 5, 6) if miss else (3,))}
+            df = deferred_hit_df_replay(rows, lookup, k=3, full_idx=7)
+            self.assertEqual((df["cutoff_idx"], df["probe_count"], df["phase1_probe_count"]),
+                             (7, 6 + successes, 6 + successes))
+            wm, wh = 6, 3 * successes
+            pm, ph = 2 * failures + 2, 4 - failures
+            values = [wm+wh, pm+ph, 6*wm+wh, 6*pm+ph, 6*(wm+2*successes)+successes,
+                      int(df["wall_sec"])]
+            self.assertEqual(df["wall_sec"], 36 + successes)
+            self.assertLessEqual(values[-1], min(values[2:5]))
+            totals = [a + w*b for a, b in zip(totals, values)]
+        means = [Fraction(t, mass) for t in totals]
+        self.assertEqual(means, [Fraction(x, 67) for x in (636, 550, 2646, 2700, 3426, 2490)])
+        self.assertTrue(means[1] < means[0] and means[5] < means[2] < means[3] < means[4])
+        model = stochastic_call_vs_clock_comparison(4, 2, 3, [.75, 0, 0, .25], 1, 6)
+        for key, value in zip(("whole_calls", "partial_calls", "whole_wall", "partial_wall",
+                               "defer_df_wall", "defer_df_calls"), means[:4]+[means[5], means[5]-30]):
+            self.assertAlmostEqual(model[key], float(value))
+            self.assertAlmostEqual(model["mc"][key], float(value), delta=.15)
+
+    def test_deferred_resumption_and_invalid_pins(self):
+        # The first hit pauses row 0 at [0,3]. Row 1 misses then hits at 5.
+        # Row 2 is invalid. For k=2, row 1 can now resolve the rank by itself.
+        rows = [dict(ref_valid=True, idx_wit=7)] * 2 + [dict(ref_valid=False)]
+        keys = [(0, 3), (1, 3), (1, 5), (1, 4)]
+        trace = [self.saved_reply(i, j, hit) for (i, j), hit in zip(keys, (1, 0, 1, 0))]
+        lookup = dict(zip(keys, trace))
+        df = deferred_hit_df_replay(rows, lookup, k=2, full_idx=7)
+        self.assertEqual(df["trace"], trace)
+        self.assertEqual(df["phase1_probe_count"], 3)
+        self.assertEqual((df["cutoff_idx"], df["lo"], df["hi"]), (5, [0, 5, 7], [3, 5, 7]))
+        for k in (3, 4):
+            self.assertEqual(deferred_hit_df_replay(rows, {}, k, 7)["probe_count"], 0)
+        for bad in (dict(overdue=True), dict(grid_idx=4), dict(feasible=False), dict(wall_sec=-1)):
+            with self.assertRaises(ValueError):
+                deferred_hit_df_replay(rows, {**lookup, keys[0]: dict(trace[0], **bad)}, 2, 7)
+
+    def test_deferred_stops_mid_record_when_rank_is_resolved(self):
+        rows = [dict(ref_valid=True, idx_wit=j) for j in (7, 5)]
+        steps = [(0, 3, True), (1, 2, True), (1, 0, False), (1, 1, False), (0, 1, True)]
+        lookup = {(i, mid): self.saved_reply(i, mid, hit) for i, mid, hit in steps}
+        result = deferred_hit_df_replay(rows, lookup, k=2, full_idx=7)
+        self.assertEqual((result["cutoff_idx"], result["probe_count"]), (2, 5))
+        self.assertEqual((result["lo"], result["hi"]), ([0, 2], [1, 2]))
+
+    def test_all_depth_three_reply_paths_resolve_the_exact_rank(self):
+        # Every bisection bit string is represented by one threshold in 0..7.
+        # Include later misses, noncollapse, and ranks other than the median.
+        rows = [dict(ref_valid=True, idx_wit=7)] * 3
+        for scores in itertools.product(range(8), repeat=3):
+            lookup = {(i, j): self.saved_reply(i, j, score <= j)
+                      for i, score in enumerate(scores) for j in range(7)}
+            for k in range(1, 4):
+                replay = deferred_hit_df_replay(rows, lookup, k=k, full_idx=7)
+                self.assertEqual(replay["cutoff_idx"], sorted(scores)[k-1])
+                self.assertEqual(sorted(replay["lo"])[k-1], sorted(replay["hi"])[k-1])
+                paid = [(p["i"], p["grid_idx"]) for p in replay["trace"]]
+                self.assertEqual(len(paid), len(set(paid)))
 
     def test_all_miss_closed_form(self):
         for m, r, depth in ((5, 1, 4), (7, 7, 2), (9, 3, 1)):
             result = stochastic_call_vs_clock_comparison(
                 m, r, depth, [0.] * depth + [1.], 1., 7., n_mc=100)
-            for name, calls in (("whole", r * depth), ("partial", (depth-1)*m + r)):
+            for name, calls in (("whole", r * depth), ("partial", (depth-1)*m + r),
+                                ("defer_df", r * depth)):
                 self.assertAlmostEqual(result[name + "_calls"], calls)
                 self.assertAlmostEqual(result[name + "_wall"], 7 * calls)
             self.assertFalse(result["reversal_detected"])
@@ -192,13 +346,18 @@ class ScreeningAndAcquisition(unittest.TestCase):
         pmf = [.6, .1, .05, .25]
         # A success at depth d persists through the rest of Whole's bisection.
         # Partial stops visiting that row. Both stop on the r-th full failure.
-        totals = np.zeros(4)
+        totals = np.zeros(6)
         mass = 0.
         for outcome in itertools.product(range(1, depth+2), repeat=m):
             if outcome.count(depth+1) < r:
                 continue
             prob = math.prod(pmf[d-1] for d in outcome)
             mass += prob
+            prefix = next(i for i in range(1, m+1) if outcome[:i].count(depth+1) == r)
+            hits = prefix - r
+            misses = sum(d-1 for d in outcome[:prefix])
+            totals[4] += prob * (hits + misses)
+            totals[5] += prob * (hits + 6*misses)
             for j, order in enumerate((itertools.product(outcome, range(1, depth+1)),
                                        ((d, t) for t in range(1, depth+1) for d in outcome
                                         if t <= d))):
@@ -211,12 +370,12 @@ class ScreeningAndAcquisition(unittest.TestCase):
                         break
         expected = totals / mass
         result = stochastic_call_vs_clock_comparison(m, r, depth, pmf, 1., 6., seed=246)
-        for key, mean in zip(("whole_calls", "partial_calls", "whole_wall", "partial_wall"),
-                             expected):
+        for key, mean in zip(("whole_calls", "partial_calls", "whole_wall", "partial_wall",
+                              "defer_df_calls", "defer_df_wall"), expected):
             self.assertAlmostEqual(result[key], mean)
             self.assertAlmostEqual(result["mc"][key], mean, delta=.2)
         self.assertTrue(result["reversal_detected"])
-        w, p, wt, pt = expected
+        w, p, wt, pt = expected[:4]
         self.assertLess(p, w)
         self.assertGreater(pt, wt)
         misses_difference = ((pt-p) - (wt-w)) / 5
@@ -240,7 +399,7 @@ class UpperBoundCRC(unittest.TestCase):
         curve = compute_ub_crc_loss_curve(
             51*t, 51*t, True, 1, [(0, 52*t)], grid_len=2, m_sev=.1)
         # Cancel the common subnormal unit before computing the reference value.
-        self.assert_rounded_up(curve[0], (Fraction(1, 51) - Fraction(.01)) / Fraction(.1))
+        self.assert_rounded_up(curve[0], (Fraction(1, 51) - R_CUT_EXACT) / Fraction(.1))
         self.assertEqual(curve[1], 0.)
         self.assertEqual(calibrate_ub_crc(np.tile(curve, (19, 1)))["idx"], 1)
         # The nearest float to 1/3 is too small, also for a reference witness.
@@ -360,16 +519,112 @@ class UpperBoundCRC(unittest.TestCase):
             self.assert_rounded_up(result["emp_risk_upper_at_idx"], Fraction(misses + 1, n + 1))
 
     def test_binary_recovery_at_fractional_boundaries(self):
-        # The rank convention uses the rounded ratio. CRC instead compares the
-        # exact add-one risk with the supplied float, even when it rounded down.
+        for level, idx in ((Fraction(1, 3), 0), (1/3, 1)):
+            self.assertEqual(conformal_rank(2, level), 2 + idx)
+            self.assertEqual(calibrate_ub_crc(np.zeros((2, 2)), level)["idx"], idx)
         for n in range(2, 32):
             mat = np.tri(n, n+1, dtype=float)
             for m in range(1, n+1):
                 level = m / (n+1)
-                for alpha, rank in ((level, n+1-m), (math.nextafter(level, 0.), n+2-m)):
+                for alpha in (Fraction(m, n+1), level, math.nextafter(level, 0.)):
+                    rank = n + 1 - math.floor(Fraction(alpha) * (n + 1))
                     self.assertEqual(conformal_rank(n, alpha), rank)
-                    crc_rank = n + 1 - math.floor(Fraction(alpha) * (n + 1))
-                    self.assertEqual(calibrate_ub_crc(mat, alpha)["idx"], min(n, crc_rank))
+                    self.assertEqual(calibrate_ub_crc(mat, alpha)["idx"], min(n, rank))
+
+    def test_exact_decimal_and_numpy_contracts(self):
+        self.assertEqual((R_CUT_EXACT, R_TARGET_EXACT, M_SEV_EXACT, ALPHA_EXACT,
+                          DELTA_EXACT, TOL_EXACT, D_RESTRICTED_EXACT),
+                         tuple(map(Fraction, ("1/100", "1/50", "1/10", "1/20", "1/20", "0", "102/101"))))
+        self.assertIs(_exact_fraction(R_CUT_EXACT), R_CUT_EXACT)
+        for value in (np.float32(.05), np.float64(.05), np.longdouble("0.05")):
+            self.assertEqual(_exact_fraction(value), Fraction(*value.as_integer_ratio()))
+            self.assertEqual(conformal_rank(59, value), 60 - int(_exact_fraction(value)*60))
+        for kwargs in ({}, dict(r_cut=R_CUT_EXACT, m_sev=M_SEV_EXACT)):
+            result = compute_ub_crc_loss_curve(11, 12, True, 0, **kwargs)
+            self.assert_rounded_up(result[0], Fraction(89, 110))
+        with self.assertRaises(ValueError):
+            compute_ub_crc_loss_curve(100, 101, True, 1, [(0, 99)])
+        with self.assertRaises(ValueError):
+            witness_grid_index_unconditional([.5], "1", grid=[.4, .7])
+
+    def test_decimal_add_one_contract_leave_one_out(self):
+        lower, upper = 10**15 - 1, 101 * 10**13 - 1
+        tiny = (Fraction(upper, lower) - 1 - R_CUT_EXACT) / M_SEV_EXACT
+        self.assertEqual(tiny, Fraction(1, 10*lower))
+        curves = ([compute_ub_crc_loss_curve(100, 100, True, 1, grid_len=3)] * 3
+                  + [compute_ub_crc_loss_curve(lower, upper, True, 0, grid_len=3)]
+                  + [compute_ub_crc_loss_curve(100, 100, True, 0, grid_len=3)] * 56)
+        truth = [[1, 0, 0]] * 3 + [[tiny, tiny, 0]] + [[0, 0, 0]] * 56
+        risks = []
+        for kwargs in ({}, dict(alpha=.05)):
+            losses = [row[calibrate_ub_crc(np.delete(curves, i, axis=0), **kwargs)["idx"]]
+                      for i, row in enumerate(truth)]
+            risks.append(sum(map(Fraction, losses)) / 60)
+        self.assertLessEqual(risks[0], ALPHA_EXACT)
+        self.assertEqual(risks[1], (3 + tiny) / 60)
+        self.assertTrue(ALPHA_EXACT < risks[1] <= Fraction(.05))
+
+    def test_expected_loss_can_issue_above_two_percent_on_every_task(self):
+        restricted, issued = Fraction(1013, 10), Fraction(1022, 10)
+        curve = compute_ub_crc_loss_curve(100, restricted, True, 0, grid_len=2)
+        self.assert_rounded_up(curve[0], Fraction(3, 100))
+        for n in (59, 99):
+            self.assertEqual(calibrate_ub_crc(np.tile(curve, (n, 1)))["idx"], 0)
+            self.assertTrue(is_restricted_gap_certified(issued, restricted))
+            self.assertFalse(is_relative_gap_certified(issued, 100))
+        actual = ub_crc_online_delivery_loss(issued, 100, True)
+        self.assert_rounded_up(actual, Fraction(1, 500) / (D_RESTRICTED_EXACT * M_SEV_EXACT))
+        self.assertLessEqual(actual, curve[0])
+        self.assertEqual(ub_crc_online_delivery_loss(None, None, False), 0.)
+        for lower in (None, -1, 0, 103, math.inf, math.nan):
+            self.assertEqual(ub_crc_online_delivery_loss(issued, lower, True), 1.)
+        self.assertEqual(ub_crc_online_delivery_loss(None, 100, True), 1.)
+        self.assertEqual(ub_crc_online_delivery_loss(102, 100, True), 0.)
+        self.assertEqual(ub_crc_online_delivery_loss(103, 100, True, m_sev=0), 1.)
+        self.assertEqual(ub_crc_online_delivery_loss(200, 100, True), 1.)
+
+    def test_sharp_tail_and_binary_alignment(self):
+        # The audit script uses b=.1 and .5 (1% and 5% excess), hence
+        # 2% and 6% *total* gaps after adding the 1% retention allowance.
+        for n, excess, total in ((59, ("1/6", "1/15", "1/20"), ("1/3", "1/15", "1/20")),
+                                 (99, ("1/5", "7/100", "1/20"), ("2/5", "2/25", "1/20"))):
+            for offset, expected in ((0, excess), (R_CUT_EXACT, total)):
+                for pct, bound in zip((2, 6, 11), expected):
+                    result = ub_crc_sharp_tail_bound(n, excess_tau=Fraction(pct, 100) - offset)
+                    self.assertIsInstance(result, Fraction)
+                    self.assertEqual(result, Fraction(bound))
+            alpha = ub_crc_aligned_binary_alpha(n)
+            self.assertEqual(ub_crc_sharp_tail_bound(n, alpha, excess_tau=R_CUT_EXACT), DELTA_EXACT)
+            self.assertGreater(ub_crc_sharp_tail_bound(n, alpha + Fraction(1, 10**30),
+                                                       excess_tau=R_CUT_EXACT), DELTA_EXACT)
+        self.assertEqual(ub_crc_aligned_binary_alpha(60), Fraction(13, 610))
+        self.assertEqual(ub_crc_sharp_tail_bound(18), 0)
+        self.assertEqual(ub_crc_sharp_tail_bound(19), Fraction(1, 20))
+        self.assertEqual(ub_crc_sharp_tail_bound(59, m_sev=0), Fraction(1, 20))
+        self.assertEqual(ub_crc_sharp_tail_bound(59, excess_tau=Fraction(1, 10000)), 1)
+        with self.assertRaises(ValueError):
+            ub_crc_sharp_tail_bound(59, excess_tau=0)
+
+    def test_exchangeable_tail_attainment_by_exact_two_column_populations(self):
+        for total in (60, 100):
+            for b in map(Fraction, ("1/10", "1/5", "1/2", "3/5", "1", "11/10", "2")):
+                bound = ub_crc_sharp_tail_bound(total-1, excess_tau=b*M_SEV_EXACT)
+                k = int(total*bound)
+                # Randomly permute k bad rows and total-k good ones. With
+                # saturation, true excess can exceed tau even though loss is 1.
+                if b >= 1:
+                    severity = b + 1
+                else:
+                    ceiling = min(Fraction(1), (total*ALPHA_EXACT-1)/(k-1)) if k > 1 else 1
+                    severity = (b + ceiling) / 2
+                self.assertGreater(severity, b)
+                loss = min(Fraction(1), severity)
+                curves = np.array([[loss, 0]] * k + [[0, 0]] * (total-k), dtype=object)
+                # All bad holdouts are equivalent. Good holdouts never miss.
+                idx = calibrate_ub_crc(curves[1:])["idx"]
+                self.assertEqual(Fraction(k if idx == 0 else 0, total), bound)
+                if k < total:
+                    self.assertEqual(calibrate_ub_crc(curves[:-1])["idx"], 1)
 
     def test_large_loss_scale_preserves_dominance(self):
         # The product m_sev * L overflows float64 here, although the loss is finite.
@@ -462,11 +717,211 @@ class ExAnteSelector(unittest.TestCase):
                                      est_loc_service_sec=0.), "cold")
 
 
+class ExAnteSelectorV2(unittest.TestCase):
+    def setUp(self):
+        self.selector = ExAntePolicySelectorV2()
+        self.ctx = ExAnteContextV2(
+            refs_owned="none", horizon_N=200, train_setup_sec=400., oof_sim_sec=100.,
+            cal_setup_sec=600., est_cold_sec=15., est_retrieval_sec=12.,
+            est_loc_grid_sec=8., est_probe_gain_sec=2., est_probe_cost_sec=200.,
+            mean_lp_gap=.07, oof_expected_fix_frac=.35)
+
+    def choose(self, **kwargs):
+        context = replace(self.ctx, **kwargs)
+        decision = self.selector.select(context)
+        self.assertEqual(decision.version, "v2")
+        self.assertEqual(decision, self.selector.select(context))
+        return decision
+
+    def test_fixed_design_and_exact_postselection_counterexample(self):
+        self.assertEqual(self.ctx.n_cal, 59)
+        self.assertEqual((conformal_rank(59), conformal_rank(99)), (57, 95))
+        with self.assertRaises(ValueError):
+            self.choose(n_cal=99)
+        self.assertEqual({f.name for f in fields(self.ctx)}, set("""
+            contract refs_owned horizon_N n_cal train_setup_sec oof_sim_sec cal_setup_sec
+            est_cold_sec est_retrieval_sec est_loc_grid_sec est_probe_gain_sec est_probe_cost_sec
+            mean_lp_gap oof_expected_fix_frac stage2_n_pinned stage2_grid_fix_frac
+            delta alpha min_net_saving_sec lp_gap_tight_thresh min_expected_fix_frac
+        """.split()))
+
+        def pmf(n, k, p):
+            return math.comb(n, k) * p**k * (1-p)**(n-k)
+
+        # Coupled archives share 59 rows. Mixing the smaller observed cutoff
+        # gives X<=2 or X+Y<=4, with Y from the 40 new rows.
+        risk = Fraction(0)
+        fixed = [Fraction(0), Fraction(0)]
+        for j in range(1, 16):
+            p = Fraction(j, 100)
+            short = sum(pmf(59, k, p) for k in range(3))
+            fixed[0] += short / 100
+            fixed[1] += sum(pmf(99, k, p) for k in range(5)) / 100
+            extra = sum(pmf(59, k, p) * sum(pmf(40, t, p) for t in range(5-k)) for k in (3, 4))
+            risk += (short + extra) / 100
+        self.assertLessEqual(max(fixed), DELTA_EXACT)
+        self.assertGreater(risk, DELTA_EXACT)
+        self.assertAlmostEqual(float(risk), .05167801457316, places=13)
+
+    def test_stage_zero_outside_pricing_and_ties(self):
+        ctx = ExAnteContextV2(contract="global_det", refs_owned="none", train_setup_sec=400.,
+                              est_cold_sec=14., est_retrieval_sec=12.)
+        for n, owner, expected, price, unpaid in ((200, "none", "cold", 14., 0.),
+                                                  (400, "none", "retrieval", 13., 1.),
+                                                  (200, "train_only", "retrieval", 12., 0.)):
+            decision = self.selector.select(replace(ctx, horizon_N=n, refs_owned=owner))
+            self.assertEqual((decision.stage, decision.policy, decision.outside_policy),
+                             (0, expected, expected))
+            self.assertEqual((decision.outside_total_per_job, decision.unpaid_incremental_per_job,
+                              decision.projected_total_per_job, decision.incurred_setup_sec),
+                             (price, unpaid, price, 0.))
+        no_prices = self.selector.select(ExAnteContextV2())
+        self.assertEqual(no_prices.policy, "cold")
+        self.assertIsNone(no_prices.projected_total_per_job)
+
+    def test_frozen_v1_and_owned_cold_is_faster(self):
+        owned = dict(refs_owned="train_and_cal", est_cold_sec=3., est_retrieval_sec=20.,
+                     mean_lp_gap=.01, oof_expected_fix_frac=.4)
+        legacy = ExAntePolicySelector()
+        self.assertEqual(legacy.select(ExAnteContext(**owned)).policy, "retrieval")
+        missing = ExAnteContext(refs_owned="train_and_cal", est_loc_service_sec=3.,
+                                mean_lp_gap=.07, oof_expected_fix_frac=.4)
+        self.assertEqual(legacy.select(missing).policy, "screened_whole")
+        for contract in ("global_det", "binary_marginal", "ub_crc_expected"):
+            decision = self.choose(contract=contract, **owned)
+            self.assertEqual((decision.outside_policy, decision.policy), ("cold", "cold"))
+            self.assertEqual(decision.outside_total_per_job, 3.)
+
+    def test_stage_one_sunk_forecasts_and_strict_amortized_gate(self):
+        # 12 outside, Grid 8 plus 3 unpaid cal per job. An expected
+        # paired improvement of 2 costs 1, giving projected 10 + 500/200.
+        d = self.choose()
+        self.assertEqual((d.stage, d.policy, d.incurred_setup_sec), (1, "screened_whole", 500.))
+        self.assertEqual((d.unpaid_incremental_per_job, d.projected_total_per_job), (4., 12.5))
+        decline = self.choose(est_loc_grid_sec=8.75, est_probe_gain_sec=-1.)
+        self.assertEqual((decline.policy, decline.reason), ("retrieval", "insufficient_saving"))
+        self.assertEqual((decline.incurred_setup_sec, decline.projected_total_per_job), (500., 14.5))
+        self.assertEqual(self.choose(est_loc_grid_sec=8.75).policy, "screened_whole")
+        for name, value, reason in (("mean_lp_gap", .02, "tight_lp"),
+                                     ("oof_expected_fix_frac", .1, "low_fixing"),
+                                     ("est_loc_grid_sec", None, "missing_training_forecast")):
+            self.assertEqual(self.choose(**{name: value}).reason, reason)
+
+    def test_stage_two_binary_fallback_preserves_each_expense(self):
+        for owner, incurred in (("none", 1100.), ("train_only", 700.), ("train_and_cal", 100.)):
+            for cold, outside in ((15., "retrieval"), (10., "cold")):
+                d = self.choose(refs_owned=owner, est_cold_sec=cold, stage2_n_pinned=3)
+                self.assertEqual((d.stage, d.policy, d.outside_policy, d.reason),
+                                 (2, outside, outside, "fallback_pinned"))
+                self.assertEqual(d.unpaid_incremental_per_job, 0.)
+                self.assertEqual(d.incurred_setup_sec, incurred)
+                self.assertEqual(d.projected_total_per_job, min(cold, 12.) + incurred/200)
+        # The calibration purchase already happened. A sunk fee cannot
+        # determine whether to probe at this checkpoint.
+        active = self.choose(stage2_n_pinned=2, cal_setup_sec=9000., est_probe_gain_sec=-2.)
+        self.assertEqual((active.policy, active.projected_total_per_job), ("grid", 55.5))
+
+    def test_stage_two_signed_probe_gain_and_contract_separation(self):
+        for contract, pins, grid, paid in (("binary_marginal", 2, "grid", "screened_whole"),
+                                            ("ub_crc_expected", 59, "ub_crc_grid", "ub_crc_probed")):
+            for gain, cost in ((-1., 0.), (1.25, 200.), (None, 0.), (2., None), (2., 200.)):
+                d = self.choose(contract=contract, stage2_n_pinned=pins, est_probe_gain_sec=gain,
+                                est_probe_cost_sec=cost)
+                buy = (gain, cost) == (2., 200.)
+                self.assertEqual(d.policy, paid if buy else grid)
+                self.assertEqual(d.unpaid_incremental_per_job, 1. if buy else 0.)
+                self.assertEqual(d.projected_total_per_job, 12.5 if buy else 13.5)
+        for invalid in (dict(contract="marginal_stat"), dict(horizon_N=0),
+                        dict(est_probe_gain_sec=math.nan), dict(est_probe_cost_sec=-1),
+                        dict(oof_sim_sec=-1), dict(stage2_n_pinned=60),
+                        dict(stage2_grid_fix_frac=1.1), dict(alpha=1), dict(delta=0)):
+            with self.assertRaises(ValueError):
+                self.choose(**invalid)
+
+
 class FrozenSummary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         path = ROOT / "experiments/or_upgrade_frozen_replay_summary.json"
         cls.summary = json.loads(path.read_text(encoding="utf-8"))
+
+    def test_archived_inputs_and_audited_smoke_slice(self):
+        digests = self.summary["input_sha256"]
+        self.assertEqual(len(digests), 9)
+        self.assertEqual(hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest(),
+                         "7304adad3017d27be1405cc6a2ca7b962d6ca678a6deeb297effbefa4b1897e9")
+        for name, digest in digests.items():
+            raw = (ROOT / "replication_package/data" / name).read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
+        smoke = json.loads((ROOT / "experiments/public_or_smoke_summary.json").read_text())
+        # The original audit inspected twelve configurations, including
+        # ta1 and r05.9. These are historical checks of the archived smoke.
+        chosen = """canad_r02.1 sndlib_abilene sndlib_polska canad_r07.5 sndlib_pdh sndlib_geant
+                    sndlib_ta1 canad_r05.5 canad_r05.9 canad_r08.9 sndlib_france
+                    siouxfalls_hop_scaled""".split()
+        regimes = Counter(r["regime"] for r in smoke["topologies"] if r["family"] in chosen)
+        self.assertEqual(regimes, dict(easy_tight=3, medium_consolidatable=7, hard_timeout=2))
+        errors = [r["relative_error"] for r in smoke["cross_solver"]]
+        self.assertEqual((len(errors), errors.count(0.)), (4, 2))
+        self.assertAlmostEqual(max(errors), 5.7665815181126056e-5)
+        raw = ROOT / "data/public_or_raw"
+        manifest = (raw / "RAW_SOURCES_MANIFEST.json").read_bytes()
+        self.assertEqual(hashlib.sha256(manifest).hexdigest(), smoke["manifest_sha256"])
+        for entry in json.loads(manifest).values():
+            self.assertEqual(hashlib.sha256((raw / entry["file"]).read_bytes()).hexdigest(),
+                             entry["sha256"])
+
+    def test_r12_point_estimate_and_binomial_uncertainty(self):
+        cliff = self.summary["collapse_cliff_audit"]
+        self.assertEqual((cliff["n_unverified"], cliff["n"], cliff["timeout_count"],
+                          cliff["optimal_inversions"]), (31, 480, 26, 5))
+        self.assertEqual(cliff["p_fail"], 31/480)
+        lo, hi = cliff["clopper_pearson_95"]
+        self.assertLess(lo, .05)
+        self.assertGreater(hi, .05)
+
+        def upper_tail(p, k):
+            return math.fsum(math.comb(480, j)*p**j*(1-p)**(480-j) for j in range(k, 481))
+
+        self.assertAlmostEqual(upper_tail(lo, 31), .025)
+        self.assertAlmostEqual(upper_tail(hi, 32), .975)
+        self.assertAlmostEqual(cliff["one_sided_p_value_vs_delta"], upper_tail(.05, 31))
+        self.assertAlmostEqual(cliff["one_sided_p_value_vs_delta"], .0903, places=4)
+
+    def test_r12_tail_matching_and_exact_target_37_brackets(self):
+        crc = self.summary["ub_crc_r12_replay"]
+        matched = crc["tail_matched_r12"]
+        self.assertEqual(Fraction(matched["alpha_exact"]), Fraction(13, 610))
+        for i, risk in ((5, .02195427790333582), (6, .028847568414938025)):
+            row = matched["blocks"][i]
+            self.assertEqual(row["idx_ub_crc_witness"], 15)
+            self.assertAlmostEqual(row["risk_at_12"], risk)
+            self.assertGreater(row["risk_at_12"], matched["alpha"])
+        for n in ("59", "99"):
+            for table, offset in (("sharp_tail_bounds", 0),
+                                  ("sharp_tail_bounds_total_gap", R_CUT_EXACT)):
+                for gap in ("0.02", "0.06", "0.11"):
+                    self.assertEqual(Fraction(crc[table][n][gap]),
+                                     ub_crc_sharp_tail_bound(int(n), excess_tau=Fraction(gap)-offset))
+        case = crc["severity"]["0.10"]
+        t = case["block_1_target_37"]
+        self.assertEqual((case["blocks"][1]["idx_ub_crc_witness"],
+                          case["blocks"][1]["idx_ub_crc_probed"]), (11, 9))
+        for name, a in t["arms"].items():
+            self.assertEqual(a["score_s"], 30.)
+            ratios = [Fraction(a["l_final"]) / Fraction(t["u_ref"]),
+                      Fraction(a["u_final"]) / Fraction(t["l_ref"])]
+            bracket = [min(1, (r - 1 - R_CUT_EXACT)/M_SEV_EXACT) for r in ratios]
+            self.assertEqual(list(map(Fraction, a["restricted_ratio_bracket_exact"])), ratios)
+            self.assertEqual(list(map(Fraction, a["restricted_optimum_loss_bracket_exact"])), bracket)
+            self.assertEqual(Fraction(a["loss_exact"]), bracket[1])
+            self.assertAlmostEqual(a["relative_gap"], .038397 if name == "grid" else 1.257506,
+                                   places=6)
+            first = Fraction(a["first_claim_u"]) / Fraction(t["u_ref"])
+            delivery = min(1, (first-1-R_TARGET_EXACT)/(D_RESTRICTED_EXACT*M_SEV_EXACT))
+            self.assertEqual(list(map(Fraction, a["first_claim_delivery_loss_bracket_exact"])),
+                             [delivery, delivery])
+        self.assertEqual(crc["archived_delivery"]["whole"]["terminal"]["count_above_pct"]["100"], 1)
 
     def test_selector_decisions_survive_removing_all_targets(self):
         from experiments import replay_or_upgrade_r12 as replay
@@ -501,6 +956,9 @@ class FrozenSummary(unittest.TestCase):
                         self.assertEqual(row[prefix + field], graded[prefix + field])
                     count += 1
         self.assertEqual(count, 504)
+        self.assertEqual(audit["comparisons"]["policy"], dict(match=45, miss=19, unobserved=104))
+        reasons = Counter(r["reason"] for rows in decisions.values() for r in rows)
+        self.assertEqual(reasons, dict(missing_training_forecast=126, setup_ceiling=31, tight_lp=11))
 
     def test_unobserved_cutoffs_and_sioux_bounds(self):
         crc = self.summary["ub_crc_r12_replay"]["severity"]
@@ -526,7 +984,31 @@ class FrozenSummary(unittest.TestCase):
         self.assertEqual([sf[a]["probes"] for a in ("recorded_search", "whole", "partial",
                                                      "screened_whole")], [240, 12, 180, 0])
         self.assertEqual(audit["totals"]["saved_vs_whole"]["probes"], 52)
+        self.assertEqual(sf["defer_df"], sf["whole"])
+        self.assertEqual(sf["defer_df_idx"], 15)
+        self.assertEqual(audit["totals"]["defer_df"], audit["totals"]["whole"])
+        self.assertAlmostEqual(audit["totals"]["screened_whole"]["wall_sec"], 71.8820678088814)
+        for r in audit["blocks"]:
+            self.assertEqual(r["indices"]["defer_df"], r["indices"]["whole"])
+            self.assertEqual(r["n_invalid_ref"] + r["n_valid_wide_bracket"], r["n_pinned"])
+        for stratum, w, p in (("fallback_totals", (40, 360.072), (79, 641.556)),
+                              ("nonfallback_totals", (87, 160.939), (44, 69.014))):
+            for arm, (calls, wall) in (("whole", w), ("partial", p)):
+                self.assertEqual(audit[stratum][arm]["probes"], calls)
+                self.assertAlmostEqual(audit[stratum][arm]["wall_sec"], wall, places=3)
+        projected = audit["screened_service_projection"]
+        self.assertEqual(projected["favorable_blocks"], 5)
+        self.assertAlmostEqual(projected["mean_screened_minus_grid_sec_per_job"], -.9094435674681639)
+        self.assertAlmostEqual(projected["mean_shared_sec_per_job"], 75.2948481090037)
         reversal = self.summary["stochastic_reversal_audit"]
+        observed = reversal["observed"]
+        self.assertEqual((observed["within_block_reversals"], observed["n_blocks"]), (0, 8))
+        post = observed["whole_post_hit_calls"]
+        self.assertEqual((post["misses"], post["hits"]), (22, 14))
+        self.assertAlmostEqual(observed["partial_minus_whole_sec"], 189.56, places=2)
+        self.assertAlmostEqual(observed["pooled_price_delta_sec"], 32.215, places=3)
+        self.assertAlmostEqual(observed["pooled_price_delta_sec"],
+                               7 * reversal["mu_miss"] - 11 * reversal["mu_hit"])
         self.assertTrue(reversal["observed"]["reversal_detected"])
         self.assertGreater(reversal["cost_ratio"],
                            reversal["observed"]["critical_ratio_at_pooled_prices"])
@@ -547,6 +1029,41 @@ class FrozenSummary(unittest.TestCase):
 
 
 class SafeWarmScore(unittest.TestCase):
+    def test_strict_contracts_invalid_ticks_and_negative_predictions(self):
+        for upper, lower in ((110, 111), (110, 0), (math.inf, 100), (100, math.nan)):
+            self.assertFalse(is_relative_gap_certified(upper, lower))
+            self.assertFalse(is_restricted_gap_certified(upper, lower))
+            self.assertIsNone(cs_warm_should_stop(upper, lower, 0., .01))
+        for pred in (-1., math.nan, math.inf, None):
+            self.assertIsNone(cs_warm_should_stop(110, 100, pred, .01))
+            self.assertEqual(compute_safe_cs_warm_score([
+                dict(u_best=110, l_best=100, g_hat=pred),
+                dict(u_best=101, l_best=100, g_hat=.05)], 100), 0.)
+        self.assertEqual(cs_warm_should_stop(110, 100, 0., .01), "conformal_early_stop")
+        self.assertIsNone(cs_warm_should_stop(110, 100, .01, .01))
+        self.assertTrue(is_relative_gap_certified(102, 100))
+        self.assertTrue(is_restricted_gap_certified(102, 101))
+        for u in (math.nextafter(102., math.inf), 102.00000000005, 102 + Fraction(1, 10**40)):
+            self.assertFalse(is_relative_gap_certified(u, 100))
+            self.assertFalse(is_restricted_gap_certified(u, 101))
+            self.assertIsNone(cs_warm_should_stop(u, 100, .05, .01))
+            self.assertEqual(compute_safe_cs_warm_score([dict(u_best=u, l_best=100, g_hat=.05)],
+                                                        100), 0.)
+
+    def test_late_terminal_is_distinct_from_the_in_budget_incumbent(self):
+        from src.benchmarks import solver_backends as backend
+
+        self.assertFalse(backend._certified_gap(111, 110, .02))
+        with patch.object(backend, "monotonic", side_effect=[.9, 1.1]):
+            trace = backend._Trace("highs", 0, 1., start=0., gap=.02)
+            trace.record(99, 100)
+            result = trace.finish("Optimal", 99, 99, [1], [0])
+        self.assertEqual((result.in_budget_u_final, result.u_final), (100, 99))
+        self.assertGreater(result.wall_sec, 1.)
+        self.assertEqual(result.incumbent_events, [(.9, 100)])
+        self.assertTrue(is_relative_gap_certified(result.in_budget_u_final,
+                                                  result.in_budget_l_final))
+
     def test_exact_certification_before_and_after_dual_arrival(self):
         u = 102.00000000010002
         ticks = [dict(u_best=u, l_best=-math.inf, g_hat=0.),
