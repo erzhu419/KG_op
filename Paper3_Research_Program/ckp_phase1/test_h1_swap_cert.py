@@ -3,8 +3,10 @@ from fractions import Fraction
 from itertools import combinations, product
 import json
 from math import comb, isfinite, isqrt
+import os
 from pathlib import Path
 import resource
+import subprocess
 import sys
 from time import process_time
 import unittest
@@ -71,6 +73,19 @@ def direction(rng, n, r):
     return rng.permutation([1]*r + [-1]*r + [0]*(n-2*r)).tolist()
 
 
+def _audit_solve():
+    data = random_case(np.random.default_rng(4420), 17, 0.75, 65)
+    launches = []
+
+    def audit(event, args):
+        if event in ('subprocess.Popen', 'os.system', 'os.posix_spawn'):
+            launches.append(event)
+
+    sys.addaudithook(audit)
+    h1.solve_arm(*data, deadline=process_time()+4, warm_bits=[0]*17, warm_score=0)
+    return launches
+
+
 class Arithmetic(unittest.TestCase):
     def test_shift_each_symbol_and_random_substitution(self):
         rng = np.random.default_rng(4491)
@@ -108,6 +123,13 @@ class Arithmetic(unittest.TestCase):
                     self.assertLessEqual(2*lhs, sum(t*abs(x) for t, x in zip(theta, d)))
                 # e_0 - e_1 witnesses an exact violation by one unit.
                 theta[0] = -2*int(h[0, 1]) - theta[1] - 1
+                self.assertFalse(h1._certifies(h, theta))
+
+    def test_diagonal_length_must_match(self):
+        h = np.array([[0, 2], [2, 0]])
+        self.assertTrue(h1._certifies(h, [2, 2]))
+        for theta in ([], [2], [2, 2, 2]):
+            with self.subTest(theta=theta):
                 self.assertFalse(h1._certifies(h, theta))
 
     def test_untrusted_factor_and_eigenvalue(self):
@@ -201,7 +223,7 @@ class Arm(unittest.TestCase):
             self.assertGreaterEqual(numerical, score - 0.25)
         closed = upper == score
         self.assertIs(result['certified_closed'], closed)
-        self.assertIs(result['numerical_closed'], closed)
+        self.assertIs(result['numerical_closed'], closed and numerical is not None)
         self.assertEqual(result['status'], 'certified' if closed else 'timelimit')
         fields = {'k_max', 'pruned_k', 'cells_total', 'cells_pruned', 'cells_enumerated',
                   'branch_nodes', 'top_surviving_k', 'per_k_bounds', 'stage_times'}
@@ -210,6 +232,15 @@ class Arm(unittest.TestCase):
             self.assertGreaterEqual(upper, optimum)
             self.assertLessEqual(score, optimum)
             self.assertTrue(closed)
+
+    def test_solve_spawns_no_subprocesses(self):
+        # Audit hooks are permanent. A fresh interpreter also avoids cached BLAS lookups.
+        env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
+                   MKL_NUM_THREADS='1', PYTHONOPTIMIZE=str(sys.flags.optimize))
+        probe = 'from test_h1_swap_cert import _audit_solve; print(_audit_solve())'
+        output = subprocess.check_output([sys.executable, '-B', '-c', probe],
+                                         cwd=Path(__file__).resolve().parent, env=env, text=True)
+        self.assertEqual(output.strip(), '[]')
 
     def test_exhaustive_small(self):
         rng = np.random.default_rng(4493)
@@ -292,6 +323,7 @@ class Arm(unittest.TestCase):
                                       warm_bits=[0]*9, warm_score=0)
             self.check_result(data, result, 0, optimum)
             self.assertIsNone(result['numerical_upper'])
+            self.assertFalse(result['numerical_closed'])
 
     def test_synthetic_budget(self):
         data = random_case(np.random.default_rng(4494), 80, 0.75, 40)

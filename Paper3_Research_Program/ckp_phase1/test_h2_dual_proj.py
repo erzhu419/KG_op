@@ -52,6 +52,36 @@ def reference(n, heavy):
     return c, p, d, w, 440 if n == 80 else 40
 
 
+def dense_case():
+    """The first 20 items attain the combinatorial upper bound of 135000."""
+    n = 80
+    i, j, l = np.ogrid[:n, :n, :n]
+    d = 100 * ((i < j) & (j < l)).astype(np.int64)
+    discount = np.random.default_rng(0).random((n, n)) < .2
+    discount[:20, :20] = False
+    p = np.triu(100 - discount.astype(np.int64), 1)
+    return np.full(n, 100), p, d, np.full(n, 50), 1000
+
+
+def recovery_case():
+    """Exactly 75% support in each order, with an IPM warning at k=62."""
+    rng = np.random.default_rng(60203)
+    n = 80
+    w = rng.integers(10, 51, n)
+    c = rng.integers(1, 101, n)
+
+    def terms(degree):
+        support = np.array(list(combinations(range(n), degree)))
+        values = np.zeros(len(support), dtype=np.int64)
+        count = len(values)*3//4
+        values[:count] = rng.integers(1, 101, count)
+        result = np.zeros((n,)*degree, dtype=np.int64)
+        result[tuple(support.T)] = rng.permutation(values)
+        return result
+
+    return c, terms(2), terms(3), w, 1700
+
+
 def exhaustive(case):
     """Independent per-cardinality oracle using canonical coefficients once."""
     c, p, d, w, b = case
@@ -145,8 +175,21 @@ class ArithmeticTests(unittest.TestCase):
         clipped = np.sign(prices) * np.array([limit//int(data.w.max()), limit])[:, None] / h2._S
         z = np.zeros(data.m)
         self.assertEqual(data.cut(4, prices, z).tolist(), direct_cut(case, 4, clipped, z))
+
+    def test_cut_rejects_malformed_prices_and_pair_points(self):
+        data = h2._Problem(*dense_case())
+        prices, z = np.zeros((2, data.m)), np.zeros(data.m)
+        for bad in (prices[0], prices[:, :1], prices.T, np.full_like(prices, np.nan),
+                    np.full_like(prices, np.inf)):
+            with self.assertRaises(ValueError):
+                data.cut(3, bad, z)
+        for bad in (z[:-1], z[:, None], np.full_like(z, -np.inf)):
+            with self.assertRaises(ValueError):
+                data.cut(3, prices, bad)
+        # An unordered comparison here used to lose the whole {0,1,2} residual.
+        z[[0, 1, 79]] = [np.nan, 1., 1.]
         with self.assertRaises(ValueError):
-            data.cut(4, np.full_like(prices, np.nan))
+            data.cut(3, prices, z)
 
     def test_master_lifts_and_completion_masks(self):
         case = random_case(7, 8, .75, .5)
@@ -251,7 +294,7 @@ class ArithmeticTests(unittest.TestCase):
 
 
 class ArmTests(unittest.TestCase):
-    def check_arm(self, case, start, seconds=.08):
+    def check_arm(self, case, start, seconds=.08, incomplete=False):
         bits, value = start
         opt = exhaustive(case)
         result = h2.solve_arm(*case, deadline=process_time()+seconds, finish_reserve=0.,
@@ -267,11 +310,13 @@ class ArmTests(unittest.TestCase):
         self.assertLessEqual(best, max(opt.values()))
         self.assertGreaterEqual(upper, max(opt.values()))
         self.assertIs(result['certified_closed'], upper == best)
-        self.assertIs(result['numerical_closed'], upper == best)
-        self.assertEqual(result['status'], 'certified' if upper == best else 'timelimit')
-        if result['numerical_upper'] is not None:
-            self.assertIs(type(result['numerical_upper']), float)
-            self.assertGreaterEqual(result['numerical_upper'], best-0.25)
+        expected = 'certified' if upper == best else 'timelimit'
+        self.assertEqual(result['status'], 'incomplete' if incomplete else expected)
+        numerical = result['numerical_upper']
+        self.assertIs(result['numerical_closed'], numerical is not None and numerical < best+1)
+        if numerical is not None:
+            self.assertIs(type(numerical), float)
+            self.assertGreaterEqual(Fraction(numerical), upper)
         info = result['telemetry']
         self.assertEqual(info['k_max'], max(opt))
         per_k = info['per_k_certified_upper']
@@ -316,6 +361,74 @@ class ArmTests(unittest.TestCase):
             self.assertEqual(info['per_k_certified_upper']['44'], 14234 if heavy else optimum)
             self.assertTrue(result['certified_closed'])
 
+    def test_raw_lp_objective_below_135000_is_telemetry_only(self):
+        case = dense_case()
+        bits, score = warm(*case)
+        self.assertEqual(score, 134999)
+        self.assertEqual(exact_score(*case, [1]*20 + [0]*60), 135000)
+        result = h2.solve_arm(*case, deadline=process_time()+5., warm_bits=bits, warm_score=score)
+        self.assertEqual(result['certified_upper'], 135000)
+        self.assertGreaterEqual(result['numerical_upper'], 135000.)
+        self.assertLess(result['telemetry']['per_k_min_lp_objective']['20'], 135000.)
+        self.assertIs(result['numerical_closed'], result['best_score'] == 135000)
+
+    def test_integer_upper_rounds_up_or_is_unavailable(self):
+        for profit, bound in [(2**53+1, float(2**53+2)), (int(sys.float_info.max)+1, None),
+                              (1 << 1024, None)]:
+            case = (np.array([profit], dtype=object), np.zeros((1, 1), int),
+                    np.zeros((1, 1, 1), int), np.ones(1, int), 1)
+            result = self.check_arm(case, ([0], 0))
+            self.assertEqual(result['certified_upper'], profit)
+            self.assertEqual(result['numerical_upper'], bound)
+            self.assertFalse(result['numerical_closed'])
+
+    def test_simplex_recovers_seed_60203(self):
+        case = recovery_case()
+        bits, score = warm(*case)
+        result = h2.solve_arm(*case, deadline=process_time()+6., warm_bits=bits, warm_score=score)
+        info = result['telemetry']
+        self.assertGreaterEqual(info['simplex_retries'], 1)
+        self.assertIn('62', info['per_k_cut0_upper'])
+        self.assertIn('63', info['per_k_cut0_upper'])
+        self.assertLessEqual(result['certified_upper'], 1935630)
+        self.assertGreaterEqual(result['certified_upper'], result['best_score'])
+        self.assertEqual(result['status'], 'timelimit')
+
+    def test_failed_retry_and_time_limit_keep_analytic_bounds(self):
+        case = random_case(21, 10, .75, .55)
+        run, model = h2.hs.HighsStatus, h2.hs.HighsModelStatus
+        for code, state, seconds, retries, incomplete in [
+                (run.kWarning, model.kUnknown, 1., 1, True),
+                (run.kOk, model.kUnknown, 1., 1, True),
+                (run.kWarning, model.kOptimal, 1., 1, True),
+                (run.kWarning, model.kUnknown, .2, 0, True),
+                (run.kWarning, model.kTimeLimit, 1., 0, False)]:
+            with self.subTest(code=code, state=state, seconds=seconds), \
+                    patch.object(h2.hs.Highs, 'run', return_value=code) as solve, \
+                    patch.object(h2.hs.Highs, 'getModelStatus', return_value=state):
+                result = self.check_arm(case, ([0]*10, 0), seconds, incomplete=incomplete)
+                info = result['telemetry']
+                self.assertEqual(solve.call_count, 1+retries)
+                self.assertEqual(info['simplex_retries'], retries)
+                self.assertEqual(info['per_k_initial_upper'], info['per_k_certified_upper'])
+
+    def test_failed_retry_retains_an_earlier_dual_certificate(self):
+        case = random_case(21, 10, .75, .55)
+        methods = []
+        run = h2.hs.Highs.run
+
+        def interrupt_after_first(solver):
+            methods.append(solver.getOptionValue('solver')[1])
+            return run(solver) if len(methods) == 1 else h2.hs.HighsStatus.kWarning
+
+        with patch.object(h2.hs.Highs, 'run', interrupt_after_first):
+            result = self.check_arm(case, ([0]*10, 0), 1., incomplete=True)
+        self.assertEqual(methods, ['choose', 'choose', 'simplex'])
+        info = result['telemetry']
+        self.assertEqual(info['lp_solves'], 1)
+        self.assertEqual(info['per_k_certified_upper']['7'], info['per_k_cut0_upper']['7'])
+        self.assertLess(info['per_k_certified_upper']['7'], info['per_k_initial_upper']['7'])
+
     def test_tiny_and_wide_integer_inputs(self):
         for n in (1, 2, 5):
             for capacity in (0., 1.):
@@ -327,8 +440,10 @@ class ArmTests(unittest.TestCase):
             scaled = [np.asarray(a.astype(object)*scale, dtype=dtype) for a in (c, p, d, w)]
             for budget in (20, 40, 90):
                 case = (*scaled, budget*scale)
-                result = self.check_arm(case, ([0]*8, 0))
+                result = self.check_arm(case, ([0]*8, 0), incomplete=budget == 40)
                 self.assertEqual(result['telemetry']['lp_solves'], 0)
+                if budget == 40:
+                    self.assertIn('integer range', result['telemetry']['interruption'])
 
     def test_budget_exhaustion_keeps_every_slice(self):
         case = random_case(21, 10, .75, .55)
@@ -336,7 +451,7 @@ class ArmTests(unittest.TestCase):
         result = self.check_arm(case, empty, seconds=-1)
         self.assertEqual(result['telemetry']['lp_solves'], 0)
         with patch.object(h2._Master, 'solve', side_effect=h2._Incomplete('test interruption')):
-            result = self.check_arm(case, empty)
+            result = self.check_arm(case, empty, incomplete=True)
         info = result['telemetry']
         self.assertEqual(info['interruption'], 'test interruption')
         self.assertEqual(info['per_k_initial_upper'], info['per_k_certified_upper'])

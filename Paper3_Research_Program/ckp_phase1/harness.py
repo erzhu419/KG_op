@@ -15,7 +15,7 @@ records whether removing that candidate's mechanism clearly degraded
 performance. Authenticate it independently. A quantitative pass without
 this evidence remains pending.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from fractions import Fraction
 from importlib import import_module
 import json
@@ -73,11 +73,14 @@ def _bits(bits, n):
           all(type(b) is int and b in (0, 1) for b in bits), 'invalid bits')
 
 
-def _check_dual(dual, lower):
-    # Comparing the reported dyadic number exactly preserves the 1/4 tolerance
-    # even when the integer incumbent exceeds binary64's exact range.
-    check(dual is None or (type(dual) is float and math.isfinite(dual)
-                           and 4 * Fraction(dual) >= 4 * lower - 1), 'numerical upper')
+def _dual_gap(dual, lower):
+    """Validate and subtract exactly, even beyond binary64's integer range."""
+    if dual is None:
+        return None
+    check(type(dual) is float and math.isfinite(dual), 'numerical upper')
+    gap = Fraction.from_float(dual) - lower
+    check(gap >= Fraction(-1, 4), 'numerical upper')
+    return gap
 
 
 def _validate(out, arm, n, lower):
@@ -86,10 +89,12 @@ def _validate(out, arm, n, lower):
     check(type(score) is int and score >= lower, 'incumbent below warm score')
     _bits(out['best_bits'], n)
     check(upper is None or (type(upper) is int and upper >= score), 'certified upper')
-    _check_dual(dual, score)
+    gap = _dual_gap(dual, score)
     check(out['status'] in ('certified', 'optimal', 'timelimit', 'incomplete'), 'status')
     check(out['certified_closed'] is (upper == score), 'certified closure')
-    numerical = out['status'] == 'optimal' or (dual is not None and dual < score + 1.0 - 1e-6)
+    if out['status'] == 'optimal' or out['numerical_closed'] is True:
+        check(gap is not None and gap < 1, 'inconsistent optimal dual')
+    numerical = out['status'] == 'optimal' or (gap is not None and gap < 1 - 1e-6)
     # The certificate-only candidates may report their exact closure here.
     check(out['numerical_closed'] is numerical or
           (arm in CANDIDATES and out['numerical_closed'] is (upper == score)),
@@ -147,7 +152,7 @@ def _observation(folder, key, arm, sha, timing):
         check(row.keys() == {*stamp, 'cpu', *fields} and
               all(row[k] == v for k, v in stamp.items()), 'invalid record at ' + name)
         cpu = row['cpu']
-        check(type(cpu) is float and (result['last_cpu'] or 0) <= cpu < guard._DEADLINE,
+        check(type(cpu) is float and math.isfinite(cpu) and (result['last_cpu'] or 0) <= cpu,
               'bad worker clock')
         result['last_cpu'] = cpu
         return row
@@ -170,6 +175,7 @@ def _observation(folder, key, arm, sha, timing):
         check(valid, 'guard failure or overrun')
         check(result['warm_sha'] and not list(folder.glob('*.partial')), 'incomplete attempt')
         outcome = event('result.json', 'outcome')['outcome']
+        check(result['last_cpu'] < guard._DEADLINE, 'late result')
         check(result['last_cpu'] <= cost + 0.01, 'inconsistent worker clock')
         _validate(outcome, arm, _case(key)[1], result['warm_score'])
         result['outcome'] = outcome
@@ -182,20 +188,23 @@ def _attempt(slot, key, arm, sha, expected, source, folder):
     folder.mkdir(mode=0o700, exist_ok=False)
     cmd = [sys.executable, '-I', '-B', '-u', str(Path(__file__).resolve()),
            'worker', key, arm, sha, str(source), str(folder)]
+    controller_error = None
     try:
         timing = guard.run_one(cmd, folder, folder / 'worker.log')
     except Exception as exc:
-        timing = None
-        result = _observation(folder, key, arm, sha, timing)
-        result['failure'] = f'{type(exc).__name__} {exc}'[:300]
-    else:
-        result = _observation(folder, key, arm, sha, timing)
+        # Retain the journal, but missing wait4 accounting fails the shard.
+        timing, controller_error = None, exc
+    result = _observation(folder, key, arm, sha, timing)
+    if controller_error is not None:
+        result['failure'] = f'{type(controller_error).__name__} {controller_error}'[:300]
 
     inventory = _inventory(folder)
     put(folder / 'inventory.json', inventory)
     receipt = dict(slot=slot, array=sha, manifest=expected, inventory=digest(encode(inventory)),
                    timing=timing, result=result)
     put(folder / 'receipt.json', receipt)
+    if controller_error is not None:
+        raise controller_error
     return receipt
 
 
@@ -211,31 +220,45 @@ def driver_main(manifest_path, input_root, start, end, workers):
     base = path.parent / 'attempts'
     base.mkdir(mode=0o700, exist_ok=True)
     check(not any((base / name).exists() for name in names), 'attempt already reserved')
+    receipts = {}
+    first_error = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = {}
         for name in names:
             key, arm = slots[name]
-            jobs[name] = pool.submit(_attempt, name, key, arm, manifest['cases'][key],
-                                     expected, source, base / name)
-        return {name: job.result() for name, job in jobs.items()}
+            job = pool.submit(_attempt, name, key, arm, manifest['cases'][key],
+                              expected, source, base / name)
+            jobs[job] = name
+        for job in as_completed(jobs):
+            name = jobs[job]
+            try:
+                row = receipts[name] = job.result()
+                tag = 'OK' if row['result']['outcome'] is not None else 'FAILED'
+                print('RECEIPT', name, digest(encode(row)), row['inventory'], tag, flush=True)
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+    if first_error is not None:
+        raise first_error
+    print('DONE phase1 receipts', flush=True)
+    return {name: receipts[name] for name in names}
 
 
 def _case_table(arms, prior):
     check(type(prior) is int and prior >= 0, 'invalid prior lower bound')
     valid = [out for out in arms.values() if out is not None]
     lower = max([prior] + [out['best_score'] for out in valid])
+    numerical = {}
     for out in valid:
         u, d = out['certified_upper'], out['numerical_upper']
         check(u is None or u >= lower, 'inconsistent certified upper')
-        _check_dual(d, lower)
+        gap = _dual_gap(d, lower)
+        numerical[out['arm']] = out['numerical_closed'] or (gap is not None and gap < 1 - 1e-6)
         check(out['status'] != 'optimal' or out['best_score'] == lower,
               'optimal status contradicts a feasible score')
     upper = {a: out and out['certified_upper'] for a, out in arms.items()}
     controls = [upper[a] for a in CONTROLS]
     baseline = min(controls) if None not in controls else None
-    numerical = {o['arm']: o['numerical_closed'] or
-                 (o['numerical_upper'] is not None and o['numerical_upper'] < lower + 1.0 - 1e-6)
-                 for o in valid}
     gcr = dict.fromkeys(CANDIDATES)
     if baseline is not None and baseline > lower:
         for h in CANDIDATES:
@@ -384,9 +407,7 @@ def _main():
                                            cpu=process_time()))
             raise
     elif args.action == 'run':
-        receipts = driver_main(args.manifest, args.input_root, args.start, args.end, args.workers)
-        for name, row in receipts.items():
-            print('RECEIPT', name, digest(encode(row)), encode(row).decode().strip(), flush=True)
+        driver_main(args.manifest, args.input_root, args.start, args.end, args.workers)
     else:
         sys.stdout.buffer.write(encode(_collect(args.manifest, args.prior, args.ablation)))
 

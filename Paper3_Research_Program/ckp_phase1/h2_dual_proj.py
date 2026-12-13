@@ -4,7 +4,7 @@ The LP supplies trial multipliers. Both the rows and the final Lagrangian
 certificate are checked in integer arithmetic. No triple is an LP column.
 """
 import heapq
-from math import comb, isfinite
+from math import comb, inf, isfinite, nextafter
 from pathlib import Path
 import sys
 from time import process_time
@@ -161,8 +161,14 @@ class _Problem:
         binary64. Clipping prices only changes which valid cut we use.
         """
         limit = (1 << 53) // (16*self.n)
-        if self.dmax*_S > limit or not np.isfinite(prices).all():
+        prices = np.asarray(prices)
+        if (self.dmax*_S > limit or prices.shape != (2, self.m)
+                or prices.dtype.kind not in 'biuf' or not np.isfinite(prices).all()):
             raise ValueError('unsafe price or coefficient')
+        if z is not None:
+            z = np.asarray(z)
+            if z.shape != (self.m,) or z.dtype.kind not in 'biuf' or not np.isfinite(z).all():
+                raise ValueError('invalid pair point')
         cap = np.array([limit // int(self.w.max()), limit])[:, None]
         lam, mu = np.rint(np.clip(prices, -cap/_S, cap/_S)*_S).astype(np.int64)
         lam = np.maximum(lam, 0)
@@ -312,6 +318,10 @@ class _Incomplete(Exception):
     """Retain every existing slice bound after a solver interruption."""
 
 
+class _TimeLimit(_Incomplete):
+    """Only the CPU deadline or an explicit HiGHS time limit ended the solve."""
+
+
 def _check(status):
     if status != hs.HighsStatus.kOk:
         raise _Incomplete(str(status))
@@ -324,12 +334,12 @@ class _Master:
         self.box = np.r_[np.ones(data.n, bool), data.max_k >= k]
         self.blocks, self.cut_rows = [], []
         self.size = 0
+        self.simplex_retries = 0
         h = self.solver = hs.Highs()
         for name, option in [('output_flag', False), ('threads', 1),
                              ('parallel', 'off'), ('random_seed', 0)]:
             _check(h.setOptionValue(name, option))
         if data.n >= 40:
-            _check(h.setOptionValue('solver', 'ipm'))
             _check(h.setOptionValue('run_crossover', 'off'))
         _check(h.changeObjectiveSense(hs.ObjSense.kMaximize))
         _check(h.addCols(len(self.cost), self.cost, np.zeros(len(self.cost)),
@@ -392,24 +402,38 @@ class _Master:
 
     def solve(self, stop):
         h = self.solver
-        left = stop - process_time()
-        if left <= 0:
-            raise _Incomplete('deadline')
-        # HiGHS accumulates wall time across runs of this same model.
-        _check(h.setOptionValue('time_limit', h.getRunTime() + left))
-        status = h.run()
-        if h.getModelStatus() == hs.HighsModelStatus.kTimeLimit:
-            raise _Incomplete('LP time limit')
-        _check(status)
+        # A simplex fallback applies only to the current LP.
+        primary = 'ipm' if self.data.n >= 40 else 'choose'
+        for method in (primary, 'simplex'):
+            left = stop - process_time()
+            if left <= 0:
+                raise _TimeLimit('deadline')
+            _check(h.setOptionValue('solver', method))
+            # HiGHS accumulates wall time across runs of this same model.
+            _check(h.setOptionValue('time_limit', h.getRunTime() + left))
+            if method == 'simplex':
+                self.simplex_retries += 1
+            status = h.run()
+            model = h.getModelStatus()
+            if model == hs.HighsModelStatus.kTimeLimit:
+                raise _TimeLimit('LP time limit')
+            if status == hs.HighsStatus.kOk and model == hs.HighsModelStatus.kOptimal:
+                break
+            left = stop - process_time()
+            if left <= 0:
+                raise _TimeLimit('deadline')
+            recoverable = status == hs.HighsStatus.kWarning or model == hs.HighsModelStatus.kUnknown
+            if method == 'simplex' or not recoverable or left <= .25:
+                raise _Incomplete(f'{status} {model}')
         sol = h.getSolution()
         objective = h.getObjectiveValue()
-        u = np.asarray(sol.col_value)
-        if (h.getModelStatus() != hs.HighsModelStatus.kOptimal or
-                not sol.value_valid or not sol.dual_valid or not isfinite(objective)
-                or not np.isfinite(u).all() or not np.isfinite(sol.row_dual).all()):
-            raise _Incomplete(str(h.getModelStatus()))
+        u, dual = np.asarray(sol.col_value), np.asarray(sol.row_dual)
+        if (not sol.value_valid or not sol.dual_valid or not isfinite(objective)
+                or u.shape != self.cost.shape or dual.shape != (self.size,)
+                or not np.isfinite(u).all() or not np.isfinite(dual).all()):
+            raise _Incomplete('invalid LP solution')
         n = self.data.n
-        return objective, sol.row_dual, np.clip(u[:n], 0, 1), np.clip(u[n:-1], 0, 1)
+        return objective, dual, np.clip(u[:n], 0, 1), np.clip(u[n:-1], 0, 1)
 
 
 def _largest(a):
@@ -449,6 +473,17 @@ def _safe_size(n, c, p, d, w):
             and max(c, p, n*w) < 1 << 53)
 
 
+def _upper_float(upper: int) -> float | None:
+    """Round a verified integer bound upward, including beyond 2**53."""
+    try:
+        value = float(upper)
+    except OverflowError:
+        return None
+    if value < upper:  # Python compares float and int exactly.
+        value = nextafter(value, inf)
+    return value if isfinite(value) else None
+
+
 def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=1.5) -> dict:
     """Solve under an absolute process CPU deadline, retaining every k's bound."""
     start = process_time()
@@ -470,6 +505,7 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
     times = dict(build=0., lp=0., certify=0., rounding=0., pricing=0.)
     data = None
     interruption = None
+    incomplete = False
     if k_max >= 3:
         c, p, d = map(_largest, (C, P, D))
         # A valid fallback exists even before the first preprocessing step.
@@ -480,6 +516,7 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
             bounds = [min(u, best) for u in bounds]
         elif not _safe_size(n, c, p, d, weights[-1]):
             interruption = 'integer range exceeds safe master arithmetic'
+            incomplete = True
         elif process_time() < stop:
             data = _Problem(C, P, D, W, B)
             data.baseline(bounds, best, stop)
@@ -488,7 +525,7 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
     active = [k for k, u in enumerate(bounds) if u > best]
     queue = [(-bounds[k], 0, k) for k in active]
     heapq.heapify(queue)
-    masters, first, numerical = {}, {}, {}
+    masters, first, objectives = {}, {}, {}
     rounds = steps = lp_solves = bqp = 0
     while data is not None and queue and -queue[0][0] > best and process_time() < stop:
         _, visits, k = heapq.heappop(queue)
@@ -509,7 +546,7 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
             times['certify'] += process_time()-tick
             first.setdefault(k, certified)
             bounds[k] = min(bounds[k], certified)
-            numerical[k] = min(numerical.get(k, objective), objective)
+            objectives[k] = min(objectives.get(k, objective), objective)
             tick = process_time()
             candidate = data.rounded(k, x, best)
             if candidate is not None:
@@ -532,16 +569,18 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
             heapq.heappush(queue, (-bounds[k], visits+1, k))
         except _Incomplete as exc:
             interruption = str(exc)
+            incomplete = not isinstance(exc, _TimeLimit)
             break
 
     upper = max(best, max(bounds))
     closed = upper == best
-    floating = None
-    if numerical:
-        floating = float(max(best, max(min(u, numerical.get(k, u)) for k, u in enumerate(bounds))))
+    floating = _upper_float(upper)
+    status = 'incomplete' if incomplete else 'certified' if closed else 'timelimit'
     cut0 = max(min(u, first.get(k, u)) for k, u in enumerate(initial))
     times['total'] = process_time()-start
     telemetry = dict(k_max=k_max, active_ks=active, lp_solves=lp_solves,
+                     simplex_retries=sum(m.simplex_retries for m in masters.values()),
+                     per_k_min_lp_objective={str(k): v for k, v in objectives.items()},
                      pricing_iters=rounds, pricing_steps=steps, bqp_cuts=bqp,
                      cuts_per_k={str(k): len(m.cut_rows) for k, m in masters.items()},
                      per_k_initial_upper={str(k): u for k, u in enumerate(initial)},
@@ -551,5 +590,6 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
     if interruption:
         telemetry['interruption'] = interruption
     return dict(arm='H2', certified_upper=upper, numerical_upper=floating, best_score=best,
-                best_bits=bits, certified_closed=closed, numerical_closed=closed,
-                status='certified' if closed else 'timelimit', telemetry=telemetry)
+                best_bits=bits, certified_closed=closed,
+                numerical_closed=floating is not None and floating < best+1,
+                status=status, telemetry=telemetry)

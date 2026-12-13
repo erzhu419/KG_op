@@ -7,7 +7,7 @@ from bisect import bisect_right
 from fractions import Fraction
 from functools import lru_cache
 from itertools import accumulate
-from math import comb, floor, fsum, isfinite, lcm
+from math import comb, floor, fsum, inf, isfinite, lcm, nextafter
 from pathlib import Path
 import sys
 from time import process_time
@@ -29,17 +29,30 @@ finally:
     sys.path.pop(0)
 
 
+def _upper_float(q: Fraction) -> float | None:
+    """Round an exact upper bound toward +infinity, or omit it on overflow."""
+    try:
+        f = float(q)
+    except OverflowError:
+        return None
+    if not isfinite(f):
+        return None
+    if Fraction.from_float(f) < q:
+        f = nextafter(f, inf)
+    return f if isfinite(f) else None
+
+
 def _result(arm, bits, score, upper, numerical, status, telemetry):
     score = int(score)
     if upper is not None and upper < score:
         raise ArithmeticError('certificate contradicts a feasible solution')
-    if numerical is not None and (not isfinite(numerical) or numerical < score - 0.25):
+    if numerical is not None and (not isfinite(numerical) or numerical < score):
         raise ArithmeticError('inconsistent numerical bound')
     closed = upper == score
     return dict(arm=arm, certified_upper=upper, numerical_upper=numerical,
                 best_score=score, best_bits=list(map(int, bits)), certified_closed=closed,
                 numerical_closed=(status == 'optimal' or
-                                  (numerical is not None and numerical < score + 1.0 - 1e-6)),
+                                  (numerical is not None and Fraction(numerical) - score < 1 - 1e-6)),
                 status='certified' if closed else status, telemetry=telemetry)
 
 
@@ -275,7 +288,7 @@ def _ordered(arm, C, P, D, W, B, deadline, warm_bits, warm_score, reserve):
     if upper < warm_score:
         raise ArithmeticError('LP contradicts warm solution')
     info['lp_high'] = str(high)
-    numerical = float(high)
+    numerical = _upper_float(high)
     try:
         _left(stop, 'MIP entry')
         if arm == 'B3':
@@ -292,7 +305,11 @@ def _ordered(arm, C, P, D, W, B, deadline, warm_bits, warm_score, reserve):
             raise Incomplete('inconsistent optimal dual')
         info.update(scip_status=status, scip_dual=dual)
         if dual is not None:
-            numerical = min(numerical, dual)
+            numerical = dual if numerical is None else min(numerical, dual)
+            # _check_score tolerates a small SCIP undershoot. Keep the raw
+            # dual in telemetry and respect the exact incumbent in the report.
+            if numerical < score:
+                numerical = _upper_float(Fraction(score))
     except Incomplete as exc:
         info['mip_stop'] = str(exc)
         bits, score = warm_bits, warm_score

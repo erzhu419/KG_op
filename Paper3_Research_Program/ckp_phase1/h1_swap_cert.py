@@ -11,7 +11,6 @@ from math import ceil, comb, isqrt
 from time import process_time
 
 import numpy as np
-from threadpoolctl import threadpool_limits
 
 if __package__ and '.' in __package__:
     from ..ordered.warm import exact_score
@@ -84,6 +83,8 @@ def _shift(h, theta):
 def _certifies(h, theta):
     """Check a proposed diagonal independently, allowing one unit for error."""
     theta = list(map(int, theta))
+    if len(theta) != len(h):
+        return False
     if all(t >= sum(abs(int(x)) for x in row) for t, row in zip(theta, h)):
         return True
     shift = _shift(h, [t-1 for t in theta])
@@ -620,10 +621,11 @@ class _Search:
         self.stats.update(k_max=self.k_max, pruned_k=len(self.bounds)-len(active),
                           top_surviving_k=active[:5], per_k_bounds=self.bounds,
                           stage_times=self.times)
-        return dict(arm='H1', certified_upper=upper,
-                    numerical_upper=float(upper) if upper <= 2**53 else None,
+        numerical = float(upper) if upper <= 2**53 else None
+        return dict(arm='H1', certified_upper=upper, numerical_upper=numerical,
                     best_score=score, best_bits=bits, certified_closed=closed,
-                    numerical_closed=closed, status='certified' if closed else 'timelimit',
+                    numerical_closed=closed and numerical is not None,
+                    status='certified' if closed else 'timelimit',
                     telemetry=self.stats)
 
 
@@ -632,7 +634,7 @@ def solve_arm(C, P, D, W, B, *, deadline, warm_bits, warm_score, finish_reserve=
     start = process_time()
     # Leave space for the last indivisible matrix operation and rescoring.
     search = _Search((C, P, D, W, B), warm_bits, warm_score, deadline-finish_reserve-0.015)
-    with threadpool_limits(limits=1, user_api='blas'):
-        result = search.run()
+    # The worker guard sets BLAS thread limits before NumPy is imported.
+    result = search.run()
     search.times['total'] = process_time()-start
     return result

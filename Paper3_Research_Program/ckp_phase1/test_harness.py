@@ -6,7 +6,9 @@ from itertools import combinations
 import json
 from pathlib import Path
 import signal
+import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -56,13 +58,19 @@ class Harness(unittest.TestCase):
 
     def check_inventory(self, name, receipt):
         folder = self.root / 'attempts' / name
-        self.assertEqual(json.loads((folder / 'receipt.json').read_bytes()), receipt)
+        self.assertEqual(harness.read((folder / 'receipt.json').read_bytes()), receipt)
         self.assertEqual(receipt['inventory'], digest(folder / 'inventory.json'))
-        files = json.loads((folder / 'inventory.json').read_bytes())
+        files = harness.read((folder / 'inventory.json').read_bytes())
         self.assertIn('worker.log', files)
         self.assertEqual(files, {p.name: digest(p) for p in folder.iterdir()
                                  if p.name not in ('receipt.json', 'inventory.json')})
         return files
+
+    def receipt_line(self, name, tag):
+        folder = self.root / 'attempts' / name
+        receipt = digest(folder / 'receipt.json')
+        inventory = digest(folder / 'inventory.json')
+        return f'RECEIPT {name} {receipt} {inventory} {tag}'
 
     def test_lazy_candidate_dispatch(self):
         with patch.object(harness, 'import_module') as loader:
@@ -116,6 +124,54 @@ class Harness(unittest.TestCase):
         self.assertIn('failure.json', files)
         self.assertNotIn('result.json', files)
         self.assertNotIn('warm.json', files)
+
+    def test_cli_keeps_exception_details_off_stdout(self):
+        self.path.write_text(json.dumps(self.manifest))
+        # A missing canonical file fails the worker, but collection succeeds.
+        argv = ['harness.py', 'run', str(self.path), str(self.root / KEY), '0', '1', '1']
+        with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
+            harness._main()
+        name = f'00_{KEY}_B1'
+        receipt = harness.read((self.root / 'attempts' / name / 'receipt.json').read_bytes())
+        self.assertIn('FileNotFoundError', receipt['result']['failure'])
+        self.check_inventory(name, receipt)
+        self.assertEqual(output.getvalue().splitlines(),
+                         [self.receipt_line(name, 'FAILED'), 'DONE phase1 receipts'])
+
+    def test_controller_error_drains_and_flushes_siblings(self):
+        self.path.write_text(json.dumps(self.manifest))
+        inventory = harness._inventory
+        flushed = Event()
+
+        class Output(StringIO):
+            def flush(self):
+                super().flush()
+                if self.getvalue().startswith(f'RECEIPT 02_{KEY}_B3 '):
+                    flushed.set()
+
+        def controlled(folder):
+            if folder.name.endswith('_B2'):
+                raise OSError('inventory unavailable')
+            if folder.name.endswith('_B1'):
+                # B1 cannot finish until the later slot's receipt is visible.
+                self.assertTrue(flushed.wait(5))
+            return inventory(folder)
+
+        with patch.object(harness, '_inventory', side_effect=controlled), \
+             redirect_stdout(Output()) as output, self.assertRaisesRegex(OSError, 'inventory unavailable'):
+            harness.driver_main(self.path, self.root, 0, 3, 2)
+        self.assertEqual(output.getvalue().splitlines(),
+                         [self.receipt_line(f'02_{KEY}_B3', 'OK'),
+                          self.receipt_line(f'00_{KEY}_B1', 'OK')])
+
+    def test_missing_wait4_accounting_fails_collection(self):
+        self.path.write_text(json.dumps(self.manifest))
+        with patch.object(harness.guard, 'run_one', side_effect=OSError('wait4 failed')), \
+             redirect_stdout(StringIO()) as output, self.assertRaisesRegex(OSError, 'wait4 failed'):
+            harness.driver_main(self.path, self.root, 0, 1, 1)
+        self.assertEqual(output.getvalue(), '')
+        path = self.root / 'attempts' / f'00_{KEY}_B1' / 'receipt.json'
+        self.assertIn('wait4 failed', harness.read(path.read_bytes())['result']['failure'])
 
     def test_matching_hash_does_not_excuse_wrong_support(self):
         key = '50_4_1'
@@ -182,6 +238,43 @@ harness.worker_main(*sys.argv[2:])
         self.assertFalse(report['cases'][KEY]['complete'])
         self.assertIsNone(report['cases'][KEY]['U_B'])
 
+    def test_late_warm_retains_identity_and_both_overruns(self):
+        def overrun(argv, cwd, log):
+            stamp = dict(case_key=KEY, arm='B1', array=self.sha)
+            harness.put(cwd / 'start.json', dict(stamp, cpu=0.1))
+            harness.put(cwd / 'warm.json', dict(stamp, cpu=29.500, bits=[1, 1, 1, 0], score=17))
+            return dict(rc=-27, user=30.2, system=0., wall=180.1, wall_timeout=False, maxrss_kb=1)
+
+        self.manifest['cases'].update({f'100_4_{i}': str(i)*64 for i in range(2, 9)})
+        with patch.object(harness.guard, 'run_one', side_effect=overrun):
+            receipts = self.drive(1)
+        (name, row), = receipts.items()
+        self.assertEqual(row['result']['warm_sha'], harness.digest(harness.encode([[1, 1, 1, 0], 17])))
+        self.assertIsNone(row['result']['outcome'])
+        self.assertIsNotNone(row['result']['failure'])
+        prior = self.root / 'prior.json'
+        prior.write_text(json.dumps(dict.fromkeys(self.manifest['cases'], 16)))
+        report = harness._collect(self.path, prior)
+        self.assertEqual(report['cpu'], 30.2)
+        self.assertEqual(report['reserved'], 1440)
+        self.assertEqual(len(report['missing']), 47)
+        for field in ('failed', 'overrun', 'wall_overrun'):
+            self.assertEqual(report[field], [name])
+
+    def test_result_deadline_and_warm_integrity(self):
+        stamp = dict(case_key=KEY, arm='B1', array=self.sha)
+        timing = dict(rc=0, user=30., system=0., wall=180., wall_timeout=False, maxrss_kb=1)
+        for i, (warm, end) in enumerate([(29.49, 29.499), (29.5, 29.5), (None, 0.5), (-1., 0.5)]):
+            folder = self.root / str(i)
+            folder.mkdir()
+            harness.put(folder / 'start.json', dict(stamp, cpu=0.1))
+            if warm is not None:
+                harness.put(folder / 'warm.json', dict(stamp, cpu=warm, bits=[1, 1, 1, 0], score=17))
+            harness.put(folder / 'result.json', dict(stamp, cpu=end, outcome=outcome('B1')))
+            result = harness._observation(folder, KEY, 'B1', self.sha, timing)
+            self.assertEqual(result['outcome'] is not None, i == 0)
+            self.assertEqual(result['warm_sha'] == 'malformed', i >= 2)
+
     def worker(self, folder, **changes):
         with patch.object(harness.guard, 'child_limits', return_value=29.5), \
              patch.object(harness, 'load_arm') as load:
@@ -197,6 +290,22 @@ harness.worker_main(*sys.argv[2:])
             self.worker(self.root, numerical_upper=16.75, numerical_closed=True)
         out = json.loads((self.root / 'result.json').read_bytes())['outcome']
         self.assertEqual((out['numerical_upper'], out['certified_upper']), (16.75, 17))
+
+    def test_optimal_and_numerical_closure_require_consistent_dual(self):
+        for arm, status in [('B1', 'optimal'), ('H1', 'certified')]:
+            out = dict(outcome(arm), status=status, numerical_closed=True)
+            for dual in (None, float('nan'), float('inf'), 16.749, 18., 100.):
+                with self.subTest(arm=arm, dual=dual), self.assertRaises(ValueError):
+                    harness._validate(dict(out, numerical_upper=dual), arm, 4, 17)
+            for dual in (16.75, 17.9999999):
+                harness._validate(dict(out, numerical_upper=dual), arm, 4, 17)
+
+    def test_exact_closure_at_binary64_integer_boundary(self):
+        score = 2**53
+        out = dict(outcome('B1', score, score), numerical_upper=float(score), numerical_closed=True)
+        harness._validate(out, 'B1', 4, score)
+        with self.assertRaisesRegex(ValueError, 'optimal dual'):
+            harness._validate(dict(out, numerical_upper=float(score + 2)), 'B1', 4, score)
 
     def test_reject_invalid_outcomes_before_commit(self):
         invalid = [dict(arm='B1'), dict(best_bits=[1, 1, 1, 1]),
@@ -311,6 +420,10 @@ class Reconciliation(unittest.TestCase):
     def test_contradictions_and_identity_rejected(self):
         row = self.receipts[f'00_{KEY}_B1']
         for target, change in [(self.prior, {KEY: 2001}), (row, dict(array='0' * 64)),
+                               (row['result']['outcome'], dict(status='optimal', numerical_upper=2300.,
+                                                               numerical_closed=True)),
+                               (row['result'], dict(warm_sha='malformed')),
+                               (row['result'], dict(warm_sha=None)),
                                (row['result'], dict(warm_sha='b' * 64)),
                                (row['result'], dict(last_cpu=29.5)),
                                (row['timing'], dict(wall=181.0)),

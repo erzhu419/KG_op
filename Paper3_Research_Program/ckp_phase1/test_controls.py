@@ -2,8 +2,9 @@
 from fractions import Fraction
 from itertools import combinations
 import json
-from math import comb, floor
+from math import comb, floor, inf, nextafter
 import os
+import sys
 from time import process_time
 import unittest
 from unittest.mock import patch
@@ -222,6 +223,44 @@ class Controls(unittest.TestCase):
                 self.assertLessEqual(lhs, rhs[row])
                 if row and row % len(blocks[0][1][1]) == 0:
                     self.assertEqual(lhs, 0)
+
+    def test_extreme_multipliers_keep_exact_bound(self):
+        data = np.ones(2, int), np.zeros((2, 2), int), np.zeros((2,)*3, int), np.full(2, 10), 20
+        for fn in ARMS[:3]:
+            if fn is ctl.solve_b3:
+                # Dividing by a tiny epigraph weight magnifies a unit capacity price.
+                lp, mip = '_joint_linear', '_joint_binary'
+                prices = [1., 0., sys.float_info.min, 0., 0.]
+                high = 20 / Fraction(sys.float_info.min)
+            else:
+                lp, mip = '_linear', '_binary'
+                prices = [sys.float_info.max, 0.]
+                high = 20 * int(sys.float_info.max)
+            for dual, expected in [(None, None), (12., 12.), (1.875, 2.)]:
+                with self.subTest(arm=fn.__name__, dual=dual), \
+                     patch.object(ctl, lp, return_value=(0., [0., 0.], prices)), \
+                     patch.object(ctl, mip, return_value=([1, 1], 'timelimit', 2., dual)):
+                    out = solve(fn, data)
+                    self.assertEqual(out['certified_upper'], high)
+                    self.assertEqual(out['telemetry']['scip_dual'], dual)
+                    self.assertEqual(out['numerical_upper'], expected)
+                    json.dumps(out, allow_nan=False)
+        # The nearest float is finite here, but its successor is infinity.
+        self.assertIsNone(ctl._upper_float(Fraction(nextafter(inf, 0.)) + 1))
+
+    def test_exact_profit_rounds_up_above_binary64_integer_range(self):
+        # Split across ten items so each LP coefficient is below 1e15.
+        total, n = 2**53 + 1, 10
+        c = np.full(n, total // n)
+        c[-1] += total % n
+        data = c, np.zeros((n, n), int), np.zeros((n,)*3, int), np.full(n, 10), 10*n
+        for fn in ARMS[:3]:
+            with self.subTest(arm=fn.__name__):
+                out = solve(fn, data)
+                self.assertEqual(out['best_score'], total)
+                self.assertEqual(out['certified_upper'], total)
+                self.assertEqual(out['numerical_upper'], nextafter(float(total), inf))
+                self.assertGreaterEqual(out['numerical_upper'], out['best_score'])
 
     def test_mip_interruptions_return_lp_and_input_incumbent(self):
         data = self.joint_case()
