@@ -416,19 +416,22 @@ def predict(design, archive, train, s2, r, test, *, methods=None, cold_fit=None)
 
     def expert(mean, kernel, *, factor=False):
         K = kernel + 4.  # single shared intercept
+        # Enforce exact numerical symmetry on the mathematically symmetric n x n
+        # training block so BLAS summation rounding never trips likelihood.py's 1e-14 check.
+        K_train = 0.5 * (K[:n] + K[:n].T)
         try:
             if factor:
                 # The frozen basis control supports a singular prior exactly.
                 s, a = contrast_data(s2, r)
-                fit = _solve_sites(s, a, mean[:n], K[:n])
+                fit = _solve_sites(s, a, mean[:n], K_train)
             else:
-                fit = fit_gamma_laplace(s2, r, mean[:n], K[:n])
+                fit = fit_gamma_laplace(s2, r, mean[:n], K_train)
         except RuntimeError:
             # Rare pool modes give large kernel entries. If cancellation in
             # K @ alpha stalls Newton, repeat the same frozen site solve with
             # extended precision products and the original gradient tolerance.
             s, a = contrast_data(s2, r)
-            prior, jitter = (K[:n], 0.) if factor else _positive_definite(K[:n], n, 1e-6)
+            prior, jitter = (K_train, 0.) if factor else _positive_definite(K_train, n, 1e-6)
             fit = _solve_sites(s, a, mean[:n], prior.astype(np.longdouble), jitter)
         raw = mean[n:] + K[n:] @ fit.alpha
         # A test diagonal only enters the unused predictive variance.

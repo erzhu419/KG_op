@@ -791,3 +791,24 @@ def test_frozen_diagre_and_block_diagonal_transfer():
     calibrated = softmax(np.log([.5, .25, .25]) + evidence) @ np.array(predictions)
     np.testing.assert_allclose(pred[cat.PRIMARY], primary, atol=1e-12)
     np.testing.assert_allclose(pred[cat.CAL], calibrated, atol=1e-12)
+
+
+def test_predict_symmetrizes_training_prior_blas_rounding():
+    """High-magnitude whitened columns can produce 1e-12 BLAS asymmetry in X @ V @ X.T."""
+    rng = np.random.default_rng(374)
+    n, p = 32, 44
+    phi = rng.normal(scale=45.0, size=(n + 8, p))
+    raw_v = rng.normal(size=(p, p))
+    V = raw_v @ raw_v.T + 0.1 * np.eye(p)
+    # Confirm raw product actually violates likelihood.py's 1e-13/1e-14 symmetry check
+    raw_k = phi[:n] @ V @ phi[:n].T + 4.0
+    assert np.max(np.abs(raw_k - raw_k.T)) > 0.0
+    cold = np.eye(n + 8)
+    d = cat.CategoricalDesign(np.zeros((n + 8, 2), int), np.array([[0, 1]]),
+                              phi[:, :4], phi[:, 4:], np.ones(4, int), np.ones(40, int),
+                              cold, None, {})
+    arch = cat.SourceArchive(phi, np.zeros(p), np.zeros((p, p)), V, np.zeros(1), 4,
+                             np.arange(1, 5), np.arange(1, 41), {}, 100)
+    s2 = np.exp(rng.normal(scale=0.2, size=n))
+    pred = cat.predict(d, arch, np.arange(n), s2, np.full(n, 4.0), np.arange(n, n + 8))
+    assert all(np.all(np.isfinite(v)) for v in pred.values())
