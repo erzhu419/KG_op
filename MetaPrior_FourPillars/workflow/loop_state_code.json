@@ -1,15 +1,230 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 3,
+  "state_version": 4,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
-  "status": "running",
+  "status": "paused",
   "current_round": 1,
-  "rounds_since_human_ack": 0,
-  "open_issues": [],
-  "rounds": [],
+  "rounds_since_human_ack": 1,
+  "open_issues": [
+    {
+      "id": "P0-01",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Pivot to clean-slate Route C variance-first structural vs signed transfer",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-02",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Use exact Gamma likelihood + Laplace and corrected log-var/trigamma",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-03",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Add SKIM-FA and signed 1-slope/2-slope Gamma recalibration controls",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-04",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Define final-coordinate reference measure and rank-R factorized OAK pairs",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-05",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Implement 3x3 blockwise borrowing lattice replacing release switch",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-06",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Specify source depth/replications and equal-budget 16x2 vs 8x4 splits",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-07",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Replace universal harm dominance with Theorems 1-3 + sqrt(2B) allocation law",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-08",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Remove residual-energy certification and unsupported Gaussian tail claims",
+      "status": "open",
+      "opened_round": 1
+    },
+    {
+      "id": "P0-09",
+      "severity": "P0",
+      "source": "audit",
+      "summary": "Run Day-1 sign-reversal + partial-transfer pilot before heavy simulators",
+      "status": "open",
+      "opened_round": 1
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "batch": "03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test",
+      "verdict": "pivot_route_c_phase0",
+      "p0_count": 9,
+      "p1_count": 6,
+      "ledger_p0_count": 9,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [
+        {
+          "id": "P0-01",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Pivot to clean-slate Route C variance-first structural vs signed transfer",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-02",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Use exact Gamma likelihood + Laplace and corrected log-var/trigamma",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-03",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Add SKIM-FA and signed 1-slope/2-slope Gamma recalibration controls",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-04",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Define final-coordinate reference measure and rank-R factorized OAK pairs",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-05",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Implement 3x3 blockwise borrowing lattice replacing release switch",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-06",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Specify source depth/replications and equal-budget 16x2 vs 8x4 splits",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-07",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Replace universal harm dominance with Theorems 1-3 + sqrt(2B) allocation law",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-08",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Remove residual-energy certification and unsupported Gaussian tail claims",
+          "status": "open",
+          "opened_round": 1
+        },
+        {
+          "id": "P0-09",
+          "severity": "P0",
+          "source": "audit",
+          "summary": "Run Day-1 sign-reversal + partial-transfer pilot before heavy simulators",
+          "status": "open",
+          "opened_round": 1
+        }
+      ],
+      "new_issues_count": 9,
+      "new_direction_proposed": true,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": true,
+      "commit_sha": "56c52b2e5362cb2fb81d344d0476e0f5a169ba90",
+      "tests_verified": null,
+      "tier1_verdict": null,
+      "tier2_verdict": "pivot_route_c_phase0",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 26848,
+          "sha256": "e98b536beb8c1cf6b24e4db457fc81f5be5f42f016c1052a6cadf78e2e71692b",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/attachments/Paper4_Ruling.md",
+          "name": "Paper4_Ruling.md",
+          "size_bytes": 30472,
+          "sha256": "dd29efe40e1b9d587f346018b387e30b4eff7b65041c98508015d09b31df412e",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 5362,
+          "sha256": "5fada5c195163d118f8eaf203cc492dde8ac833a570cfe49dac2dae52cf94049",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/01_brainstorm/03_go_nogo_decision_brief.md",
+          "name": "03_go_nogo_decision_brief.md",
+          "size_bytes": 5612,
+          "sha256": "d71e11bb6d946e2941c4b3bc9a491f039ecb4c1e96ddef2a1d1c0998db64c402",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-13T16:09:53+0800",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    }
+  ],
   "loop_type": "code",
   "steps": {
     "triage_and_plan": {
@@ -106,7 +321,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-13T15:49:31+0800",
+  "updated_at": "2026-12-13T16:09:53+0800",
   "active_batch": "03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test",
   "codex_routing_last": {
     "selected": {
@@ -183,5 +398,49 @@
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
     "resolved_at": "2026-12-13T15:49:31+0800"
+  },
+  "last_stop_reasons": [
+    "strategic fork requires human decision"
+  ],
+  "p0_escalation": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "primary_coder": "neon_harness_codex_astra_ultra",
+    "max_carbon_p0_attempts": 0,
+    "max_astra_p0_attempts": 2,
+    "consecutive_p0_rounds": 1,
+    "failed_carbon_cycles": 0,
+    "astra_failed_cycles": 0,
+    "triggers": [],
+    "reasons": [],
+    "stuck_p0_ids": [],
+    "recommended_fixer": "codex_workspace_write",
+    "recommended_model": "gpt-6.3-astra",
+    "recommended_effort": "ultra",
+    "recommended_sandbox": "workspace-write",
+    "harness_owner": "Neon",
+    "escalate_to_web_or_human": false,
+    "trigger_strategic_fork": false,
+    "command": "python3 \"$HOME/.aris/relay-dir/loop_controller.py\" run-codex \"/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars\" --loop-type code --sandbox workspace-write --model gpt-6.3-astra --effort ultra --prompt-file \"<neon_astra_harness_prompt.md>\" -o \"<codex_astra_fix_report.md>\""
+  },
+  "perf_detour": {
+    "triggered": false,
+    "stage": "normal",
+    "loop_type": "code",
+    "threshold_seconds": 1200.0,
+    "warning_seconds": 600.0,
+    "bloat_ratio_threshold": 3.0,
+    "max_detour_attempts": 2,
+    "baseline_local_test_seconds": null,
+    "latest_local_test_seconds": null,
+    "latest_local_test_cmd": null,
+    "bloat_ratio": null,
+    "detour_attempts_used": 0,
+    "triggers": [],
+    "reasons": [],
+    "irreducible_waived": false,
+    "profile_command": null,
+    "resume_main_loop": true
   }
 }
