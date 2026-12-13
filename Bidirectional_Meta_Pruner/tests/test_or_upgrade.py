@@ -1259,7 +1259,7 @@ class SafeWarmScore(unittest.TestCase):
         reference = dict(ref_valid=True, l_ref=100, u_ref=100)
         tick = dict(self.tick(104, 103, .005), elapsed=.01, decision_sec=.02)
         with patch.object(suite, "_instance", return_value=SimpleNamespace(seed=1)), \
-             patch.object(suite, "_load", return_value={"model": {}}), \
+             patch.object(suite, "_load_model", return_value=({}, 0.)), \
              patch.object(fd, "make_reference", return_value=reference), \
              patch.object(fd, "calibration_row", side_effect=lambda row, model: row), \
              patch.object(fd, "online_run", return_value={"ticks": [tick]}):

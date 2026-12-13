@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import fcntl
+from functools import partial
 import json
 import math
 import os
@@ -227,6 +228,8 @@ class LedgerLockTests(unittest.TestCase):
         self.out = self.root / "out"
         self.out.mkdir()
         for mock in (patch.object(dispatch, "LEDGER", self.root),
+                     patch.object(dispatch, "_stage_inputs_locked",
+                                  partial(dispatch._stage_inputs_locked, allow_legacy_v2_chain=True)),
                      patch.object(dispatch, "OUT", self.out), patch("builtins.print"),
                      patch.object(suite, "finish_stage", side_effect=self.seal)):
             mock.start()
@@ -254,6 +257,9 @@ class LedgerLockTests(unittest.TestCase):
 
     def publish(self, name, geometry, walls):
         plan = dispatch.admit_stage(name, "pin", geometry)
+        dispatch.save(self.root / name / "release.ok", dict(
+            admission=dispatch.digest(dispatch.encode(plan)), geometry=geometry,
+            task_ids=[f"t{i}" for i in range(len(geometry))]))
         self.write_receipts(self.root / name, plan, walls)
         return plan
 
@@ -557,6 +563,7 @@ if __name__ == "__mp_main__" and case == "delayed":
 
 def check(args):
     report("pool")
+    args.release_ok_sha256 = "offline"
     return dict(n_target=48, total=1), "offline"
 
 def sleep_item(*args):

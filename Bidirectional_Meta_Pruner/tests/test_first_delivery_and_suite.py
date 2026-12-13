@@ -4,10 +4,12 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 import zlib
 from fractions import Fraction
+from functools import partial
 from itertools import chain, repeat
 import json
 import math
 from pathlib import Path
+import pickle
 import subprocess
 import sys
 import tempfile
@@ -838,20 +840,48 @@ def stored_final(wall, code=0, *, attested=None):
                 attested_final_wall_sec=wall if attested is None else attested)
 
 
+def legacy_accounting():
+    return patch.object(dispatch, "_stage_inputs_locked",
+                        partial(dispatch._stage_inputs_locked, allow_legacy_v2_chain=True))
+
+
+def publish_release(path, plan):
+    pin = dispatch.digest(dispatch.encode(plan))
+    dispatch.save(path / "release.ok", dict(admission=pin, geometry=plan["geometry"],
+                                             task_ids=[f"t{i}" for i in range(len(plan["geometry"]))]))
+    return pin
+
+
+def publish_single_shard_receipts(path, plan, pin, wall):
+    initial = dict(start=0, end=plan["total"], workers=1, cap_sec=plan["allocations"][0][3],
+                   success=False, admission=pin)
+    done = dict(initial, success=True, reaped_sec=wall - dispatch.SUPERVISOR_SLACK_SEC,
+                reaped_wall_sec=wall)
+    dispatch.save(path / "start-0.json", initial)
+    dispatch.save(path / "done-0.json", done)
+    dispatch.save(path / "settled-0.json", dict(done, settled_wall_sec=done["reaped_sec"], wall_sec=wall))
+
+
 def seal_predecessors(root, stages, spent, n=48, width=96):
+    # Give each synthetic predecessor a complete, independently chargeable shard.
     prior = None
     for i, stage in enumerate(stages):
         path = root / stage
-        path.mkdir()
+        total = dispatch.stage_counts(n)[stage]
+        plan = dispatch.admit_stage(stage, "pin", [[0, total, 1]])
+        pin = publish_release(path, plan)
         data = dict(stage=stage, n_target=n if i >= 3 else 48,
-                    spent_sec=spent if stage == stages[-1] else i + 1)
+                    spent_sec=spent if stage == stages[-1] else (i + 1) * dispatch.MIN_CAP_SEC)
+        wall = data["spent_sec"] - plan["spent_sec"]
+        publish_single_shard_receipts(path, plan, pin, wall)
         if stage == "stage2-seal":
             data["max_workers"] = dispatch.target_workers(n, width)
         seal = dispatch.encode(dict(data, micro=False))
         (root / f"{stage}.json").write_bytes(seal)
-        observed = dispatch.encode(scheduler_result(1))
+        observed = dispatch.encode({"0": stored_final(wall)})
         (path / "observed-wall.json").write_bytes(observed)
         raw = dispatch.encode(dict(data, prior=prior, release="pin", seal=dispatch.digest(seal),
+                                   release_ok_sha256=dispatch.digest((path / "release.ok").read_bytes()),
                                    observed_wall_sha256=dispatch.digest(observed)))
         (path / "settlement.json").write_bytes(raw)
         prior = dispatch.digest(raw)
@@ -892,8 +922,10 @@ class SettlementTests(unittest.TestCase):
         self.stage = root / "aggregate"
         self.stage.mkdir()
         self.args = SimpleNamespace(stage="aggregate", release="pin", observed_wall_sec=None)
-        self.plan = dict(total=1, spent_sec=100200, prior=None, n_target=48, geometry=[[0, 1, 1]],
+        self.plan = dict(stage="aggregate", total=1, spent_sec=100200, prior=None, n_target=48, geometry=[[0, 1, 1]],
                          allocations=[[0, 1, 1, 600]])
+        dispatch.save(self.stage / "admission.json", self.plan)
+        publish_release(self.stage, self.plan)
         self.row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=0, end=1,
                         workers=1, cap_sec=600, success=True)
         self.clock = 584.
@@ -1068,7 +1100,7 @@ class SchedulerReconciliationTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for mock in (patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
+        for mock in (legacy_accounting(), patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
                      patch("builtins.print")):
             mock.start()
             self.addCleanup(mock.stop)
@@ -1079,6 +1111,7 @@ class SchedulerReconciliationTests(unittest.TestCase):
         geometry = [[0, 1, 1]] if stage == "aggregate" else [[0, 96, 4], [96, 192, 4]]
         self.plan = dispatch.admission(stage, "pin", geometry)
         dispatch.save(self.stage / "admission.json", self.plan)
+        publish_release(self.stage, self.plan)
         self.previous = {}
         for start, end, workers, cap in self.plan["allocations"]:
             row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=start, end=end,
@@ -1208,13 +1241,35 @@ class SchedulerReconciliationTests(unittest.TestCase):
 
 
 class AllocationTests(unittest.TestCase):
+    @staticmethod
+    def released_seal(root, ledger, stage, spent):
+        plan = dispatch._plan(dict(stage=stage, total=10, spent_sec=0, n_target=48, max_workers=None),
+                              [[0, 10, 1]])
+        path = ledger / stage
+        path.mkdir()
+        dispatch.save(path / "admission.json", plan)
+        pin = publish_release(path, plan)
+        publish_single_shard_receipts(path, plan, pin, spent)
+        dispatch.save(path / "observed-wall.json", scheduler_result(20))
+        return suite.dispatcher_execution_context(
+            root, stage=stage, ledger_root=ledger, admission_pin=pin,
+            release_ok_sha256=dispatch.digest((path / "release.ok").read_bytes()), action="finish_stage")
+
     def test_stage2_seals_joint_decision_before_target_creation(self):
         stage = suite.STAGES[3]
+        cv = dict(mean_return_by_arm=dict.fromkeys(suite.PAIRED, 0.))
+        blob = pickle.dumps(dict(policy=dict(train=dict(cv=cv)), scores=[0.],
+                                 cal_sec=2., cs_cal_sec=0., cal_map_sec=0.))
+        read = Path.read_bytes
         for spent, n, width in ((98800, 48, 4), (99200, 32, 4), (99500, 0, 0)):
             with (self.subTest(spent=spent), tempfile.TemporaryDirectory() as d,
+                  tempfile.TemporaryDirectory() as ledger,
+                  patch.object(dispatch, "OUT", Path(d)), patch.object(dispatch, "LEDGER", Path(ledger)),
+                  self.released_seal(Path(d), Path(ledger), stage, spent),
                   patch.object(suite, "_barrier", return_value=dict(
                       n_target=48, spent_sec=0, sha256="training-and-calibration")),
-                  patch.object(suite, "_item_metadata", return_value=dict(digest="item", round_sec=2))):
+                  patch.object(Path, "read_bytes", lambda p: blob if p.suffix == ".pkl" else read(p)),
+                  patch.object(suite, "_item_metadata", return_value=dict(digest=sha256(blob).hexdigest(), round_sec=2))):
                 root = Path(d)
                 suite.finish_stage(root, stage, spent)
                 seal = suite._read_seal(root, stage)
@@ -1273,6 +1328,7 @@ class AllocationTests(unittest.TestCase):
                 for index, stage in enumerate(suite.STAGES[4:], 4):
                     with (self.subTest(stage=stage, full=full, spent=spent),
                           tempfile.TemporaryDirectory() as d,
+                          legacy_accounting(),
                           patch.object(dispatch, "LEDGER", Path(d)),
                           patch.object(dispatch, "OUT", Path(d))):
                         seal_predecessors(Path(d), suite.STAGES[:index], cumulative, n, width)
@@ -1405,6 +1461,7 @@ class AllocationTests(unittest.TestCase):
 
     def test_pool_spawns_with_registered_item_order(self):
         args = SimpleNamespace(stage=suite.STAGES[4], start=6, end=12, workers=2,
+                               admission="admission-pin", release_ok_sha256="release-pin",
                                shard_began=37., child_deadline_sec=18)
         with patch("multiprocessing.get_context") as context:
             dispatch.run_pool(args, dict(n_target=32, total=320))
@@ -1412,7 +1469,8 @@ class AllocationTests(unittest.TestCase):
         context.return_value.Pool.assert_called_once_with(
             2, initializer=dispatch._init_worker, initargs=(dispatch.os.getpid(), 37., 18))
         pool = context.return_value.Pool.return_value.__enter__.return_value
-        jobs = [(args.stage, *item) for item in suite.stage_items(args.stage, 32)[6:12]]
+        jobs = [(args.stage, *item, "admission-pin", "release-pin", (6, 12, 2))
+                for item in suite.stage_items(args.stage, 32)[6:12]]
         pool.starmap.assert_called_once_with(dispatch._run_item, jobs, chunksize=1)
 
 

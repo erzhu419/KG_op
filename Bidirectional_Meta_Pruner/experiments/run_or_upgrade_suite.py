@@ -9,6 +9,10 @@ import argparse
 import base64
 import zlib
 from collections import Counter
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
 import json
@@ -32,10 +36,12 @@ for _variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
 import highspy
 import numpy as np
 
+from experiments import or_upgrade_design as design
 from experiments.or_upgrade_design import (
-    BUDGET_SEC as LIMIT_SEC, GRAPHS, MIN_CAP_SEC, SCIP_GRAPHS, STAGES,
-    SUPERVISOR_SLACK_SEC, WORKER_CAP_LADDER, downstream_reserve_sec, stage_counts, stage_items,
-    target_workers, worker_cap_sec,
+    BUDGET_SEC as LIMIT_SEC, GRAPHS, MIN_CAP_SEC, RECOVERY_STAGE, SCIP_GRAPHS, STAGES,
+    SUPERVISOR_SLACK_SEC, TARGET_MAX_POOL_WORKERS, V2_IMPORTED_FIT_GRAPHS, V2_RECOVERY_GRAPH,
+    WORKER_CAP_LADDER, downstream_reserve_sec, stage_counts, stage_items, target_workers,
+    worker_cap_sec,
 )
 from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2
 from src.benchmarks import first_delivery_runner as fd
@@ -52,6 +58,15 @@ PAIRED = ("Cold", "Retrieval", "Screened-Whole", "UB-CRC-Grid")
 SMOKE_PYTHON = "/home/erzhu419/anaconda3/envs/p3-scip-py310/bin/python"
 SMOKE_SITE = Path(SMOKE_PYTHON).parents[1] / "lib/python3.10/site-packages"
 SMOKE_FILE = ROOT / "experiments/or_upgrade_micro_smoke_receipt.json"
+_TRAIN_FILES = {f"{i:03d}.{ext}" for i in range(60) for ext in ("json", "pkl")}
+CODE_FILES = (
+    "experiments/run_or_upgrade_suite.py", "src/benchmarks/first_delivery_runner.py",
+    "src/benchmarks/solver_backends.py", "experiments/or_upgrade_design.py",
+    "experiments/dispatch_or_upgrade_cluster.py", "experiments/OR_UPGRADE_PREREGISTRATION.md",
+    "src/benchmarks/public_or_topologies.py", "src/benchmarks/optionc_loose_lp_families.py",
+    "src/baselines/conformal_early_stopping.py", "src/stalactite/mcnf_localization.py",
+    "src/stalactite/or_upgrade.py",
+)
 
 
 def seed_for(family, split, i=0, micro=False):
@@ -73,25 +88,20 @@ def digest(obj):
     return sha256(_json(obj)).hexdigest()
 
 
-def _code_hash():
-    files = [Path(__file__), Path(fd.__file__), Path(sb.__file__),
-             ROOT / "experiments/or_upgrade_design.py",
-             ROOT / "experiments/dispatch_or_upgrade_cluster.py",
-             ROOT / "experiments/OR_UPGRADE_PREREGISTRATION.md"]
-    files.extend(ROOT / "src" / name for name in (
-        "benchmarks/public_or_topologies.py", "benchmarks/optionc_loose_lp_families.py",
-        "baselines/conformal_early_stopping.py", "stalactite/mcnf_localization.py",
-        "stalactite/or_upgrade.py"))
-    return sha256(b"".join(p.read_bytes() for p in files)).hexdigest()
+def _code_hash(root=ROOT):
+    """Hash either release in the frozen v2 order without importing parent code."""
+    return sha256(b"".join((root / name).read_bytes() for name in CODE_FILES)).hexdigest()
 
 
-def _save(path, data):
+def _save(path, data, *, before_publish=None):
     """Publish once. Concurrent or different writers cannot overwrite evidence."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent) as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
+        if before_publish is not None:
+            before_publish()
         try:
             os.link(f.name, path)
         except FileExistsError:
@@ -99,18 +109,147 @@ def _save(path, data):
                 raise ValueError(f"checkpoint conflict: {path}")
 
 
-def _read_seal(root, stage):
-    seal = json.loads((root / f"{stage}.json").read_bytes())
-    signature = seal.pop("sha256")
-    if digest(seal) != signature or seal["code"] != _code_hash() or seal["stage"] != stage:
+def _checked_record(raw):
+    record = json.loads(raw)
+    if not isinstance(record, dict) or record.get("sha256") != digest(
+            {k: v for k, v in record.items() if k != "sha256"}):
+        raise ValueError("invalid record digest")
+    return record
+
+
+def _read_seal(root, stage, *, raw=None):
+    seal = _checked_record((root / f"{stage}.json").read_bytes() if raw is None else raw)
+    if seal.get("code") != _code_hash() or seal.get("stage") != stage:
         raise ValueError(f"invalid stage seal: {stage}")
-    return dict(seal, sha256=signature)
+    return seal
+
+
+@dataclass(frozen=True)
+class _DispatcherCall:
+    operation: tuple[Path, str, str, str | None, int | None]
+    revalidate: Callable[[], None]
+    expected_spent_sec: int | None
+
+
+_dispatcher_call = ContextVar("dispatcher_call", default=None)
+_settlement_snapshot = ContextVar("settlement_snapshot", default=None)
+
+
+@contextmanager
+def dispatcher_execution_context(root, *, stage, ledger_root, admission_pin, release_ok_sha256,
+                                 action, shard=None, family=None, item_idx=None, expected_spent_sec=None):
+    """Bind one formal operation to the released batch and its physical allocation."""
+    from experiments import dispatch_or_upgrade_cluster as dispatch
+    resolved = root.resolve()
+    if resolved != dispatch.OUT or resolved.is_relative_to(dispatch.V2_REMOTE.resolve()):
+        raise ValueError("formal execution requires the dispatcher child output root")
+    if (ledger_root.resolve() != dispatch.LEDGER or stage not in (*STAGES, RECOVERY_STAGE)
+            or action not in ("run_item", "finish_stage")):
+        raise ValueError("invalid dispatcher ledger, stage or action")
+    directory = ledger_root / stage
+    admission = directory / "admission.json"
+    if directory.is_symlink() or admission.is_symlink() or not admission.is_file():
+        raise ValueError("missing dispatcher admission")
+    raw = admission.read_bytes()
+    plan = dispatch._parse_observations(raw)
+    if (dispatch.digest(raw) != admission_pin or plan.get("stage") != stage
+            or type(plan.get("n_target")) is not int or plan["n_target"] not in (32, 48)
+            or plan.get("total") != design.dispatch_stage_count(stage, plan["n_target"])):
+        raise ValueError("invalid dispatcher admission")
+    dispatch._partition(plan["total"], plan.get("geometry"))
+    release = dispatch._release_bytes(directory, plan, admission_pin)
+    if dispatch.digest(release) != release_ok_sha256:
+        raise ValueError("changed dispatcher release")
+    if action == "run_item":
+        if expected_spent_sec is not None:
+            raise ValueError("only dispatcher settlement binds expenditure")
+        # A caller-owned list must not redirect later checks to another shard.
+        if isinstance(shard, list):
+            shard = tuple(shard)
+
+        def revalidate():
+            dispatch._check_item_allocation(directory, plan, shard, family, item_idx)
+
+        revalidate()
+    else:
+        path = directory / "observed-wall.json"
+
+        def observations():
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("missing final dispatcher observations")
+            # Only the exclusive ledger owner has an immutable high-water snapshot.
+            active = _settlement_snapshot.get()
+            if not active or active[0] != directory:
+                return path.read_bytes()
+            _, snapshot, version = active
+            current = path.stat()
+            if (version is None or not os.path.samestat(current, version)
+                    or current.st_ctime_ns != version.st_ctime_ns):
+                raise ValueError("dispatcher observations changed during settlement")
+            return snapshot
+
+        observed = observations()
+        reports = dispatch._observations(plan, dispatch._parse_observations(observed), stored=True)
+        starts = {str(a) for a, _, _ in plan["geometry"]}
+        if (set(reports) != starts
+                or any(r["final"] is not True or r["exit_code"] != 0 for r in reports.values())):
+            raise ValueError("dispatcher requires final successful observations for every shard")
+        if expected_spent_sec is None:
+            expected_spent_sec = dispatch._settled_spend(directory, plan, observed)
+        if type(expected_spent_sec) is not int:
+            raise ValueError("invalid dispatcher expenditure")
+
+        def revalidate():
+            if (admission.is_symlink() or admission.read_bytes() != raw
+                    or dispatch._release_bytes(directory, plan, admission_pin) != release
+                    or observations() != observed
+                    or dispatch._settled_spend(directory, plan, observed) != expected_spent_sec):
+                raise ValueError("dispatcher expenditure or settlement evidence changed")
+
+    operation = (resolved, stage, action, family, item_idx)
+    token = _dispatcher_call.set(_DispatcherCall(operation, revalidate, expected_spent_sec))
+    try:
+        yield
+    finally:
+        _dispatcher_call.reset(token)
+
+
+def _require_execution(root, stage, micro, action, family=None, item_idx=None):
+    if micro is True:
+        return
+    call = _dispatcher_call.get()
+    if (micro is not False or call is None or (action == "run_item" and type(item_idx) is not int)
+            or call.operation != (root.resolve(), stage, action, family, item_idx)):
+        raise ValueError("formal execution requires dispatcher authorization")
+    if stage != RECOVERY_STAGE and stage not in STAGES[2:]:
+        raise ValueError("original Stage 1 is permanently retired")
+    return call
+
+
+def _require_physical_recovery(root):
+    """A logical seal may exist even if the isolated training replay failed."""
+    manifest = root / "v2_import_manifest.json"
+    path = root.parent / "ledger" / RECOVERY_STAGE / "settlement.json"
+    if not path.is_file() or path.is_symlink() or not manifest.is_file():
+        raise ValueError("missing physical Sioux recovery settlement or import manifest")
+    raw = (root / "stage1-fit.json").read_bytes()
+    fit = _read_seal(root, STAGES[1], raw=raw)
+    record = json.loads(path.read_bytes())
+    if (not isinstance(record, dict) or record.get("stage") != RECOVERY_STAGE
+            or record.get("logical_stage") != STAGES[1] or fit.get("micro") is not False
+            or record.get("seal") != sha256(raw).hexdigest()
+            or record.get("spent_sec") != fit["spent_sec"] or record.get("n_target") != fit["n_target"]
+            or fit.get("import_manifest_sha256") != _checked_record(manifest.read_bytes())["sha256"]):
+        raise ValueError("unbound physical Sioux recovery settlement")
+    return fit
 
 
 def _barrier(root, stage, micro):
     if stage == STAGES[0]:
         return dict(sha256=_code_hash(), n_target=4 if micro else 48, spent_sec=0.)
-    seal = _read_seal(root, STAGES[STAGES.index(stage) - 1])
+    previous = STAGES[STAGES.index(stage) - 1]
+    fit = _require_physical_recovery(root) if not micro and stage in STAGES[2:] else None
+    seal = fit if fit is not None and previous == STAGES[1] else _read_seal(root, previous)
     if seal["micro"] != micro or not seal["n_target"] or seal["spent_sec"] >= LIMIT_SEC:
         raise ValueError("closed release or compute gate")
     return seal
@@ -124,13 +263,52 @@ def _path(root, stage, g, i):
     return root / stage / _key(g, i)
 
 
-def _load(root, stage, g, i=0):
-    seal = _read_seal(root, stage)
-    data = _path(root, stage, g, i).with_suffix(".pkl").read_bytes()
-    if sha256(data).hexdigest() != seal["items"][_key(g, i)]:
+def _verify_fit_manifest_for_graph(root, g):
+    """Validate the logical chain using only seals and the import manifest."""
+    seal = _read_seal(root, STAGES[1])
+    if seal.get("micro") is True:
+        if (g != GRAPHS[0] or seal.get("n_target") != 4 or set(seal["items"]) != {_key(g, 0)}
+                or "import_manifest_sha256" in seal or (root / "v2_import_manifest.json").exists()):
+            raise ValueError("invalid smoke fit")
+        return seal, None
+    if seal.get("micro") is not False or g not in GRAPHS:
+        raise ValueError("invalid formal fit")
+    manifest, train = _recovery_metadata(root)
+    if seal.get("parent") != train["sha256"]:
+        raise ValueError("unbound recovered fit")
+    _verify_imported_fit_metadata(seal, manifest)
+    return seal, manifest["imported_fit_graphs"].get(g)
+
+
+def _read_payload(path, expected, *witnesses):
+    data = path.with_suffix(".pkl").read_bytes()
+    payload_hash = sha256(data).hexdigest()
+    if payload_hash != expected or any(payload_hash != pin for pin in witnesses):
         raise ValueError("checkpoint digest mismatch")
     # Trusted run-owned payloads only, including the fitted PyTorch modules.
     return pickle.loads(data)
+
+
+def _read_fit(root, g, seal, pins):
+    witnesses = () if pins is None else (pins["pkl_sha256"], design.V2_FIT_WITNESS[g]["pkl_sha256"])
+    return _read_payload(_path(root, STAGES[1], g, 0), seal["items"][_key(g, 0)], *witnesses)
+
+
+def _load(root, stage, g, i=0):
+    if stage == STAGES[1]:
+        if i != 0:
+            raise ValueError("invalid fit index")
+        return _read_fit(root, g, *_verify_fit_manifest_for_graph(root, g))
+    seal = _read_seal(root, stage)
+    return _read_payload(_path(root, stage, g, i), seal["items"][_key(g, i)])
+
+
+def _load_model(root, g):
+    """Charge only this model's read, digest verification and deserialization."""
+    seal, pins = _verify_fit_manifest_for_graph(root, g)
+    start = time.monotonic()
+    bundle = _read_fit(root, g, seal, pins)["model"]
+    return bundle, time.monotonic() - start
 
 
 def _recover(row, family, split, i, micro):
@@ -161,9 +339,7 @@ def _train(root, g, micro):
 def _cal_row(root, g, i, micro):
     inst = _instance(g, "cal", i, micro)
     row = fd.make_reference(inst, inst.seed)
-    start = time.monotonic()
-    bundle = _load(root, STAGES[1], g)["model"]
-    load_sec = time.monotonic() - start
+    bundle, load_sec = _load_model(root, g)
     start = time.monotonic()
     row = fd.calibration_row(dict(row, inst=inst), bundle)
     row.pop("inst")
@@ -234,7 +410,7 @@ def selector_seal(train, preprobe=None):
     return dict(payload, sha256=digest(payload))
 
 
-def _calibrate(root, g, micro):
+def _calibrate(root, g, micro, *, before_publish=None):
     size = 6 if micro else 59
     fit = _load(root, STAGES[1], g)
     train = fit["train"]
@@ -256,7 +432,7 @@ def _calibrate(root, g, micro):
                  ub_grid_idx=plans["UB-CRC-Grid"]["cutoff_idx"])
     decision = selector_seal(train, facts)
     # Publish the actual incremental decision before any formal probe runs.
-    _save(root / "decisions" / f"{g}.json", _json(decision))
+    _save(root / "decisions" / f"{g}.json", _json(decision), before_publish=before_publish)
     for order in ("Whole", "Partial", "Screened-Whole", "DeferDF", "UB-CRC-Probed"):
         plans[order] = fd.calibrate(rows, order, lambda i, j: fd.probe_row(rows[i], j))
     scores = [r["cs_score"] for r in rows]
@@ -352,9 +528,8 @@ def _target(root, g, i, micro, scip):
         extra = dict(pyscipopt=pyscipopt.__version__)
     else:
         cal = _load(root, STAGES[3], g)
-        t = time.monotonic()
-        bundle = _load(root, STAGES[1], g)["model"]
-        extra = dict(load_sec=time.monotonic() - t)
+        bundle, load_sec = _load_model(root, g)
+        extra = dict(load_sec=load_sec)
         for a in order:
             cutoff = cal["plans"].get(a, {}).get("cutoff_idx")
             runs[a] = fd.online_run(inst, a, bundle, inst.seed, cutoff, kappa=cal["kappa"])
@@ -533,7 +708,7 @@ def _project_round(cal, paired):
             + (2 * sum(cv["mean_return_by_arm"][a] for a in PAIRED) + model_time if paired else 0.))
 
 
-def _compute(root, stage, g, i, n, micro):
+def _compute(root, stage, g, i, n, micro, *, before_publish=None):
     if stage == STAGES[0]:
         inst = _instance(g, "train", i, micro)
         return fd.make_reference(inst, inst.seed, training=True)
@@ -542,7 +717,7 @@ def _compute(root, stage, g, i, n, micro):
     if stage == STAGES[2]:
         return _cal_row(root, g, i, micro)
     if stage == STAGES[3]:
-        return _calibrate(root, g, micro)
+        return _calibrate(root, g, micro, before_publish=before_publish)
     if stage in STAGES[4:6]:
         return _target(root, g, i, micro, stage == STAGES[5])
     return _aggregate(root, n, micro)
@@ -556,21 +731,368 @@ def _file_digest(path):
     return check.hexdigest()
 
 
-def _item_metadata(path, prev, stage, g, i):
-    info = json.loads(path.with_suffix(".json").read_bytes())
-    if (info["parent"] != prev["sha256"] or info["stage"] != stage or info["key"] != _key(g, i)
-            or info["digest"] != _file_digest(path.with_suffix(".pkl"))):
+def _check_item(info, parents, stage, g, i, payload_hash):
+    if (not isinstance(info, dict) or info.get("parent") not in parents
+            or info.get("stage") != stage or info.get("key") != _key(g, i)
+            or info.get("digest") != payload_hash):
         raise ValueError("corrupt or stale item")
-    for rel, expected in info.get("artifacts", {}).items():
+    folds = f"stage1-fit/{g}/000.folds"
+    required = {STAGES[1]: {folds, f"before_cal/{g}.json"},
+                STAGES[3]: {f"decisions/{g}.json"}, STAGES[-1]: {"report.json"}}
+    artifacts = info.get("artifacts", {})
+    if (not isinstance(artifacts, dict) or set(artifacts) != required.get(stage, set())
+            or (stage == STAGES[1] and info.get("folds_sha256") != artifacts[folds])):
+        raise ValueError("incorrect required stage artifacts")
+    return artifacts
+
+
+def _item_metadata(path, prev, stage, g, i, *, allowed_parents=None):
+    info = json.loads(path.with_suffix(".json").read_bytes())
+    parents = {prev["sha256"]} if allowed_parents is None else allowed_parents
+    artifacts = _check_item(info, parents, stage, g, i, _file_digest(path.with_suffix(".pkl")))
+    for rel, expected in artifacts.items():
         if _file_digest(path.parents[2] / rel) != expected:
             raise ValueError("corrupt stage artifact")
     return info
 
 
+def _entry_names(directory, *, files_only=False):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"expected a real directory: {directory}")
+    entries = set()
+    for path in directory.iterdir():
+        if path.is_symlink() or not (path.is_file() or (not files_only and path.is_dir())):
+            raise ValueError(f"unexpected evidence type: {path}")
+        entries.add(path.name)
+    return entries
+
+
+def _check_parent_train(seal):
+    keys = {_key(g, i) for g, i in stage_items(STAGES[0])}
+    if (seal.get("stage") != STAGES[0] or seal.get("micro") is not False
+            or seal.get("n_target") != 48 or seal.get("spent_sec") != design.V2_EXPECTED_TRAIN_SPENT_SEC
+            or seal.get("parent") != design.V2_CODE_HASH or seal.get("code") != design.V2_CODE_HASH
+            or not isinstance(seal.get("items"), dict) or set(seal["items"]) != keys
+            or not isinstance(seal.get("telemetry"), dict) or set(seal["telemetry"]) != keys
+            or seal.get("sha256") != design.V2_TRAIN_SEAL_INTERNAL_SHA256):
+        raise ValueError("invalid v2 training seal")
+
+
+def _verify_v2_train(src, seal):
+    if _entry_names(src / STAGES[0]) != set(GRAPHS):
+        raise ValueError("incomplete v2 training graphs")
+    claims = {f"{i:03d}.claim" for i in range(60)}
+    for g in GRAPHS:
+        names = _entry_names(src / STAGES[0] / g, files_only=True)
+        if not _TRAIN_FILES <= names <= _TRAIN_FILES | claims:
+            raise ValueError(f"unexpected v2 training inventory for {g}")
+    for g, i in stage_items(STAGES[0]):
+        path, key = _path(src, STAGES[0], g, i), _key(g, i)
+        raw = path.with_suffix(".json").read_bytes()
+        data = path.with_suffix(".pkl").read_bytes()
+        info = json.loads(raw)
+        _check_item(info, {design.V2_CODE_HASH}, STAGES[0], g, i, sha256(data).hexdigest())
+        if (info["digest"] != seal["items"][key] or digest(info) != seal["telemetry"][key]
+                or _json(info) != raw):
+            raise ValueError(f"v2 training evidence changed at {key}")
+        row = pickle.loads(data)
+        if (not isinstance(row, dict)
+                or row.get("instance_sha256") != sb.instance_sha256(_instance(g, "train", i, False))
+                or row.get("solver_seed") != seed_for(g, "train", i, False)):
+            raise ValueError(f"wrong v2 training reference at {key}")
+
+
+def _validate_fit_claim(data, expected_host, expected_parent):
+    host, stamp, parent = data.decode("ascii").split()
+    timestamp = float(stamp)
+    if (host != expected_host or not math.isfinite(timestamp) or timestamp <= 0
+            or parent != expected_parent):
+        raise ValueError("invalid fit claim")
+
+
+def _check_fit_claim(data, voucher, g):
+    index = GRAPHS.index(g)
+    tasks = voucher["scheduler_attestation_summary"]["tasks"]
+    nodes = [task["node"] for task in tasks.values()
+             if task["stage"] == STAGES[1] and task["start"] <= index < task["end"]]
+    if len(nodes) != 1:
+        raise ValueError(f"incorrect v2 fit claim for {g}")
+    _validate_fit_claim(data, nodes[0], design.V2_TRAIN_SEAL_INTERNAL_SHA256)
+    return nodes[0]
+
+
+def _claim_evidence(data):
+    claim_hash = sha256(data).hexdigest()
+    if claim_hash != design.V2_SIOUX_CLAIM_SHA256:
+        raise ValueError("v2 Sioux claim changed since the witness")
+    return dict(graph=V2_RECOVERY_GRAPH, completed=False, claim_sha256=claim_hash,
+                claim_text=data.decode("ascii"), claim_bytes_b64=base64.b64encode(data).decode("ascii"))
+
+
+def _sioux_evidence(src, voucher):
+    directory = src / STAGES[1] / V2_RECOVERY_GRAPH
+    if _entry_names(directory, files_only=True) != {"000.claim"}:
+        raise ValueError("expected only the witnessed v2 Sioux claim")
+    data = (directory / "000.claim").read_bytes()
+    _check_fit_claim(data, voucher, V2_RECOVERY_GRAPH)
+    return _claim_evidence(data)
+
+
+def _v2_fit_paths(g):
+    base = Path(STAGES[1]) / g
+    files = {ext: base / f"000.{ext}" for ext in ("pkl", "folds", "json")}
+    files["before_cal"] = Path("before_cal") / f"{g}.json"
+    return files
+
+
+def _verify_v2_fit(src, voucher, g):
+    files = _v2_fit_paths(g)
+    base = Path(STAGES[1]) / g
+    files["claim"] = base / "000.claim"
+    if _entry_names(src / base, files_only=True) != {p.name for p in files.values() if p.parent == base}:
+        raise ValueError(f"incomplete or contradictory v2 fit for {g}")
+    data = {key: (src / rel).read_bytes() for key, rel in files.items()}
+    hashes = {f"{key}_sha256": sha256(raw).hexdigest() for key, raw in data.items()}
+    # v2 has no fit settlement. Bind even the metadata itself to the pre-edit witness.
+    if hashes != design.V2_FIT_WITNESS[g]:
+        raise ValueError(f"v2 fit differs from independent witness for {g}")
+    info = json.loads(data["json"])
+    artifacts = _check_item(info, {design.V2_TRAIN_SEAL_INTERNAL_SHA256}, STAGES[1], g, 0,
+                            hashes["pkl_sha256"])
+    if (info.get("host") != _check_fit_claim(data["claim"], voucher, g)
+            or any(artifacts[str(files[k])] != hashes[f"{k}_sha256"] for k in ("folds", "before_cal"))):
+        raise ValueError(f"invalid v2 fit artifacts for {g}")
+    fit = pickle.loads(data["pkl"])
+    before = json.loads(data["before_cal"])
+    if (fit.get("folds_sha256") != info["folds_sha256"] or before != fit.get("before_cal")
+            or before != _replay_folds(fit, data["folds"], g, False)
+            or len(before["choices"]) != 24 or before["preprobe"] is not None):
+        raise ValueError(f"v2 fit replay mismatch for {g}")
+    return dict(hashes, telemetry_sha256=digest(info))
+
+
+def _train_origin(manifest):
+    return dict(manifest_sha256=manifest["sha256"],
+                v2_seal_raw_sha256=design.V2_TRAIN_SEAL_RAW_SHA256,
+                v2_seal_internal_sha256=design.V2_TRAIN_SEAL_INTERNAL_SHA256)
+
+
+def _import_payloads(manifest, train):
+    """Yield fixed relative paths and the raw digests verified in the read-only pass."""
+    for g, i in stage_items(STAGES[0]):
+        key = _key(g, i)
+        base = Path(STAGES[0]) / key
+        yield base.with_suffix(".pkl"), train["items"][key]
+        # The parent training metadata was required to use canonical JSON.
+        yield base.with_suffix(".json"), train["telemetry"][key]
+    for g in V2_IMPORTED_FIT_GRAPHS:
+        for field, rel in _v2_fit_paths(g).items():
+            yield rel, manifest["imported_fit_graphs"][g][f"{field}_sha256"]
+
+
+def verify_v2_import_readonly(v2_out, voucher_bytes, dst_out, child_release_pin):
+    """Prove the full inheritance before publishing even the budget transfer."""
+    from experiments.dispatch_or_upgrade_cluster import _check_publication
+
+    src, dst = v2_out.resolve(), dst_out.resolve()
+    if (dst.is_relative_to(src.parent) or src.is_relative_to(dst.parent)
+            or v2_out.is_symlink() or dst_out.is_symlink()):
+        raise ValueError("unsafe or overlapping evidence trees")
+    _recovery_inventory(dst, complete=False, partial=True)
+    voucher = _checked_record(voucher_bytes)
+    code = _code_hash()
+    if (voucher.get("schema") != "or_upgrade_v2_termination_voucher_v1"
+            or voucher.get("parent_retired") is not True
+            or voucher.get("parent_root") != str(src.parent) or voucher.get("child_root") != str(dst.parent)
+            or voucher.get("parent_commit") != design.V2_PARENT_COMMIT
+            or voucher.get("parent_release_sha256") != design.V2_RELEASE_SHA256
+            or voucher.get("parent_code_hash") != design.V2_CODE_HASH
+            or voucher.get("child_release_sha256") != child_release_pin
+            or voucher.get("child_code_hash") != code
+            or voucher.get("witness_snapshot_sha256") != design.V2_FORENSIC_WITNESS_SHA256
+            or voucher.get("carried_spent_sec") != design.V2_EXPECTED_CARRIED_SPENT_SEC):
+        raise ValueError("unbound v2 termination voucher")
+    if (_entry_names(src) != {STAGES[0], "stage1-train.json", STAGES[1], "before_cal"}
+            or _entry_names(src / "before_cal", files_only=True) != {f"{g}.json" for g in V2_IMPORTED_FIT_GRAPHS}
+            or _entry_names(src / STAGES[1]) != set(GRAPHS)):
+        raise ValueError("incomplete or non-training v2 output")
+    evidence = _sioux_evidence(src, voucher)
+    raw = (src / "stage1-train.json").read_bytes()
+    if sha256(raw).hexdigest() != design.V2_TRAIN_SEAL_RAW_SHA256:
+        raise ValueError("changed v2 training seal bytes")
+    train = _checked_record(raw)
+    _check_parent_train(train)
+    _verify_v2_train(src, train)
+    fits = {g: _verify_v2_fit(src, voucher, g) for g in V2_IMPORTED_FIT_GRAPHS}
+    manifest = dict(schema="or_upgrade_v2_import_manifest_v1",
+                    parent_release_sha256=design.V2_RELEASE_SHA256, parent_code_hash=design.V2_CODE_HASH,
+                    child_release_sha256=child_release_pin, child_code_hash=code,
+                    termination_voucher_sha256=sha256(voucher_bytes).hexdigest(),
+                    v2_train_seal_raw_sha256=design.V2_TRAIN_SEAL_RAW_SHA256,
+                    v2_train_seal_internal_sha256=train["sha256"], train_items=train["items"],
+                    imported_fit_graphs=fits, recovery_graph_evidence=evidence,
+                    downstream_absent_verified=True)
+    manifest["sha256"] = digest(manifest)
+    del train["sha256"]
+    train.update(parent=manifest["sha256"], code=code, imported_from_v2=_train_origin(manifest))
+    train["sha256"] = digest(train)
+    for rel, expected in _import_payloads(manifest, train):
+        path = dst / rel
+        if path.exists() and _file_digest(path) != expected:
+            raise ValueError(f"conflicting child payload at {rel}")
+    _check_publication(dst / "v2_import_manifest.json", _json(manifest))
+    _check_publication(dst / "stage1-train.json", _json(train))
+    return manifest, train
+
+
+def _check_payload_publication(path, data=None):
+    """Validate both names without changing the tree during import preflight."""
+    partial = path.with_name(path.name + ".partial")
+    if path.is_symlink() or partial.is_symlink():
+        raise ValueError("linked payload publication")
+    published = path.exists()
+    if published:
+        current = path.read_bytes()
+        if data is not None and current != data:
+            raise ValueError(f"conflicting child payload at {path}")
+        if partial.exists() and partial.read_bytes() != current:
+            raise ValueError(f"conflicting partial payload at {path}")
+    elif partial.exists():
+        raise ValueError("interrupted incomplete payload publication")
+    return partial, published
+
+
+def _save_idempotent(path, data):
+    """Publish a verified import payload under both dispatcher locks."""
+    partial, published = _check_payload_publication(path, data)
+    if published:
+        if partial.exists():
+            partial.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with partial.open("xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.link(partial, path)
+    partial.unlink()
+
+
+def _commit_v2_import(v2_out, dst_out, verified):
+    """Under both dispatcher locks, copy only the bytes proved by the first pass."""
+    from experiments.dispatch_or_upgrade_cluster import _save_idempotent as save_record
+
+    manifest, train = verified
+    for rel, expected in _import_payloads(manifest, train):
+        data = (v2_out / rel).read_bytes()
+        if sha256(data).hexdigest() != expected:
+            raise ValueError(f"v2 payload changed during import at {rel}")
+        _save_idempotent(dst_out / rel, data)
+    save_record(dst_out / "v2_import_manifest.json", _json(manifest))
+    save_record(dst_out / "stage1-train.json", _json(train))
+
+
+def _recovery_metadata(root):
+    if root.is_symlink() or any(p.is_symlink() or not p.is_file() or p.with_suffix(".partial").exists()
+                                for p in (root / "v2_import_manifest.json", root / "stage1-train.json")):
+        raise ValueError("missing, linked or incomplete recovery inputs")
+    manifest = _checked_record((root / "v2_import_manifest.json").read_bytes())
+    train = _read_seal(root, STAGES[0])
+    evidence = manifest.get("recovery_graph_evidence")
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("claim_text"), str):
+        raise ValueError("missing Sioux evidence")
+    fits = manifest.get("imported_fit_graphs")
+    if (manifest.get("schema") != "or_upgrade_v2_import_manifest_v1"
+            or evidence != _claim_evidence(evidence["claim_text"].encode("ascii"))
+            or manifest.get("child_code_hash") != train["code"]
+            or manifest.get("parent_release_sha256") != design.V2_RELEASE_SHA256
+            or manifest.get("parent_code_hash") != design.V2_CODE_HASH
+            or manifest.get("v2_train_seal_raw_sha256") != design.V2_TRAIN_SEAL_RAW_SHA256
+            or manifest.get("v2_train_seal_internal_sha256") != design.V2_TRAIN_SEAL_INTERNAL_SHA256
+            or manifest.get("downstream_absent_verified") is not True
+            or not isinstance(fits, dict) or set(fits) != set(V2_IMPORTED_FIT_GRAPHS)
+            or manifest.get("train_items") != train.get("items")
+            or train.get("parent") != manifest["sha256"]
+            or train.get("imported_from_v2") != _train_origin(manifest)):
+        raise ValueError("broken v2 import chain")
+    for g, pins in fits.items():
+        if (not isinstance(pins, dict) or not isinstance(pins.get("telemetry_sha256"), str)
+                or pins != dict(design.V2_FIT_WITNESS[g], telemetry_sha256=pins["telemetry_sha256"])):
+            raise ValueError(f"changed v2 fit witness or telemetry for {g}")
+    # Neither a rewritten logical seal nor a rehashed manifest may change v2 telemetry.
+    original = {k: v for k, v in train.items() if k not in ("sha256", "imported_from_v2")}
+    original.update(code=design.V2_CODE_HASH, parent=design.V2_CODE_HASH)
+    original["sha256"] = digest(original)
+    _check_parent_train(original)
+    return manifest, train
+
+
+def _recovery_inputs(root):
+    manifest, train = _recovery_metadata(root)
+    for g, pins in manifest["imported_fit_graphs"].items():
+        raw = _path(root, STAGES[1], g, 0).with_suffix(".json").read_bytes()
+        if (sha256(raw).hexdigest() != pins["json_sha256"]
+                or digest(json.loads(raw)) != pins["telemetry_sha256"]):
+            raise ValueError(f"changed v2 fit witness or telemetry for {g}")
+    return manifest, train
+
+
+def _recovery_inventory(root, *, complete, partial=False):
+    """Only an interrupted import may contain a subset of the expected child paths."""
+    if partial and not root.exists():
+        return
+
+    def check(path, expected, *, files_only=False):
+        present = _entry_names(path, files_only=files_only)
+        if partial and files_only:
+            # Only the locked copy pass may remove an identical post-link partial.
+            for name in present - expected:
+                payload = name.removesuffix(".partial")
+                if payload in expected:
+                    _check_payload_publication(path / payload)
+                    present.remove(name)
+        if present - expected or (not partial and present != expected):
+            raise ValueError(f"unexpected or incomplete recovery tree at {path}")
+        return present
+
+    top = {STAGES[0], STAGES[1], "stage1-train.json", "v2_import_manifest.json", "before_cal"}
+    if partial:
+        # Both partial files must pass _check_publication before any retry writes.
+        top.update({"stage1-train.partial", "v2_import_manifest.partial"})
+    if complete and (root / "stage1-fit.json").exists():
+        top.add("stage1-fit.json")  # idempotent seal publication
+    entries = check(root, top)
+    graphs = set(GRAPHS if complete else V2_IMPORTED_FIT_GRAPHS)
+    if "before_cal" in entries:
+        check(root / "before_cal", {f"{g}.json" for g in graphs}, files_only=True)
+    if STAGES[0] in entries:
+        for g in check(root / STAGES[0], set(GRAPHS)):
+            check(root / STAGES[0] / g, _TRAIN_FILES, files_only=True)
+    if STAGES[1] in entries:
+        for g in check(root / STAGES[1], graphs):
+            files = {"000.pkl", "000.json", "000.folds"}
+            if g == V2_RECOVERY_GRAPH:
+                files.add("000.claim")
+            check(root / STAGES[1] / g, files, files_only=True)
+
+
 def run_item(root: Path, stage: str, family: str, item_idx: int, *, micro=False):
-    prev = _barrier(root, stage, micro)
-    if (family, item_idx) not in stage_items(stage, prev["n_target"], micro=micro):
-        raise ValueError("unregistered release item")
+    call = _require_execution(root, stage, micro, "run_item", family, item_idx)
+    check_active = call.revalidate if call else None
+    if check_active:
+        check_active()  # Reject an expired context before creating a durable claim.
+    if stage == RECOVERY_STAGE:
+        if micro or type(item_idx) is not int or (family, item_idx) != (V2_RECOVERY_GRAPH, 0):
+            raise ValueError("only the formal Sioux fit may be recovered")
+        _, prev = _recovery_inputs(root)
+        _recovery_inventory(root, complete=False)
+        stage = STAGES[1]
+    else:
+        if stage in STAGES[:2] and (root / "v2_import_manifest.json").exists():
+            raise ValueError("cannot rerun inherited Stage 1")
+        prev = _barrier(root, stage, micro)
+        if (family, item_idx) not in stage_items(stage, prev["n_target"], micro=micro):
+            raise ValueError("unregistered release item")
     path = _path(root, stage, family, item_idx)
     if path.with_suffix(".json").exists():
         return _item_metadata(path, prev, stage, family, item_idx)
@@ -582,12 +1104,15 @@ def run_item(root: Path, stage: str, family: str, item_idx: int, *, micro=False)
     with path.with_suffix(".claim").open("x") as f:
         f.write(f"{socket.gethostname()} {time.time()} {prev['sha256']}")
     try:
-        product = _compute(root, stage, family, item_idx, prev["n_target"], micro)
+        if check_active:
+            check_active()
+        product = _compute(root, stage, family, item_idx, prev["n_target"], micro,
+                           before_publish=check_active)
         info = dict(parent=prev["sha256"], key=_key(family, item_idx), stage=stage,
                     host=socket.gethostname(), python=platform.python_version(),
                     highs=highspy.Highs().version(), numpy=np.__version__)
         def artifact(file, data):
-            _save(file, data)
+            _save(file, data, before_publish=check_active)
             info.setdefault("artifacts", {})[str(file.relative_to(root))] = sha256(data).hexdigest()
 
         if stage == STAGES[1]:
@@ -604,53 +1129,175 @@ def run_item(root: Path, stage: str, family: str, item_idx: int, *, micro=False)
         if stage == STAGES[-1]:
             artifact(root / "report.json", _json(product))
         data = pickle.dumps(product, protocol=5)
-        _save(path.with_suffix(".pkl"), data)
+        _save(path.with_suffix(".pkl"), data, before_publish=check_active)
         info.update(digest=sha256(data).hexdigest(), wall_sec=time.monotonic() - start,
                     cpu_sec=time.process_time() - cpu)
-        _save(path.with_suffix(".json"), _json(info))
+        _save(path.with_suffix(".json"), _json(info), before_publish=check_active)
         return info
     except Exception as exc:
         _save(path.with_suffix(".failure"), _json(dict(error=repr(exc), wall_sec=time.monotonic() - start)))
         raise
 
 
+def _recovery_fit_item(path, prev, g, manifest):
+    if g == V2_RECOVERY_GRAPH:
+        info = _item_metadata(path, prev, STAGES[1], g, 0)
+        _validate_fit_claim(path.with_suffix(".claim").read_bytes(), info.get("host"), prev["sha256"])
+        return info
+    info = _item_metadata(path, prev, STAGES[1], g, 0,
+                          allowed_parents={manifest["v2_train_seal_internal_sha256"]})
+    expected = manifest["imported_fit_graphs"][g]
+    if (_file_digest(path.with_suffix(".json")) != expected["json_sha256"]
+            or info["digest"] != expected["pkl_sha256"] or digest(info) != expected["telemetry_sha256"]
+            or info["folds_sha256"] != expected["folds_sha256"]
+            or info["artifacts"][f"before_cal/{g}.json"] != expected["before_cal_sha256"]):
+        raise ValueError(f"inherited fit changed for {g}")
+    return info
+
+
+def _verify_imported_fit_metadata(seal, manifest):
+    keys = {_key(g, 0) for g in GRAPHS}
+    if (seal.get("import_manifest_sha256") != manifest["sha256"]
+            or any(not isinstance(seal.get(k), dict) or set(seal[k]) != keys for k in ("items", "telemetry"))):
+        raise ValueError("incomplete or unbound recovered fit")
+    for g, pins in manifest["imported_fit_graphs"].items():
+        key = _key(g, 0)
+        if (seal["items"][key] != pins["pkl_sha256"]
+                or seal["telemetry"][key] != pins["telemetry_sha256"]):
+            raise ValueError(f"unwitnessed logical fit for {g}")
+
+
+def _verify_imported_fit_seal(root, seal, manifest):
+    """Full physical audit at the successor barrier, outside model-load timing."""
+    _verify_imported_fit_metadata(seal, manifest)
+    for g, pins in manifest["imported_fit_graphs"].items():
+        for field, rel in _v2_fit_paths(g).items():
+            if _file_digest(root / rel) != pins[f"{field}_sha256"]:
+                raise ValueError(f"unwitnessed imported fit artifact at {rel}")
+
+
+def _gate_telemetry(spent, n, caps):
+    # The scheduler has no live geometry at this barrier. Record the full-width
+    # caps assuming every earlier pool consumes its entire reservation.
+    thresholds = {}
+    for width in WORKER_CAP_LADDER:
+        if width <= TARGET_MAX_POOL_WORKERS:
+            workers = 2 * width + 1
+            thresholds[str(width)] = dict(max_projected_sec=LIMIT_SEC - SUPERVISOR_SLACK_SEC * workers,
+                                          min_remaining_sec=MIN_CAP_SEC * workers)
+    budgets, cumulative = {}, spent
+    for stage, workers in caps.items():
+        total = stage_counts(n)[stage]
+        reserve = downstream_reserve_sec(stage, n, caps)
+        cap = worker_cap_sec(cumulative, total, total, workers, reserve_sec=reserve, pool_workers=workers)
+        budgets[stage] = dict(workers=workers, downstream_reserve_sec=reserve,
+                              cap_sec=cap, net_sec=cap - SUPERVISOR_SLACK_SEC)
+        cumulative += workers * cap
+    return dict(remaining_budget_sec=LIMIT_SEC - spent, max_pool_workers=TARGET_MAX_POOL_WORKERS,
+                gate_thresholds=thresholds, target_budget_at_full_caps=budgets)
+
+
+def _verified_round(path, info, g):
+    """Check the exact bytes used to reconstruct this graph's gate contribution."""
+    data = path.with_suffix(".pkl").read_bytes()
+    if sha256(data).hexdigest() != info["digest"]:
+        raise ValueError(f"calibration product changed for {g}")
+    recomputed = _project_round(pickle.loads(data), g in SCIP_GRAPHS)
+    if (not math.isfinite(recomputed) or recomputed <= 0
+            or type(info.get("round_sec")) not in (int, float) or info["round_sec"] != recomputed):
+        raise ValueError(f"invalid calibration round_sec for {g}")
+    return recomputed
+
+
 def finish_stage(root: Path, stage: str, spent_sec: float, *, micro=False):
-    prev = _barrier(root, stage, micro)
+    call = _require_execution(root, stage, micro, "finish_stage")
+    if call:
+        if type(spent_sec) is not int or spent_sec != call.expected_spent_sec:
+            raise ValueError("cumulative spending differs from dispatcher expenditure")
+        call.revalidate()
+    recovery = stage == RECOVERY_STAGE
+    if recovery:
+        if micro or not 0 < spent_sec - design.V2_EXPECTED_CARRIED_SPENT_SEC <= design.SIOUX_RECOVERY_CAP_SEC:
+            raise ValueError("recovery requires formal cumulative spending")
+        manifest, prev = _recovery_inputs(root)
+        _recovery_inventory(root, complete=True)
+        stage = STAGES[1]
+    else:
+        if stage in STAGES[:2] and (root / "v2_import_manifest.json").exists():
+            raise ValueError("cannot reseal inherited Stage 1")
+        prev = _barrier(root, stage, micro)
     if not prev["spent_sec"] <= spent_sec <= LIMIT_SEC:
         raise ValueError("invalid cumulative allocation")
-    items, telemetry, forecast = {}, {}, 0.
+    items, telemetry, by_graph = {}, {}, {}
     for g, i in stage_items(stage, prev["n_target"], micro=micro):
         path = _path(root, stage, g, i)
-        info = _item_metadata(path, prev, stage, g, i)
+        info = (_recovery_fit_item(path, prev, g, manifest) if recovery
+                else _item_metadata(path, prev, stage, g, i))
+        if stage == STAGES[3] and not micro:
+            by_graph[g] = _verified_round(path, info, g)
         items[_key(g, i)] = info["digest"]
         telemetry[_key(g, i)] = digest(info)
-        forecast += info.get("round_sec", 0.)
     n, projection, max_workers = prev["n_target"], {}, None
     if stage == STAGES[3] and not micro:
-        n, projection, max_workers = target_gate(spent_sec, forecast)
+        forecast = sum(by_graph.values())
+        n, projection, max_workers = target_gate(spent_sec, forecast, max_pool_workers=TARGET_MAX_POOL_WORKERS)
     seal = dict(stage=stage, micro=micro, n_target=n, parent=prev["sha256"], code=_code_hash(),
                 spent_sec=spent_sec, items=items, telemetry=telemetry, projected_sec=projection)
     if max_workers is not None:
-        seal["max_workers"] = max_workers
-        seal["round_sec"] = forecast
+        seal.update(max_workers=max_workers, round_sec=forecast, round_sec_by_graph=by_graph,
+                    **_gate_telemetry(spent_sec, n, max_workers))
+    if recovery:
+        seal.update(import_manifest_sha256=manifest["sha256"],
+                    imported_keys=[_key(g, 0) for g in V2_IMPORTED_FIT_GRAPHS],
+                    recovered_keys=[_key(V2_RECOVERY_GRAPH, 0)])
     seal["sha256"] = digest(seal)
-    _save(root / f"{stage}.json", _json(seal))
+    _save(root / f"{stage}.json", _json(seal), before_publish=call.revalidate if call else None)
+    if recovery:
+        # The dispatcher cannot settle the physical stage until every replay succeeds.
+        for g in GRAPHS:
+            _stage1_only_replay(root, g)
     return seal
 
 
-def replay_training(root, family):
-    """Read only Stage 1, recomputing every VOI forecast from its fold observations."""
-    fit = _load(root, STAGES[1], family)
-    data = _path(root, STAGES[1], family, 0).with_suffix(".folds").read_bytes()
-    if sha256(data).hexdigest() != fit["folds_sha256"]:
+def _replay_folds(fit, data, family, micro):
+    if sha256(data).hexdigest() != fit.get("folds_sha256"):
         raise ValueError("damaged training folds")
     train = fit["train"]
     obs = train["cv"]
+    if (obs["n_cal"] != (6 if micro else 59) or obs["seed"] != seed_for(family, "cv", micro=micro)
+            or not 0 <= obs["oof_outside_wall_sec"] <= obs["oof_sim_wall_sec"] < math.inf):
+        raise ValueError("invalid training-only telemetry")
     cv = fd.summarize_voi(pickle.loads(data), obs["n_cal"], obs["seed"], obs["oof_outside_wall_sec"])
     cv["oof_sim_wall_sec"] = obs["oof_sim_wall_sec"]
     if cv != obs:
         raise ValueError("training-only forecast mismatch")
-    return selector_seal(dict(train, cv=cv))
+    replay = selector_seal(dict(train, cv=cv))
+    if replay != fit.get("before_cal"):
+        raise ValueError("training-only selector mismatch")
+    return replay
+
+
+def replay_training(root, family):
+    """Read only Stage 1, recomputing every VOI forecast from its fold observations."""
+    seal, pins = _verify_fit_manifest_for_graph(root, family)
+    files = _v2_fit_paths(family)
+    raw = {k: (root / files[k]).read_bytes() for k in ("json", "folds", "before_cal")}
+    if pins is not None:
+        for field, data in raw.items():
+            if sha256(data).hexdigest() != pins[f"{field}_sha256"]:
+                raise ValueError(f"unwitnessed training artifact at {files[field]}")
+    key = _key(family, 0)
+    info = json.loads(raw["json"])
+    parent = design.V2_TRAIN_SEAL_INTERNAL_SHA256 if pins is not None else seal["parent"]
+    artifacts = _check_item(info, {parent}, STAGES[1], family, 0, seal["items"][key])
+    if (digest(info) != seal["telemetry"][key] or any(
+            sha256(raw[k]).hexdigest() != artifacts[str(files[k])] for k in ("folds", "before_cal"))):
+        raise ValueError("changed training metadata or artifact")
+    fit = _read_fit(root, family, seal, pins)
+    replay = _replay_folds(fit, raw["folds"], family, seal["micro"])
+    if replay != json.loads(raw["before_cal"]):
+        raise ValueError("training-only decision mismatch")
+    return replay
 
 
 def replay_selector(root, family):
@@ -674,6 +1321,8 @@ def _stage1_only_replay(root, family):
     """Rebuild forecasts before the scratch tree contains any later data."""
     allowed = {"before_cal", *STAGES[:2], *(f"{s}.json" for s in STAGES[:2])}
     entries = {path.name for path in root.iterdir()}
+    if "v2_import_manifest.json" in entries:
+        allowed.add("v2_import_manifest.json")
     if entries != allowed:
         raise ValueError("Stage 1 replay requires an isolated training tree")
     replay = replay_training(root, family)
@@ -906,29 +1555,21 @@ def micro_smoke():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     stage = parser.add_mutually_exclusive_group(required=True)
-    stage.add_argument("stage", nargs="?", choices=(*STAGES, "micro-smoke", "_smoke-scip"))
+    stage.add_argument("stage", nargs="?", choices=("micro-smoke", "_smoke-scip"))
     stage.add_argument("--micro-smoke", action="store_true")
-    parser.add_argument("--family", choices=(*GRAPHS, "all"))
-    parser.add_argument("--item-idx", type=int, default=0)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--started", type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.micro_smoke or args.stage == "micro-smoke":
         micro_smoke()
         return
-    if args.root is None:
-        parser.error("--root is required")
-    if args.stage == "_smoke-scip":
-        _smoke_stage(args.root, STAGES[5], args.started)
-        shared = json.loads((args.root / "restricted-input.json").read_bytes())
-        inst = _instance(GRAPHS[0], "target", 0, True)
-        run = fd.online_run(inst, shared["arm"], None, inst.seed, shared_input=shared)
-        _save(args.root / "restricted-scip.json", _json(_restricted_delivery(inst, run)))
-        return
-    if not args.family and args.stage != "aggregate":
-        parser.error("--family is required")
-    receipt = run_item(args.root, args.stage, args.family or "all", args.item_idx)
-    print(_json(receipt).decode())
+    if args.root is None or args.started is None:
+        parser.error("the internal SCIP smoke requires --root and --started")
+    _smoke_stage(args.root, STAGES[5], args.started)
+    shared = json.loads((args.root / "restricted-input.json").read_bytes())
+    inst = _instance(GRAPHS[0], "target", 0, True)
+    run = fd.online_run(inst, shared["arm"], None, inst.seed, shared_input=shared)
+    _save(args.root / "restricted-scip.json", _json(_restricted_delivery(inst, run)))
 
 
 if __name__ == "__main__":

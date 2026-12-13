@@ -1,8 +1,9 @@
 """Offline plan or explicit, one-stage-at-a-time scheduleurm dispatch.
 
 Use --dry-run locally. Even the scheduler's own dry run probes live nodes.
-A formal release uses --sync once and then --submit --stage NAME followed
-by --finish --stage NAME after each batch. A failed/partial batch is sticky.
+A formal release uses --sync once, then --terminate-v2-and-import with a
+scheduler attestation. Each --submit --stage NAME requires --finish --stage
+NAME before advancement. A failed/partial batch is sticky.
 Only compact coordination records cross the transport on return.
 """
 from __future__ import annotations
@@ -32,15 +33,21 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from experiments import or_upgrade_design as design
 from experiments.or_upgrade_design import (
     BUDGET_SEC, LAUNCH_BOOKKEEPING_SLACK_SEC, MIN_CAP_SEC, SHUTDOWN_MARGIN_SEC,
-    STAGES, SUPERVISOR_SLACK_SEC, WORKER_CAP_LADDER,
-    downstream_reserve_sec, stage_counts, target_workers, worker_cap_sec,
+    RECOVERY_STAGE, SIOUX_RECOVERY_CAP_SEC, STAGES, STAGE_SLOT_CAPS,
+    SUPERVISOR_SLACK_SEC, TARGET_MAX_POOL_WORKERS, WORKER_CAP_LADDER,
+    dispatch_stage_count, downstream_reserve_sec, stage_counts, target_workers, worker_cap_sec,
 )
 
 SKILL = Path("/home/erzhu419/mine_code/scheduleurm/skill")
 WORK = Path("/home/zhengliang01/scheduleurm_work")
-REMOTE = WORK / "BMP_paper2_cluster/or_upgrade_v2"
+V2_REMOTE = WORK / "BMP_paper2_cluster/or_upgrade_v2"
+REMOTE = WORK / "BMP_paper2_cluster/or_upgrade_v2_1"
+BUDGET_REGISTRY = WORK / "BMP_paper2_cluster/or_upgrade_budget_registry"
+RECOVERY_SEQUENCE = (RECOVERY_STAGE, *STAGES[2:])
+VOUCHER_NAME = "v2-termination-voucher.json"
 CODE, OUT, LEDGER = REMOTE / "code", REMOTE / "out", REMOTE / "ledger"
 SCRIPT = "experiments/dispatch_or_upgrade_cluster.py"
 RELEASE = ["src", "data/public_or_raw", "experiments/sioux_topology.json",
@@ -69,9 +76,13 @@ def reservation_upper(allocations):
 
 def scheduler_slots(stage, n_target, max_workers):
     """Limit actual scheduler reservations, including when fewer slots than nodes exist."""
+    if stage == RECOVERY_STAGE:
+        return 1
     if stage in STAGES[4:]:
         downstream_reserve_sec(stage, n_target, max_workers)  # validate the complete seal
         return max_workers[stage]
+    if stage in STAGE_SLOT_CAPS:
+        return min(stage_counts(n_target)[stage], STAGE_SLOT_CAPS[stage])
     return stage_counts(n_target)[stage]
 
 
@@ -126,8 +137,9 @@ def _hard_timeout(cap):
 def batch_command(stage, n_target, release, admission, allocations=None, *, slots=None,
                   wait_file=None):
     # submit-cpu-batch sets vram=0 internally. Its CLI has no --vram option.
-    total = stage_counts(n_target)[stage]
-    slots = total if slots is None else slots
+    total = dispatch_stage_count(stage, n_target)
+    if slots is None:
+        slots = min(total, STAGE_SLOT_CAPS.get(stage, total))
     env_cmd = environment(stage)
     clock_py = next((arg for arg in env_cmd if Path(arg).name.startswith("python")), sys.executable)
     # Match the full admitted triple before Python or any ledger I/O. A
@@ -152,8 +164,8 @@ def batch_command(stage, n_target, release, admission, allocations=None, *, slot
             "--items", str(slots), "--cmd-template", shlex.join(command),
             "--wait-for-file-template", str(wait_file or LEDGER / stage / "release.ok"),
             "--cwd", str(CODE), "--nodes", ",".join(NODES),
-            "--signature", f"KG_op/BMP/or_upgrade_v2/{stage}/{{start}}-{{end}}",
-            "--description", f"Paper 2 OR v2 {stage} {{start}}-{{end}}",
+            "--signature", f"KG_op/BMP/or_upgrade_v2_1/{stage}/{{start}}-{{end}}",
+            "--description", f"Paper 2 OR v2.1-Single {stage} {{start}}-{{end}}",
             "--project", "KG_op", "--ram-mb", "65536", "--no-auto-requeue",
             "--allow-cpu-training", "--cpu-training-justification",
             "Frozen single-thread CPU-only MIP experiment and small LSTM fit",
@@ -182,6 +194,34 @@ def _write_partial(path, data):
         f.flush()
         os.fsync(f.fileno())
     return tmp
+
+
+def _check_publication(path, data):
+    """Preflight a transfer record without adopting or removing crash evidence."""
+    tmp = path.with_suffix(".partial")
+    if path.is_symlink() or tmp.is_symlink():
+        raise ValueError("linked publication path")
+    if path.exists():
+        if path.read_bytes() != data:
+            raise ValueError("conflicting existing publication")
+        if tmp.exists() and tmp.read_bytes() != data:
+            raise ValueError("conflicting partial file alongside published record")
+        return True
+    if tmp.exists():
+        raise ValueError("interrupted incomplete publication (.partial without destination)")
+    return False
+
+
+def _save_idempotent(path, data):
+    """Publish under the registry and child locks, completing identical hard links."""
+    if _check_publication(path, data):
+        tmp = path.with_suffix(".partial")
+        if tmp.exists():
+            tmp.unlink()
+        return
+    tmp = _write_partial(path, data)
+    os.link(tmp, path)
+    tmp.unlink()
 
 
 def save(path, obj):
@@ -213,13 +253,23 @@ def release_archive():
 def verify_release(pin):
     if Path.cwd().resolve() != CODE or ROOT != CODE:
         raise ValueError("wrong deployment root")
-    raw = (CODE / "release.json").read_bytes()
+    _verify_archive(CODE, pin)
+
+
+def _verify_archive(code, pin):
+    raw = (code / "release.json").read_bytes()
     if digest(raw) != pin:
         raise ValueError("release changed")
-    current = {str(p.relative_to(CODE)): digest(p.read_bytes())
-               for p in CODE.rglob("*") if p.is_file() and p != CODE / "release.json"}
-    if current != json.loads(raw)["files"]:
+    release = json.loads(raw)
+    current = {}
+    for path in code.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("unexpected link in release")
+        if path.is_file() and path != code / "release.json":
+            current[str(path.relative_to(code))] = digest(path.read_bytes())
+    if current != release["files"]:
         raise ValueError("deployed files differ from the archive")
+    return release
 
 
 def remote_command(action, pin, stage=None, *options):
@@ -234,13 +284,17 @@ def sync_command(pin):
                      f"tar -xf - -C {CODE} && " + remote_command("--verify", pin), True)
 
 
+def _lock_file(path):
+    return open(path, "a+b", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW, 0o600))
+
+
 @contextmanager
 def _ledger_lock(exclusive: bool, blocking: bool = True):
     """Keep the entire predecessor chain stable until the transaction closes."""
     mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
     if not blocking:
         mode |= fcntl.LOCK_NB
-    with (LEDGER / ".ledger.lock").open("a+b") as lock:
+    with _lock_file(LEDGER / ".ledger.lock") as lock:
         fcntl.flock(lock, mode)
         yield
 
@@ -264,43 +318,124 @@ def _stage_inputs(stage, pin):
         return _stage_inputs_locked(stage, pin)
 
 
-def _stage_inputs_locked(stage, pin):
-    """Check each predecessor against its recorded bytes before opening a new stage."""
-    spent, targets, prior, max_workers = 0, 48, None, None
-    for name in stage_counts():
+def _verify_target_gate(manifest, record, spent):
+    """Reconstruct the gate from the sealed products and independently settled charges."""
+    from experiments import run_or_upgrade_suite as suite
+    items, telemetry = manifest.get("items"), manifest.get("telemetry")
+    rounds = manifest.get("round_sec_by_graph")
+    keys = {f"{g}/000" for g in design.GRAPHS}
+    if (not isinstance(items, dict) or set(items) != keys
+            or not isinstance(telemetry, dict) or set(telemetry) != keys
+            or not isinstance(rounds, dict) or set(rounds) != set(design.GRAPHS)):
+        raise ValueError("invalid target gate product inventory")
+    prev_cal_seal = suite._read_seal(OUT, STAGES[2])
+    if prev_cal_seal["sha256"] != manifest.get("parent"):
+        raise ValueError("target gate calibration parent changed")
+    recomputed_by_graph = {}
+    for g in design.GRAPHS:
+        key = f"{g}/000"
+        path = OUT / STAGES[3] / g / "000"
+        try:
+            info = suite._item_metadata(path, prev_cal_seal, STAGES[3], g, 0)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ValueError(f"calibration metadata or product changed for {g}: {exc}") from exc
+        if info["digest"] != items[key] or suite.digest(info) != telemetry[key]:
+            raise ValueError(f"target gate item or telemetry changed for {g}")
+        # Recheck the exact bytes passed to pickle and the saved item's contribution.
+        recomputed = suite._verified_round(path, info, g)
+        if type(rounds[g]) not in (int, float) or rounds[g] != recomputed:
+            raise ValueError(f"target gate round_sec changed for {g}")
+        recomputed_by_graph[g] = recomputed
+    forecast = sum(recomputed_by_graph.values())
+    if manifest.get("round_sec") != forecast:
+        raise ValueError("invalid target gate round_sec")
+    n, projection, caps = suite.target_gate(spent, forecast, max_pool_workers=TARGET_MAX_POOL_WORKERS)
+    expected = dict(n_target=n, projected_sec=projection, max_workers=caps,
+                    **suite._gate_telemetry(spent, n, caps))
+    if record.get("n_target") != n or encode({k: manifest.get(k) for k in expected}) != encode(expected):
+        raise ValueError("target gate decision or telemetry changed")
+
+
+def _stage_inputs_locked(stage, pin, *, allow_legacy_v2_chain=False):
+    """Replay all settled spending from the verified inheritance, never from a claimed balance."""
+    from experiments import run_or_upgrade_suite as suite
+    voucher = LEDGER / VOUCHER_NAME
+    if allow_legacy_v2_chain:
+        # Only the isolated, pre-amendment accounting fixtures opt in. No CLI or
+        # admission API selects this mode, including when the voucher is absent.
+        if (stage not in STAGES or voucher.exists() or (OUT / "v2_import_manifest.json").exists()
+                or any(p.resolve().is_relative_to(r.resolve())
+                       for p in (LEDGER, OUT) for r in (REMOTE, V2_REMOTE))):
+            raise ValueError("legacy chain forbidden in a deployed cohort")
+        sequence, spent, prior = STAGES, 0, None
+    else:
+        if stage not in RECOVERY_SEQUENCE:
+            raise ValueError("v2 training and original fit are permanently retired")
+        if not voucher.is_file():
+            raise ValueError("missing v2 termination voucher")
+        raw = voucher.read_bytes()
+        imported, train = _verify_inheritance(pin, raw)
+        if stage == RECOVERY_STAGE and not (LEDGER / RECOVERY_STAGE).exists():
+            suite._recovery_inventory(OUT, complete=False)
+        sequence, spent, prior = RECOVERY_SEQUENCE, design.V2_EXPECTED_CARRIED_SPENT_SEC, digest(raw)
+        parent = train["sha256"]
+
+    targets, max_workers = 48, None
+    for name in sequence:
+        inputs = dict(stage=name, release=pin, prior=prior, spent_sec=spent,
+                      n_target=targets, total=dispatch_stage_count(name, targets), max_workers=max_workers)
         if name == stage:
-            break
+            return inputs
         root = LEDGER / name
         raw = (root / "settlement.json").read_bytes()
-        record = json.loads(raw)
+        record = _parse_observations(raw)
         observed_bytes = (root / "observed-wall.json").read_bytes()
         if (_ledger_entries(root) is None
                 or record.get("observed_wall_sha256") != digest(observed_bytes)):
             raise ValueError(f"unconfirmed scheduler observations at {name}")
-        reports = _parse_observations(observed_bytes)
-        if not reports or any(not isinstance(r, dict) or r.get("final") is not True
-                              or r.get("exit_code") != 0 for r in reports.values()):
-            raise ValueError(f"unconfirmed scheduler observations at {name}")
-        sealed = (OUT / f"{name}.json").read_bytes()
-        manifest = json.loads(sealed)
-        if (record["release"] != pin or record["prior"] != prior
-                or record["seal"] != digest(sealed) or record["stage"] != name
-                or manifest["stage"] != name or manifest["micro"]
+        admitted = (root / "admission.json").read_bytes()
+        plan = _plan(inputs, _parse_observations(admitted).get("geometry"))
+        if admitted != encode(plan):
+            raise ValueError(f"changed predecessor admission at {name}")
+        released = _release_bytes(root, plan, digest(admitted))
+        if record.get("release_ok_sha256") != digest(released):
+            raise ValueError(f"changed predecessor release at {name}")
+        spent = _settled_spend(root, plan, observed_bytes)
+        logical = STAGES[1] if name == RECOVERY_STAGE else name
+        sealed = (OUT / f"{logical}.json").read_bytes()
+        manifest = _parse_observations(sealed)
+        if (record.get("release") != pin or record.get("prior") != prior
+                or record.get("seal") != digest(sealed) or record.get("stage") != name
+                or manifest.get("stage") != logical or manifest.get("micro") is not False
+                or type(record.get("n_target")) is not int
                 or (name != "stage2-seal" and record["n_target"] != targets)
-                or manifest["n_target"] != record["n_target"]
-                or manifest["spent_sec"] != record["spent_sec"]
-                or not spent < record["spent_sec"] <= BUDGET_SEC):
+                or manifest.get("n_target") != record["n_target"]
+                or any(type(r.get("spent_sec")) is not int or r["spent_sec"] != spent
+                       for r in (record, manifest))):
             raise ValueError(f"broken stage chain at {name}")
-        prior = digest(raw)
-        spent, targets = record["spent_sec"], record["n_target"]
+        if not allow_legacy_v2_chain:
+            signature = manifest.pop("sha256", None)
+            if (signature != suite.digest(manifest) or manifest.get("code") != imported["child_code_hash"]
+                    or manifest.get("parent") != parent):
+                raise ValueError(f"invalid logical stage seal at {name}")
+            if name == RECOVERY_STAGE:
+                if (record.get("logical_stage") != STAGES[1]
+                        or manifest.get("import_manifest_sha256") != imported["sha256"]
+                        or set(manifest["items"]) != {f"{g}/000" for g in design.GRAPHS}
+                        or manifest.get("imported_keys") != [f"{g}/000" for g in design.V2_IMPORTED_FIT_GRAPHS]
+                        or manifest.get("recovered_keys") != [f"{design.V2_RECOVERY_GRAPH}/000"]):
+                    raise ValueError("invalid Sioux recovery settlement")
+                suite._verify_imported_fit_seal(OUT, manifest, imported)
+            parent = signature
+        prior, targets = digest(raw), record["n_target"]
         if name == "stage2-seal":
+            if not allow_legacy_v2_chain:
+                _verify_target_gate(manifest, record, spent)
             if not targets:
                 raise ValueError("target gate closed")
             max_workers = manifest.get("max_workers")
             downstream_reserve_sec(STAGES[4], targets, max_workers)
-    total = stage_counts(targets)[stage]
-    return dict(stage=stage, release=pin, prior=prior, spent_sec=spent,
-                n_target=targets, total=total, max_workers=max_workers)
+    raise ValueError("unknown stage")
 
 
 def _partition(total, geometry):
@@ -322,12 +457,27 @@ def _partition(total, geometry):
 def allocation_plan(spent_sec, total, geometry, *, stage=None, n_target=48, max_workers=None):
     """Freeze every cap together. No later sibling refund changes an admitted deadline."""
     parts = _partition(total, geometry)
+    if stage == RECOVERY_STAGE:
+        if total != 1 or list(map(list, parts)) != [[0, 1, 1]]:
+            raise ValueError("only one Sioux worker is admissible")
+        cap = min(SIOUX_RECOVERY_CAP_SEC, worker_cap_sec(spent_sec, 1, 1, 1))
+        if cap < MIN_CAP_SEC:
+            raise ValueError("insufficient Sioux worker budget")
+        check_budget_invariant(spent_sec, 0, cap)
+        return [[0, 1, 1, cap]]
+    if stage is not None:
+        if total != dispatch_stage_count(stage, n_target):
+            raise ValueError("invalid stage size")
+        slots = scheduler_slots(stage, n_target, max_workers)
+        if slots < total:
+            boundary_to_slot = {k * total // slots: k for k in range(slots + 1)}
+            for start, end, workers in parts:
+                if start not in boundary_to_slot or end not in boundary_to_slot:
+                    raise ValueError("shard boundary incompatible with scheduler worker cap")
+                if workers > boundary_to_slot[end] - boundary_to_slot[start]:
+                    raise ValueError("shard exceeds scheduler slot worker cap")
     reserve = downstream_reserve_sec(stage, n_target, max_workers)
-    pool = None
-    if stage in STAGES[4:]:
-        pool = sum(w for _, _, w in parts)
-        if pool > max_workers[stage] or total != stage_counts(n_target)[stage]:
-            raise ValueError("partition exceeds sealed worker cap or differs from stage size")
+    pool = sum(w for _, _, w in parts) if stage in STAGES[4:] else None
     allocations = []
     for start, end, workers in parts:
         cap = worker_cap_sec(spent_sec, total, end - start, workers,
@@ -337,11 +487,26 @@ def allocation_plan(spent_sec, total, geometry, *, stage=None, n_target=48, max_
     return allocations
 
 
-def _plan(inputs, geometry):
-    allocations = allocation_plan(inputs["spent_sec"], inputs["total"], geometry,
-                                  stage=inputs["stage"], n_target=inputs["n_target"],
-                                  max_workers=inputs["max_workers"])
-    return dict(inputs, geometry=[part[:3] for part in allocations], allocations=allocations)
+def _plan(inputs, geometry, *, legacy=False):
+    stage, spent = inputs["stage"], inputs["spent_sec"]
+    n, caps = inputs["n_target"], inputs["max_workers"]
+    allocations = allocation_plan(spent, inputs["total"], geometry,
+                                  stage=stage, n_target=n, max_workers=caps)
+    plan = dict(inputs, geometry=[part[:3] for part in allocations], allocations=allocations)
+    if legacy:
+        # Only reconstructing the frozen v2 parent requires its old admission bytes.
+        if stage not in STAGES[:2]:
+            raise ValueError("only v2 parent stages have legacy admissions")
+        return plan
+    plan["reconciliation"] = dict(
+        stage=stage, spent_sec=spent, remaining_before_sec=BUDGET_SEC - spent,
+        downstream_reserve_sec=downstream_reserve_sec(stage, n, caps),
+        sealed_max_workers=caps[stage] if stage in STAGES[4:] else STAGE_SLOT_CAPS.get(stage, 1),
+        admitted_total_workers=sum(w for _, _, w, _ in allocations),
+        shards=[dict(start=a, end=b, workers=w, cap_sec=cap,
+                     net_worker_sec=cap - SUPERVISOR_SLACK_SEC, reservation_sec=w * cap)
+                for a, b, w, cap in allocations])
+    return plan
 
 
 def _admission_locked(stage, pin, geometry):
@@ -381,7 +546,7 @@ def _submission_geometry(output, total, slots, task_ids):
 def _validate_release(record, plan, admission_pin):
     ids = record.get("task_ids")
     if (admission_pin != digest(encode(plan)) or record.get("admission") != admission_pin
-            or record.get("geometry") != plan["geometry"]
+            or encode(record.get("geometry")) != encode(plan["geometry"])
             or not isinstance(ids, list) or len(ids) != len(plan["geometry"])
             or any(not isinstance(i, str) or not re.fullmatch(r"t[0-9]+", i) for i in ids)
             or len(set(ids)) != len(ids)):
@@ -404,18 +569,24 @@ def _record_submission(args):
         save(root / "release.ok", args.submission)
 
 
-def _check_release(args, plan):
-    root = LEDGER / args.stage
-    if (root / "aborted-submit.json").exists() or not (root / "release.ok").is_file():
+def _release_bytes(root, plan, admission_pin):
+    path = root / "release.ok"
+    if (root / "aborted-submit.json").exists() or path.is_symlink() or not path.is_file():
         raise ValueError("batch not released")
-    _validate_release(json.loads((root / "release.ok").read_bytes()), plan, args.admission)
+    raw = path.read_bytes()
+    _validate_release(_parse_observations(raw), plan, admission_pin)
+    return raw
+
+
+def _check_release(args, plan):
+    return digest(_release_bytes(LEDGER / args.stage, plan, args.admission))
 
 
 def _submit(stage, pin):
     # Only the predecessor chain knows the target count. Read it without
     # admitting anything, then plan on the same live pool as submit-cpu-batch.
     inputs = json.loads(subprocess.check_output(transport(remote_command("--stage-inputs", pin, stage))))
-    total = stage_counts(inputs["n_target"])[stage]
+    total = dispatch_stage_count(stage, inputs["n_target"])
     slots = scheduler_slots(stage, inputs["n_target"], inputs["max_workers"])
     proposal = json.loads(subprocess.check_output(cpu_plan_command(slots)))
     if inputs["total"] != total or proposal["total_items"] != slots:
@@ -427,7 +598,7 @@ def _submit(stage, pin):
     # release there when the compute ledger is not mounted on the controller.
     remote_file = LEDGER / stage / "release.ok"
     wait_file = remote_file if LEDGER.is_dir() else (
-        Path.home() / ".local/state/kg-op/or_upgrade_v2" / pin_plan / "ledger" / stage / "release.ok")
+        Path.home() / ".local/state/kg-op/or_upgrade_v2_1" / pin_plan / "ledger" / stage / "release.ok")
     if wait_file != remote_file:
         wait_file.parent.mkdir(parents=True, exist_ok=False)
     cmd = remote_command("--admit", pin, stage, "--geometry", encode(plan["geometry"]).decode(),
@@ -589,6 +760,30 @@ def completed(stage, plan):
         return []
 
 
+def _validate_start(initial, plan, allocation):
+    start, end, workers, base_cap = allocation
+    if (initial["admission"] != digest(encode(plan)) or initial["success"] is not False
+            or [initial[k] for k in ("start", "end", "workers", "cap_sec")]
+            != [start, end, workers, base_cap]):
+        raise ValueError(f"invalid shard settlement at {start}")
+
+
+def _validated_wall(initial, done, settled):
+    start, base_cap = initial["start"], initial["cap_sec"]
+    wall, cap = settled["wall_sec"], done["cap_sec"]
+    elapsed = settled["settled_wall_sec"]
+    if (done != dict(initial, cap_sec=cap, success=True, reaped_sec=done["reaped_sec"],
+                            reaped_wall_sec=done["reaped_wall_sec"])
+            or done["success"] is not True or type(cap) is not int or cap != base_cap
+            or not 0 < done["reaped_sec"] <= elapsed <= cap
+            or done["reaped_wall_sec"] != done["reaped_sec"] + SUPERVISOR_SLACK_SEC
+            or elapsed + LAUNCH_BOOKKEEPING_SLACK_SEC > wall
+            or settled != dict(done, settled_wall_sec=elapsed, wall_sec=wall)
+            or wall != max(done["reaped_wall_sec"], elapsed) or not wall <= cap):
+        raise ValueError(f"invalid shard settlement at {start}")
+    return wall
+
+
 def _charges(root, plan, observed_bytes):
     allocations = plan["allocations"]
     observed = _observations(plan, _parse_observations(observed_bytes), stored=True)
@@ -619,45 +814,402 @@ def _charges(root, plan, observed_bytes):
             initial = json.load(f)
         done = json.loads((root / names[1]).read_bytes())
         settled = json.loads((root / names[2]).read_bytes())
-        wall, cap = settled["wall_sec"], done["cap_sec"]
-        elapsed = settled["settled_wall_sec"]
-        if (initial["admission"] != digest(encode(plan)) or initial["success"] is not False
-                or [initial[k] for k in ("start", "end", "workers", "cap_sec")]
-                != [start, end, workers, base_cap]
-                or done != dict(initial, cap_sec=cap, success=True, reaped_sec=done["reaped_sec"],
-                                reaped_wall_sec=done["reaped_wall_sec"])
-                or done["success"] is not True or type(cap) is not int or cap != base_cap
-                or not 0 < done["reaped_sec"] <= elapsed <= cap
-                or done["reaped_wall_sec"] != done["reaped_sec"] + SUPERVISOR_SLACK_SEC
-                or elapsed + LAUNCH_BOOKKEEPING_SLACK_SEC > wall
-                or settled != dict(done, settled_wall_sec=elapsed, wall_sec=wall)
-                or wall != max(done["reaped_wall_sec"], elapsed) or not wall <= cap):
-            raise ValueError(f"invalid shard settlement at {start}")
+        _validate_start(initial, plan, [start, end, workers, base_cap])
+        wall = _validated_wall(initial, done, settled)
         report = observed.get(str(start))
-        if not report or not report["final"] or report["exit_code"] != 0 or report["observed_wall_sec"] > cap:
+        if (not report or not report["final"] or report["exit_code"] != 0
+                or report["observed_wall_sec"] > base_cap):
             return []
         charges.append((end - start, workers * math.ceil(max(wall, report["observed_wall_sec"]))))
     # Discard a scan that raced another publication or an interrupted write.
     return charges if files == _ledger_entries(root) else []
 
 
+# Only the retired v2 cohort qualifies for this one-time exception.
+_ACTIVE_CHECKS = ("active_v2_tasks", "active_v2_claims", "active_slurm_jobs")
+_CLEARANCE_DIGESTS = ("scheduler_status_sha256", "scheduler_claims_sha256", "squeue_sha256")
+_V2_TASK_IDS = tuple(f"t{i}" for i in range(231565, 231573))
+_V2_FIT_CHARGES = {"0": 1194, "3": 3273, "6": 1618, "8": 17036}
+_FAILED_NOTE = ("observed_wall_sec matches expected timeout cutoff (cap - 15s) within milliseconds; "
+                "exact stopping fold unverified without intra-stage log; process cleanup attested "
+                "via empty active tasks/claims/squeue and unlocked start-8.json")
+
+
+def _parent_ledger_files(stage, locks):
+    """Read each legacy file once. Keep all live-process checks held through transfer."""
+    root = V2_REMOTE / "ledger" / stage
+    names = _ledger_entries(root)
+    if names is None:
+        raise ValueError("interrupted v2 ledger publication")
+    files = {}
+    claims = {f"claim-{i}" for i in range(stage_counts()[stage])}
+    for name in sorted(names):
+        path = root / name
+        if path.is_symlink():
+            raise ValueError("unexpected v2 ledger link")
+        if name in claims and path.is_dir() and not any(path.iterdir()):
+            continue
+        if not path.is_file():
+            raise ValueError("unexpected v2 ledger entry")
+        if name.startswith("start-"):
+            f = locks.enter_context(path.open("rb"))
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError(f"live v2 shard at {name}") from exc
+            files[name] = f.read()
+        else:
+            files[name] = path.read_bytes()
+    if names != _ledger_entries(root):
+        raise ValueError("v2 ledger changed during termination")
+    return files
+
+
+def _check_scheduler_witness(tasks):
+    """Pin each complete scheduler record and its normalized historical fields."""
+    witness = design.V2_SCHEDULER_WITNESS
+    if not isinstance(tasks, dict) or tasks.keys() != witness.keys():
+        raise ValueError("incomplete v2 scheduler witness")
+    for tid, expected in witness.items():
+        task = tasks[tid]
+        if (not isinstance(task, dict)
+                or task.get("record_sha256") != design.V2_SCHEDULER_RECORD_SHA256[tid]
+                or encode({k: task.get(k) for k in expected}) != encode(expected)):
+            raise ValueError(f"v2 scheduler witness mismatch for {tid}")
+
+
+def _check_process_clearance(clearance):
+    if not isinstance(clearance, dict):
+        raise ValueError("missing v2 process clearance")
+    checked = clearance.get("checked_at")
+    if (type(checked) not in (int, float) or not 0 < checked < math.inf
+            or checked < max(t["finished_at"] for t in design.V2_SCHEDULER_WITNESS.values())
+            or any(clearance.get(key) != [] for key in _ACTIVE_CHECKS)
+            or clearance.get("historical_alive_pids_attested_inactive") is not True
+            or any(not isinstance(clearance.get(key), str) or not re.fullmatch("[0-9a-fA-F]{64}", clearance[key])
+                   for key in _CLEARANCE_DIGESTS)):
+        raise ValueError("invalid or stale v2 process clearance")
+
+
+def _attest_task(task, tid, stage, initial, observed, failed):
+    start, end, w, cap = (initial[k] for k in ("start", "end", "workers", "cap_sec"))
+    state, status = ("failed", 137) if failed else ("done", 0)
+    if not isinstance(task, dict):
+        raise ValueError(f"missing scheduler record for {tid}")
+    stamps = [task.get(k) for k in ("started_at", "backend_finished_at", "finished_at")]
+    if (any(type(t) not in (float, int) or not math.isfinite(t) for t in stamps)
+            or not 0 < stamps[0] <= stamps[1] == stamps[2]):
+        raise ValueError(f"invalid scheduler clocks for {tid}")
+    elapsed = [end_time - stamps[0] for end_time in stamps[1:]]
+    # An earlier high-water observation may never be discarded, even when
+    # subtraction of two epoch floats incurs a small round-trip error.
+    high = observed["observed_wall_sec"]
+    if (observed["final"] is not True or observed["exit_code"] != status
+            or observed["attested_final_wall_sec"] != high
+            or task.get("attested_final_wall_sec", high) != high
+            or task.get("observed_wall_sec", high) != high
+            or high > cap or any(wall > cap or abs(wall - high) > 1e-6 for wall in elapsed)
+            or task["status"] != state or type(task["exit_code"]) is not int
+            or task["exit_code"] != status):
+        raise ValueError(f"terminal status or wall mismatch for {tid}")
+    if (type(task["dispatch_attempt_count"]) is not int or task["dispatch_attempt_count"] != 1
+            or type(task["retry_count"]) is not int or task["retry_count"] != 0
+            or any(task.get(k) is not None and task[k] is not False
+                   for k in ("deferred", "terminal_transition_deferred"))
+            or task.get("terminal_transition_deferred_at") is not None
+            or task["current_pcpu"] not in (0, None) or task["current_ram_mb"] not in (0, None)):
+        raise ValueError(f"unresolved or repeated v2 task {tid}")
+    node = initial["node"]
+    signature = f"KG_op/BMP/or_upgrade_v2/{stage}/{start}-{end}"
+    limits = {"cpu_cores": w, "cpu_parallel_start": start, "cpu_parallel_end": end}
+    if (node not in NODES or task.get("node") != node or task.get("id") != tid
+            or any(type(task.get(k)) is not int or task[k] != v for k, v in limits.items())
+            or any(k in task and task[k] != v for k, v in (("stage", stage), ("start", start), ("end", end)))
+            or task.get("signature") != signature or task.get("cwd") != str(V2_REMOTE / "code")):
+        raise ValueError(f"wrong scheduler allocation for {tid}")
+    pin = initial["admission"]
+    wait = task.get("wait_for_files")
+    remote = str(V2_REMOTE / "ledger" / stage / "release.ok")
+    mirror = f"/{pin}/ledger/{stage}/release.ok"
+    if (not isinstance(wait, list) or any(not isinstance(p, str) or not p for p in wait)
+            or not any(p == remote or p.endswith(mirror) for p in wait)):
+        raise ValueError(f"wrong scheduler release path for {tid}")
+    cmd = task.get("cmd")
+    argv = shlex.split(cmd) if isinstance(cmd, str) else []
+    for flag, value in (("--stage", stage), ("--release", design.V2_RELEASE_SHA256), ("--admission", pin)):
+        options = [argv[i:i + 2] for i, arg in enumerate(argv) if arg == flag or arg.startswith(flag + "=")]
+        if options != [[flag, value]]:
+            raise ValueError(f"missing or contradictory scheduler {flag} for {tid}")
+    pids = task.get("alive_pids")
+    if not isinstance(pids, list) or not pids or any(type(pid) is not int or pid <= 0 for pid in pids):
+        raise ValueError(f"missing historical scheduler PIDs for {tid}")
+    fields = ("id", "node", *limits, "signature", "cwd", "cmd", "wait_for_files", "alive_pids",
+              "terminal_transition_deferred", "terminal_transition_deferred_at",
+              "status", "exit_code", "started_at", "backend_finished_at", "finished_at",
+              "dispatch_attempt_count", "retry_count", "deferred", "current_pcpu", "current_ram_mb",
+              "lease_slurm_job_id", "log_path", "peak_ram_mb")
+    return dict({k: task.get(k) for k in fields}, stage=stage,
+                record=task, record_sha256=digest(encode(task)),
+                start=start, end=end, workers=w, cap_sec=cap, final=True, observed_wall_sec=high,
+                attested_final_wall_sec=observed["attested_final_wall_sec"], backend_wall_sec=elapsed[0])
+
+
+def _audit_parent_stage(stage, files, attestation, spent, prior):
+    train = stage == STAGES[0]
+    geometry = ([[a, a + 150, 38] for a in range(0, 600, 150)] if train else
+                [[0, 3, 3], [3, 6, 3], [6, 8, 2], [8, 10, 2]])
+    plan = _plan(dict(stage=stage, release=design.V2_RELEASE_SHA256, prior=prior,
+                      spent_sec=spent, n_target=48, total=stage_counts()[stage], max_workers=None),
+                 geometry, legacy=True)
+    release = _parse_observations(files["release.ok"])
+    _validate_release(release, plan, digest(files["admission.json"]))
+    if (files["admission.json"] != encode(plan)
+            or tuple(release["task_ids"]) != (_V2_TASK_IDS[:4] if train else _V2_TASK_IDS[4:])
+            or attestation["mirror_release_ok_sha256"][stage] != digest(files["release.ok"])):
+        raise ValueError("v2 admission or controller mirror changed")
+    raw = _parse_observations(files["observed-wall.json"])
+    if (set(raw) != {str(a) for a, _, _ in geometry}
+            or any("attested_final_wall_sec" not in r for r in raw.values())):
+        raise ValueError("missing final attestation or unadmitted v2 observation")
+    reports = _observations(plan, raw, stored=True)
+    summaries, charges = {}, {}
+    for tid, allocation in zip(release["task_ids"], plan["allocations"], strict=True):
+        start, _, w, cap = allocation
+        failed = not train and start == 8
+        initial = json.loads(files[f"start-{start}.json"])
+        _validate_start(initial, plan, allocation)
+        report = reports[str(start)]
+        task = _attest_task(attestation["tasks"][tid], tid, stage, initial, report, failed)
+        done, settled = f"done-{start}.json", f"settled-{start}.json"
+        if failed:
+            if tid != "t231572" or done in files or settled in files or cap != 8518:
+                raise ValueError("contradictory evidence for failed shard 8")
+            task.update(missing_markers_due_to_failure=[done, settled], forensic_note=_FAILED_NOTE)
+            charge = w * cap
+        else:
+            wall = _validated_wall(initial, json.loads(files[done]), json.loads(files[settled]))
+            task["settled_wall_sec"] = wall
+            charge = w * math.ceil(max(wall, report["observed_wall_sec"]))
+        summaries[tid] = dict(task, charge_sec=charge, mode="failed_full_cap" if failed else "succeeded_exact")
+        charges[str(start)] = charge
+    if train:
+        expected = dict(stage=stage, n_target=48, prior=None, release=design.V2_RELEASE_SHA256,
+                        seal=design.V2_TRAIN_SEAL_RAW_SHA256, spent_sec=sum(charges.values()),
+                        observed_wall_sha256=digest(files["observed-wall.json"]))
+        if (files["settlement.json"] != encode(expected)
+                or expected["spent_sec"] != design.V2_EXPECTED_TRAIN_SPENT_SEC):
+            raise ValueError("invalid v2 training settlement")
+    elif "settlement.json" in files:
+        raise ValueError("v2 fit cannot have a successful settlement")
+    return summaries, charges, reservation_upper(plan["allocations"])
+
+
+def _termination_breakdown(files, attestation, clearance):
+    """Rebuild every charge and task from the independently pinned parent ledger."""
+    if (not isinstance(attestation, dict)
+            or set(attestation) != {*_ACTIVE_CHECKS, "tasks", "mirror_release_ok_sha256"}
+            or any(attestation[key] != [] for key in _ACTIVE_CHECKS)
+            or not isinstance(attestation["tasks"], dict)
+            or set(attestation["tasks"]) != set(_V2_TASK_IDS)
+            or not isinstance(attestation["mirror_release_ok_sha256"], dict)
+            or set(attestation["mirror_release_ok_sha256"]) != set(STAGES[:2])):
+        raise ValueError("missing scheduler evidence or active v2 work")
+    hashes = {f"{s}/{name}": digest(data) for s, records in files.items() for name, data in records.items()}
+    if set(files) != set(STAGES[:2]) or digest(encode(hashes)) != design.V2_LEDGER_WITNESS_SHA256:
+        raise ValueError("v2 ledger differs from post-halt witness")
+    training, train_charges, _ = _audit_parent_stage(STAGES[0], files[STAGES[0]], attestation, 0, None)
+    train_spent = sum(train_charges.values())
+    fits, fit_charges, fit_reservation = _audit_parent_stage(
+        STAGES[1], files[STAGES[1]], attestation, train_spent, digest(files[STAGES[0]]["settlement.json"]))
+    tasks = {**training, **fits}
+    _check_scheduler_witness(tasks)
+    _check_process_clearance(clearance)
+    carried = train_spent + sum(fit_charges.values())
+    reserved = train_spent + fit_reservation
+    released, remaining = reserved - carried, BUDGET_SEC - carried
+    if (fit_charges != _V2_FIT_CHARGES
+            or carried != design.V2_EXPECTED_CARRIED_SPENT_SEC or reserved != design.V2_EXPECTED_RESERVED_SEC
+            or released != design.V2_EXPECTED_RELEASED_RESERVATION_SEC or remaining != 62061
+            or check_budget_invariant(carried, 0, 0) != carried):
+        raise ValueError("v2 termination budget mismatch")
+    fit_rows = {str(task["start"]): {k: task[k] for k in ("charge_sec", "mode", "exit_code")}
+                for task in fits.values()}
+    return dict(v2_ledger_digests=hashes, v2_ledger_witness_sha256=design.V2_LEDGER_WITNESS_SHA256,
+                scheduler_attestation_summary=dict(attestation, tasks=tasks), process_clearance=clearance,
+                train_spent_sec=train_spent, fit_shard_charges=fit_rows, carried_spent_sec=carried,
+                v2_prior_reserved_sec=reserved, released_unconsumed_reservation_sec=released,
+                remaining_budget_sec=remaining, witness_snapshot_sha256=design.V2_FORENSIC_WITNESS_SHA256)
+
+
+def _verify_v21_voucher(voucher):
+    """Replay the original eight scheduler records and 29 ledger records offline."""
+    try:
+        summary = voucher["scheduler_attestation_summary"]
+        _check_scheduler_witness(summary["tasks"])
+        # Rebuild all summary fields from the pinned originals, including those
+        # outside the normalized witness (e.g. lease and peak memory).
+        scheduler_records = {tid: task["record"] for tid, task in summary["tasks"].items()}
+        files = {s: {name: encode(record) for name, record in records.items()}
+                 for s, records in voucher["v2_ledger_records"].items()}
+        expected = _termination_breakdown(files, dict(summary, tasks=scheduler_records),
+                                          voucher["process_clearance"])
+        if encode(expected) != encode({k: voucher[k] for k in expected}):
+            raise ValueError("inconsistent v2 termination breakdown")
+    except (AttributeError, KeyError, TypeError, OverflowError) as exc:
+        raise ValueError("incomplete v2 termination breakdown") from exc
+
+
+def _termination_voucher(attestation, pin, locks):
+    from experiments import run_or_upgrade_suite as suite
+    if not isinstance(attestation, dict):
+        raise ValueError("missing v2 scheduler attestation")
+    code, ledger = V2_REMOTE / "code", V2_REMOTE / "ledger"
+    release = _verify_archive(code, design.V2_RELEASE_SHA256)
+    if release["commit"] != design.V2_PARENT_COMMIT or suite._code_hash(code) != design.V2_CODE_HASH:
+        raise ValueError("v2 parent version mismatch")
+    if (ledger.is_symlink() or code.is_symlink() or any(p.is_symlink() for p in ledger.iterdir())
+            or {p.name for p in ledger.iterdir()} - {".ledger.lock"} != set(STAGES[:2])):
+        raise ValueError("unexpected v2 ledger layout")
+    if (ledger / ".ledger.lock").exists():
+        lock = locks.enter_context((ledger / ".ledger.lock").open("rb"))
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    files = {s: _parent_ledger_files(s, locks) for s in STAGES[:2]}
+    summary = attestation.copy()
+    clearance = summary.pop("process_clearance", None)
+    breakdown = _termination_breakdown(files, summary, clearance)
+    records = {s: {name: _parse_observations(data) for name, data in entries.items()}
+               for s, entries in files.items()}
+    body = dict(schema="or_upgrade_v2_termination_voucher_v1", parent_retired=True,
+                parent_root=str(V2_REMOTE), parent_commit=design.V2_PARENT_COMMIT,
+                parent_release_sha256=design.V2_RELEASE_SHA256, parent_code_hash=design.V2_CODE_HASH,
+                child_root=str(REMOTE), child_release_sha256=pin, child_code_hash=suite._code_hash(),
+                v2_ledger_records=records, **breakdown)
+    return encode(dict(body, sha256=suite.digest(body)))
+
+
+def _transfer_path():
+    return BUDGET_REGISTRY / f"transfer_{digest(str(V2_REMOTE).encode())[:16]}.json"
+
+
+def _check_transfer(raw):
+    transfer = _transfer_path()
+    for path in BUDGET_REGISTRY.glob("transfer_*.json"):
+        data = path.read_bytes()
+        if path == transfer:
+            if path.is_symlink() or data != raw:
+                raise ValueError("parent cohort already transferred or conflicting transfer")
+            continue
+        record = _parse_observations(data)
+        if (record.get("parent_root") == str(V2_REMOTE)
+                or record.get("parent_release_sha256") == design.V2_RELEASE_SHA256):
+            raise ValueError("parent cohort already transferred or conflicting transfer")
+
+
+def _check_transfer_destinations(raw):
+    transfer, local = _transfer_path(), LEDGER / VOUCHER_NAME
+    if ({p.name for p in LEDGER.iterdir()} - {".ledger.lock", local.name, local.with_suffix(".partial").name}
+            or set(BUDGET_REGISTRY.glob("*.partial")) - {transfer.with_suffix(".partial")}):
+        raise ValueError("child ledger already active or incomplete transfer")
+    _check_transfer(raw)
+    _check_publication(transfer, raw)
+    _check_publication(local, raw)
+
+
+def terminate_v2_and_import(attestation, child_release_pin):
+    """Hold the read-only parent locks through verification and the entire commit."""
+    from experiments import run_or_upgrade_suite as suite
+    for path in (REMOTE, CODE, OUT, LEDGER, BUDGET_REGISTRY):
+        if path.resolve().is_relative_to(V2_REMOTE.resolve()) or path.is_symlink():
+            raise ValueError("recovery paths must be isolated from the parent")
+    with ExitStack() as locks:
+        try:
+            # Phase 1 creates neither the registry nor any child file (even lock files).
+            raw = _termination_voucher(attestation, child_release_pin, locks)
+            voucher = suite._checked_record(raw)
+            _verify_v21_voucher(voucher)
+            _check_transfer_destinations(raw)
+            _verify_archive(CODE, child_release_pin)
+            if suite._code_hash(CODE) != suite._code_hash():
+                raise ValueError("child code hash mismatch")
+            verified = suite.verify_v2_import_readonly(V2_REMOTE / "out", raw, OUT, child_release_pin)
+
+            # Phase 2 serializes transfers and rechecks destinations after acquiring both locks.
+            BUDGET_REGISTRY.mkdir(parents=True, exist_ok=True)
+            registry = locks.enter_context(_lock_file(BUDGET_REGISTRY / ".registry.lock"))
+            fcntl.flock(registry, fcntl.LOCK_EX)
+            locks.enter_context(_ledger_lock(exclusive=True))
+            _check_transfer_destinations(raw)
+            _save_idempotent(_transfer_path(), raw)
+            _save_idempotent(LEDGER / VOUCHER_NAME, raw)
+            suite._commit_v2_import(V2_REMOTE / "out", OUT, verified)
+            manifest, _ = _verify_inheritance(child_release_pin, raw)
+        except (KeyError, TypeError, OSError, OverflowError) as exc:
+            raise ValueError("incomplete or invalid v2 termination evidence") from exc
+        return dict(termination_voucher_sha256=digest(raw), import_manifest_sha256=manifest["sha256"],
+                    child_release_sha256=child_release_pin, child_code_hash=voucher["child_code_hash"],
+                    carried_spent_sec=voucher["carried_spent_sec"], remaining_budget_sec=voucher["remaining_budget_sec"],
+                    released_unconsumed_reservation_sec=voucher["released_unconsumed_reservation_sec"])
+
+
+def _verify_inheritance(pin, raw):
+    from experiments import run_or_upgrade_suite as suite
+    voucher = _parse_observations(raw)
+    _verify_v21_voucher(voucher)
+    signature = voucher.pop("sha256", None)
+    if (signature != suite.digest(voucher) or voucher.get("schema") != "or_upgrade_v2_termination_voucher_v1"
+            or voucher.get("parent_retired") is not True or voucher.get("parent_root") != str(V2_REMOTE)
+            or voucher.get("parent_release_sha256") != design.V2_RELEASE_SHA256
+            or voucher.get("parent_code_hash") != design.V2_CODE_HASH
+            or voucher.get("parent_commit") != design.V2_PARENT_COMMIT
+            or voucher.get("child_root") != str(REMOTE) or voucher.get("child_release_sha256") != pin
+            or voucher.get("child_code_hash") != suite._code_hash()
+            or not _transfer_path().is_file() or _transfer_path().read_bytes() != raw
+            or (LEDGER / VOUCHER_NAME).is_symlink() or (LEDGER / VOUCHER_NAME).read_bytes() != raw
+            or any(BUDGET_REGISTRY.glob("*.partial")) or any(LEDGER.glob("*.partial"))
+            or any(OUT.glob("*.partial"))):
+        raise ValueError("invalid parent termination voucher or registry transfer")
+    _check_transfer(raw)
+    manifest, train = suite._recovery_inputs(OUT)
+    if (manifest.get("termination_voucher_sha256") != digest(raw)
+            or manifest.get("child_release_sha256") != pin
+            or manifest.get("child_code_hash") != voucher.get("child_code_hash")):
+        raise ValueError("invalid v2 import manifest binding")
+    return manifest, train
+
+
 def finish(args):
+    from experiments import run_or_upgrade_suite as suite
     stage = LEDGER / args.stage
     with _ledger_lock(exclusive=True):
         # A later rejection must never discard a scheduler charge or failed exit.
         with ExitStack() as intake:
             plan = check_admission(args, defer_until=intake)
             observed_bytes = _observation_snapshot(stage, plan, getattr(args, "observed_wall_sec", None))
-        _settle(stage, args, plan, observed_bytes)
+        # Keep the single locked read and detect replacement or modification
+        # of the published observations before the logical seal is linked.
+        path = stage / "observed-wall.json"
+        version = path.stat() if path.is_file() else None
+        token = suite._settlement_snapshot.set((stage, observed_bytes, version))
+        try:
+            _settle(stage, args, plan, observed_bytes)
+        finally:
+            suite._settlement_snapshot.reset(token)
 
 
-def _settle(stage, args, plan, observed_bytes):
+def _settled_spend(stage, plan, observed_bytes):
     charges = _charges(stage, plan, observed_bytes)
     if sum(k for k, _ in charges) != plan["total"]:
         raise ValueError("incomplete, unconfirmed or over-budget batch")
-    spent = check_budget_invariant(plan["spent_sec"] + sum(c for _, c in charges), 0, 0)
+    return check_budget_invariant(plan["spent_sec"] + sum(c for _, c in charges), 0, 0)
+
+
+def _settle(stage, args, plan, observed_bytes):
+    spent = _settled_spend(stage, plan, observed_bytes)
+    admission_pin = digest(encode(plan))
+    released = _release_bytes(stage, plan, admission_pin)
     path = stage / "settlement.json"
-    seal_path = OUT / f"{args.stage}.json"
+    logical = STAGES[1] if args.stage == RECOVERY_STAGE else args.stage
+    seal_path = OUT / f"{logical}.json"
     if path.exists():
         existing = path.read_bytes()
         try:
@@ -665,19 +1217,24 @@ def _settle(stage, args, plan, observed_bytes):
             seal = json.loads(sealed)
         except (FileNotFoundError, ValueError) as exc:
             raise ValueError("changed settlement") from exc
-        if (not isinstance(seal, dict) or seal.get("stage") != args.stage
+        if (not isinstance(seal, dict) or seal.get("stage") != logical
                 or seal.get("micro") is not False or seal.get("spent_sec") != spent
                 or "n_target" not in seal):
             raise ValueError("changed settlement")
     else:
         from experiments import run_or_upgrade_suite as suite
         existing = None
-        seal = suite.finish_stage(OUT, args.stage, spent)
+        with suite.dispatcher_execution_context(
+                OUT, stage=args.stage, ledger_root=LEDGER, admission_pin=admission_pin,
+                release_ok_sha256=digest(released), action="finish_stage", expected_spent_sec=spent):
+            seal = suite.finish_stage(OUT, args.stage, spent)
         sealed = seal_path.read_bytes()
     targets = seal["n_target"]
     record = dict(stage=args.stage, release=args.release, prior=plan["prior"],
-                  n_target=targets, spent_sec=spent,
+                  n_target=targets, spent_sec=spent, release_ok_sha256=digest(released),
                   observed_wall_sha256=digest(observed_bytes), seal=digest(sealed))
+    if args.stage == RECOVERY_STAGE:
+        record["logical_stage"] = logical
     if existing is not None and existing != encode(record):
         raise ValueError("changed settlement")
     if (seal["spent_sec"] != spent or targets not in (0, 32, 48) or
@@ -692,10 +1249,38 @@ def _settle(stage, args, plan, observed_bytes):
     print(encode(record).decode())
 
 
-def _run_item(stage, family, index):
+def _check_item_allocation(directory, plan, shard, family, index):
+    """Only the supervisor holding this shard's start lock can fund the item."""
+    items = design.stage_items(plan["stage"], plan["n_target"])
+    geometry = plan["geometry"]
+    if (not isinstance(shard, (list, tuple)) or any(type(x) is not int for x in shard)
+            or list(shard) not in geometry or type(index) is not int
+            or (family, index) not in items[shard[0]:shard[1]]):
+        raise ValueError("item outside authorized dispatcher shard")
+    start = directory / f"start-{shard[0]}.json"
+    if (start.is_symlink() or not start.is_file()
+            or (directory / f"done-{shard[0]}.json").exists()):
+        raise ValueError("missing active dispatcher allocation")
+    with start.open("rb") as f:
+        allocation = plan["allocations"][geometry.index(list(shard))]
+        if allocation[:3] != list(shard):
+            raise ValueError("mismatched dispatcher allocation")
+        _validate_start(json.load(f), plan, allocation)
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+    raise ValueError("inactive dispatcher allocation")
+
+
+def _run_item(stage, family, index, admission_pin, release_ok_sha256, shard):
     # Leave model payloads, traces and audit vectors in their server checkpoints.
     from experiments import run_or_upgrade_suite as suite
-    suite.run_item(OUT, stage, family, index)
+    with suite.dispatcher_execution_context(
+            OUT, stage=stage, ledger_root=LEDGER, admission_pin=admission_pin,
+            release_ok_sha256=release_ok_sha256, action="run_item",
+            shard=shard, family=family, item_idx=index):
+        suite.run_item(OUT, stage, family, index)
 
 
 def _expire_pool(signum, frame):
@@ -737,7 +1322,9 @@ def run_pool(args, plan):
     items = stage_items(args.stage, plan["n_target"])
     if len(items) != plan["total"] or len(set(items)) != len(items):
         raise ValueError("invalid item schedule")
-    jobs = [(args.stage, *item) for item in items[args.start:args.end]]
+    shard = (args.start, args.end, args.workers)
+    jobs = [(args.stage, *item, args.admission, args.release_ok_sha256, shard)
+            for item in items[args.start:args.end]]
     initargs = (os.getpid(), args.shard_began, args.child_deadline_sec)
     with multiprocessing.get_context("spawn").Pool(
             args.workers, initializer=_init_worker, initargs=initargs) as pool:
@@ -883,7 +1470,7 @@ def _check_allocation(args):
     coords = [args.start, args.end, args.workers]
     verify_release(args.release)
     plan = check_admission(args)
-    _check_release(args, plan)
+    args.release_ok_sha256 = _check_release(args, plan)
     slots = scheduler_slots(args.stage, plan["n_target"], plan.get("max_workers"))
     first, last, workers = [int(os.environ["SCHEDULEURM_CPU_" + key])
                             for key in ("SHARD_START", "SHARD_END", "WORKERS")]
@@ -977,11 +1564,12 @@ def _parse_observations(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group(required=True)
-    for name in ("dry-run", "sync", "submit", "finish"):
+    for name in ("dry-run", "sync", "submit", "finish", "terminate-v2-and-import"):
         actions.add_argument("--" + name, action="store_true")
-    for name in ("verify", "stage-inputs", "admit", "release-submit", "abort-submit", "settle", "shard"):
+    for name in ("verify", "init-v2-1", "stage-inputs", "admit", "release-submit", "abort-submit", "settle", "shard"):
         actions.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--stage", choices=stage_counts())
+    parser.add_argument("--stage", choices=RECOVERY_SEQUENCE)
+    parser.add_argument("--attestation", type=Path, help="v2 terminal scheduler evidence for one-time import")
     parser.add_argument("--budget-hours", "--budget-ch", type=float, default=28.0)
     parser.add_argument("--n-target", type=int, choices=(32, 48), help="dry-run only")
     parser.add_argument("--spent-sec", type=float, help="dry-run only")
@@ -1010,28 +1598,43 @@ def main():
         parser.error("supply geometry only for a single-stage dry run or remote admission")
     if args.observed_wall_sec is not None and not (args.finish or args.settle):
         parser.error("supply observed wall seconds only at settlement")
+    if args.terminate_v2_and_import != (args.attestation is not None):
+        parser.error("--terminate-v2-and-import requires --attestation PATH")
+    if (args.terminate_v2_and_import or args.init_v2_1) and args.stage:
+        parser.error("termination is a cohort action")
     if args.dry_run:
         targets = args.n_target or 48
-        stages = [args.stage] if args.stage else list(stage_counts(targets))
-        caps = target_workers(targets, args.max_pool_workers or WORKER_CAP_LADDER[0])
-        planners, commands = {}, {}
+        stages = [args.stage] if args.stage else RECOVERY_SEQUENCE
+        if args.max_pool_workers and args.max_pool_workers > TARGET_MAX_POOL_WORKERS:
+            parser.error("v2.1 target pools are capped at 16")
+        caps = target_workers(targets, args.max_pool_workers or TARGET_MAX_POOL_WORKERS)
+        spent = design.V2_EXPECTED_CARRIED_SPENT_SEC if args.spent_sec is None else args.spent_sec
+        planners, commands, counts = {}, {}, {}
         for stage in stages:
-            total = stage_counts(targets)[stage]
+            total = dispatch_stage_count(stage, targets)
             slots = scheduler_slots(stage, targets, caps)
+            counts[stage] = dict(items=total, slots=slots)
             # One illustrative worker unless a scientific partition was supplied.
             geometry = [[0, total, 1]] if args.geometry is None else args.geometry
-            allocations = allocation_plan(args.spent_sec or 0, total, geometry, stage=stage,
+            allocations = allocation_plan(spent, total, geometry, stage=stage,
                                           n_target=targets, max_workers=caps)
             planners[stage] = cpu_plan_command(slots)
             commands[stage] = batch_command(stage, targets, "RELEASE_SHA256",
                                             "ADMISSION_SHA256", allocations, slots=slots)
         print(json.dumps(dict(dry_run=True, budget_core_hours=28.0,
               nodes=NODES, vram=0, n_target=targets, sync=sync_command("RELEASE_SHA256"),
+              route="v2.1-Single", illustrative_spent_sec=spent, counts=counts,
+              init=transport(remote_command("--init-v2-1", "RELEASE_SHA256")),
               max_workers=caps, planners=planners, commands=commands), indent=2))
         return
     if any(v is not None for v in (args.n_target, args.spent_sec, args.max_pool_workers)):
         parser.error("formal telemetry and target count are read from sealed records")
-    if not (args.stage or args.sync or args.verify):
+    if args.terminate_v2_and_import:
+        _, pin = release_archive()
+        attestation = _parse_observations(args.attestation.read_bytes())
+        subprocess.run(transport(remote_command("--init-v2-1", pin)), input=encode(attestation), check=True)
+        return
+    if not (args.stage or args.sync or args.verify or args.init_v2_1):
         parser.error("specify one --stage")
     if args.sync or args.submit or args.finish:
         archive, pin = release_archive()
@@ -1049,7 +1652,10 @@ def main():
         shard(args, PROCESS_BEGAN)
         return
     verify_release(args.release)
-    if args.stage_inputs:
+    if args.init_v2_1:
+        receipt = terminate_v2_and_import(_parse_observations(sys.stdin.read()), args.release)
+        print(encode(receipt).decode())
+    elif args.stage_inputs:
         print(encode(_stage_inputs(args.stage, args.release)).decode())
     elif args.admit:
         plan = admit_stage(args.stage, args.release, args.geometry, args.admission)

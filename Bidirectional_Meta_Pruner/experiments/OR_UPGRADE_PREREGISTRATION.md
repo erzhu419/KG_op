@@ -156,3 +156,102 @@ Verify release and predecessor SHA256 pins and exclusive item claims. Preserve p
 The disjoint non-formal smoke uses only canad_r02.1, seed base 999000, 12 training, 6 calibration, 4 targets and three reduced folds with P/A/V = 6/4/2. Use two training epochs and both bindings. At this size h = 0. Separate callback controls use the trained LSTM and an all-open LP warm hint on seed 999200 with threshold 1 on each engine. Both extra CS monitors run in the training process using the original LSTM. The paired SCIP stage and restricted solve use the separate p3 environment. For the restricted control only, cycle the six calibration rows into 19 slots to exercise h = 1. Buy real one-second UB-CRC probes, caching repeated identical requests while charging every slot. Use the resulting non-full cutoff on seed 999200, then verify both engines' `deterministic_restricted` receipts against the same mask. Repeated rows supply no independent calibration evidence. Keep these controls outside the stage results.
 
 Replay the Stage 1 selector before any Stage 2 or later files exist. For both contracts, four horizons and three ownership settings, record and verify `sum(setup_increments) == setup_sec` and `policy_total == service_sec + setup_sec / N` with zero residual. Smoke receipts store the original columns in little-endian binary64, compressed with zlib then base64-encoded, with a SHA256 of the uncompressed bytes.
+
+## Amendment v2.1-Single (2026-12-13)
+
+**Formal execution remains paused.** This amendment supersedes the v2 launch path, authorizes one cross-version termination settlement under the conditions below and revises only infrastructure and worker limits. Keep the 28.0 allocated core-hour ceiling across both roots. Before launch, require a fixed child commit, release manifest, matching code-hash micro receipt, mutation tests, complete offline plan and both levels of review. The original v2 approval cannot authorize the child.
+
+### Halt and one-time accounting
+
+The post-halt, pre-edit witness is `04_remote_v2_forensic_snapshot.json` (SHA256 `997c7f2c0946910d8f86ed963ed184bbaae682c374744b5d954e0e5b2ba6ba9b`). It covers the controller mirrors, eight scheduler records, ledger, output inventory, Stage 1 diagnostics and failed task log tail. No formal calibration or target jobs, generation or access occurred in this cohort. The recorded ledger and output tree contain only Stage 1 evidence, with all downstream paths absent. This statement is limited to the audited cohort and available records. Training-only simulations use training indices.
+
+| v2 tasks | Basis in allocated core-seconds | Charge |
+| --- | --- | ---: |
+| t231565–t231568 | Training settlement, 38 × (102 + 105 + 100 + 104) | 15,618 |
+| t231569–t231571 | Successful fits, 3 × 398 + 3 × 1,091 + 2 × 809 | 6,085 |
+| t231572 | Failed fit [8,10), both workers at full cap, 2 × 8,518 | 17,036 |
+
+Task t231572 recorded `exit_code=137` after 8,502.995276927948 s, within the 8,518 s cap and about 5 ms from the expected 8,503 s cutoff. The stopping fold and exact cause remain unverified. Retain the log, watchdog and available memory evidence. Neither the exit code nor the absent completion markers establish process cleanup. Record `done-8.json`, `settled-8.json` and the v2 fit settlement as absent. Never create them. The full failed charge includes idle time, the completed Canad work and any lost Sioux computation.
+
+Recompute successful charges using full-precision `workers * ceil(max(settled.wall_sec, observed_wall_sec))` with the supervisor allowance already included. Until termination passes, 100,798 core-seconds remain committed. Only the validated transfer retires v2, carries **38,739** spent, releases **62,059** of unconsumed reservation and leaves **62,061** available out of 100,800. Preserve failures and count every subsequent allocation against this balance.
+
+Under `/home/zhengliang01/scheduleurm_work/BMP_paper2_cluster/` keep `or_upgrade_v2` permanently read-only. After approval, deploy the committed archive once to `or_upgrade_v2_1` with `--sync`. Use `--terminate-v2-and-import --attestation PATH` to send the following operator evidence to `--init-v2-1` with the child release pin.
+
+The attestation has six top-level fields. Supply empty arrays for `active_v2_tasks`, `active_v2_claims` and `active_slurm_jobs`. Supply `mirror_release_ok_sha256` keyed by `stage1-train` and `stage1-fit` with the raw SHA256 of each controller release file, matching its remote counterpart. The remaining fields are `tasks` and `process_clearance`.
+
+Key `tasks` by exactly t231565 through t231572. For each task use the original scheduler record from `scheduler.py show ID`. Pin the SHA256 of each complete record encoded by `dispatch.encode` against `V2_SCHEDULER_RECORD_SHA256`. Retain the record and its `record_sha256` in the voucher. At inheritance, verify all eight pins and reconstruct the summary from those records.
+
+- Require `id` equal to its key, the admitted `node` in node001–node006, and integer `cpu_cores`, `cpu_parallel_start` and `cpu_parallel_end` equal to the admitted workers and bounds. Require `cwd` equal to the absolute v2 code directory and `signature` equal to `KG_op/BMP/or_upgrade_v2/<stage>/<start>-<end>`.
+- Require `cmd` with exactly one each of `--stage <stage>`, `--release <v2 release SHA256>` and `--admission <admission SHA256>`. Require `wait_for_files` to contain the remote v2 release file or a mirror ending in `/<admission SHA256>/ledger/<stage>/release.ok`.
+- Require `status=done` and integer `exit_code=0` except t231572, which requires `status=failed` and `exit_code=137`. Require `dispatch_attempt_count=1`, `retry_count=0`, and zero or null `current_pcpu` and `current_ram_mb`. Both `terminal_transition_deferred` and `deferred` must be absent, null or false. Require `terminal_transition_deferred_at` absent or null.
+- For this frozen cohort require finite epoch times with `0 < started_at <= finished_at == backend_finished_at`. Independently compare each finish time minus `started_at` to both `observed_wall_sec` and `attested_final_wall_sec` in the immutable ledger within one microsecond. Require equal wall fields, final observations and no elapsed time or wall above the admitted cap.
+
+At termination and on every voucher check, require exact agreement with `V2_SCHEDULER_WITNESS` for all eight task IDs, shard assignments, signatures, statuses, exit codes, absolute timestamps and historical `alive_pids` lists. The last witnessed finish was `1797162287.71992` on t231572. Establish cleanup independently by verifying that all shard start locks are free and providing the following `process_clearance` fields in both the attestation and the voucher.
+
+| Field | Required evidence |
+| --- | --- |
+| `checked_at` | Finite positive epoch time at or after the latest pinned `finished_at` value |
+| `scheduler_status_sha256` | 64 hexadecimal digits hashing raw `scheduler.py status --json` output |
+| `scheduler_claims_sha256` | 64 hexadecimal digits hashing raw `scheduler.py claims` output |
+| `squeue_sha256` | 64 hexadecimal digits hashing raw `squeue` output |
+| `active_v2_tasks`, `active_v2_claims`, `active_slurm_jobs` | Each an empty array, matching the top-level checks |
+| `historical_alive_pids_attested_inactive` | Boolean true, attesting that the recorded processes are inactive |
+
+First verify the complete input without writing to the registry or child. Hold read-only parent locks through publication. Check both releases, the 29 witnessed ledger files, admissions, observations, training settlement, scheduler evidence, termination arithmetic, and the full inventory of 600 training references and nine fits described below. Reject partial parent records, additional charges, contradictions and downstream evidence. Keep the ledger records and their hashes in the voucher. Reconstruct the eight task outcomes and charges from those records on every inheritance check. In `fit_shard_charges`, starts 0, 3 and 6 have `mode=succeeded_exact`, exit 0 and `charge_sec` of 1,194, 3,273 and 1,618 respectively. Start 8 has `mode=failed_full_cap`, exit 137 and `charge_sec=17036`.
+
+Only after verification, take exclusive registry and child ledger locks. Bind one child root, release and code hash to `or_upgrade_budget_registry/transfer_<first 16 hex digits of SHA256(parent root path)>.json`, then publish identical bytes at `ledger/v2-termination-voucher.json`. Recheck each source digest on the bytes copied. Publish `out/v2_import_manifest.json` and finally the logical `out/stage1-train.json`. All four control records and all 1,236 copied payloads use a flushed, synchronized exclusive partial file and a hard link. Append `.partial` to the full payload filename. An identical retry can remove a leftover partial only when both names contain the intended bytes. Preserve and block on conflicts and partials without a destination.
+
+### Prior disclosure and interpretation
+
+We saw the following training diagnostics before this amendment. For `binary_marginal/200/train_only` the policy and outside rule chose the same service arm on all nine graphs. Neither calibration nor probes were purchased in that scenario. Fees below are seconds, rounded only for display.
+
+| Graph | Common action | Policy fee | Outside fee | $D_g$ |
+| --- | --- | ---: | ---: | ---: |
+| canad_r02.1 | Cold | 374.376 | 7.643 | 366.733 |
+| sndlib_abilene | Cold | 276.612 | 7.357 | 269.255 |
+| sndlib_polska | Retrieval | 309.845 | 15.176 | 294.669 |
+| canad_r05.5 | Cold | 1,059.059 | 200.161 | 858.898 |
+| canad_r07.5 | Cold | 428.155 | 36.089 | 392.067 |
+| sndlib_pdh | Cold | 405.301 | 42.027 | 363.274 |
+| sndlib_geant | Retrieval | 410.936 | 35.638 | 375.298 |
+| sndlib_france | Retrieval | 775.920 | 239.144 | 536.776 |
+| canad_r08.9 | Cold | 6,552.310 | 2,012.728 | 4,539.582 |
+
+France's eight purchase decisions out of 24 all occurred under `train_and_cal`. The witness retains six-arm means, grades and paired gains. For Polska, Grid minus Screened-Whole averaged +0.024 s by return wall and −2.471 s by graded service $Y$. The latter reflects 55 GOOD, one BAD and four UNCERTIFIED screened jobs. Use return walls for resources and $Y$ for the purchase comparison.
+
+Define $D_g$ as policy fee minus outside fee, equal to `fit_sec + oof_sim_wall_sec − retrieval_sec − oof_outside_wall_sec`. If verification confirms these choices, each of the nine savings equals $-D_g/200$. With $Y$ between 0 and 30 s, nonnegative additional charges and $D_{\rm Sioux}\ge 0$, even the largest possible Sioux service gain gives
+
+$$
+\sum_{g\in 9} D_g = 7{,}996.552\ \mathrm{s}\ \text{(rounded)},\qquad
+\overline{\Delta} \le 3-\frac{\sum_{g\in 9}D_g}{2{,}000}
+\approx -0.9983\ \mathrm{s/job}.
+$$
+
+This conditional bound cannot trigger a change of plan. Retain all ten graphs in order, the four paired graphs, all seeds and arms, contracts, `ExAntePolicySelectorV2`, $N=200$, the strict 0.25 s/job threshold, all 24 scenarios and the original scoring barriers. Without ten-graph results, report the halt and conditional bound only.
+
+### Sole recovery route and downstream resources
+
+Verify the original training seal's raw and internal digests separately. Check the 600 references against sealed payloads, telemetry, regenerated instance hashes and solver seeds. Verify the nine completed fits against the independent witness, including `canad_r08.9` from the failed shard. Check claims, model and fold hashes, both required artifacts, recomputed forecasts and all 24 decisions. Verify bytes before deserializing those same bytes. Preserve original item parents in the child and bind both versions, the SHA256 of the raw voucher bytes and the copied artifacts in `v2_import_manifest.json`. Require exactly the ten registered fit directories and only the pinned `000.claim` in the old Sioux directory. Preserve it as evidence. Validate the old host against its admitted node and the new host against its item metadata. Both claims require a positive finite timestamp and their respective parent training seal digest. Any completed or contradictory Sioux artifact or formal downstream evidence blocks import.
+
+Choose **v2.1-Single** exclusively. Allow one `stage1-fit-sioux` invocation of the unchanged serial `_train()` for `siouxfalls_hop_scaled` at global graph index 9. It may repeat work lost before publication. One worker gets at most 18,000 s including the 15 s supervisor allowance, leaving at least 44,061 core-seconds even at full charge. Keep the original six folds in sequence, measured simulation wall from shared validation through summarization, 246 ordered outside increments, final EB fit and separate CS fit. Preserve single threading and real deadlines. Disclose recovery costs separately in the physical account. No parallel fold route, selection among folds, retry or route switch. Any failure halts execution.
+
+Formal execution binds the child output and ledger roots, stage, action and raw admission and release hashes. Recheck the worker's item assignment and the supervisor's start lock immediately before computation and each item publication. Sealing requires a successful final observation for every admitted shard. Verify the dispatcher's cumulative charge against the live shard receipts and final observations before accepting or publishing the logical seal. The suite CLI runs only the isolated smoke. Retire the original training and fit admissions permanently. Require the identical registry transfer, local voucher, bound import manifest and 38,739 core-seconds of inherited spending for all six physical stages.
+
+Seal exactly nine imported keys and one new key as logical `stage1-fit`. For each imported key bind the raw model, metadata, folds and before-calibration decision hashes to the independent witness. Also pin `telemetry_sha256` from the parsed metadata in canonical JSON. Audit all nine imported fits at import, sealing and successor validation. Each training replay verifies its graph's complete artifacts. Require all ten isolated replays before publishing `ledger/stage1-fit-sioux/settlement.json`. This physical settlement must bind the logical fit seal before calibration or any later stage can run.
+
+Every formal model load and training replay requires the bound import manifest. Validate seal and manifest metadata before starting the economic `load_sec` clock. Charge only reading, verifying and deserializing the requested graph's `000.pkl`. Check those same bytes against the logical seal and, for an imported graph, the manifest and independent fit witness. Cross-graph checks stay in physical accounting.
+
+Retain two-phase release with independent `~/.local/state/kg-op/or_upgrade_v2_1/` mirrors and `KG_op/BMP/or_upgrade_v2_1/` signatures. At settlement validate the admission pin, complete geometry and task IDs in `release.ok` and record its raw `release_ok_sha256`. For every successor, reconstruct each predecessor admission from the prior verified balance, decision, worker ceilings, settlement pin and stored geometry. Require byte-identical admission, validate the release and its pin again, verify unlocked start records and complete successful receipts, and recompute the charge from the final observations and ledger high-water marks. Both logical and physical cumulative spends must equal the reconstructed total.
+
+Use the original slot-to-item mapping and live CPU pool. Each scientific boundary must equal `floor(k*T/S)` for an integer slot boundary k. Require at least one worker per shard and at most its slot span. Cap `stage2-cal` at 16 workers for 750 items and `stage2-seal` at four workers for ten items. Before deserializing each of the ten calibration products, verify the digest of those same bytes. Recompute the graph's unrounded `round_sec` and require a finite positive contribution exactly matching its metadata. Use their sum for `target_gate(..., max_pool_workers=16)`. Keep the 48 → 32 → 0 order, width ladder up to the ceiling, floors and downstream reserves. No manual narrowing or skipping SCIP. Neither a particular target count nor completion is guaranteed.
+
+At `stage2-seal` archive cumulative spend and balance, ten graph contributions and total round time, both projections and thresholds, chosen target count and worker ceilings, and net worker time with later-stage reserves. On every successor admission, reconcile each product with its `000.json`, calibration parent, decision artifact and sealed telemetry. Reconstruct the gate from the ten verified contributions and independently settled spending. Require exact agreement with the seal and settlement before opening a positive gate. Include a digest-bound `reconciliation` object in each physical `admission.json` as soon as live geometry is fixed.
+
+| Fields | Meaning |
+| --- | --- |
+| `stage`, `spent_sec`, `remaining_before_sec` | Physical stage, verified cumulative spending, and 100,800 less that spending |
+| `downstream_reserve_sec` | Later-stage minimum reservation under the sealed ceilings, zero before the target stages |
+| `sealed_max_workers`, `admitted_total_workers` | Registered ceiling of 1, 16 or 4 for the first three physical stages or the seal's ceiling thereafter, and the actual worker sum |
+| `shards` | One row per admitted shard with `start`, `end`, `workers`, `cap_sec`, `net_worker_sec = cap_sec - 15` and `reservation_sec = workers * cap_sec` |
+
+A zero gate or later failure closes the cohort.
