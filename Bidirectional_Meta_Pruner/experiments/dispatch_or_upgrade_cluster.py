@@ -128,21 +128,23 @@ def batch_command(stage, n_target, release, admission, allocations=None, *, slot
     # submit-cpu-batch sets vram=0 internally. Its CLI has no --vram option.
     total = stage_counts(n_target)[stage]
     slots = total if slots is None else slots
+    env_cmd = environment(stage)
+    clock_py = next((arg for arg in env_cmd if Path(arg).name.startswith("python")), sys.executable)
     # Match the full admitted triple before Python or any ledger I/O. A
     # scheduler replan must never reuse a longer cap for a different shard.
     cases = " ".join(f"{a}:{b}:{w}) cap={cap} ;;" for a, b, w, cap in allocations or ())
     clock = ("import sys; from experiments.dispatch_or_upgrade_cluster import _hard_timeout; "
              "_hard_timeout(int(sys.argv[1]))")
     supervisor = (
-        "test -x /usr/bin/timeout || exit 127; "
+        f"test -x /usr/bin/timeout && test -x {shlex.quote(clock_py)} || exit 127; "
         f"start=$(($1 * {total} / {slots})); end=$(($2 * {total} / {slots})); "
         f'case "$start:$end:$3" in {cases} *) exit 125 ;; esac; '
-        f'hard_timeout=$(/usr/bin/python3 -B -S -c {shlex.quote(clock)} "$cap") || exit 124; '
+        f'hard_timeout=$({shlex.quote(clock_py)} -B -S -c {shlex.quote(clock)} "$cap") || exit 124; '
         'workers=$3; shift 3; export OR_TIMEOUT_PID=$$; '
         'exec /usr/bin/timeout --kill-after=1 -s TERM "$hard_timeout" "$@" '
         '--start "$start" --end "$end" --workers "$workers"')
     command = [
-        "/bin/sh", "-c", supervisor, "shard", "{start}", "{end}", "{workers}", *environment(stage),
+        "/bin/sh", "-c", supervisor, "shard", "{start}", "{end}", "{workers}", *env_cmd,
         "--shard", "--stage", stage, "--release", release, "--admission", admission,
         "--allocation-plan", encode(allocations).decode() if allocations else "ALLOCATION_PLAN_JSON"]
     return [sys.executable, "-B", str(SKILL / "scheduler.py"), "submit-cpu-batch",

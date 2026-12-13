@@ -713,9 +713,12 @@ d._arm_child(-1, os.getpid(), time.monotonic(), 10)"""
         for n in (32, 48):
             plan = json.loads(subprocess.check_output(
                 [sys.executable, "-B", dispatch.__file__, "--dry-run", "--n-target", str(n)]))
-            for batch in plan["commands"].values():
+            for stage_name, batch in plan["commands"].items():
                 template = batch[batch.index("--cmd-template") + 1]
                 self.assertIn("/usr/bin/timeout --kill-after=1 -s TERM", template)
+                self.assertNotIn("/usr/bin/python3", template)
+                env_name = "p3-scip-py310" if stage_name == "stage4-target-scip" else "bmp-py310-20261129"
+                self.assertIn(f"conda_envs/{env_name}/bin/python", template)
                 self.assertNotIn("--foreground", template)
                 self.assertIn("--wait-for-file-template", batch)
                 for cmd in (template, shlex.split(template)[2]):
@@ -769,6 +772,7 @@ print(json.dumps([argv(os.getpgrp()), argv(os.getppid()), sys.argv[-6:]]))"""
                                            [[0, 120, 2, 16], [120, 480, 6, 17]], slots=8)
         template = batch[batch.index("--cmd-template") + 1]
         self.assertIn("/usr/bin/timeout --kill-after=1 -s TERM", template)
+        self.assertIn(shlex.quote(sys.executable), template)
         for cmd in (template, shlex.split(template)[2]):
             subprocess.run(["/bin/sh", "-n", "-c", cmd], check=True)
         for a, b, workers, cap in [(0, 2, 2, 16), (2, 8, 6, 17), (0, 2, 3, None)]:
