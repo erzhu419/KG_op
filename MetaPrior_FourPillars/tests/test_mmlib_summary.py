@@ -157,6 +157,12 @@ def test_timed_deadlines_and_identical_untimed_contrasts(full, summary):
                    elapsed_ms=100., primary_specific_setup_ms=100., valid_elapsed_ms=None)
     cells[1]["policies"]["TimedRace"].update(conservative=0., ordinary=0.)
     cells[2]["policies"]["Primary"].update(conservative=1e-12, ordinary=-1e-12)
+    # Wall-time race may legally exceed 4,096 calls before hitting its cap fallback.
+    cells[11]["policies"]["TimedRace"].update(
+        fallback=True, choice=1, calls=6344, paid_calls=6344,
+        elapsed_seconds=.1015, elapsed_ms=101.5, valid_elapsed_ms=None,
+        finalists_seconds=.0495, result_seconds=None, conservative=0., ordinary=0.)
+    cells[11]["policies"]["TimedPrimary"].update(choice=1)
     assert summary["validate_full_gate_eligibility"](full)["joint_gate_eligible"]
 
     race.update(elapsed_seconds=.049, elapsed_ms=49.)
@@ -166,12 +172,15 @@ def test_timed_deadlines_and_identical_untimed_contrasts(full, summary):
     cells[4]["share_contrasts"]["128"]["ordinary"] = .1
     cells[5]["policies"]["TimedPrimary"].update(cap_ms=101)
     cells[6]["policies"]["TimedRace"].update(cap_ms=101)
-    cells[7]["policies"]["TimedRace"].update(valid_elapsed_ms=101., result_seconds=.101)
-    cells[8]["policies"]["TimedRace"].update(fallback=True, calls=4104, paid_calls=4104,
+    cells[7]["policies"]["TimedRace"].update(valid_elapsed_ms=100., result_seconds=.100,
+                                             elapsed_ms=100., elapsed_seconds=.100)
+    cells[8]["policies"]["TimedRace"].update(fallback=True, calls=-8, paid_calls=-8,
                                             valid_elapsed_ms=None, result_seconds=None)
     cells[9]["policies"]["TimedPrimary"].update(fallback=True, valid_elapsed_ms=None,
                                                elapsed_ms=101., elapsed_seconds=.101)
     cells[10]["policies"]["TimedPrimary"].update(calls=3584, paid_calls=3584)
+    cells[12]["policies"]["TimedPrimary"].update(elapsed_ms=100., elapsed_seconds=.100,
+                                                 valid_elapsed_ms=100.)
     result = summary["validate_full_gate_eligibility"](full)
     assert result["joint_gate_eligible"] is False
     reasons = " ".join(result["ineligibility_reasons"])
@@ -180,7 +189,8 @@ def test_timed_deadlines_and_identical_untimed_contrasts(full, summary):
                    "DirectSAA vs Primary identical choices (0) require zero conservative",
                    "share_contrasts vs B_s=128 identical choices (0) require zero ordinary",
                    "TimedPrimary cap_ms", "TimedRace cap_ms", "TimedRace invalid or late valid_elapsed_ms",
-                   "TimedRace fallback requires 0..4096", "TimedPrimary fallback must select",
+                   "TimedPrimary invalid or late valid_elapsed_ms",
+                   "TimedRace fallback requires nonnegative", "TimedPrimary fallback must select",
                    "TimedPrimary invalid primary call count", "TimedPrimary setup exhausted"):
         assert reason in reasons
 

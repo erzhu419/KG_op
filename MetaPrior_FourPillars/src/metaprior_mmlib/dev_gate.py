@@ -12,6 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 from tempfile import NamedTemporaryFile
 from time import perf_counter
@@ -48,18 +49,37 @@ def producer_digest():
     return h.hexdigest()
 
 
+def _producer_manifest(digest):
+    """Allow source-only cluster deployments to carry verified Git identity."""
+    path = Path(__file__).resolve().with_name("PRODUCER_MANIFEST.json")
+    if not path.exists():
+        return None
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("mmlib_source_digest") != digest:
+        raise ValueError("stale metaprior_mmlib PRODUCER_MANIFEST.json")
+    if (not isinstance(manifest.get("git_commit"), str)
+            or not re.fullmatch(r"[0-9a-f]{4,64}", manifest["git_commit"])
+            or type(manifest.get("git_dirty")) is not bool):
+        raise ValueError("invalid metaprior_mmlib PRODUCER_MANIFEST.json")
+    return manifest
+
+
 def producer_provenance(*, require_c=False):
     """Identify the executable checkout and the actual runtime, including dirty edits."""
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT,
                                        stderr=subprocess.DEVNULL, timeout=10).strip()
 
-    try:
-        commit = git("rev-parse", "HEAD").decode("ascii")
-        dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
-    except (OSError, subprocess.SubprocessError):
-        commit, dirty = "unknown", None
     digest = producer_digest()
+    manifest = _producer_manifest(digest)
+    if manifest is not None:
+        commit, dirty = manifest["git_commit"], manifest["git_dirty"]
+    else:
+        try:
+            commit = git("rev-parse", "HEAD").decode("ascii")
+            dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
+        except (OSError, subprocess.SubprocessError):
+            commit, dirty = "unknown", None
     return dict(producer=digest, mmlib_source_digest=digest, git_commit=commit,
                 git_dirty=dirty, numpy_version=np.__version__, scipy_version=scipy.__version__,
                 **backend_info(require_c=require_c))

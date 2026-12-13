@@ -120,8 +120,10 @@ def _check_timed(name, p, nominal, bs, cap_ms, label, reasons):
     if p["fallback"]:
         if p["choice"] != nominal:
             reasons.add(f"{label} fallback must select NominalSchedule")
-        if not 0 <= calls <= 4096 or valid is not None:
-            reasons.add(f"{label} fallback requires 0..4096 paid_calls and no valid result")
+        max_calls = 4096 if name == "TimedPrimary" else float("inf")
+        if calls < 0 or calls > max_calls or valid is not None:
+            limit_desc = "0..4096" if name == "TimedPrimary" else "nonnegative"
+            reasons.add(f"{label} fallback requires {limit_desc} paid_calls and no valid result")
         # A race cannot start stage two if even its first 64-action round
         # failed to finish by the half-cap cutoff (including generator setup).
         no_round = (name == "TimedRace" and p.get("fallback_reason") == "no_complete_first_round"
@@ -129,7 +131,7 @@ def _check_timed(name, p, nominal, bs, cap_ms, label, reasons):
                     and calls in (0, 64) and elapsed >= cap_ms / 2)
         if elapsed < cap_ms and not no_round:
             reasons.add(f"{label} premature fallback (elapsed_ms={elapsed} < cap_ms={cap_ms})")
-    elif not _finite(valid) or not 0 < valid <= min(elapsed, cap_ms):
+    elif not _finite(valid) or not 0 < valid < cap_ms or valid > elapsed:
         reasons.add(f"{label} invalid or late valid_elapsed_ms")
 
     if name == "TimedPrimary":
