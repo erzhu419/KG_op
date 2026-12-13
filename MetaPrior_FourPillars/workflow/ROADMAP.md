@@ -6,7 +6,8 @@
 > **Frozen Producer Digests**:
 > - Phase-0.5 (`src/metaprior_var/*`): `320e4ad9af14f196bb5faf1a52b6b105027640ffec0a4c3375abbdee3b80c972` (frozen at `0665d06e`, byte-identical)
 > - Phase-1 MMLIB100 (`src/metaprior_mmlib/*`): `92847d382736886dbdd3433e07b9a287bc859a753abeb475702fa2b3404439ce` (frozen at `4ce12e63`, confirmation permanently sealed)
-> - Study 3 (`src/metaprior_study3/*`): clean sibling package so BOTH prior producer digests remain byte-identical!
+> - Study 3 (`src/metaprior_study3/*`): `cb8a5f347d029f9fcccbd32c605216d5c54c4be08d83cb01835a4ae8cedeadbb` (frozen at `fceb0cc1`, zero imports from prior packages; BOTH prior producer digests remain byte-identical)
+> - **Code-Stage Release ID**: `paper4-code-release-v1-20261214` (see `docs/code_stage_release_manifest.md`)
 
 ---
 
@@ -23,7 +24,7 @@
 6. **Three Cohesive Empirical Studies**:
    - **Study 1 (Phase 0.5, `blocks 32–63`, CLOSED)**: Confirms scale-invariant MAP (`499/640` vs `498/640`, `637/640` agreement) & over-deep archive harm (`-0.1913`), permanently retires 16/9-mask lattices (`P0-09 FAIL`) and spectral transfer, and exposes the advance-menu direct-selection cliff (`0.1017` vs `0.8321`).
    - **Study 2 (`MMLIB100` Dev-Only Gate, `150/150` templates / `30` classes / `8` DAG components, PERMANENTLY CLOSED — 78 Confirmation Classes Sealed)**: Operational negative boundary case (`0/17` passed, `confirmation_release_ready = False`): `DirectAdaptiveRace` (`+0.07764`), `TimedRace` (`+0.07514`, `750,909` C99 calls in `14.879s`, `0` vs `235` fallbacks), `DirectSAA` (`+0.07255`), `DirectESRegression` (`+0.05505`), `NominalSchedule` (`+0.03680`), and sunk $H=\infty$ (`+0.06972..+0.07941` ordinary) all beat `GlobalWarmCold_Skew`.
-   - **Study 3 (Round 8, FINAL BOUNDED CODE-STAGE STUDY)**: Pre-registered two-sided acquisition interior & delayed-menu experiment ($K=128, b=0.4, B_t=32, B_s=256, r_s=8, M=48$ [+ $M=12$], $L \in \{2,8,32,128\}$, $\rho \in \{0,.5,.75,.9,1\}$, $H \in \{1,4,16,64,256,\infty\}$, primary $L=128, H=64, \rho=0.9$, `16,384` outer draws across 29 stochastic risks, simultaneous Hoeffding `< 0.014675`, materiality `0.02`) + exact rational Lemma 4 table.
+   - **Study 3 (Round 8, FINAL BOUNDED CODE-STAGE STUDY — OFFICIAL SINGLE RUN EXECUTED & REPLAY-VERIFIED PASS)**: Pre-registered two-sided acquisition interior & delayed-menu experiment (`16,384` paired outer draws across 29 stochastic risks, `32/32` shards, `0` failed draws, `163,053,568` calls on `node001, node002, node003, node005`, simultaneous Hoeffding `0.01467438`, materiality `0.02` in 80-digit `Decimal`). **Primary interior discovery (`M=48, L=128, H=64, C=224, rho=0.9`)**: holding `(M, L, H, C, rho)` identical, switching ONLY observation geometry flips fixed transfer (`0.108946`) from strong **`material_gain`** against best menu-only control (`adaptive_likelihood = 0.406006`, outward CI `[0.391331, 0.420681]`, upward-rounded $\rho^\star = 0.2043$) to strong **`material_loss`** against best unrestricted hypercube control (`cube_greedy_sign_balance = 0.038574`, outward CI `[0.023899, 0.053249]`, upward-rounded $\rho^\star = 1.0649$). Full 240-row advance grid (`48` gains, `77` losses, `115` unresolved), delayed-access payback (`[3, 3]` named / `[3, 4]` analytical at `M=48, L=128, rho=0.9`), decoder verification (`0/256` errors at `M=48` and `M=12`, code verification only), and exact rational Lemma 4 (`Gaussian: 8, 8, 16`; `Laplace: 4, 8, 8`) all verified byte-for-byte.
 
 ---
 
@@ -32,7 +33,7 @@
 - **Rounds 1–5**: Idea seed → Phase-0 build → Phase-0 32-block run → Phase-0.5 repair (`0665d06e`) → Phase-0.5 confirmation (`blocks 32–63`, `P0-09 FAIL`, lattices retired).
 - **Round 6 (`batch_006_mmlib100_dev_and_theory_proofs`) — DONE (`PASS P0=0`)**: Track A OR proofs + Track B MMLIB100 dev-only suite (`manifest v2` resolving 26 raw DAG collisions before outcomes).
 - **Round 7 (`batch_007_mmlib100_dev_gate_execution`) — DONE (`CONDITIONAL_GO_FINAL_STUDY3_CLOSE_MMLIB100`)**: Clean `150/150` `full_45cell` MMLIB100 dev gate (`ELIGIBLE=True`, `PASSED=False`, 78 confirmation classes permanently sealed); Astra R7 ruling verified 100%.
-- **Active Final Round 8 (`batch_008_study3_and_code_stage_closure`)**:
-  1. Apply ALL Round-7 proof amendments (`Theorem 3`, conditional-design corollary, Prop 1 UI fix, Theorem 2/Prop 2 tightenings, expanded prior-art matrix) & errata.
-  2. Pre-register & implement `src/metaprior_study3/` (`docs/study3_preregistration.md`, exact rational Lemma 4 checker, 29-risk Study 3 runner & summarizer, hand-enumerable unit tests).
-  3. Independent `Codex read-only` pre-run audit (`PASS P0=0`) → single clean execution on `node001–node006` → independent `Codex read-only` post-run replay audit + `docs/code_stage_release_manifest.md` → **`code_stage_complete = true`**!
+- **Final Round 8 (`batch_008_study3_and_code_stage_closure`) — EXECUTED & REPLAY-VERIFIED (`02e`, `02f`, `02h` PASS `P0=0`)**:
+  1. Applied ALL Round-7 proof amendments (`docs/theory_proofs_v1.md`, `973` lines, `fceb0cc1`: Theorems 1/1B/1C repairs, exact rational Lemma 4, Prop 1 UI & $\kappa=3$ counterexample & two-world minimax `0.09702283`, Theorem 2/Prop 2 tightenings, **new Theorem 3**, expanded 15-row/15-URL prior-art matrix, **Appendix A** conditional-design corollary) & verified `489/489` tests PASS.
+  2. Pre-registered & froze `src/metaprior_study3/` (`docs/study3_preregistration.md`, `study3_freeze_manifest.json`, `02e_codex_pass_study3.md` `PASS P0=0`), executed the single official cluster run on `node001, node002, node003, node005` (`t231885–t231890`), and completed independent post-run read-only replay + release-manifest verification (`02f`, `02h` `PASS P0=0`, `docs/code_stage_release_manifest.md`).
+  3. Submitted final closure release `paper4-code-release-v1-20261214` to `ChatGPT Web 6.3 Astra Pro (max)` for formal **`code_stage_complete = true`** sign-off prior to transitioning to `paper-writing-relay`!

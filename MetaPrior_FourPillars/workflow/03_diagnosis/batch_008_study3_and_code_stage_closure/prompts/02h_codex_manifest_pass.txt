@@ -1,0 +1,13 @@
+You are performing a FAST, STRICTLY SCOPED read-only confirmation pass following `workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/02g_codex_replay_pass.md`, which cleared 22/26 findings and left EXACTLY 4 remaining factual discrepancies (`P0-10`, `P0-11`, `P0-22`, `P0-24`) plus 1 clarity clarification on lines 103–107 in `docs/code_stage_release_manifest.md`.
+
+STRICT SCOPE:
+1. Verify each of the 4 remaining items from `02g_codex_replay_pass.md` against `docs/code_stage_release_manifest.md` and the repo truth:
+   - `P0-10` (line 28): verifies all 475,136 regret bits & both reports byte-for-byte, and independently re-executed 87 sampled choices across all 29 risks at draws 0, 8192, and 16383 bit-for-bit.
+   - `P0-11` (line 34): distinguishes Study 2's tracked generated report under `attachments/mmlib_dev_report.md` from Study 1's separate handoff and decision documents under `batch_005_phase05_confirmation_results/`.
+   - `P0-22` (line 121): frozen pin `60d88796` contains `03_web_diagnosis.md`, `04_triage_decision.md`, and `attachments/Paper4_Phase05_Decision.md`.
+   - `P0-24` (line 149): componentwise profiling-vs-invariance note accurately attributed to `docs/theory_proofs_v1.md` §8 preamble and Row 3 (lines 900–910), not Rows 4–6.
+   - Clarity check (lines 103–107): `48/77/115` totals clearly cover all 240 rows across both archive sizes `M in {48, 12}`, and `16->4` is scoped to `rho in {0.9, 1.0}` and `64->16` to `rho in {0.5, 0.75}`.
+2. Verify `git diff fceb0cc1 -- MetaPrior_FourPillars/src MetaPrior_FourPillars/scripts MetaPrior_FourPillars/tests MetaPrior_FourPillars/data MetaPrior_FourPillars/docs/theory_proofs_v1.md MetaPrior_FourPillars/docs/study3_preregistration.md` is EMPTY.
+3. Do NOT invent new out-of-scope checks or modify any files.
+
+Write a concise report (<= 40 lines) stating pass/fail for each item and ending with `VERDICT: PASS (P0=0)` or `VERDICT: FAIL (P0=N)`.
