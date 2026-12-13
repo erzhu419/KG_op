@@ -383,7 +383,7 @@ def reconcile_confirm(manifest, receipts_by_slot, proofs=None):
     for case in cases.values():
         case['c9p_complete'] = _c9p_complete(case['arms'])
     rejected = {key: [arm for arm in PROOF_ARMS if arm not in ok] for key, ok in verified.items()}
-    gate = evaluate_confirm_gates(cases, verified)
+    gate = evaluate_confirm_gates(cases, verified, tier=manifest['tier'])
     return dict(tier=manifest['tier'], input_mode=manifest['input_mode'], manifest=expected,
                 cases=cases, gate=gate, verified=verified, rejected=rejected,
                 reserved=guard120._CPU * len(slots), cpu=cpu, overrun=overrun,

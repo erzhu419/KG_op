@@ -13,6 +13,10 @@ EXTERNAL_ARITH = ('C5P', 'C6', 'C8P')
 ARMS = (*PROOF_ARMS, *EXTERNAL_ARITH, 'C9P')
 _RIVALS = ('C7', 'C11')
 _ALPHA = Fraction(1, 20)
+TIER1_ROSTER = frozenset(f'{d}_80_{i}' for d in (25, 50, 75, 100) for i in range(3, 11))
+TIER2_ROSTER = frozenset(
+    f'{d}_{n}_{i}' for n in (80, 100) for d in (25, 50, 75, 100) for i in (101, 102, 103, 104))
+TIER_ROSTERS = {'tier1_classical': TIER1_ROSTER, 'tier2_fresh': TIER2_ROSTER}
 
 
 def _ratio(value):
@@ -29,23 +33,20 @@ def exact_mcnemar(b, c):
     return dict(b=b, c=c, diff=b-c, p=float(p), p_exact=_ratio(p))
 
 
-def exact_wilcoxon_signed_rank(diffs):
-    """Sign-flip test with exact midranks and the median of nonzero differences."""
-    nonzero = [d for d in diffs if d != 0]
-    if not all(map(isfinite, nonzero)):
-        raise ValueError('expected finite log ratios')
-    m = len(nonzero)
-    ordered = sorted(nonzero, key=abs)
+def _signed_rank_dp(items):
+    """Exact sign-flip DP over (magnitude, positive_flag, display_diff) tuples."""
+    m = len(items)
+    ordered = sorted(items, key=lambda item: item[0])
     ranks = []
     plus = start = 0
     while start < m:
         end = start + 1
-        while end < m and abs(ordered[end]) == abs(ordered[start]):
+        while end < m and ordered[end][0] == ordered[start][0]:
             end += 1
         # Twice the midrank is the sum of the one-based endpoint ranks.
         rank = start + 1 + end
         ranks.extend([rank] * (end - start))
-        plus += rank * sum(d > 0 for d in ordered[start:end])
+        plus += rank * sum(item[1] for item in ordered[start:end])
         start = end
 
     total = sum(ranks)
@@ -60,8 +61,35 @@ def exact_wilcoxon_signed_rank(diffs):
     extreme = sum(count for s, count in enumerate(dp) if s <= tail or s >= total - tail)
     p = Fraction(extreme, 1 << m)
     return dict(m=m, w_plus=plus / 2, w_minus=minus / 2,
-                median_diff=float(median(nonzero)) if m else 0.0,
+                median_diff=float(median(item[2] for item in ordered)) if m else 0.0,
                 favors_s=plus > minus, p=float(p), p_exact=_ratio(p))
+
+
+def exact_wilcoxon_signed_rank(diffs):
+    """Sign-flip test with exact midranks and the median of nonzero differences."""
+    nonzero = [d for d in diffs if d != 0]
+    if not all(map(isfinite, nonzero)):
+        raise ValueError('expected finite log ratios')
+    return _signed_rank_dp([(abs(d), d > 0, d) for d in nonzero])
+
+
+def exact_wilcoxon_time_ratios(time_pairs):
+    """Exact reciprocal-safe Wilcoxon test on positive (rival_time, s_time) pairs.
+
+    Uses exact rational ratios max(a/b, b/a) for magnitude ordering and tie
+    detection so reciprocal ratios (e.g. 10 and 0.1) tie exactly without
+    floating-point log rounding discrepancies.
+    """
+    items = []
+    for other, s in time_pairs:
+        if not (isfinite(other) and isfinite(s) and other > 0 and s > 0):
+            raise ValueError('expected positive finite times')
+        r = Fraction(str(other)) / Fraction(str(s))
+        if r == 1:
+            continue
+        mag = r if r > 1 else Fraction(1) / r
+        items.append((mag, r > 1, log(other / s)))
+    return _signed_rank_dp(items)
 
 
 def holm_adjust_exact(p_values):
@@ -126,9 +154,12 @@ def layer_combination(cases_table):
                 combined_resource_note='2-arm 240s combined resource; excluded from 120s single-arm speed rankings')
 
 
-def _quality(cases, verified, expected):
+def _quality(cases, verified, expected, expected_roster=None):
     """Separate rescored feasible incumbents from independently verified bounds."""
-    gate = dict(expected_cases=len(cases), valid_receipts=0, proofs_verified=0,
+    roster_exact = (set(cases) == set(expected_roster) if expected_roster is not None
+                    else len(cases) == expected)
+    gate = dict(expected_cases=len(cases), roster_exact=roster_exact,
+                valid_receipts=0, proofs_verified=0,
                 warm_agreement=0, overrun_count=0, wall_overrun_count=0,
                 external_arith_complete=0, c9p_complete=0)
     usable, lower = {}, {}
@@ -157,7 +188,7 @@ def _quality(cases, verified, expected):
             gate['c9p_complete'] += 1
             bounds['C9P'] = valid['C9P']
         usable[key] = bounds
-    gate['passed'] = (len(cases) == expected
+    gate['passed'] = (roster_exact and len(cases) == expected
                       and gate['valid_receipts'] == len(ARMS) * expected
                       and gate['proofs_verified'] == len(PROOF_ARMS) * expected
                       and gate['warm_agreement'] == expected
@@ -168,14 +199,14 @@ def _quality(cases, verified, expected):
 
 def _time_test(usable, rival, metric):
     """Include open arms at the cap. A missing observation cannot form a pair."""
-    diffs = []
+    pairs = []
     for arms in usable.values():
         if 'S' not in arms or rival not in arms:
             continue
         s, other = (arms[a].get(metric) if _closed(arms[a]) else 120.0 for a in ('S', rival))
         if all(t is not None and isfinite(t) and t > 0 for t in (s, other)):
-            diffs.append(log(other / s))
-    return dict(rival=rival, metric=metric, pairs=len(diffs), **exact_wilcoxon_signed_rank(diffs))
+            pairs.append((other, s))
+    return dict(rival=rival, metric=metric, pairs=len(pairs), **exact_wilcoxon_time_ratios(pairs))
 
 
 def _endpoints(usable):
@@ -261,7 +292,7 @@ def _structure(case, arms):
                                               s.get('telemetry', {}).get('same_node_summary')))
 
 
-def evaluate_confirm_gates(cases, verified, expected_count=32):
+def evaluate_confirm_gates(cases, verified, expected_count=32, *, tier=None, expected_roster=None):
     """Evaluate one reconciled roster. verified maps case keys to proof arm names.
 
     The harness checks receipt integrity and the SCIP configuration before
@@ -270,7 +301,11 @@ def evaluate_confirm_gates(cases, verified, expected_count=32):
     """
     if type(expected_count) is not int or expected_count <= 0:
         raise ValueError('expected a positive case count')
-    q, usable, lower = _quality(cases, verified, expected_count)
+    if expected_roster is None and tier is not None:
+        if tier not in TIER_ROSTERS:
+            raise ValueError('unknown confirmation tier ' + str(tier))
+        expected_roster = TIER_ROSTERS[tier]
+    q, usable, lower = _quality(cases, verified, expected_count, expected_roster)
     e, i = _endpoints(usable)
     if not q['passed']:
         decision = 'INCOMPLETE'

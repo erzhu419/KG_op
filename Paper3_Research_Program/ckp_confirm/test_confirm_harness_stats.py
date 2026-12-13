@@ -552,6 +552,69 @@ class GuardedTests(unittest.TestCase):
         self.assertEqual(no_proofs['verified'][self.key], [])
         self.assertIsNone(no_proofs['gate']['layer_combination']['cases'][self.key]['U_layer'])
 
+    def test_p101_substituted_roster_rejected_and_p102_reciprocal_ties(self):
+        # P1-01: substituting one key in a 32-case tier2 roster must fail Gate Q.
+        valid_keys = sorted(stats.TIER2_ROSTER)
+        bad_keys = valid_keys[:-1] + ['100_100_105']
+        def make_cases(keys):
+            cases, verified = {}, {}
+            for k in keys:
+                n = int(k.split('_')[1])
+                arms = {}
+                for a in stats.ARMS:
+                    row = dict(receipt_valid=True, overrun=False, wall_overrun=False,
+                               warm_sha='a'*64, warm_score=100, best_score=100,
+                               certified_upper=100 if a == 'S' else (None if a == 'C9P' else 200),
+                               numerical_closed=False, child_cpu=10.0, internal_cpu=9.0,
+                               proof_verified=(a in stats.PROOF_ARMS))
+                    if a in stats.PROOF_ARMS:
+                        row['per_k_bounds'] = [0, row['certified_upper']]
+                    if a == 'C5P':
+                        row['telemetry'] = dict(k_max=1, k_upper=[0, 200], cell_counts=[[1], [1]],
+                                                k_max_enumerated=True)
+                    arms[a] = row
+                cases[k] = dict(n=n, arms=arms, c9p_complete=True)
+                verified[k] = list(stats.PROOF_ARMS)
+            return cases, verified
+
+        ok_gate = stats.evaluate_confirm_gates(*make_cases(valid_keys), tier='tier2_fresh')
+        self.assertTrue(ok_gate['Q']['roster_exact'])
+        self.assertTrue(ok_gate['Q']['passed'])
+        bad_gate = stats.evaluate_confirm_gates(*make_cases(bad_keys), tier='tier2_fresh')
+        self.assertFalse(bad_gate['Q']['roster_exact'])
+        self.assertFalse(bad_gate['Q']['passed'])
+        self.assertEqual(bad_gate['decision'], 'INCOMPLETE')
+
+        # P1-02: exact audit counterexample (8 ratios of 10, 1 ratio of 0.1, 23 ratios of 1).
+        pairs = [(10.0, 1.0)] * 8 + [(0.1, 1.0)] + [(1.0, 1.0)] * 23
+        res = stats.exact_wilcoxon_time_ratios(pairs)
+        self.assertEqual((res['m'], res['w_plus'], res['w_minus']), (9, 40.0, 5.0))
+        self.assertEqual(res['p_exact'], [5, 128])
+        # Verify Gate I fails under Holm correction when C7 matches this exact timing pattern!
+        cases, verified = make_cases(valid_keys)
+        for idx, k in enumerate(valid_keys):
+            for a in ('S', 'C7', 'C11'):
+                cases[k]['arms'][a]['certified_upper'] = 100
+            if idx < 8:
+                cases[k]['arms']['C7']['child_cpu'] = 10.0
+                cases[k]['arms']['S']['child_cpu'] = 1.0
+                cases[k]['arms']['C11']['child_cpu'] = 1.0
+            elif idx == 8:
+                cases[k]['arms']['C7']['child_cpu'] = 0.1
+                cases[k]['arms']['S']['child_cpu'] = 1.0
+                cases[k]['arms']['C11']['child_cpu'] = 1.0
+            else:
+                cases[k]['arms']['C7']['child_cpu'] = 1.0
+                cases[k]['arms']['S']['child_cpu'] = 1.0
+                cases[k]['arms']['C11']['child_cpu'] = 1.0
+        g = stats.evaluate_confirm_gates(cases, verified, tier='tier2_fresh')
+        self.assertTrue(g['Q']['passed'] and g['E']['passed'])
+        self.assertFalse(g['I']['passed'])
+        self.assertEqual(g['decision'], 'PASS_EXTERNAL_ONLY')
+        c7_t = [t for t in g['I']['tests'] if t['rival'] == 'C7' and t['metric'] == 'child_cpu'][0]
+        self.assertEqual(c7_t['p_exact'], [5, 128])
+        self.assertEqual(c7_t['p_holm_exact'], [5, 32])
+
     def test_tampered_artifacts_and_receipts(self):
         for slot, name in ((f'007_{self.key}_C9P', 'scip_stats.txt'),
                            (f'000_{self.key}_S', 'proof.json.gz'),
