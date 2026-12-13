@@ -12,6 +12,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from copy import deepcopy
+import errno
 import json
 import os
 from pathlib import Path
@@ -307,18 +308,51 @@ class TruthStore:
         finally:
             os.close(campaign_dfd)
 
-    def _live(self, out_dfd=None):
-        self.source._live()
+    def _open_run_dir(self):
+        run_dfd = os.open(self.source.root, _DIR_FLAGS)
+        try:
+            _require(os.path.samestat(os.fstat(run_dfd), self._run_stat), "Changed registered campaign or run")
+            return run_dfd
+        except BaseException:
+            os.close(run_dfd)
+            raise
+
+    @staticmethod
+    def _check_original_dirs(run_dfd):
         for name in ("truth", "audits"):
-            orig = self.source.root / name
-            _require(not orig.is_symlink(), f"Indirect original {name} directory")
-            if orig.exists():
-                _require(orig.is_dir() and not any(orig.iterdir()), f"Original run/{name} is not empty")
-        _require(not self.root.is_symlink(), "Indirect truth output directory")
-        _require(not (self.root / "STOP").exists() and (out_dfd is None or not _exists_at(out_dfd, "STOP")),
-                 "Campaign stopped. Review retained attempts")
-        for name in ("items", "audits"):
-            _require(not (self.root / name).is_symlink(), "Indirect output directory")
+            try:
+                st = os.stat(name, dir_fd=run_dfd, follow_symlinks=False)
+            except FileNotFoundError:
+                raise ValueError(f"Missing original run/{name}") from None
+            _require(not stat.S_ISLNK(st.st_mode), f"Indirect original {name} directory")
+            try:
+                sub = os.open(name, _DIR_FLAGS, dir_fd=run_dfd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ValueError(f"Indirect original {name} directory") from None
+                raise ValueError(f"Invalid original run/{name}") from None
+            try:
+                _require(not os.listdir(sub), f"Original run/{name} is not empty")
+            finally:
+                os.close(sub)
+
+    def _live(self, out_dfd=None, run_dfd=None):
+        if run_dfd is None:
+            self.source._live()
+            fd = self._open_run_dir()
+            try:
+                self._check_original_dirs(fd)
+            finally:
+                os.close(fd)
+            _require(not self.root.is_symlink(), "Indirect truth output directory")
+            _require(not (self.root / "STOP").exists() and (out_dfd is None or not _exists_at(out_dfd, "STOP")),
+                     "Campaign stopped. Review retained attempts")
+            for name in ("items", "audits"):
+                _require(not (self.root / name).is_symlink(), "Indirect output directory")
+        else:
+            _require(not _exists_at(run_dfd, "STOP") and not _exists_at(out_dfd, "STOP"),
+                     "Campaign stopped. Review retained attempts")
+            self._check_original_dirs(run_dfd)
 
     def jobs(self, stage="truth"):
         # The output has a flat seal and recovery files at its root.
@@ -765,7 +799,9 @@ class TruthStore:
         with ExitStack() as stack:
             out_dfd = self._open_out_dir(create=False)
             stack.callback(os.close, out_dfd)
-            self._live(out_dfd)
+            run_dfd = self._open_run_dir()
+            stack.callback(os.close, run_dfd)
+            self._live(out_dfd, run_dfd)
             # The pinned reducer consumes verified_truth and recomputes reconciliation.
             new, costs = a._completed(self, truth_seal)
             _require(self.reconciliation["gate_passed"] and self.reconciliation["material_discrepancies"] == 0,
@@ -782,7 +818,7 @@ class TruthStore:
                           historical_audits=historical_audits, historical_u3_sources=a._source_charges(),
                           quarantined_reconciliation=self.reconciliation,
                           reconciliation_sha256=_sha(_json(self.reconciliation)))
-            self._live(out_dfd)
+            self._live(out_dfd, run_dfd)
             raw = _json(report) + b"\n"
             _publish_at(out_dfd, path.name, raw, prefix=".diagnostics-")
         return dict(status="complete", report_sha256=_sha(raw), truth_seal=truth_seal)

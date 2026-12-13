@@ -514,6 +514,10 @@ class Campaign(unittest.TestCase):
             claim.unlink()
             saved = self.base / name
             original.rename(saved)
+            for operation in (self.db.describe, self.db._ready, lambda: self.db.run([0]), self.db.seal,
+                              lambda: self.db.analyze("a"*64, output)):
+                with self.subTest(missing=name, operation=operation), self.assertRaisesRegex(ValueError, f"run/{name}"):
+                    operation()
             original.symlink_to(saved)
             with self.assertRaisesRegex(ValueError, f"Indirect original {name}"):
                 self.db.describe()
@@ -1146,6 +1150,8 @@ class Reduction(unittest.TestCase):
             stack.enter_context(patch.object(e, "Store", return_value=source))
             stack.enter_context(patch.object(e, "_scheduled"))
             source.root.mkdir()
+            (source.root / "truth").mkdir()
+            (source.root / "audits").mkdir()
             db = t.TruthStore(source.root, "b"*64, "c"*64, root/"truth_resolved", amendment=None)
             db.root.mkdir()
             db.reconciliation = dict(records=[dict(split="audit", n_eval=2000)],

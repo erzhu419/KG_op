@@ -8,7 +8,7 @@
 
 ## 1. Immutable Pinned Campaign Bindings
 
-Every Stage-5 command (`describe`, `run`, `status`, `seal`, `analyze`) in `controlled_extensions/truth_unblocked.py` strictly enforces the exact pinned campaign identity:
+The Stage-5 execution controller and `controlled_extensions/truth_unblocked.py` enforce the exact pinned campaign identity across pre-import deployment, store opening, preflight (`describe`), execution (`run`), sealing (`seal`), and analysis (`analyze`): `TruthStore.__init__` pins `RELEASE`, `run_sha`, `verification_seal`, `historical_index_sha`, and `audit_index_sha` (`truth_sha`) on every CLI command; `describe`, `seal`, and `analyze` additionally re-verify the full 57-file `RELEASE.sha256` manifest, stage-seal chain, and amended inventory (`_live()` also runs on `describe`, `run`, `seal`, and `analyze` to require original `run/truth` and `run/audits` to exist as empty non-symlink directories); the pre-import cluster launcher independently checks `RELEASE.sha256` and `truth_unblocked.py` SHA-256 on every participating node before Python import; and `test_truth_unblocked.py` pins `controlled_evidence/provenance.json` against `QUARANTINED_PROFILE`:
 
 | Artifact | Pinned SHA-256 |
 |---|---|
