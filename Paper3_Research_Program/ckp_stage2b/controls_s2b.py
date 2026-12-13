@@ -204,8 +204,14 @@ def _solve_rlt2(system, stop):
     scale = 1 << max(0, int(max(c)).bit_length() - 32)
     costs = np.array([v / scale for v in c])
     model = hs.Highs()
-    for key, value in [('output_flag', False), ('threads', 1), ('parallel', 'off'),
-                       ('random_seed', 0)]:
+    options = [('output_flag', False), ('threads', 1), ('parallel', 'off'),
+               ('random_seed', 0)]
+    # Large RLT-2 LPs trigger multi-ten-second uninterruptible dual-simplex
+    # Markowitz LU refactorizations; IPM without crossover honors time_limit
+    # tightly and produces tighter interior-point duals on large sparse lifts.
+    if len(c) >= 1000:
+        options.extend([('solver', 'ipm'), ('run_crossover', 'off')])
+    for key, value in options:
         phase1._ok(model.setOptionValue(key, value))
     phase1._ok(model.addCols(len(c), costs, np.zeros(len(c)), np.ones(len(c)), 0, [], [], []))
     phase1._ok(model.addRows(len(b), np.full(len(b), -hs.kHighsInf), b, A.nnz,
@@ -261,6 +267,7 @@ def solve_c8p(C, P, D, W, B, *, deadline, warm_bits, warm_score,
                 bound, dual, state = s2._solve_box(system, 3, stop, lp1_cutoff=start + 4.5)
                 info['cert_8a'] = bound
             else:
+                info['rlt2_solver'] = 'ipm' if len(system[2]) >= 1000 else 'choose'
                 bound, dual, state = _solve_rlt2(system, stop)
                 info['cert_8b'] = info['rlt2_dual_upper'] = bound
                 info['rlt2_dual_certified_on_timelimit'] = (
