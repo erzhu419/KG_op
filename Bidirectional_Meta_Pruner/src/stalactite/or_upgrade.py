@@ -1,0 +1,510 @@
+"""Solver-free calibration, acquisition and pre-service decisions for nested masks.
+
+All indices are zero based except the conformal rank k. A pinned upper index
+is conservative even if a better primal solution exists. No search failure is
+interpreted as mathematical exclusion.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal, Sequence
+
+import numpy as np
+
+# Mirror the sealed exports without importing torch, HiGHS or a model at replay.
+EPS_FP = 1e-9
+PROB_CLAMP = 1e-3
+OPTSET_GAMMA_GRID = (0.4, 0.7, 1.0, 1.3, 1.6, 1.9, 2.2, 2.5, 2.9, 3.3, 3.8,
+                     4.4, 5.0, 5.8, 6.8, math.inf)
+
+
+def _integer(x: int, low: int = 1) -> None:
+    if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < low:
+        raise ValueError(f"expected integer >= {low}, got {x!r}")
+
+
+def _nonnegative(*values: float) -> None:
+    if any(not math.isfinite(v) or v < 0 for v in values):
+        raise ValueError("expected finite nonnegative values")
+
+
+def _levels(delta: float, p: float) -> None:
+    if not 0 < delta < 1 or not 0 <= p <= 1:
+        raise ValueError("require 0 < delta < 1 and 0 <= probability <= 1")
+
+
+def conformal_rank(n_cal: int, delta: float) -> int:
+    """ceil((n+1)(1-delta)). Allow n-k misses, with k=n+1 forcing full."""
+    _integer(n_cal)
+    _levels(delta, 0)
+    n = int(n_cal) + 1
+    # Evaluate ceil(n*(1-delta)) via its complementary floor. Resolve
+    # boundary rounding like CRC's add-one ratio, including delta = 1/3.
+    m = math.floor(n * delta)
+    if (m + 1) / n <= delta:
+        m += 1
+    elif m / n > delta:
+        m -= 1
+    return n - m
+
+
+def _binomial_weights(n: int, p: float, start: int = 0) -> list[float]:
+    """Weights for f=start,...,n, proportional to comb(n,f)p^f(1-p)^(n-f).
+
+    Adjacent coefficient ratios, scaled at the conditional mode, keep every
+    weight <= 1. Even a vanishingly rare conditioning event can be normalized.
+    """
+    mode = max(start, min(n, int((n + 1) * p)))
+    weights = [0.] * (n + 1 - start)
+    weights[mode - start] = 1.
+    if p == 0 or p == 1:
+        return weights
+    q = 1. - p
+    for i in range(mode, start, -1):
+        weights[i - start - 1] = weights[i - start] * (i * q / ((n - i + 1) * p))
+    for i in range(mode, n):
+        weights[i - start + 1] = weights[i - start] * ((n - i) * p / ((i + 1) * q))
+    return weights
+
+
+def collapse_cliff_probability(n_cal: int, delta: float, p_fail: float) -> float:
+    """Exact binomial upper tail, summed directly without CDF subtraction."""
+    _levels(delta, p_fail)
+    critical = n_cal + 1 - conformal_rank(n_cal, delta)
+    if critical == 0 or p_fail == 1:
+        return 1.
+    if p_fail == 0:
+        return 0.
+    w = _binomial_weights(n_cal, p_fail)
+    return math.fsum(w[critical:]) / math.fsum(w)
+
+
+def classify_collapse_regime(p_fail: float, delta: float) -> dict:
+    """Large-n limit and subcritical Bernoulli relative entropy in nats."""
+    _levels(delta, p_fail)
+    if abs(delta - p_fail) <= 1e-12:
+        return dict(regime="critical", limit=.5, kl_divergence=0.)
+    if p_fail > delta:
+        return dict(regime="supercritical", limit=1., kl_divergence=None)
+    kl = math.inf
+    if p_fail > 0:
+        diff = delta - p_fail
+        # log1p avoids cancellation near the critical level.
+        first = (math.log1p(diff / p_fail) if diff < p_fail
+                 else math.log(delta) - math.log(p_fail))
+        second = (math.log1p(-diff / (1 - p_fail)) if diff < (1 - p_fail) / 2
+                  else math.log1p(-delta) - math.log1p(-p_fail))
+        kl = delta * first + (1 - delta) * second
+    return dict(regime="subcritical", limit=0., kl_divergence=kl)
+
+
+def optimal_calibration_size(horizon_N: int, delta: float, p_fail: float,
+                             ref_cost_sec: float, gain_per_job_sec: float,
+                             n_min: int = 1, n_max: int = 400) -> dict:
+    """Minimize amortized regret, breaking ties toward fewer purchases.
+
+    Between jumps in floor((n+1)delta) an added trial only increases the tail.
+    Thus the left boundary and the first n of each new tooth suffice, even
+    when p_fail exceeds delta. Skipping forgoes the entire service gain.
+    """
+    _integer(horizon_N)
+    _integer(n_min)
+    _integer(n_max, n_min)
+    _nonnegative(ref_cost_sec, gain_per_job_sec)
+    regime = classify_collapse_regime(p_fail, delta)
+    best, chosen, prob, edge = gain_per_job_sec, 0, 1., False
+    previous = 0 if n_min == 1 else n_min - conformal_rank(n_min - 1, delta)
+    for n in range(n_min, n_max + 1):
+        m = n + 1 - conformal_rank(n, delta)
+        if n == n_min or m > previous:
+            tail = collapse_cliff_probability(n, delta, p_fail)
+            loss = n * ref_cost_sec / horizon_N + tail * gain_per_job_sec
+            if loss < best:
+                best, chosen, prob, edge = loss, n, tail, m > previous
+        previous = m
+    return dict(recommended_n_cal=chosen, should_buy_calibration=chosen > 0,
+                min_expected_loss_sec=best, skip_loss_sec=gain_per_job_sec,
+                collapse_prob_at_opt=prob, regime=regime["regime"],
+                on_sawtooth_edge=edge, max_allowed_misses=(
+                    chosen - conformal_rank(chosen, delta) if chosen else None))
+
+
+def zero_voi_screen_indices(rows: Sequence[dict], full_idx: int, k: int) -> dict:
+    """Freeze unusable brackets. Unverified does not prove inner-set emptiness."""
+    _integer(full_idx, 0)
+    _integer(k)
+    n = len(rows)
+    if n == 0 or k > n + 1:
+        raise ValueError("rank out of range")
+    pinned, lo, hi = [], [], []
+    for i, row in enumerate(rows):
+        unusable = not row["ref_valid"] or not row["verified_1pct"]
+        idx = full_idx if unusable else row["idx_wit"]
+        _integer(idx, 0)
+        if idx > full_idx:
+            raise ValueError("witness index beyond full domain")
+        if unusable:
+            pinned.append(i)
+        lo.append(full_idx if unusable else 0)
+        hi.append(idx)
+    stop = len(pinned) >= n - k + 1
+    return dict(unrescuable_bracket=pinned, n_unrescuable=len(pinned), lo=lo, hi=hi,
+                short_circuit_fallback=stop, cutoff_idx=full_idx if stop else None,
+                probe_count=0, wall_sec=0.)
+
+
+def replay_screened_whole_on_block(rows: Sequence[dict], saved_whole_trace: Sequence[dict],
+                                   k: int = 58, full_idx: int = 15) -> dict:
+    """Replay completed bisections in initial upper-index order.
+
+    Charge retained steps only (setup is separate). A counterfactual request
+    absent from the frozen stream is an error, never an imputed miss.
+    """
+    out = zero_voi_screen_indices(rows, full_idx, k)
+    lo, hi = out["lo"], out["hi"]
+    retained = []
+    if not out["short_circuit_fallback"]:
+        pinned = set(out["unrescuable_bracket"])
+        stream = (p for p in saved_whole_trace if p["i"] not in pinned)
+        for i in sorted(range(len(rows)), key=lambda j: (-hi[j], j)):
+            if sorted(lo)[k - 1] == sorted(hi)[k - 1]:
+                break
+            while lo[i] < hi[i]:
+                mid = (lo[i] + hi[i] - 1) // 2
+                p = next(stream, None)
+                if p is None or (p["i"], p["grid_idx"]) != (i, mid):
+                    raise ValueError(f"missing or mismatched Whole probe at {(i, mid)}")
+                if p["probe_status"] not in ("found", "proven_excluded", "unresolved"):
+                    raise ValueError("unknown probe status")
+                hit = p["probe_status"] == "found"
+                if hit != p.get("feasible", hit) or (hit and p.get("overdue", False)):
+                    raise ValueError("inconsistent probe evidence")
+                if hit:
+                    hi[i] = mid
+                else:
+                    lo[i] = mid + 1
+                retained.append(p)
+        out["cutoff_idx"] = sorted(hi)[k - 1]
+    out.update(probe_count=len(retained),
+               wall_sec=math.fsum(p.get("step_sec", p["wall_sec"]) for p in retained),
+               probe_wall_sec=math.fsum(p["wall_sec"] for p in retained))
+    return out
+
+
+def stochastic_call_vs_clock_comparison(
+    m: int, r: int, D: int, q_hit_depth_pmf: Sequence[float],
+    mu_hit: float, mu_miss: float, n_mc: int = 20000, seed: int = 0,
+) -> dict:
+    """Conditional means under an explicit first-hit completion model.
+
+    Both orders share the same tie order. Whole finishes D steps per record,
+    pricing steps from the first hit onward as hits. Partial drops a record
+    on the first hit. This absorbing-hit convention is an assumption about
+    *costs* after discovery, which a first-hit PMF alone cannot identify.
+    It need not hold for adaptive bisection in the recorded trials.
+
+    Given f >= r failures, h = r(m-f)/(f+1) successes precede failure r in
+    expectation (uniform spacing). Whole finishes exactly this prefix.
+    Partial also spends D-1 misses on each remaining failure and up to D-1
+    calls on each remaining success. The ratio threshold is the hits saved
+    divided by the extra misses. Above it Whole is cheaper.
+    """
+    for value in (m, r, D, n_mc):
+        _integer(value)
+    _nonnegative(mu_hit, mu_miss)
+    q = np.asarray(q_hit_depth_pmf, dtype=float)
+    if (r > m or q.shape != (D + 1,) or not np.all((0 <= q) & (q <= 1))
+            or not math.isclose(math.fsum(q), 1., abs_tol=1e-12, rel_tol=0)
+            or q[-1] == 0):
+        raise ValueError("invalid depth PMF or impossible conditioning event")
+    f = np.arange(r, m + 1)
+    w = np.asarray(_binomial_weights(m, float(q[-1]), r))
+    w /= math.fsum(w)
+    s = m - f
+    h = r * s / (f + 1)
+    success_mass = math.fsum(q[:-1])
+    depths = q[:-1] / success_mass if success_mass else np.zeros(D)
+    pre = float(np.arange(D) @ depths)  # misses before a success
+    whole_miss = float(w @ (D * r + pre * h))
+    whole_hit = float(w @ ((D - pre) * h))
+    extra_miss = float(w @ ((D - 1) * (f - r) + pre * (s - h)))
+    partial_hit = float(w @ (h + (1 - depths[-1]) * (s - h)))
+
+    def means(wm: float, wh: float, pm: float, ph: float) -> dict:
+        return dict(whole_calls=wm + wh, partial_calls=pm + ph,
+                    whole_wall=wm * mu_miss + wh * mu_hit,
+                    partial_wall=pm * mu_miss + ph * mu_hit,
+                    whole_hits=wh, partial_hits=ph, whole_misses=wm, partial_misses=pm)
+
+    out = means(whole_miss, whole_hit, whole_miss + extra_miss, partial_hit)
+    out["critical_ratio"] = (max(0., (whole_hit - partial_hit) / extra_miss)
+                             if extra_miss > 0 else math.inf)
+    out["reversal_detected"] = (out["partial_calls"] < out["whole_calls"]
+                                and out["partial_wall"] > out["whole_wall"])
+
+    # Paired simulation, conditioned directly even for extremely rare tails.
+    # The rth failure's uniform order statistic is Beta(r, f-r+1). Conditional
+    # on it, each success independently precedes it with that probability.
+    rng = np.random.default_rng(seed)
+    failures = rng.choice(f, size=n_mc, p=w)
+    before = rng.binomial(m - failures, rng.beta(r, failures - r + 1))
+    after = m - failures - before
+    wm = np.full(n_mc, D * r)
+    pm = (D - 1) * failures + r
+    ph = before.copy()
+    wc = D * (r + before)
+    for j, mass in enumerate(depths):
+        if not mass:
+            continue
+        frac = mass / math.fsum(depths[j:])
+        left, right = rng.binomial(before, frac), rng.binomial(after, frac)
+        wm += j * left
+        pm += j * (left + right)
+        if j < D - 1:
+            ph += right
+        before -= left
+        after -= right
+    wh = wc - wm
+    out.update(mc=means(float(wm.mean()), float(wh.mean()), float(pm.mean()), float(ph.mean())),
+               n_mc=n_mc, seed=seed, all_miss_whole_calls=D*r,
+               all_miss_partial_calls=(D-1)*m+r)
+    return out
+
+
+def witness_min_gamma_unconditional(p_arc: np.ndarray, y_bin: np.ndarray | str,
+                                    eps_fp: float = EPS_FP,
+                                    prob_clamp: float = PROB_CLAMP) -> float:
+    """Raw maximum disagreement log-odds, without an objective-gap test.
+
+    This is the infimum before export padding. A disagreeing arc at equality
+    is still fixed. Apply the strict padded inequality in the grid map once.
+    """
+    _nonnegative(eps_fp)
+    if not 0 < prob_clamp < .5:
+        raise ValueError("invalid probability clamp")
+    p = np.asarray(p_arc, dtype=np.float64).ravel()
+    y = np.asarray(list(y_bin) if isinstance(y_bin, str) else y_bin, dtype=float).ravel()
+    if p.shape != y.shape or not np.all((y == 0) | (y == 1)) or not np.isfinite(p).all():
+        raise ValueError("expected matching finite predictions and binary labels")
+    p = np.clip(p, prob_clamp, 1. - prob_clamp)
+    wrong = p[(p >= .5) != y]
+    return float(np.max(np.abs(np.log(wrong / (1 - wrong))), initial=0.))
+
+
+def witness_grid_index_unconditional(p_arc: np.ndarray, y_bin: np.ndarray | str,
+                                     grid: Sequence[float] = OPTSET_GAMMA_GRID) -> int:
+    """First outward-padded index including this feasible witness."""
+    if not len(grid) or any(not a < b for a, b in zip(grid, grid[1:])):
+        raise ValueError("expected a nonempty increasing grid")
+    gamma = witness_min_gamma_unconditional(p_arc, y_bin)
+    return next((j for j, g in enumerate(grid) if g - EPS_FP > gamma), len(grid) - 1)
+
+
+def compute_ub_crc_loss_curve(
+    l_ref: float | None, u_ref: float | None, ref_valid: bool,
+    idx_ref_uncond: int | None, probe_witnesses: Sequence[tuple[int, float | None]] = (),
+    grid_len: int = 16, r_cut: float = .01, m_sev: float = .10,
+) -> np.ndarray:
+    """Pathwise upper bounds from feasible incumbents and a common dual.
+
+    For j <= m, z*_m <= z*_j <= u_j and L <= z*. Hence u_j/L >= z*_m/z*.
+    Each witness bounds every later column, as does their prefix minimum.
+    The unrestricted domain has zero true excess even with a missing dual.
+    """
+    _integer(grid_len)
+    _nonnegative(r_cut, m_sev)
+    losses = np.ones(grid_len, dtype=np.float64)
+    losses[-1] = 0.
+    if (not ref_valid or l_ref is None or u_ref is None
+            or not 0 < l_ref <= u_ref < math.inf):
+        return losses
+    cutoff = (1 + r_cut) * l_ref
+
+    def register(j: int, u: float | None) -> None:
+        if u is None or not 0 < u < math.inf:
+            return
+        _integer(j, 0)
+        if j >= grid_len:
+            raise ValueError("witness index outside grid")
+        if u <= cutoff:
+            loss = 0.
+        elif m_sev == 0:
+            loss = 1.
+        elif not 0 < m_sev * l_ref < math.inf:
+            loss = min(1., ((u - cutoff) / l_ref) / m_sev)
+        else:
+            loss = min(1., (u - cutoff) / (m_sev * l_ref))
+        losses[j] = min(losses[j], loss)
+
+    if idx_ref_uncond is not None:
+        register(idx_ref_uncond, u_ref)
+    for idx, upper in probe_witnesses:
+        register(idx, upper)
+    return np.minimum.accumulate(losses)
+
+
+def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: float = .05) -> dict:
+    """Smallest nested domain whose add-one upper risk passes the level."""
+    _levels(alpha, 0)
+    mat = np.asarray(loss_matrix, dtype=np.float64)
+    if (mat.ndim != 2 or not mat.size or not np.all((mat >= 0) & (mat <= 1))
+            or np.any(mat[:, 1:] > mat[:, :-1]) or np.any(mat[:, -1] != 0)):
+        raise ValueError("expected bounded non-increasing rows ending in zero")
+    n, width = mat.shape
+    curve = (mat.sum(axis=0) + 1.) / (n + 1.)
+    passed = np.flatnonzero(curve <= alpha)
+    idx = int(passed[0]) if len(passed) else width - 1
+    return dict(idx=idx, emp_risk_upper_at_idx=float(curve[idx]),
+                emp_risk_upper_curve=curve, n_cal=n, alpha=alpha,
+                fell_back_to_full=idx == width - 1)
+
+
+def ub_crc_markov_tail_bound(alpha: float, m_sev: float, r_cut: float,
+                             excess_tau: float) -> float:
+    """Bound P(z*_R/z* > 1+r_cut+tau) given expected clipped loss <= alpha.
+
+    For 0 < tau <= m_sev this is min(1, alpha*m_sev/tau). Beyond saturation
+    (including the binary limit), the event incurs unit loss. Probability
+    alpha on arbitrarily bad outcomes attains alpha, precluding a smaller bound.
+    """
+    _nonnegative(alpha, m_sev, r_cut, excess_tau)
+    if alpha > 1 or excess_tau == 0:
+        raise ValueError("require alpha <= 1 and positive excess")
+    return min(1., alpha * max(1., m_sev / excess_tau)) if alpha else 0.
+
+
+@dataclass(frozen=True)
+class ExAnteContext:
+    """Only planning, training and optional pre-probe calibration signals.
+
+    Missing training forecasts default to no demonstrated localization gain.
+    Service outcomes, target masks and grading references are never inputs.
+    """
+
+    proof_contract: Literal["global_det", "marginal_stat", "expected_risk"] = "marginal_stat"
+    refs_owned: Literal["none", "train_only", "train_and_cal"] = "none"
+    horizon_N: int = 48
+    train_setup_sec: float = 0.
+    cal_setup_sec: float = 0.
+    score_cap_sec: float = 30.
+    est_cold_sec: float = 30.
+    est_retrieval_sec: float = 30.
+    est_outside_sec: float = 30.
+    est_loc_service_sec: float = 30.
+    mean_lp_gap: float | None = None
+    oof_expected_fix_frac: float | None = None
+    p_fail_ref: float = 0.
+    delta: float = .05
+    n_cal: int = 60
+    allow_ub_crc_fallback: bool = False
+    stage2_n_unverified: int | None = None
+    stage2_grid_fix_frac: float | None = None
+    stage2_est_probe_cost_per_job: float = 0.
+    stage2_est_probe_service_gain: float = 0.
+    mu_miss: float = 0.
+    mu_hit: float = 0.
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    policy: str
+    reason: str
+    unpaid_setup_per_job: float
+
+
+@dataclass(frozen=True)
+class ExAntePolicySelector:
+    """Fixed gates for tight LPs (2%), low fixing (15%) and net gain (0.25s).
+
+    The marginal and expected-loss contracts are distinct. Switching to
+    expected loss requires explicit opt-in and conveys no marginal guarantee.
+    """
+
+    lp_gap_tight_thresh: float = .02
+    min_expected_fix_frac: float = .15
+    min_net_saving_sec: float = .25
+
+    def select(self, ctx: ExAnteContext) -> PolicyDecision:
+        c = ctx
+        _integer(c.horizon_N)
+        _integer(c.n_cal)
+        _levels(c.delta, c.p_fail_ref)
+        _nonnegative(c.train_setup_sec, c.cal_setup_sec, c.est_cold_sec, c.est_retrieval_sec,
+                     c.est_outside_sec, c.est_loc_service_sec, c.score_cap_sec,
+                     c.stage2_est_probe_cost_per_job, c.stage2_est_probe_service_gain,
+                     c.mu_hit, c.mu_miss, self.lp_gap_tight_thresh, self.min_net_saving_sec)
+        if (c.proof_contract not in ("global_det", "marginal_stat", "expected_risk")
+                or c.refs_owned not in ("none", "train_only", "train_and_cal")
+                or (c.oof_expected_fix_frac is not None and not 0 <= c.oof_expected_fix_frac <= 1)
+                or not 0 <= self.min_expected_fix_frac <= 1
+                or (c.stage2_grid_fix_frac is not None and not 0 <= c.stage2_grid_fix_frac <= 1)):
+            raise ValueError("invalid contract, ownership or fixing fraction")
+        if c.stage2_n_unverified is not None:
+            _integer(c.stage2_n_unverified, 0)
+            if c.stage2_n_unverified > c.n_cal:
+                raise ValueError("more unverified records than calibration rows")
+        owned = c.refs_owned != "none"
+        outside = "retrieval" if owned else "cold"
+        if c.proof_contract == "global_det":
+            buy = c.horizon_N * max(0., c.est_cold_sec - c.est_retrieval_sec) > c.train_setup_sec
+            return PolicyDecision("retrieval" if owned or buy else "cold", "global_det",
+                                  c.train_setup_sec / c.horizon_N if buy and not owned else 0.)
+        setup = ((0. if owned else c.train_setup_sec)
+                 + (0. if c.refs_owned == "train_and_cal" else c.cal_setup_sec)) / c.horizon_N
+        if setup >= min(c.score_cap_sec, max(c.est_outside_sec, 1e-9)):
+            return PolicyDecision(outside, "setup_ceiling", setup)
+        if c.mean_lp_gap is not None:
+            _nonnegative(c.mean_lp_gap)
+        if c.mean_lp_gap is not None and c.mean_lp_gap <= self.lp_gap_tight_thresh:
+            return PolicyDecision(outside, "tight_lp", setup)
+        if c.mean_lp_gap is None or c.oof_expected_fix_frac is None:
+            return PolicyDecision(outside, "missing_training_forecast", setup)
+        if c.oof_expected_fix_frac < self.min_expected_fix_frac:
+            return PolicyDecision(outside, "low_fixing", setup)
+        if setup + self.min_net_saving_sec > max(0., c.est_outside_sec - c.est_loc_service_sec):
+            return PolicyDecision(outside, "insufficient_saving", setup)
+
+        cost, gain = c.stage2_est_probe_cost_per_job, c.stage2_est_probe_service_gain
+        if c.proof_contract == "expected_risk" or (c.allow_ub_crc_fallback and c.p_fail_ref >= c.delta):
+            return PolicyDecision("ub_crc_grid" if cost >= gain else "ub_crc_probed",
+                                  "expected_risk", setup)
+        if (c.stage2_n_unverified is not None
+                and c.stage2_n_unverified >= c.n_cal - conformal_rank(c.n_cal, c.delta) + 1):
+            return PolicyDecision(outside, "fallback_zero_voi", setup)
+        if c.stage2_grid_fix_frac is not None and cost + self.min_net_saving_sec >= gain:
+            return PolicyDecision("grid", "probe_cost", setup)
+        return PolicyDecision("screened_whole", "depth_first", setup)
+
+
+def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float,
+                               eps: float = .02, tol: float = 1e-12) -> float:
+    """Conservative strict-crossing score for a best-so-far incumbent trace.
+
+    Deployment can cross only with a positive finite dual and finite g_hat.
+    If a reference certifies the incumbent before any such dual, no unsafe
+    crossing was possible and all later incumbents are safe. The infimum
+    over this empty set is +inf. Otherwise include the discovery tick as in
+    the sealed score and assign zero to unresolved traces.
+    """
+    _nonnegative(eps, tol)
+    running = math.inf
+    seen_dual = False
+    threshold = 1. + eps + tol
+    for tick in ticks:
+        u, lower = tick.get("u_best"), tick.get("l_best")
+        finite_dual = lower is not None and 0 < lower < math.inf
+        if finite_dual:
+            seen_dual = True
+            g = tick.get("g_hat")
+            if g is not None and math.isfinite(g):
+                running = min(running, float(g))
+        if u is None or not 0 < u < math.inf:
+            continue
+        ref_safe = 0 < l_ref < math.inf and u <= threshold * l_ref
+        det_safe = finite_dual and u <= threshold * lower
+        if ref_safe or det_safe:
+            if not seen_dual:
+                return math.inf
+            return running if math.isfinite(running) else 0.
+    return 0.
