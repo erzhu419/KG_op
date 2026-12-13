@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 28,
+  "state_version": 41,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 6,
-  "rounds_since_human_ack": 4,
+  "current_round": 8,
+  "rounds_since_human_ack": 6,
   "open_issues": [],
   "rounds": [
     {
@@ -511,6 +511,184 @@
       "review_kind": "milestone",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 6,
+      "batch": "03_diagnosis/batch_006_mmlib100_dev_and_theory_proofs",
+      "verdict": "pilot_ready",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": false,
+      "strategic_fork": false,
+      "commit_sha": "a55a4e03efc2d4c3576ddd2dc4b7d4679c5df3c3",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": null,
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/docs/theory_proofs_v1.md",
+          "name": "theory_proofs_v1.md",
+          "size_bytes": 64353,
+          "sha256": "b1e90de258455032b956ea4c3e13f2cca0b67e71a774131cfdb6645fd4a6d45e",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/data/mmlib100_manifest.json",
+          "name": "mmlib100_manifest.json",
+          "size_bytes": 376638,
+          "sha256": "3772db37f0ba7c6a97979af18c964e96ea2638b957fabed54b85683e466a0ffe",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_006_mmlib100_dev_and_theory_proofs/02_codex_audit.md",
+          "name": "02_codex_audit.md",
+          "size_bytes": 15037,
+          "sha256": "8e7cd77d64ca1c0748ad6e088b759cc54a9b2dfb2edeccc5bcbfac81d5a643f7",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_006_mmlib100_dev_and_theory_proofs/02b_codex_pass.md",
+          "name": "02b_codex_pass.md",
+          "size_bytes": 7443,
+          "sha256": "4bfa0e006caac44b379ad4a8c95eaa5be9c063ae25197a90913381c449785c25",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_006_mmlib100_dev_and_theory_proofs/02f_codex_pass.md",
+          "name": "02f_codex_pass.md",
+          "size_bytes": 353,
+          "sha256": "99e8c61ad49c6f80ec8f847c1c31847431bc3afdfe4130387dbef1691231b917",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 6 complete: Track A OR proofs (679 lines, 0 P0/P1) + Track B MMLIB100 dev-only gate (30 dev classes / 150 templates, zero cross-split DAG leakage, 390/390 confirm templates sealed) built and audited to VERDICT: PASS (P0=0) across 289/289 passing tests. Frozen Phase-0.5 source_digest untouched.",
+      "recorded_at": "2026-12-13T23:09:05+0800",
+      "review_kind": "design",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 7,
+      "batch": "03_diagnosis/batch_007_mmlib100_dev_gate_execution",
+      "verdict": "conditional_go_final_study3_close_mmlib100",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "95095bb5ab318f9d21511d6cfe70b0633198dbdd",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": "CONDITIONAL_GO_STUDY3_CLOSE_MMLIB100",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/01_handoff.md",
+          "name": "01_handoff.md",
+          "size_bytes": 14779,
+          "sha256": "d93baf3171c1a4b7032a8d674139449dd97bc26da4a22eaa14703551ab70cb42",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/02_codex_sym_pass.md",
+          "name": "02_codex_sym_pass.md",
+          "size_bytes": 450,
+          "sha256": "94a853d3462ca910691460fa799ee00a3fe2668b918124e6f969b4845f1661f6",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 16410,
+          "sha256": "bce03c11946e7a7c8fbef8ce51fb9794313b0d5f2872971b8d6d4331af5d6413",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/attachments/Paper4_R7_Ruling.md",
+          "name": "Paper4_R7_Ruling.md",
+          "size_bytes": 33164,
+          "sha256": "691c310ea598f5b4a114b0699e0f2c848652fa6f9222c47f26fe36c64542b81b",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/attachments/mmlib_dev_report.md",
+          "name": "mmlib_dev_report.md",
+          "size_bytes": 21543,
+          "sha256": "0d6d2b70c5e63768482865744aa146fe22d76fc80b498bbe8f406c4ea81c5598",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_007_mmlib100_dev_gate_execution/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 6268,
+          "sha256": "ee5c49de4e6e1f7087a8732e5acad527ca4008a725485a016ec81c9c6ac1fc42",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
+          "name": "ROADMAP.md",
+          "size_bytes": 6231,
+          "sha256": "2bc457c6afab3d8982bf9034ecb6dd527026ef2f1b7c2e4f4236c61213ac27ce",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 7 closed: clean 150/150 MMLIB100 dev gate (ELIGIBLE=True, 0/17 passed, 78 confirmation classes permanently sealed) + Astra Pro R7 proof audit (existing Theorems 1/1B/1C/2, Lemma 4, Prop 1/2 passed with 0 fatal errors) + independent verification of new Theorem 3 constructive two-sided acquisition boundary (27<=H*_cube<=220, matched L=2 zero-value falsifier) & exact rational Lemma 4 table. Advancing to final Round 8 (proof amendments + bounded Study 3 + release manifest -> code_stage_complete).",
+      "recorded_at": "2026-12-14T01:15:15+0800",
+      "review_kind": "milestone",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -609,68 +787,68 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-13T21:25:41+0800",
-  "active_batch": "03_diagnosis/batch_006_mmlib100_dev_and_theory_proofs",
+  "updated_at": "2026-12-14T01:15:15+0800",
+  "active_batch": "03_diagnosis/batch_008_study3_and_code_stage_closure",
   "codex_routing_last": {
     "selected": {
-      "alias": "zl701465",
-      "email": "zl701465@gmail.com",
-      "codex_home": "/home/erzhu419/.codex-accounts/zl701465",
+      "alias": "erzhu419-gmail",
+      "email": "erzhu419@gmail.com",
+      "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 39.0,
-      "reserved_pct": 15.0,
-      "remaining_pct": 46.0,
+      "used_pct": 34.0,
+      "reserved_pct": 30.0,
+      "remaining_pct": 36.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
-      "effective_deadline": 1797735752.0,
-      "effective_deadline_str": "12-20 11:02",
-      "resets_at": 1797735752,
-      "resets_at_str": "12-20 11:02",
+      "effective_deadline": 1797722235.0,
+      "effective_deadline_str": "12-20 07:17",
+      "resets_at": 1797722235,
+      "resets_at_str": "12-20 07:17",
       "wave_index": 1,
-      "rho_natural_per_day": 0.069,
-      "rho_voucher_chain_per_day": 0.036,
-      "score": 80.6895,
+      "rho_natural_per_day": 0.0572,
+      "rho_voucher_chain_per_day": 0.0286,
+      "score": 80.5722,
       "available_vouchers": 1,
-      "credits_balance": 9967.271457,
+      "credits_balance": 34865.72968,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 11:02), burn_rate=6.9%/d (rem 46%) [reserved=15%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 07:17), burn_rate=5.7%/d (rem 36%) [reserved=30%]",
       "error": null
     },
     "ranked_summary": [
       {
-        "alias": "zl701465",
-        "email": "zl701465@gmail.com",
-        "used_pct": 39.0,
-        "reserved_pct": 15.0,
-        "remaining_pct": 46.0,
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 34.0,
+        "reserved_pct": 30.0,
+        "remaining_pct": 36.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "12-20 11:02"
+        "effective_deadline_str": "12-20 07:17"
       },
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 34.0,
+        "used_pct": 41.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 66.0,
+        "remaining_pct": 59.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-19 12:19"
       },
       {
-        "alias": "erzhu419-gmail",
-        "email": "erzhu419@gmail.com",
-        "used_pct": 23.0,
+        "alias": "zl701465",
+        "email": "zl701465@gmail.com",
+        "used_pct": 47.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 77.0,
+        "remaining_pct": 53.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "12-20 07:17"
+        "effective_deadline_str": "12-20 11:02"
       }
     ],
-    "expected_demand_windows": 1.125,
-    "auth_epoch": 1134,
+    "expected_demand_windows": 0.45,
+    "auth_epoch": 1168,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -685,11 +863,9 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-13T18:55:35+0800"
+    "resolved_at": "2026-12-14T00:17:41+0800"
   },
-  "last_stop_reasons": [
-    "strategic fork requires human decision"
-  ],
+  "last_stop_reasons": [],
   "p0_escalation": {
     "triggered": false,
     "stage": "normal",
@@ -745,6 +921,16 @@
     },
     {
       "round": 5,
+      "reason": "milestone",
+      "status": "due"
+    },
+    {
+      "round": 6,
+      "reason": "major-build",
+      "status": "due"
+    },
+    {
+      "round": 7,
       "reason": "milestone",
       "status": "due"
     }
