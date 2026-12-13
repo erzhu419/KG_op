@@ -31,8 +31,8 @@ def interval(values: Iterable[float]) -> dict:
     return result
 
 
-def _comparisons(loss: dict[str, np.ndarray], margin: float) -> dict:
-    candidates = ("GammaEB", "Protected", "DecodedGamma", "dct_decay", "raw_oak_depnorm")
+def _comparisons(loss: dict[str, np.ndarray], margin: float, *, all_pairs: bool = False) -> dict:
+    candidates = loss if all_pairs else ("GammaEB", "Protected", "dct_decay", "raw_oak_depnorm")
     results = {}
     for method in candidates:
         if method not in loss:
@@ -154,10 +154,10 @@ def summarize(shards: Iterable[dict], margin: float = 0.) -> dict:
         first = rows[0]
         info = dict(experiment=experiment, cell=first["cell"], blocks=len(rows))
         for metric in ("mse", "mse_clipped"):
-            if metric in first:
-                loss = {m: np.array([row[metric][m] for row in rows]) for m in first[metric]}
-                info["r" + metric] = {m: sqrt(v.mean()) for m, v in loss.items()}
-                info["paired_" + metric] = _comparisons(loss, margin)
+            loss = {m: np.array([row[metric][m] for row in rows]) for m in first[metric]}
+            info["r" + metric] = {m: sqrt(v.mean()) for m, v in loss.items()}
+            info["paired_" + metric] = _comparisons(
+                loss, margin, all_pairs=experiment == "allocation_sqrt2b")
         if "theorem1" in first:
             info["theorem1"] = _theorem1(rows)
         if "protected" in first:
@@ -252,8 +252,7 @@ def report(summary: dict) -> str:
         lines.extend(["| Loss | Method | RMSE | Reference | Ref. RMSE | Δ MSE [95% CI] | Harm UCB |",
                       "|---|---|---:|---|---:|---:|---:|"])
         for metric in ("mse", "mse_clipped"):
-            if "paired_" + metric in group:
-                lines.extend(_paired_table(metric, group["r" + metric], group["paired_" + metric]))
+            lines.extend(_paired_table(metric, group["r" + metric], group["paired_" + metric]))
 
     if any("regret" in g for g in summary["cells"]):
         lines.extend(["", "## Gaussian 95% VaR regret", "",

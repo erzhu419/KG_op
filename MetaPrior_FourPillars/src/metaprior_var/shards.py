@@ -74,7 +74,8 @@ def _row_schema(cell: dict) -> dict:
         if cell["polarity"] == "random_sign":
             theory["r_star_weak_random_sign"] = "number"
         theory.update(recovered="bit", statistic_recovered="bit", screened="bit")
-        return dict(cell="cell", archive_hash="digest", mse=dict.fromkeys(ALLOCATION, "loss"),
+        losses = dict.fromkeys(ALLOCATION, "float_loss")
+        return dict(cell="cell", archive_hash="digest", mse=losses, mse_clipped=losses,
                     theorem1=theory)
 
     methods = REVERSAL if "world" in cell else TRANSFER
@@ -133,6 +134,8 @@ def _check(value, schema, key: str) -> None:
         valid = type(value) is int and value in (0, 1)
     elif schema == "rank":
         valid = type(value) is int and 1 <= value <= (100 if key.endswith(".main") else 4950)
+    elif schema == "float_loss":
+        valid = isinstance(value, float) and math.isfinite(value) and value >= 0
     else:
         valid = (isinstance(value, (float, int)) and not isinstance(value, bool)
                  and math.isfinite(value)
@@ -204,6 +207,10 @@ def validate(shard: dict) -> None:
             raise ValueError(f"unexpected or duplicate cell {cell}")
         remaining.remove(cell)
         _check(row, expected[cell], cell)
+        if exp == "allocation_sqrt2b":
+            for method in ALLOCATION:
+                if row["mse_clipped"][method] > row["mse"][method] + 1e-12:
+                    raise ValueError(f"mse_clipped exceeds mse for {method} in {cell}")
         if exp in ("sign_reversal", "partial_transfer"):
             group = row["cell"]["b" if exp == "sign_reversal" else "regime"]
             if archives.setdefault(group, row["archive_hash"]) != row["archive_hash"]:

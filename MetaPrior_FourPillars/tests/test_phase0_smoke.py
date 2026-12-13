@@ -88,6 +88,7 @@ def test_inference_uses_paired_block_losses():
         row = dict(cell=cell, archive_hash="0" * 64,
                    mse={"GammaEB": 2 * v, "TargetOnlyOAK": v, "DecodedGamma": v, "DecodedLog": v},
                    theorem1=dict(**theorem1(16, 2, .25, 1), recovered=0, statistic_recovered=0, screened=0))
+        row["mse_clipped"] = {m: loss / 64 for m, loss in row["mse"].items()}
         records.append(pack(EXPERIMENTS[2], i, True, [row]))
     summary = summarize(records, margin=0.2)
     cell, = summary["cells"]

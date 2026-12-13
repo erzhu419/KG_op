@@ -291,16 +291,17 @@ def _allocation(block: int, smoke: bool) -> Iterator[dict]:
         y = sample_variance(_raw(noise, b * term(X), 2))
         args = X, y, 2, test
         factor = fit_gamma_laplace_1d(y, 2, term(X, decoded))
+        log_coef = term(X, decoded) @ corrected_log_variance(y, 2)[0] / len(X)
         pred = {"GammaEB": BlockwiseGammaTransfer(src).predict_eb(*args).mean,
                 "TargetOnlyOAK": controls.TargetOnlyOAK().predict(*args),
                 "DecodedGamma": factor.mode * term(test, decoded),
-                "DecodedLog": term(test, decoded) * np.clip(
-                    term(X, decoded) @ corrected_log_variance(y, 2)[0] / len(X), -b, b)}
+                "DecodedLog": term(test, decoded) * log_coef}
         info = theorem1(n, r, b, tau)
         info.update(recovered=int(truth == decoded), statistic_recovered=int(tuple(selected) == truth),
                     screened=int(any(tuple(u) == truth for u in src.pair.indices)))
-        yield dict(cell=cell, mse=_losses(pred, b * term(test)), theorem1=info,
-                   archive_hash=_digest(tasks))
+        row = dict(cell=cell, theorem1=info, archive_hash=_digest(tasks))
+        _record_losses(row, pred, b * term(test), 2 * b)
+        yield row
         if smoke:
             return
 

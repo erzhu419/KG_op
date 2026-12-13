@@ -91,6 +91,55 @@ def test_every_regret_comparator_uses_all_three_means(panels):
                 assert f"| {key} | {method} |" in markdown
 
 
+def test_allocation_dual_panels_and_paired_contrasts(panels):
+    rows, cells, markdown = panels
+    allocation = rows["allocation_sqrt2b"]
+    methods = {"GammaEB", "TargetOnlyOAK", "DecodedGamma", "DecodedLog"}
+    sections = {s.partition(" (")[0]: s for s in markdown.split("\n### ")
+                if s.startswith("allocation_sqrt2b ")}
+    assert len(allocation) == len(sections) == 85
+    improved = set()
+    for row in allocation:
+        group = cells[encode(row["cell"])]
+        label = ", ".join(f"{k}={v}" for k, v in group["cell"].items())
+        table = sections[f"allocation_sqrt2b {label}"]
+        assert set(row["mse"]) == set(row["mse_clipped"]) == methods
+        for method in methods:
+            raw, clipped = row["mse"][method], row["mse_clipped"][method]
+            assert clipped <= raw + 1e-12
+            if clipped < raw - 1e-12:
+                improved.add(method)
+        for metric in ("mse", "mse_clipped"):
+            scores, paired = group["r" + metric], group["paired_" + metric]
+            assert set(scores) == set(paired) == methods
+            for method in methods:
+                assert scores[method] == pytest.approx(np.sqrt(row[metric][method]))
+                assert set(paired[method]) == methods - {method}
+                for ref, diff in paired[method].items():
+                    delta = row[metric][method] - row[metric][ref]
+                    assert diff["mean"] == pytest.approx(delta)
+                    assert (f"| {metric} | {method} | {scores[method]:.4g} | {ref} | "
+                            f"{scores[ref]:.4g} | {delta:.4g} ") in table
+    assert improved == methods
+
+
+@pytest.mark.parametrize("index, side", [(0, 0), (1, 1), (4, -1)], ids=["inside", "above", "below"])
+def test_decoded_log_unclipped_and_theorem_estimator(panels, index, side):
+    row = panels[0]["allocation_sqrt2b"][index]
+    assert row["theorem1"]["recovered"]
+    b = row["cell"]["b"]
+    source, design, noise, *_ = bench._streams("allocation_sqrt2b", 0, index)
+    pair = source.choice(60, size=2, replace=False)
+    phi = bench.cube(design, 16, 60)[:, pair].prod(axis=1)
+    y = bench.sample_variance(bench._raw(noise, b * phi, 2))
+    beta = np.mean(phi * bench.corrected_log_variance(y, 2)[0])
+    clipped = np.clip(beta, -b, b)
+    assert np.sign(beta - clipped) == side
+    # On the recovered Walsh term, squared prediction error equals coefficient error squared.
+    assert row["mse"]["DecodedLog"] == pytest.approx((beta - b)**2)
+    assert row["mse_clipped"]["DecodedLog"] == pytest.approx((clipped - b)**2)
+
+
 def test_allocation_grids_and_optimum_labels(panels):
     rows, cells, markdown = panels
     allocation = rows["allocation_sqrt2b"]
@@ -106,7 +155,6 @@ def test_allocation_grids_and_optimum_labels(panels):
     for row in allocation:
         cell = row["cell"]
         result = cells[encode(cell)]
-        assert set(result["paired_mse"]["GammaEB"]) == set(row["mse"]) - {"GammaEB"}
         info = result["theorem1"]
         assert info["analytic_ok"] and "r_star" not in info
         assert ("r_star_weak_random_sign" in info) == (cell["polarity"] == "random_sign")

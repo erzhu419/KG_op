@@ -17,6 +17,12 @@ def smoke():
     return shards.encode(shards.pack("sign_reversal", 0, True, rows))
 
 
+@pytest.fixture(scope="module")
+def allocation_smoke():
+    rows = run_block("allocation_sqrt2b", 0, smoke=True)
+    return shards.encode(shards.pack("allocation_sqrt2b", 0, True, rows))
+
+
 @pytest.fixture
 def path(tmp_path):
     return tmp_path / shards.filename("sign_reversal", 0, True)
@@ -68,6 +74,40 @@ def test_reject_rechecksummed_shard(path, smoke, damage):
         list(shards.load_shards(path.parent))
     with pytest.raises(ValueError):
         summarize([data])
+
+
+@pytest.mark.parametrize("damage", [
+    lambda row: row.pop("mse_clipped"),
+    lambda row: row["mse_clipped"].pop("DecodedLog"),
+    lambda row: row["mse_clipped"].update(Fake=0.0),
+    lambda row: row["mse_clipped"].update(GammaEB=-1.0),
+    lambda row: row["mse_clipped"].update(TargetOnlyOAK=False),
+    lambda row: row["mse_clipped"].update(DecodedGamma=0),
+    lambda row: row["mse_clipped"].update(DecodedLog=row["mse"]["DecodedLog"] + 0.01),
+], ids=["missing-panel", "missing-method", "extra-method", "negative", "bool", "integer", "increased"])
+def test_reject_rechecksummed_allocation_panel(tmp_path, allocation_smoke, damage):
+    experiment = "allocation_sqrt2b"
+    rows = json.loads(allocation_smoke)["rows"]
+    damage(rows[0])
+    data = shards.pack(experiment, 0, True, rows)
+    path = tmp_path / shards.filename(experiment, 0, True)
+    path.write_text(shards.encode(data))
+    assert not shards.completed(path)
+    with pytest.raises(ValueError):
+        summarize([data])
+
+
+def test_allocation_panel_integrity(tmp_path, allocation_smoke):
+    data = json.loads(allocation_smoke)
+    path = tmp_path / shards.filename("allocation_sqrt2b", 0, True)
+    path.write_text(allocation_smoke)
+    assert shards.completed(path)
+    for value in (0.0, float("nan"), float("inf")):
+        data["rows"][0]["mse_clipped"]["GammaEB"] = value
+        path.write_text(json.dumps(data))
+        assert not shards.completed(path)
+        with pytest.raises(ValueError):
+            shards.validate(data)
 
 
 def test_invalid_json_checksum_and_filename(path, smoke):
