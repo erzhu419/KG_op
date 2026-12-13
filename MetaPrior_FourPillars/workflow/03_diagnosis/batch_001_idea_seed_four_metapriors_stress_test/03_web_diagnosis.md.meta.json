@@ -1,0 +1,99 @@
+{
+  "job_id": "9927fa0b75324e18",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622395895,
+  "thread_url": "https://chatgpt.com/c/6b1e4e29-c6b8-83ec-9677-610bab61ea9a",
+  "client_id": "prof-mx01rcqe-o3jy3ctc",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "MetaPrior-FourPillars-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622395895,
+    "client_id": "prof-mx01rcqe-o3jy3ctc",
+    "thread_url": "https://chatgpt.com/",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/01_brainstorm/ORIGIN_GENESIS.md",
+    "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/01_brainstorm/01_literature_and_competitors.md",
+    "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/01_brainstorm/02_competing_routes_and_pilot.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper4_Ruling.pdf",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/attachments/Paper4_Ruling.pdf",
+      "size_bytes": 193189,
+      "sha256": "f82678365d56f2e1d818b7ecc92fc8f4b809eff7ce4b727e7eeff84351361c42",
+      "mime": "application/pdf"
+    },
+    {
+      "name": "Paper4_Ruling.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/attachments/Paper4_Ruling.md",
+      "size_bytes": 30472,
+      "sha256": "dd29efe40e1b9d587f346018b387e30b4eff7b65041c98508015d09b31df412e",
+      "mime": "text/markdown"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_001_idea_seed_four_metapriors_stress_test/03_web_diagnosis.md",
+  "response_chars": 26766,
+  "response_sha256": "e98b536beb8c1cf6b24e4db457fc81f5be5f42f016c1052a6cadf78e2e71692b",
+  "duration_sec": 1078.2,
+  "captured_at": "2026-12-13T16:07:58+0800",
+  "assistant_turns_count": 1,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/b05abb16-ad17-4caa-942e-93a9c4667e83",
+      "attempts": [
+        "tab(include):ok:193189B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/8e4c8b11-8ce5-49e1-920c-0b6951bf66e6",
+      "attempts": [
+        "tab(include):ok:30472B"
+      ]
+    }
+  ]
+}
