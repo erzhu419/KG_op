@@ -72,11 +72,39 @@ def _expansions(state, parent=None):
 
 class _ExpandedState:
     """Supply the cached center to the frozen shifted spectral routines."""
-    def __init__(self, state, base):
-        self.state, self.base_expansion = state, base
+    __slots__ = (
+        'state', 'base_expansion', 'anchor', 'r', 'fm', 'zm', 'fp', 'zp',
+        'um', 'up', 'u', 'sizes', 'quotas', 'costs', 'slack', 'extra',
+    )
 
-    def __getattr__(self, name):
-        return getattr(self.state, name)
+    def __init__(self, state, base):
+        self.state = state
+        self.base_expansion = base
+        self.anchor = state.anchor
+        self.r = state.r
+        self.fm = state.fm
+        self.zm = state.zm
+        self.fp = state.fp
+        self.zp = state.zp
+        self.um = state.um
+        self.up = state.up
+        self.u = state.u
+        self.sizes = state.sizes
+        self.quotas = state.quotas
+        self.costs = state.costs
+        self.slack = state.slack
+        self.extra = state.extra
+
+    @property
+    def feasible(self):
+        return self.state.feasible
+
+    @property
+    def base(self):
+        return self.state.base
+
+    def fix(self, fm=(), zm=(), fp=(), zp=()):
+        return self.state.fix(fm, zm, fp, zp)
 
     def expand(self):
         value, g, h = self.base_expansion
