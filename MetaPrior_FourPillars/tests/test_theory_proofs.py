@@ -6,10 +6,14 @@ from math import comb, cosh, exp, expm1, gamma, isqrt, log, prod, sinh, sqrt
 import numpy as np
 import pytest
 from scipy.integrate import quad
-from scipy.special import logsumexp, roots_laguerre
+from scipy.optimize import brentq
+from scipy.special import betainc, logsumexp, roots_laguerre, wrightomega
+from scipy.stats import f, norm
 
 from metaprior_mmlib.theory_ext import (
     archive_breakeven_budget,
+    exact_rational_lemma4_table,
+    exact_rational_sample_variance_moments,
     fixed_signal_exponent,
     fixed_signal_map_bounds,
     fixed_signal_optimum,
@@ -18,6 +22,8 @@ from metaprior_mmlib.theory_ext import (
     moment_score_snr,
     nongaussian_prop1_bias,
     tail_reversal_counterexample,
+    theorem3_acquisition_bounds,
+    two_world_minimax_regret,
 )
 from metaprior_var.theory import proposition1_bias, scale_invariant_info
 
@@ -253,6 +259,41 @@ def test_seeded_exact_map_with_known_and_removed_scale():
         assert bounds["lower"] < errors.mean() < bounds["upper"]
 
 
+def test_conditional_design_fixed_sign_rates_on_nested_walsh_rows():
+    # Evaluate the full product exactly from sign counts, with no sampled responses.
+    b = .4
+    rng = np.random.default_rng(10391)
+    x = 2*rng.integers(2, size=(2**18, 4), dtype=np.int8)-1
+    v, w = x[:, 0]*x[:, 1], x[:, 2]*x[:, 3]
+    offsets = b*np.array([-1, 0, 1])
+
+    def rates(weights, r):
+        def rate(z):
+            return (r-1)/(2*r) * (weights @ np.log(np.cosh(z/2+offsets)))
+
+        # Minimize the negative log product over the scale shift in Appendix A.
+        z_star = brentq(lambda z: weights @ np.tanh(z/2+offsets), -2*b-1, 2*b+1)
+        return np.array([rate(0), rate(z_star)])
+
+    previous = 0
+    for r in (2, 4, 8, 16, 32):
+        limit = (r-1)/(4*r)*log(cosh(b))
+        assert limit > previous
+        previous = limit
+        assert rates(np.array([.25, .5, .25]), r) == pytest.approx([limit]*2, abs=1e-15)
+        for eps, eps_prime in product((-1, 1), repeat=2):
+            orientation = (eps_prime*w-eps*v)//2
+            for n in (256, 4096, 2**18):
+                counts = np.bincount(1+orientation[:n], minlength=3)
+                known, optimized = rates(counts/n, r)
+                assert known == pytest.approx(
+                    (r-1)/(2*r) * (counts[0]+counts[2])/n * log(cosh(b)), abs=1e-15
+                )
+                assert optimized <= known + 1e-15
+                # Both rates converge as the two mismatch frequencies approach 1/4.
+                assert max(abs(known-limit), abs(optimized-limit)) < 3*limit/sqrt(n)
+
+
 @pytest.mark.parametrize("n", [4, 5])
 @pytest.mark.parametrize("kappa,V", [(3., .5), (6., 1.1)])
 def test_exact_centered_score_over_every_sign_and_noise_vector(n, kappa, V):
@@ -300,6 +341,101 @@ def test_moment_allocation_on_admissible_depths(kappa, base):
         assert abs(normalized - 1 + 3*best/B + 4/((kappa-1)*best))*B < 30
 
 
+@pytest.mark.parametrize("r", [2, 3, 5])
+def test_variance_convolution_matches_exact_asymmetric_enumeration(r):
+    # Centered, variance one, with nonzero odd moments. Repeated observations
+    # can give R = 0, which is allowed in Lemma 4.
+    law = {-2: Fraction(1, 6), 0: Fraction(1, 2), 1: Fraction(1, 3)}
+    raw = [sum(p*x**k for x, p in law.items()) for k in range(9)]
+    second = fourth = Fraction(0)
+    for sample in product(law, repeat=r):
+        mass = prod(law[x] for x in sample)
+        mean = Fraction(sum(sample), r)
+        ratio = sum((x-mean)**2 for x in sample)/(r-1)
+        second += mass*(ratio-1)**2
+        fourth += mass*(ratio-1)**4
+    V, excess = exact_rational_sample_variance_moments(raw, r)
+    assert isinstance(V, Fraction) and isinstance(excess, Fraction)
+    assert (V, excess) == (second, fourth/second**2-3)
+
+
+def test_lemma4_exact_rational_grid_and_winners():
+    table = exact_rational_lemma4_table()
+    budgets, depths = (64, 128, 256), (2, 4, 8, 16, 32)
+    laplace_excess = [Fraction(2379, 49), Fraction(12755, 578), Fraction(412941, 38332),
+                      Fraction(253147, 47432), Fraction(32491749, 12225904)]
+    for name, raw, winners in [
+        ("Gaussian", (1, 0, 1, 0, 3, 0, 15, 0, 105), (8, 8, 16)),
+        ("Laplace", (1, 0, 1, 0, 6, 0, 90, 0, 2520), (4, 8, 8)),
+    ]:
+        kappa = raw[4]
+        assert set(table[name]) == set(budgets)
+        for B, winner in zip(budgets, winners):
+            row = table[name][B]
+            scores = row["scores"]
+            assert set(scores) == set(row["scores_float"]) == set(depths)
+            assert row["winner"] == max(scores, key=scores.get) == winner
+            for r, laplace_gamma in zip(depths, laplace_excess):
+                V, excess = exact_rational_sample_variance_moments(list(map(Fraction, raw)), r)
+                assert V == (kappa-1+Fraction(2, r-1))/r
+                assert excess == (Fraction(12, r-1) if kappa == 3 else laplace_gamma)
+                # Reconstruct (11) at unit scale after removing sinh² b from
+                # the mean, then normalize the squared ratio as in (14).
+                n = B//r
+                mean = comb(n, 2)*Fraction((n-1)**2+1, n**2)
+                D_n = Fraction((n-1)**2+2, n**2) + excess*Fraction(2*n-3, n**3)
+                variance = comb(n, 2)*V**2*D_n
+                assert isinstance(scores[r], Fraction)
+                assert scores[r] == mean**2/variance * 2*(kappa-1)**2/B**2
+                assert row["scores_float"][r] == float(scores[r])
+                snr = moment_score_snr(n, r, .4, kappa, float(excess))
+                assert snr["normalized"] == pytest.approx(float(scores[r]), rel=2e-15)
+
+    laplace = table["Laplace"][128]["scores"]
+    assert laplace[4] == Fraction(1613742975, 2379481984)
+    assert laplace[8] == Fraction(1642412625, 2419153808)
+    assert [round(float(laplace[r]), 6) for r in (4, 8)] == [.678191, .678920]
+
+
+def test_lemma4_grid_requires_integer_depths_and_two_sites():
+    table = exact_rational_lemma4_table((30,), (30, 7, 5, 3))
+    assert set(table["Gaussian"][30]["scores"]) == {3, 5}
+    for budgets, depths in [((), (2,)), ((16,), ()), ((17,), (2, 17)), ((10,), (1, 2))]:
+        with pytest.raises(ValueError):
+            exact_rational_lemma4_table(budgets, depths)
+    raw = list(map(Fraction, [1, 0, 1, 0, 3, 0, 15, 0, 105]))
+    for k, value in [(0, 0), (1, 1), (2, 2), (4, 1)]:
+        with pytest.raises(ValueError):
+            exact_rational_sample_variance_moments(raw[:k]+[Fraction(value)]+raw[k+1:], 3)
+    for moments, r in [(raw[:-1], 3), (raw, 1), (raw, 2.5)]:
+        with pytest.raises(ValueError):
+            exact_rational_sample_variance_moments(moments, r)
+
+
+def test_lemma4_large_budget_keeps_exact_finite_score():
+    B = 10**155
+    n = B // 2
+    row = exact_rational_lemma4_table(budgets=(B,), depths=(2,))["Gaussian"][B]
+    # Clear denominators in (14) at r=2 and gamma_R=12. The correction
+    # to 1/4 is nonzero in rational arithmetic even at this budget.
+    expected = Fraction((n-1)*((n-1)**2+1)**2, 4*n**2*(n**3-2*n**2+27*n-36))
+    assert row["scores"][2] == expected < Fraction(1, 4)
+    assert row["scores_float"][2] == float(expected) == .25
+    assert moment_score_snr(n, 2, 0., 3., 12.)["snr"] == 0
+
+
+@pytest.mark.parametrize("moments", [
+    (1, 0, 1, 0, 3, 0, 0, 0, 0),
+    (1, 0, 1, 0, 3, 0, 15, 0, 74),  # m4*m8 < m6²
+    (1, 0, 1, 0, 3, 0, 15, 0, 81 - Fraction(1, 10**60)),  # negative 3x3 minor
+    (1, 0, 1, 2, 3, 0, 15, 0, 105),  # impossible skewness
+    (1, 0, 1, 0, 3, 0, 9, 0, 28),  # W³ = 3W a.s. forces m8 = 27
+])
+def test_variance_moments_reject_infeasible_sequences(moments):
+    with pytest.raises(ValueError):
+        exact_rational_sample_variance_moments(moments, 3)
+
+
 @pytest.mark.parametrize("r", [2, 4, 7])
 def test_joint_mode_strict_bias_and_both_cubic_coefficients(r):
     a = (r-1)/2
@@ -318,6 +454,35 @@ def test_joint_mode_strict_bias_and_both_cubic_coefficients(r):
     # Remove the linear truncation term after dividing by t³.
     extrapolated = 2*cubic(.001) - cubic(.002)
     assert extrapolated == pytest.approx([-(a+1)*(3*a+11)/6, (a+1)/6], rel=.003)
+
+
+@pytest.mark.parametrize("r,t", [(2, .9), (4, .2), (8, .01)])
+def test_gamma_joint_mode_uniform_integrability_bounds(r, t):
+    rng = np.random.default_rng(723)
+    a = (r-1)/2
+    Q = rng.gamma(a, 1/a, 64)*np.exp(sqrt(t)*rng.normal(size=64))
+    ell = int(1/a)+1
+    for m in (ell, 16, 64):
+        log_q = np.log(Q[:m])
+
+        def w(c):
+            return wrightomega(log(t*a)+log_q-c+t*a)/t
+
+        flat = brentq(lambda c: w(c).mean()-a, -100, 100)
+        assert log_q.mean()-1e-12 <= flat <= t*a+log(Q[:m].mean())+1e-12
+        for cp in (-3., 3.):
+            penalty = .8
+            fitted = brentq(lambda c: w(c).sum()-m*a-penalty*(c-cp), -100, 100)
+            assert min(cp, flat) <= fitted <= max(cp, flat)
+            wi = w(fitted)
+            J = penalty + np.sum(wi/(1+t*wi))
+            assert 1/J <= t+1/wi.sum()
+            assert wi.sum() >= min(m*a, w(cp).sum())
+            assert 1/w(cp).sum() <= np.prod(w(cp)[:ell]**(-1/ell))/ell + 1e-12
+            first = t/(2*J) * np.sum(wi/(1+t*wi)**2)
+            second = np.sum(wi/(1+t*wi)**3)/(2*J**2)
+            assert 0 <= first <= t/2
+            assert 0 <= second <= 1/(2*J)
 
 
 @pytest.mark.parametrize("kappa", [1.8, 3., 6.])
@@ -366,6 +531,23 @@ def test_tail_reversal_and_empirical_location_cancellation():
     for shift in (-3.5, .7, 6.):
         err = location_cancellation_check([97., 98., 99.], [-2., 0., 3.], residuals, shift)
         assert 0 <= err < 1e-12
+
+
+def test_two_world_minimax_regret_equalizes_the_two_tail_losses():
+    risks = tail_reversal_counterexample()
+    regret_B = risks["B"]["cvar_95"] - risks["A"]["cvar_95"]
+    regret_A = risks["A"]["cvar_95"] - 100.9
+    result = two_world_minimax_regret()
+    assert result["regret_if_B"] == pytest.approx(regret_B, abs=1e-12)
+    assert result["regret_if_A"] == pytest.approx(regret_A, abs=1e-12)
+    p = result["p_star"]
+    value = result["minimax_regret"]
+    assert p == pytest.approx(.02977166, abs=5e-9)
+    assert value >= .09702283
+    assert value == pytest.approx(p*regret_B, abs=1e-12)
+    assert value == pytest.approx((1-p)*regret_A, abs=1e-12)
+    for other in (0., p/2, (1+p)/2, 1.):
+        assert max(other*regret_B, (1-other)*regret_A) > value
 
 
 @pytest.mark.parametrize("shift", [-1e4, 1e4])
@@ -421,6 +603,32 @@ def test_adaptive_reversal_affinity_and_prediction_bound(contrasts_only):
     assert affinity == pytest.approx(cosh(b)**(-2*q/2), rel=1e-9)
     risks = [2*b*sqrt(p) for p in mistakes.values()]
     assert sum(risks) >= 2*b*affinity
+
+
+@pytest.mark.parametrize("k,b", [(1, .2), (3, 1.), (15, .4), (95, .4)])
+def test_equal_prior_sign_bound_vs_balanced_comparison(k, b):
+    # Two variance contrasts with k = r-1 degrees of freedom each. The
+    # normalized first chi-square share has the Beta(k/2, k/2) law.
+    affinity = cosh(b)**(-k)
+    lower = (1-sqrt(1-affinity**2))/2
+    error = f.cdf(exp(-2*b), k, k)
+    assert error == pytest.approx(betainc(k/2, k/2, 1/(1+exp(2*b))), rel=1e-12)
+    assert 0 < lower < error < .5
+
+
+def test_full_dictionary_frozen_rank_one_residual():
+    b = .4
+    active = [0, 2, 3]
+    q = len(active)
+    theta = np.zeros((2**q, 5))
+    theta[:, active] = b*np.array(list(product((-1, 1), repeat=q)))
+    for v in (np.array([1, 0, 2, -1, 0]), np.array([0, 1, 0, 0, 1]),
+              np.array([1, 2, 3, 4, 5])):
+        fitted = np.outer((theta @ v)/(v @ v), v)
+        residual = np.sum((theta-fitted)**2, axis=1).mean()
+        expected = b**2*(q-v[active] @ v[active]/(v @ v))
+        assert residual == pytest.approx(expected, abs=1e-15)
+        assert expected >= (q-1)*b**2
 
 
 def test_direct_budget_floor_and_delayed_menu():
@@ -480,6 +688,235 @@ def test_priced_delayed_menu_horizon_endpoints(gain, price, first_strict):
         archive_loss = H*transfer + price*M*B_s
         assert (archive_loss < direct_loss) == (H >= first_strict)
         assert (archive_loss == direct_loss) == (H*gain == price*M*B_s)
+
+
+def test_theorem3_archive_and_single_deployment():
+    result = theorem3_acquisition_bounds(H=1)
+    assert (result["A_off"], result["n"], result["a"], result["T"]) == (12288, 32, 3.5, 112)
+    A0 = (1+cosh(.4)**(-3.5))/2
+    KT = 2*exp(1/8)*(1+.8*sqrt(112))
+    assert result["A0"] == pytest.approx(A0)
+    assert result["KT"] == pytest.approx(KT)
+    assert result["per_task"] == pytest.approx(KT*A0**32, rel=1e-13)
+    assert result["per_task"] == pytest.approx(.366903166, abs=1e-9)
+    assert result["Pe_ub"] == pytest.approx(127*(KT*A0**32)**48, rel=1e-12, abs=0)
+    assert 0 < result["Pe_ub"] < 1.60e-19
+    gap = norm.pdf(norm.ppf(.95))/.05 * (exp(.2)-exp(-.2))
+    assert result["cvar_gap_delta"] == pytest.approx(gap, rel=1e-14)
+    e = f.cdf(exp(-.8), 15, 15)
+    assert result["e"] == pytest.approx(e, rel=1e-13)
+    assert result["e"] == pytest.approx(.066248523, abs=5e-10)
+    assert result["R_A_lb"] == result["e"]
+    assert result["R_A_lb"] <= result["R_A_ub"] <= .066249
+    assert result["genie_lb"] == pytest.approx((1-sqrt(1-cosh(.4)**(-32)))/2, abs=1e-15)
+    assert result["genie_lb"] > .021078
+    assert result["C_H"] == 12320
+    assert result["direct_h1_ub"] == pytest.approx(64*f.cdf(exp(-.8), 95, 95), rel=1e-12)
+    assert result["direct_h1_ub"] == pytest.approx(.00396050, abs=5e-9)
+    assert result["direct_h1_ub"] < result["genie_lb"]
+
+
+def test_theorem3_menu_and_unrestricted_crossing_brackets():
+    end = theorem3_acquisition_bounds()
+    assert end["C_H"] == 80
+    assert end["menu_lb"] == .18359375
+    assert end["cube_fano_lb"] == pytest.approx(.09881256, abs=5e-9)
+    assert min(end["menu_lb"], end["cube_fano_lb"]) > end["R_A_ub"]
+    menu = theorem3_acquisition_bounds(H=156)
+    assert menu["C_H"] == 110
+    assert menu["menu_lb"] == .06640625 > menu["R_A_ub"]
+    cube = theorem3_acquisition_bounds(H=220)
+    assert cube["C_H"] == 87
+    assert cube["cube_fano_lb"] == pytest.approx(.06995866, abs=5e-9)
+    assert cube["cube_fano_lb"] > cube["R_A_ub"]
+    early = theorem3_acquisition_bounds(H=26)
+    assert early["C_H"] == 504
+    u = cosh(.4)**(-.5)
+    assert early["cube_map_ub"] == pytest.approx(u**504+254*((1+u)/2)**504, rel=1e-12)
+    assert early["cube_map_ub"] <= .015160 < early["genie_lb"]
+
+
+def test_theorem3_inheritance_pricing_and_cheaper_archive():
+    result = theorem3_acquisition_bounds()
+    assert result["a0"] == pytest.approx(.4932226332, abs=5e-11)
+    assert theorem3_acquisition_bounds(rho=0)["R_A_ub"] == pytest.approx(result["a0"])
+    for bound, frontier, rho in [("rho_sufficient_menu", "menu_lb", .726),
+                                 ("rho_sufficient_cube", "cube_fano_lb", .924)]:
+        assert result[bound] == pytest.approx((result["a0"]-result[frontier])/result["s_lb"])
+        assert 0 < result[bound] < rho
+        assert theorem3_acquisition_bounds(rho=rho)["R_A_ub"] < result[frontier]
+    assert result["delayed_menu_lb_Bt"] == .37109375
+    assert result["delayed_4use_net_lb"] == pytest.approx(4*(.37109375-result["R_A_ub"])-1)
+    assert result["delayed_4use_net_lb"] >= .21938
+    cheap = theorem3_acquisition_bounds(M=12, H=64)
+    assert cheap["A_off"] == 3072 and cheap["C_H"] == 80
+    cost = (.5-cheap["e"])*126/127
+    assert cheap["R_A_ub"] == pytest.approx(cheap["e"]+cost*127*cheap["per_task"]**12)
+    assert cheap["R_A_ub"] <= .066574 < .067005 < cheap["cube_fano_lb"]
+    mixed = theorem3_acquisition_bounds(M=12, rho=.75)
+    assert mixed["s_lb"] == pytest.approx(cost*(127/128-mixed["Pe_ub"]))
+    assert mixed["s_ub"] == pytest.approx(cost*127/128)
+    assert mixed["R_A_lb"] == pytest.approx(mixed["a0"]-.75*mixed["s_ub"])
+    assert mixed["R_A_ub"] == pytest.approx(mixed["a0"]-.75*mixed["s_lb"])
+    assert mixed["R_A_lb"] < mixed["R_A_ub"]
+
+
+@pytest.mark.parametrize("rho", [0., .5, 1.])
+def test_theorem3_two_groups_erase_archive_information(rho):
+    # Conditional on either hidden group, the signed log-variance vectors
+    # have exactly the same two equiprobable orientations.
+    for group in (0, 1):
+        orientations = {tuple(s*(1-2*(group == h)) for h in (0, 1)) for s in (-1, 1)}
+        assert orientations == {(-1, 1), (1, -1)}
+    for H in (1, 256, np.inf):
+        result = theorem3_acquisition_bounds(L=2, rho=rho, H=H)
+        assert result["R_A_lb"] == result["R_A_ub"] == result["a0"] == result["e"]
+        assert result["s_lb"] == result["s_ub"] == 0
+        assert result["rho_sufficient_menu"] == result["rho_sufficient_cube"] == np.inf
+
+
+def test_theorem3_two_groups_cube_probe_coupling():
+    # Four disjoint pairs, two per group. Compare the optimal group and
+    # the vector of log variances (in units of b) over the entire cube.
+    cube = tuple(product((-1, 1), repeat=8))
+    menu = ((1, -1, 1, -1, 1, 1, 1, 1), (1, 1, 1, 1, 1, -1, 1, -1))
+
+    def chi(x, j):
+        return x[2*j]*x[2*j+1]
+
+    for source in range(4):
+        # Condition on the source support, even allowing the archive to
+        # reveal it. At rho=1/2 the inheritance coin and redraw are fair.
+        target = []
+        for inherit, redraw, sign in product((False, True), range(4), (-1, 1)):
+            j = source if inherit else redraw
+            best = j//2 if sign == 1 else 1-j//2
+            target.append((best, tuple(sign*chi(x, j) for x in cube)))
+
+        for real in range(4):
+            simulated = []
+            for j, sign in product(range(4), (-1, 1)):
+                levels = [sign*chi(row, real) for row in menu]
+                probes = tuple(levels[int(chi(x, j) != chi(menu[0], j))] for x in cube)
+                # The synthetic support matches the source in five of eight cases.
+                simulated.extend([(levels.index(-1), probes)] * (5 if j == source else 1))
+            assert sorted(simulated) == sorted(target)
+
+
+def test_theorem3_grouped_menu_and_single_draw_variance():
+    result = theorem3_acquisition_bounds(K=16, D=8, L=4, B_t=2, H=np.inf)
+    assert result["C_H"] == 2
+    assert result["menu_lb"] == .125
+    assert result["e"] == pytest.approx(f.cdf(exp(-.8), 1, 1))
+    assert result["cube_fano_lb"] == pytest.approx(.5*(1-(.08+log(2))/log(4)))
+    u = cosh(.4)**(-.5)
+    assert result["cube_map_ub"] == pytest.approx(u**2+14*((1+u)/2)**2)
+
+
+def test_theorem3_one_degree_tail():
+    bounds = theorem3_acquisition_bounds(b=355., B_t=2, L=2)
+    expected = pytest.approx(4.259308012845735e-155, rel=2e-15, abs=0)
+    assert bounds["e"] == bounds["R_A_ub"] == expected
+    assert bounds["genie_lb"] == pytest.approx(4.476286225675145e-309, rel=1e-13, abs=0)
+    assert 0 < bounds["genie_lb"] <= bounds["R_A_ub"]
+    tiny = theorem3_acquisition_bounds(b=735., B_t=2, L=2)
+    assert tiny["e"] == pytest.approx(3.9575e-320, rel=1e-14, abs=0)
+    # Two calls per group also give one residual degree of freedom.
+    assert theorem3_acquisition_bounds(b=355., B_t=4, L=2)["e"] == expected
+    direct = theorem3_acquisition_bounds(b=355., B_t=2, L=2, M=1, B_s=2, r_s=2)
+    assert direct["direct_h1_ub"] == expected
+
+
+def test_theorem3_three_degree_subnormal_tail():
+    # Integrating the F(3,3) density near zero gives 16 exp(-3b)/(3 pi)
+    # with a relative correction of order exp(-2b).
+    bounds = theorem3_acquisition_bounds(b=240., B_t=8)
+    assert bounds["e"] == pytest.approx(3.45002216225e-313, rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("b,B_t", [(1e-9, 10**18), (1e-150, 10**300)])
+def test_theorem3_large_target_budget(b, B_t):
+    # Both comparisons are within binary64 precision of the normal limit
+    # Phi(-1/sqrt(2)) for the log ratio of chi-square energies.
+    bounds = theorem3_acquisition_bounds(b=b, B_t=B_t)
+    assert bounds["e"] == bounds["R_A_lb"] == pytest.approx(.2397500610934767, rel=2e-15, abs=0)
+    assert bounds["s_ub"] == pytest.approx(.2561835336111089, rel=2e-15, abs=0)
+
+
+def test_theorem3_weak_signal_preserves_risk_ordering():
+    # When exp(-2b) rounds to 1, a beta CDF evaluated at 1/2 can
+    # exceed 1/2 by a few ulps and give a negative cost for a miss.
+    for b in (1e-20, 1e-12, .01):
+        bounds = theorem3_acquisition_bounds(b=b)
+        assert bounds["s_ub"] > 0
+        assert bounds["e"] <= bounds["R_A_lb"] <= bounds["R_A_ub"] <= .5
+        assert bounds["e"] == pytest.approx(f.cdf(exp(-2*b), 15, 15), abs=2e-15)
+
+
+@pytest.mark.parametrize("b", [1e-20, 1e-200])
+def test_theorem3_weak_signal_slopes_survive_rounding(b):
+    # The density of the half log F ratio at zero is 1/B(1/2, k/2).
+    bounds = theorem3_acquisition_bounds(b=b)
+    assert bounds["e"] == .5
+    assert bounds["s_ub"] == pytest.approx(1.4958338707378134*b, rel=2e-15, abs=0)
+    assert bounds["s_lb"] == pytest.approx(-.011778219454628452*b, rel=2e-15, abs=0)
+    one = theorem3_acquisition_bounds(b=b, B_t=4, L=4)
+    assert one["s_ub"] == pytest.approx(b/(2*np.pi), rel=2e-15, abs=0)
+
+
+def test_theorem3_genie_near_unit_affinity():
+    # For two calls the exact total variation bound reduces to tanh(b).
+    bounds = theorem3_acquisition_bounds(b=1e-16, B_t=2, L=2)
+    assert bounds["genie_lb"] == .49999999999999994
+    assert bounds["genie_lb"] <= bounds["R_A_ub"]
+    # A large budget makes the correction visible even for subnormal b².
+    scaled = theorem3_acquisition_bounds(b=4e-162, B_t=10**308)
+    assert scaled["genie_lb"] == pytest.approx(.49999998585786437, abs=1e-16)
+
+
+def test_theorem3_smallest_positive_amplitude():
+    bounds = theorem3_acquisition_bounds(b=5e-324)
+    assert bounds["cvar_gap_delta"] == pytest.approx(1e-323, rel=1e-15, abs=0)
+    with pytest.raises(ValueError):
+        theorem3_acquisition_bounds(b=Fraction(1, 10**400))
+
+
+def test_theorem3_archive_factor_when_A0_rounds_to_one():
+    bounds = theorem3_acquisition_bounds(b=1e-8, B_s=2*10**18, r_s=2, M=1, H=10**18)
+    assert bounds["A0"] == 1.
+    # Independent high-precision evaluation of K_T ((1+sech(b)^.5)/2)^n.
+    assert bounds["per_task"] == pytest.approx(.000127885973512101, rel=1e-14, abs=0)
+    assert bounds["Pe_ub"] == pytest.approx(.016241518636036829, rel=1e-14, abs=0)
+    assert bounds["per_task"] == pytest.approx(bounds["Pe_ub"]/127, rel=1e-14, abs=0)
+
+
+def test_theorem3_cube_map_subnormal_and_log_bound():
+    # High-precision powers in (33), before and after binary64 underflow.
+    bounds = theorem3_acquisition_bounds(M=151, H=1)
+    assert bounds["C_H"] == 38688
+    assert bounds["cube_map_ub"] == pytest.approx(1.4189885279910688e-322, rel=1e-14, abs=0)
+    assert bounds["log_cube_map_ub"] == pytest.approx(-741.0824556305103, abs=1e-12)
+    smaller = theorem3_acquisition_bounds(M=152, H=1)
+    assert smaller["cube_map_ub"] == 0
+    assert smaller["log_cube_map_ub"] == pytest.approx(-746.0228678051838, abs=1e-12)
+
+
+@pytest.mark.parametrize("H", [complex(np.inf, 0), np.array(np.inf), True, 2., -np.inf])
+def test_horizon_requires_positive_integer_or_real_infinity(H):
+    with pytest.raises(ValueError):
+        archive_breakeven_budget(1, 2, 2, H)
+    with pytest.raises(ValueError):
+        theorem3_acquisition_bounds(H=H)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"L": 1}, {"L": 3}, {"K": 127}, {"D": 127}, {"K": 10, "D": 2, "L": 2},
+    {"M": 0}, {"B_s": 255}, {"r_s": 1}, {"B_t": 0}, {"B_t": 3}, {"H": 0},
+    {"rho": -.1}, {"rho": 1.1}, {"rho": np.nan}, {"b": 0}, {"b": np.inf},
+])
+def test_theorem3_invalid_inputs(kwargs):
+    with pytest.raises(ValueError):
+        theorem3_acquisition_bounds(**kwargs)
 
 
 def test_supplied_bias_law_and_boundaries():

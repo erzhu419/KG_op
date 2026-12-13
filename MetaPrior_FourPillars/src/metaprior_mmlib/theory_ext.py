@@ -5,18 +5,22 @@ of the *sample variance*. The output kurtosis kappa includes the Gaussian 3.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from decimal import Decimal, localcontext
+from fractions import Fraction
 from math import (
-    ceil, exp, expm1, floor, inf, isfinite, log, log10, log1p, remainder, sinh, sqrt, tanh,
+    atan, ceil, comb, erf, erfc, exp, expm1, factorial, floor, inf, isclose, isfinite,
+    isqrt, log, log10, log1p, pi, remainder, sinh, sqrt, tanh,
 )
-from numbers import Integral
+from numbers import Integral, Rational, Real
+from sys import float_info
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import brentq
 from scipy.special import (
-    expit, gammainccinv, gammaincinv, roots_hermitenorm, roots_legendre, wrightomega,
+    betainc, betaincc, betaln, expit, gammainccinv, gammaincinv, hyp2f1, ndtri,
+    roots_hermitenorm, roots_legendre, wrightomega,
 )
 
 _Vector = NDArray[np.float64]
@@ -174,7 +178,7 @@ def moment_score_snr(n: int, r: int, b: float, kappa: float, gamma: float) -> di
     A = 1 - 2 * q + 2 * q**2
     D = 1 - 2 * q + 3 * q**2 + gamma * q**2 * (2 - 3 * q)
     ratio = A**2 / D
-    snr = n * (n - 1) / 2 * (sinh(b)**2 / V)**2 * ratio
+    snr = 0. if b == 0 else n * (n - 1) / 2 * (sinh(b)**2 / V)**2 * ratio
     normalized = (1 - q) * ratio * ((kappa - 1) / (r * V))**2
     return dict(A_n=A, D_n=D, V=V, snr=snr, normalized=normalized)
 
@@ -185,6 +189,128 @@ def moment_score_optimum(B: int, kappa: float) -> float:
     if not isfinite(kappa) or kappa <= 1:
         raise ValueError("Expected finite output kurtosis kappa > 1")
     return sqrt(4 * B / (3 * (kappa - 1)))
+
+
+_Polynomial = dict[tuple[int, int], Fraction]
+
+
+def _moment_product(left: _Polynomial, right: _Polynomial) -> _Polynomial:
+    """Multiply exponential generating functions through replicate degree eight."""
+    result = {}
+    for (i, j), x in left.items():
+        for (k, l), y in right.items():
+            if 2 * (i + k) + j + l <= 8:
+                key = i + k, j + l
+                result[key] = result.get(key, 0) + x * y
+    return result
+
+
+def exact_rational_sample_variance_moments(
+    raw_moments: Sequence[Fraction], r: int,
+) -> tuple[Fraction, Fraction]:
+    """Return variance and excess kurtosis of the unbiased sample variance R.
+
+    Supply rational raw moments m_0 through m_8 of a standardized replicate
+    W. The coefficients of E exp(x W² + y W) are formal, so the calculation
+    requires only these moments, even when the exponential has infinite mean.
+    """
+    r = _count("r", r, 2)
+    if len(raw_moments) != 9 or any(not isinstance(x, Rational) for x in raw_moments):
+        raise ValueError("Expected nine rational raw moments m_0 through m_8")
+    # Ensure arithmetic stays unbounded even for NumPy integer inputs.
+    m = tuple(Fraction(int(x.numerator), int(x.denominator)) for x in raw_moments)
+    if m[:3] != (1, 0, 1) or m[4] <= 1:
+        raise ValueError("Expected m_0 = m_2 = 1, m_1 = 0 and m_4 > 1")
+
+    # The Hankel matrix is the Gram matrix of 1, W, ..., W^4. Eliminate
+    # each power exactly. A zero residual norm means that power (and all
+    # higher powers) must lie in the span of the preceding ones.
+    gram = [[m[i+j] for j in range(5)] for i in range(5)]
+    for i in range(5):
+        pivot = gram[i][i]
+        if pivot <= 0:
+            if any(any(row[i:]) for row in gram[i:]):
+                raise ValueError("Infeasible replicate moments")
+            break
+        for j in range(i+1, 5):
+            for k in range(i+1, 5):
+                gram[j][k] -= gram[j][i] * gram[i][k] / pivot
+
+    # Independence turns convolution for (U,V) = (sum W², sum W) into
+    # polynomial multiplication. No term of weight > 8 can contribute later.
+    power = {(i, j): m[2*i+j] / (factorial(i) * factorial(j))
+             for i in range(5) for j in range(9 - 2*i) if m[2*i+j]}
+    sums = {(0, 0): Fraction(1)}
+    count = r
+    while count:
+        if count & 1:
+            sums = _moment_product(sums, power)
+        count >>= 1
+        if count:
+            power = _moment_product(power, power)
+
+    def raw(k: int) -> Fraction:
+        # Restore factorials for E[U^(k-j) V^(2j)] in (U - V²/r)^k.
+        return sum(
+            comb(k, j) * Fraction(-1, r)**j * factorial(k-j) * factorial(2*j)
+            * sums[k-j, 2*j] for j in range(k+1)
+        ) / (r-1)**k
+
+    first, second, third, fourth = (raw(k) for k in range(1, 5))
+    variance = second - 1
+    assert first == 1
+    assert variance == (m[4] - 1 + Fraction(2, r-1)) / r
+    excess = (fourth - 4*third + 6*second - 3) / variance**2 - 3
+    if excess < -2:
+        raise ValueError("Infeasible sample variance kurtosis")
+    return variance, excess
+
+
+def exact_rational_lemma4_table(
+    budgets: Iterable[int] = (64, 128, 256), depths: Iterable[int] = (2, 4, 8, 16, 32),
+) -> dict:
+    """Evaluate (11)–(14) at every dividing depth with at least two sites.
+
+    Each table[law][B] holds depth-indexed 'scores' (Fractions) and
+    'scores_float', plus the exact 'winner' (smallest depth on a tie).
+    """
+    budgets = sorted({_count("budget", B, 4) for B in budgets})
+    depths = sorted({_count("depth", r, 2) for r in depths})
+    if not budgets or not depths:
+        raise ValueError("Expected nonempty budget and depth grids")
+    laws = {
+        "Gaussian": (1, 0, 1, 0, 3, 0, 15, 0, 105),
+        "Laplace": (1, 0, 1, 0, 6, 0, 90, 0, 2520),
+    }
+    table = {}
+    for law, raw in laws.items():
+        kappa = raw[4]
+        moments = {}
+        table[law] = {}
+        for B in budgets:
+            scores = {}
+            for r in depths:
+                if B % r or B < 2*r:
+                    continue
+                if r not in moments:
+                    moments[r] = exact_rational_sample_variance_moments(raw, r)
+                V, gamma = moments[r]
+                n = B // r
+                q = Fraction(1, n)
+                A = 1 - 2*q + 2*q**2
+                D = 1 - 2*q + 3*q**2 + gamma * (2*q**2 - 3*q**3)
+                # (11) with scale and sinh⁴(b) divided out, then (14).
+                snr = comb(n, 2) * A**2 / (V**2 * D)
+                score = snr * Fraction(2*(kappa-1)**2, B**2)
+                assert score == (1-q) * A**2 / D / (1 + Fraction(2, (kappa-1)*(r-1)))**2
+                check = moment_score_snr(n, r, 0., kappa, float(gamma))
+                assert isclose(float(score), check["normalized"], rel_tol=2e-14)
+                scores[r] = score
+            if not scores:
+                raise ValueError(f"No dividing depth with two or more sites for budget {B}")
+            table[law][B] = dict(winner=max(scores, key=scores.get), scores=scores,
+                                 scores_float={r: float(s) for r, s in scores.items()})
+    return table
 
 
 def _gamma_rule(a: float) -> tuple[_Vector, _Vector]:
@@ -320,6 +446,16 @@ def tail_reversal_counterexample() -> dict[str, dict[str, float]]:
             "B": summary(99.9 - 1 / sqrt(19), 99.9 + sqrt(19), .05)}
 
 
+def two_world_minimax_regret() -> dict[str, float]:
+    """Equalize the two regrets of a moment-only rule choosing B with probability p."""
+    # The upper atom of B changes from 99.9 + sqrt(19) to 100.9.
+    regret_if_B = sqrt(19) - 1.1
+    regret_if_A = .1
+    p_star = regret_if_A / (regret_if_B + regret_if_A)
+    return dict(regret_if_B=regret_if_B, regret_if_A=regret_if_A, p_star=p_star,
+                minimax_regret=regret_if_B * p_star)
+
+
 def location_cancellation_check(
     mu: ArrayLike, g: ArrayLike, residuals: ArrayLike, shift_c: float, alpha: float = .95,
 ) -> float:
@@ -361,5 +497,160 @@ def archive_breakeven_budget(M: int, B_s: int, B_t: int, H: int | float) -> dict
     """Direct calls per deployment, allowing H = infinity for a sunk archive."""
     M = _count("M", M)
     B_s, B_t = _count("B_s", B_s, 0), _count("B_t", B_t, 0)
-    share = 0 if H == inf else M * B_s // _count("H", H)
+    sunk = isinstance(H, Real) and not isinstance(H, bool) and H == inf
+    share = 0 if sunk else M * B_s // _count("H", H)
     return dict(advance=B_t + share, delayed=B_t)
+
+
+def _balanced_f_error_and_advantage(k: int, b: float) -> tuple[float, float]:
+    """Return F_{k,k}(exp(-2b)) and its deficit from 1/2 independently."""
+    if k == 1:
+        adv = b / pi if b < float_info.min else 2 * atan(tanh(b/2)) / pi
+        if b < .5:
+            e = .5 - adv
+        elif b > -log(float_info.min):
+            # atan(t) agrees with t here. Round to subnormal only once.
+            root = exp(-b/2)
+            e = (2 * root / pi) * root
+        else:
+            e = 2 * atan(exp(-b)) / pi
+    elif k >= 2**128:
+        # At this scale the Gamma(1/2, 1) limit is accurate to binary64
+        # precision throughout the representable tail. Form b*sqrt(k/2)
+        # without converting an unbounded integer to float or squaring b.
+        p, q = b.as_integer_ratio()
+        z = min(p * isqrt(k // 2), 28 * q) / q
+        e, adv = .5 * erfc(z), .5 * erf(z)
+    else:
+        # For X ~ Beta(s, s), (2X-1)^2 ~ Beta(1/2, s).
+        s, x = k / 2, tanh(b)**2
+        if x < float_info.min:
+            # The linear coefficient is 1/B(1/2,s). Evaluate it at a
+            # normal argument with relative remainder O(s*h²) < 2^-128.
+            h = 2.**-128
+            slope = .5 * float(betainc(.5, s, h*h)) / h
+            e, adv = .5, b * slope
+        elif x < .5:
+            e = .5 * float(betaincc(.5, s, x))
+            adv = .5 * float(betainc(.5, s, x))
+        else:
+            # Form sech²(b) directly, even when tanh(b) rounds to one.
+            t = exp(-2*b)
+            y = 4*t / (1+t)**2
+            e = .5 * float(betainc(s, .5, y))
+            adv = .5 * float(betaincc(s, .5, y))
+            log_y_power = -k * _log_cosh(b)
+            if e == 0 and log_y_power > -746:
+                # SciPy can flush y^s to zero in the subnormal tail.
+                # Factor it out of the incomplete beta before exponentiating.
+                e = exp(log_y_power - log(k) - betaln(s, .5) + log(hyp2f1(s, .5, s+1, y)))
+    if not (0 <= e <= .5 and 0 <= adv <= .5):
+        raise ArithmeticError("Invalid balanced F probability or advantage")
+    return e, adv
+
+
+def theorem3_acquisition_bounds(
+    K: int = 128, D: int = 128, L: int = 128, b: float = .4, M: int = 48,
+    B_s: int = 256, r_s: int = 8, B_t: int = 32, rho: float = 1., H: int | float = 256,
+) -> dict[str, float]:
+    """Evaluate Theorem 3 in units of the CVaR gap, allowing grouped menus.
+
+    H can be infinity. The one-use and delayed references are independent of H.
+    With B_t=2 use Y² per group, exploiting the known zero target mean.
+    The rho cutoffs are strict. Infinity means the bounds certify no win.
+    The cube MAP union bound is returned before truncation at one.
+    """
+    K, D, L = _count("K", K, 2), _count("D", D, 2), _count("L", L, 2)
+    M, B_s = _count("M", M), _count("B_s", B_s, 2)
+    r_s, B_t = _count("r_s", r_s, 2), _count("B_t", B_t, 2)
+    if K % L or D % L:
+        raise ValueError("L must divide both K and D")
+    if (K // L - 1).bit_length() > D:
+        raise ValueError("At most 2**D distinct rows per group are possible")
+    if B_s % r_s or B_t % 2:
+        raise ValueError("r_s must divide B_s and B_t must be even")
+    if isinstance(rho, bool) or not isinstance(rho, Real) or not 0 <= rho <= 1:
+        raise ValueError("Expected 0 <= rho <= 1")
+    if isinstance(b, bool) or not isinstance(b, Real):
+        raise ValueError("Expected finite b > 0")
+    try:
+        b = float(b)
+    except OverflowError as exc:
+        raise ValueError("Expected finite b > 0") from exc
+    if not isfinite(b) or b <= 0:
+        raise ValueError("Expected finite b > 0")
+    rho = float(rho)
+    z = float(ndtri(.95))
+    try:
+        gap = b * (1 + b*b/24) if b < 1e-4 else exp(b/2) * (-expm1(-b))
+        delta = exp(-z*z/2) / (.05 * sqrt(2*pi)) * gap
+    except OverflowError as exc:
+        raise ValueError("CVaR gap exceeds floating-point range") from exc
+    if not isfinite(delta):
+        raise ValueError("CVaR gap exceeds floating-point range")
+
+    A_off = M * B_s
+    C_H = archive_breakeven_budget(M, B_s, B_t, H)["advance"]
+    n, a = B_s // r_s, (r_s - 1) / 2
+    T = n * a
+    rate = _rate(b)
+    info = _information(rate * (r_s - 1))
+    A0 = exp(-info)
+    KT = 2 * exp(1/8) * (1 + 2*b*sqrt(T))
+    log_per_task = log(KT) - n * info
+    per_task = exp(log_per_task)
+    log_Pe_ub = log(D - 1) + M * log_per_task
+    Pe_ub = exp(min(0., log_Pe_ub))
+
+    e, adv = _balanced_f_error_and_advantage(max(1, B_t // 2 - 1), b)
+    miss = 1 - 1/L
+    cost = adv * (L - 2) / (L - 1)
+    s_ub = cost * miss
+    s_lb = cost * (miss - Pe_ub)
+    a0 = e + s_ub
+    # Evaluate the nonnegative risk terms directly, avoiding a0 - s*rho
+    # cancellation under full inheritance.
+    R_A_lb = e + cost * ((1-rho) * miss)
+    R_A_ub = e + cost * ((1-rho) * miss + rho * Pe_ub)
+
+    # Near affinity one retain the small TV correction. Rationalize only
+    # in the other tail, where the subtraction would erase the sign error.
+    if b < 2 * sqrt(float_info.min):
+        # Scale before squaring if sinh(b/2)^2 would be subnormal.
+        log_c2 = -(b * sqrt(B_t / 2))**2
+    else:
+        log_c2 = -B_t * _log_cosh(b)
+    tv = sqrt(-expm1(log_c2)) if log_c2 else b * sqrt(B_t / 2)
+    genie_lb = .5 * (1 - tv) if log_c2 > -.5 else .5 * exp(log_c2) / (1 + tv)
+    per_group = (A_off + B_t) // L
+    direct_h1_ub = .5
+    if per_group:
+        direct_e, _ = _balanced_f_error_and_advantage(max(1, per_group - 1), b)
+        direct_h1_ub = min(.5, L/2 * direct_e)
+
+    def menu_bound(calls: int) -> float:
+        return max(0, L - calls - 1) / (2*L)
+
+    def cutoff(lower: float) -> float:
+        if s_lb <= 0 or a0 - lower >= s_lb:
+            return inf
+        return (a0 - lower) / s_lb
+
+    menu_lb = menu_bound(C_H)
+    # Fano needs the hidden group. The constructive MAP rule decodes
+    # the entire signed support, with two rivals per other support.
+    cube_fano_lb = .5 * max(0., 1 - (C_H*b*b/4 + log(2)) / log(L))
+    log_term1 = -rate * C_H
+    log_term2 = log(2 * (D - 1)) - _information(rate) * C_H
+    cube_map_ub = exp(log_term1) + exp(log_term2)
+    log_cube_map_ub = float(np.logaddexp(log_term1, log_term2))
+    delayed = menu_bound(B_t)
+    return dict(
+        A_off=A_off, n=n, a=a, T=T, A0=A0, KT=KT, per_task=per_task, Pe_ub=Pe_ub,
+        e=e, cvar_gap_delta=delta, a0=a0, s_lb=s_lb, s_ub=s_ub,
+        R_A_lb=R_A_lb, R_A_ub=R_A_ub, genie_lb=genie_lb, direct_h1_ub=direct_h1_ub,
+        C_H=C_H, menu_lb=menu_lb, cube_fano_lb=cube_fano_lb, cube_map_ub=cube_map_ub,
+        log_cube_map_ub=log_cube_map_ub,
+        rho_sufficient_menu=cutoff(menu_lb), rho_sufficient_cube=cutoff(cube_fano_lb),
+        delayed_menu_lb_Bt=delayed, delayed_4use_net_lb=4*(delayed - R_A_ub) - 1,
+    )

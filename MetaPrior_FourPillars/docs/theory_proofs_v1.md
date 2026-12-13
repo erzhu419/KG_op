@@ -1,6 +1,6 @@
 # When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty
 
-**Theory and verification, version 1**
+**Theory and verification, version 2 (Round-8 amendments, Theorem 3, and conditional-design corollary)**
 
 An archive can reveal which interactions affect simulation variance even if their signs change from task to task. We first price replication in units of statistical information. The optimal depth depends on which limit is taken first and on whether nuisance scales are removed. We then price the archive in target calls. This second calculation requires a decision loss, a competitive direct policy and a specification of when the action menu becomes available.
 
@@ -40,7 +40,7 @@ Affinities and errors below include the design distribution unless we condition 
 
 ## 2. Theorems 1 and 1B. Weak-signal allocation
 
-**Statements.** Let $\tau=0$. For distinct supports the one-task affinity at fixed $B$ satisfies
+**Statements.** Use equal depth $r$ at $n=B/r$ sites in each task. Draw the common support $J$ uniformly from the fixed dictionary, independently of the iid uniform Walsh rows observed by the decoder. Draw one independent fair polarity per task ($\tau=0$), independent of $J$ and the rows. Removing each task total restricts the statistical experiment to the design and within-task proportions. Arbitrary unknown scales alone do not establish minimax optimality of this restriction. For distinct supports the one-task affinity at fixed $B$ satisfies
 $$
 1-\mathcal A=\frac{b^4}{8}F+O_B(b^6),\qquad b\downarrow0.
 $$
@@ -51,7 +51,9 @@ $$
 \frac{1-2q+2q^2+u(2+2q-6q^2)+u^2}{(1+u)(1+2u)(1+3u)}.}
 \tag{1}
 $$
-With $M$ fixed, independent tasks multiply affinities, hence multiply the leading deficit by $M$ by the binomial expansion. In the real relaxation $2\le r\le B/2$ the respective maximizing depths are asymptotic to $\sqrt{2B}$ and $\sqrt{2B/3}$. The relaxation extends the coefficient formulas, without positing a fractional number of sites.
+With $M$ fixed, independent tasks multiply affinities, hence multiply the leading deficit by $M$ by the binomial expansion. Take **weak signal first** ($b\downarrow0$ at fixed $B$), **budget second** ($B\to\infty$). The depths maximizing the leading coefficients $F_{\rm known}$ and $F_{\rm inv}$ are asymptotic to $\sqrt{2B}$ and $\sqrt{2B/3}$ respectively in the real relaxation $2\le r\le B/2$. On the actual integer grid these equivalents require feasible competitors at the corresponding scales (§2.3). The balanced orthogonal fixed-column counterexample in §2.4 belongs alongside both results in the main text, since design control changes the recommendation.
+
+Biased polarities ($\tau\ne0$), growing dictionaries ($D\to\infty$) and simultaneous limits $b=b_B$ require a fresh check of leading terms and rates. In particular the fixed-budget remainder $O_B(b^6)$ gives no transition point at a specific finite $b\sqrt B$.
 
 ### 2.1. Removing one scale per task
 
@@ -163,7 +165,7 @@ At $|\rho|=1$ the columns agree up to sign and the mixtures coincide exactly. At
 
 ## 3. Theorem 1C. Fixed signal and noncommuting allocation limits
 
-**Theorem.** Fix $b>0$, $M\ge1$, $D\ge2$, fair polarities, a uniform support prior and the iid designs of Section 1. Define
+**Theorem 1C.** Fix $b>0$, $M\ge1$, $D\ge2$, fair polarities, a uniform support prior and the iid designs of Section 1. Let $P_e$ be the MAP support error **averaged over random designs** as well as support, signs and responses. Conditioning on a typical realized design can reverse the fixed-depth recommendation even under this same iid law (Appendix A). Define
 $$
 A_0=\frac{1+\cosh(b)^{-a}}2,\qquad
 K_T=2e^{1/8}(1+2b\sqrt T).
@@ -238,7 +240,7 @@ For the inequality, pair positions $k$ and $D+2-k$. The weights minus $D/2$ are 
 $$
 P_e^{\rm revealed}\ge\frac{2}{D^2}\binom D2 C=\frac{D-1}{D}C .
 $$
-This multiplier is sharp given only a common overlap lower bound. Give each law mass $C$ at one shared atom and $1-C$ at a private atom. The only errors occur at the shared atom with conditional probability $(D-1)/D$. Thus both $1/D$ and $(D-1)/(2D)$ are valid weaker multipliers. The bound holds for every revealed sign vector, so averaging proves (7).
+This multiplier is sharp **given only common pairwise overlap** at least $C$. Give each law mass $C$ at one shared atom and $1-C$ at a private atom. The only errors occur at the shared atom with conditional probability $(D-1)/D$. This example leaves open whether the additional structure of the Walsh family allows a stronger bound. Both $1/D$ and $(D-1)/(2D)$ are valid weaker multipliers. The bound holds for every revealed sign vector, so averaging proves (7).
 
 ### 3.3. Uniform exponent, unique continuous optimum and integer qualifications
 
@@ -286,7 +288,7 @@ $$
 =\lim_{m\to\infty}\liminf_{b\downarrow0}\frac{r_{\mathcal A}(B,b)}{\sqrt B}&=c_j>0 .
 \end{aligned}
 $$
-In particular the invariant weak-signal maximizing depth grows as $\sqrt{2B/3}$. At $b=0$ itself all supports tie. The fixed-signal MAP exponent agrees with the affinity exponent, but a weak-signal affinity expansion alone does not optimize finite-budget MAP error, downstream screening or tail risk.
+In particular the invariant weak-signal maximizing depth grows as $\sqrt{2B/3}$. At $b=0$ itself all supports tie. The fixed-signal MAP exponent agrees with the affinity exponent. Neither that exponent nor the weak-signal affinity expansion alone establishes finite-budget MAP optimality of a depth, optimal downstream screening or a CVaR optimum.
 
 ## 4. Lemma 4. Non-Gaussian centered moment-score allocation
 
@@ -331,7 +333,7 @@ Indeed, the three pairings give the first two terms. A fourfold coincidence was 
 
 ### 4.3. From exact score moments to the optimum
 
-Independence across tasks, including independent designs, gives the squared signal-to-noise ratio
+The criterion divides the squared alternative mean at the **true column** by its null variance. It excludes competition among false columns, so its maximizer need neither maximize support recovery nor improve a tail decision. Independence across tasks, including independent designs, gives the squared signal-to-noise ratio
 $$
 \frac{(E_b\sum_s U_s)^2}{\operatorname{Var}_0(\sum_s U_s)}
 =\underbrace{\frac{(\sum_s\lambda_s^2)^2}{\sum_s\lambda_s^4}}_{M_{\rm eff}}
@@ -362,6 +364,23 @@ r^\star_{\rm moment}\sim\sqrt{4B/[3(\kappa-1)]}.
 $$
 This is uniqueness of the limiting ratio, conditional on the stated admissibility. It recovers $\sqrt{2B/3}$ at $\kappa=3$. With arbitrary fixed grids use (14) and the actual depth-specific excess kurtosis. Heterogeneous standardized laws, estimated scale weights and constrained menus change the calculation. This is a moment-score result. Theorem 1B instead analyzes the likelihood of a maximal invariant.
 
+### 4.4. Exact finite-depth rational verification
+
+On $\{2,4,8,16,32\}$ the exact maximizers of (14) are
+
+| Replicate law | $\kappa$ | $B=64$ | $B=128$ | $B=256$ |
+|---|---:|---:|---:|---:|
+| Standard normal | 3 | 8 | 8 | 16 |
+| Standardized Laplace | 6 | 4 | 8 | 8 |
+
+For Laplace at $B=128$, depths 4 and 8 score $1613742975/2379481984\approx0.678191$ and $1642412625/2419153808\approx0.678920$. The margin is too small to make a noisy empirical argmax a pass condition.
+
+**Verification contract.** Locally put $U=\sum_j W_j^2$, $V=\sum_j W_j$ and $m_k=EW^k$. Convolve the bivariate moments of $(W^2,W)$ in rational arithmetic by raising
+$$
+\sum_{2i+j\le8}\frac{m_{2i+j}}{i!j!}x^i y^j
+$$
+to power $r$ by squaring, discarding weights $2i+j>8$ after each product. Independence and the binomial theorem give coefficient $EU^iV^j/(i!j!)$ at each retained index. Expanding $R=(U-V^2/r)/(r-1)$ through its fourth power uses at most raw degree eight. The even moments through eight are $(1,1,3,15,105)$ and $(1,1,6,90,2520)$ respectively, with odd moments zero. The checker retains all rational grid scores, verifies $ER=1$ and (12)–(13), recovers $\gamma_R$ from the fourth central moment, and cross-checks the normalized ratio from (11) against (14) and its floating-point implementation. This deterministic verification concerns the finite criterion. Field transfer and robustness to a misspecified Gamma likelihood remain separate questions.
+
 ## 5. Proposition 1 and the non-Gaussian and decision boundaries
 
 ### 5.1. Population equation for a joint mode
@@ -391,7 +410,7 @@ $$
 Ew(t,c_t)=a
 \tag{17}
 $$
-defines a unique shift. For each rational $\epsilon>0$, the strong law at $c_t\pm\epsilon$ and the vanishing normalized penalty give opposite empirical score signs eventually, almost surely. Intersect these countably many probability-one events. Monotonicity traps the empirical root between the two points, proving almost sure convergence to $c_t$. All subsequent small-$t$ statements concern this site limit.
+defines a unique **persistent limiting intercept shift**. For each rational $\epsilon>0$, the strong law at $c_t\pm\epsilon$ and the vanishing normalized penalty give opposite empirical score signs eventually, almost surely. Intersect these countably many probability-one events. Monotonicity traps the empirical root $c_m$ between the two points, proving almost sure convergence to $c_t$. Throughout §§5.1–5.4 the site limit $m\to\infty$ at fixed $t>0$ precedes any expansion as $t\downarrow0$. We establish convergence of expected bias in §5.4.
 
 ### 5.2. Strict negative shift for every positive latent variance
 
@@ -494,7 +513,7 @@ s_i^\top H_m^{-1}s_i=\frac{t}{1+tw_i}+\frac{1}{J_m(1+tw_i)^2}.
 $$
 The intercept update equals
 $$
-\frac{t}{2J_m}\sum_i\frac{w_i}{(1+tw_i)^2}
+\Delta_m=\frac{t}{2J_m}\sum_i\frac{w_i}{(1+tw_i)^2}
 +\frac{1}{2J_m^2}\sum_i\frac{w_i}{(1+tw_i)^3}.
 $$
 For fixed $t>0$ the functions $w/(1+tw)^k$ for $k=1,2,3$ are bounded by $1/t$, and their $w$ derivatives are bounded in magnitude by $1+k$ by the product rule. Since $|w_c|\le1/t$, replacing the empirical root by $c_t$ changes each average by $o(1)$ almost surely. The strong law then gives $J_m/m\to E[w/(1+tw)]>0$. The second term is at most $1/(2J_m)$ and vanishes. The first converges to
@@ -502,6 +521,36 @@ $$
 \Delta_t=\frac t2\frac{E[w/(1+tw)^2]}{E[w/(1+tw)]},\qquad w=w(t,c_t).
 \tag{22}
 $$
+
+**Finite-sample expected bias in the Gamma model.** To justify taking expectations, couple all sample sizes by one iid sequence at fixed $t$. Put $Q_i=R_i e^{\sqrt t Z_i}$, $c_p=\alpha_p-\alpha_0$ and let $c_m^0$ be the flat empirical root. At this root $\bar w=a$. Averaging the logarithm of (16) and applying Jensen gives
+$$
+\overline{\log Q}-c_m^0
+=\overline{\log(w_i/a)}\le\log(\bar w/a)=0.
+$$
+In levels, $w_i\le aQ_i e^{-c_m^0+ta}$, so averaging gives $1\le\bar Q e^{-c_m^0+ta}$. Together,
+$$
+\overline{\log Q}\le c_m^0\le ta+\log\bar Q .
+$$
+Both $Q$ and $\log Q$ have finite second moments by the Gaussian exponential moments and the integrability of $x^{a-1}(\log x)^2$ near zero under the Gamma law. The negative part of $c_m^0$ is bounded by $\overline{|\log Q|}$ and its positive part by $ta+\bar Q$. Jensen applied to the squares gives a uniform second-moment bound and hence uniform integrability. The penalized score is decreasing and has opposite weak signs at $c_m^0$ and $c_p$, so $c_m$ lies between them and inherits uniform integrability.
+
+Write $S_m(c)=\sum_i w_i(c)$, $S=S_m(c_m)$. Since $1/(1+tw_i)\ge1/(1+tS)$ at the fit, $J_m\ge S/(1+tS)$, and therefore
+$$
+J_m^{-1}\le t+1/S,\qquad
+S\ge\min\{ma,S_m(c_p)\}.
+$$
+The second inequality follows by monotonicity between $c_m^0$ and $c_p$, using $S_m(c_m^0)=ma$. Fix an integer $\ell>1/a$. For $m\ge\ell$, AM–GM gives
+$$
+\frac1{S_m(c_p)}
+\le\frac1{\sum_{i=1}^\ell w_i(c_p)}
+\le\frac1\ell\prod_{i=1}^{\ell}w_i(c_p)^{-1/\ell}.
+$$
+Indeed $W(x)\ge\min(x/e,1)$ for $x>0$, since $W(x)<1$ implies $W(x)=x e^{-W(x)}\ge x/e$. By (16), $w_i(c_p)^{-1/\ell}$ is bounded by a constant times $1+R_i^{-1/\ell}e^{-\sqrt t Z_i/\ell}$. This has finite mean because $a-1/\ell>0$ in the Gamma integral and $Z_i$ is independent. Independence across sites makes the displayed product integrable.
+
+The two nonnegative terms of $\Delta_m$ are bounded respectively by $t/2$ and $1/(2J_m)$, since each sum is at most $J_m$. Thus for $m\ge\ell$ their sum is dominated by
+$$
+t+\frac{1}{2\ell a}+\frac1{2\ell}\prod_{i=1}^{\ell}w_i(c_p)^{-1/\ell}.
+$$
+Uniform integrability for the roots and dominated convergence for the updates now give convergence in mean, in particular $E c_m\to c_t$ and $E\Delta_m\to\Delta_t$. The corrected limiting expected bias is $c_t+\Delta_t$.
 
 To expand (22), (18) truncated after $-tX^2$ has error at most $C_3t^2X^3$ and $|w-X|\le C_2tX^2$. Thus
 $|w^2-X^2+2tX^3|\le(2C_3+C_2^2)t^2X^4$ by writing $w^2=X^2+2X(w-X)+(w-X)^2$.
@@ -523,7 +572,7 @@ $$
 \boxed{c_t+\Delta_t=\frac{a+1}{6}t^3+O(t^4).}
 \tag{23}
 $$
-Only the small-$t$ residual has this sign guarantee. The update is added once after fitting.
+The signed cubic update, applied once after fitting, cancels two orders locally. This establishes neither an exact posterior mean nor improved rankings, and gives no all-$t$ sign for the residual in a fitted correlated GP.
 
 ### 5.5. Non-Gaussian kurtosis restoration
 
@@ -540,12 +589,16 @@ Ew/a=e^{(a+1/2)t-c}-ta(1+V)e^{(2a+2)t-2c}+O(t^2)
 $$
 The remainder is bounded by $C_3t^2 E X^3/a$ before the exponential expansions. Equation (20) proves the first formula. For $k=1,2$, $0\le 1-(1+y)^{-k}\le ky$ for $y\ge0$ by the derivative bound. Hence $E[w/(1+tw)^k]=a+O(t)$ by $Ew^2\le E X^2=O(1)$. Equation (22) adds $t/2+O(t^2)$, proving the second formula.
 
-For iid standardized outputs of kurtosis $\kappa$, (13) gives
+For the sample-variance specialization require iid ratios $R>0$ almost surely, $ER=1$, $ER^3<\infty$ and independence from the latent effects. These conditions hold for iid standardized replicates independent of the effects with an atomless law and finite sixth raw moment. Indeed the replicates almost surely do not all coincide, the sample variance is unbiased, and $R^3\le(\sum_j W_j^2)^3/(r-1)^3$ is integrable. With replicate kurtosis $\kappa$, (13) gives
 $$
 1-aV=1-\frac{(r-1)(\kappa-1)+2}{2r}
 =-\frac{r-1}{2r}(\kappa-3).
 $$
-Thus a non-Gaussian fourth moment restores first-order corrected bias. A uniform variable on $[-\sqrt3,\sqrt3]$ has fourth moment $9/5$ by integration. For a centered Laplace variable with scale $1/\sqrt2$, the absolute value has exponential rate $\sqrt2$, hence fourth moment $4!/(\sqrt2)^4=6$. The corresponding slopes are positive and negative respectively. A Gaussian has $\kappa=3$ by the fourth derivative of $e^{z^2/2}$ at zero. Equal kurtosis guarantees only the first-order statement. For example (18) already involves $ER^3$ at order $t^2$. The numerical solver accepts weighted positive nodes for $R$ and reports which reference law, if any, supplied the higher moments. It normalizes the nodes to weighted mean one. Comparison to the analytic slope requires their variance to match (13). The Gaussian reference uses quadrature in $\log R$, while the uniform and Laplace references use seeded Monte Carlo for $R$. All three use normal quadrature for $Z$.
+Thus $\kappa\ne3$ restores first-order corrected bias. A uniform variable on $[-\sqrt3,\sqrt3]$ has fourth moment $9/5$ by integration. For a centered Laplace variable with scale $1/\sqrt2$, the absolute value has exponential rate $\sqrt2$, hence fourth moment $4!/(\sqrt2)^4=6$. The corresponding slopes are positive and negative respectively. A Gaussian has $\kappa=3$ by the fourth derivative of $e^{z^2/2}$ at zero.
+
+A non-Gaussian law can have $\kappa=3$ and a different second-order coefficient. For example, multiply the standardized uniform variable by an independent positive factor whose square is $1\pm\sqrt{2/3}$ with equal probabilities. The second, fourth and sixth moments become $1,3,81/7$, respectively. For $r=2$, $R=(W_1-W_2)^2/2$, so symmetry gives $ER^3=(2EW^6+30\kappa)/8$, different from the Gaussian value with $EW^6=15$. In (18)–(20) the coefficient of $t^2$ in the root contains $\tfrac32 a^2 ER^3$, with all remaining terms fixed by the first two moments of $R$. The update (22) through $t^2$ depends only on those first two moments, by expanding its ratio to first order. Thus the difference persists after correction.
+
+The numerical solver accepts weighted positive nodes for $R$ and reports which reference law, if any, supplied the higher moments. It normalizes the nodes to weighted mean one. Comparison to the analytic slope requires their variance to match (13). The Gaussian reference uses quadrature in $\log R$, while the uniform and Laplace references use seeded Monte Carlo for $R$. All three use normal quadrature for $Z$.
 
 Mean and variance estimation can also be coupled. For iid raw outputs $Y_j^{\rm raw}$ with mean $\mu$, variance $\nu$ and finite third absolute moment, put $X_j=Y_j^{\rm raw}-\mu$, $\mu_3=EX_j^3$. In $\bar X\sum_j X_j^2$ only coincident indices contribute, giving expectation $\mu_3$. In $\bar X^3$ only three coincident indices contribute, giving $\mu_3/r^2$. Thus
 $$
@@ -564,6 +617,8 @@ $$
 $$
 This is the [Rockafellar–Uryasev formulation](https://sites.math.washington.edu/~rtr/papers/rtr187-CVaR2.pdf). For a discrete law the right and left derivatives are $1-\Pr(L>z)/(1-\alpha)$ and $1-\Pr(L\ge z)/(1-\alpha)$ by taking slopes of each hinge. A minimizer has $\Pr(L>z)\le1-\alpha\le\Pr(L\ge z)$ by convexity. Substitution assigns all mass above $z$ and just enough mass at $z$ to fill the upper $1-\alpha$ fraction. This includes empirical ties.
 
+At $\alpha=0$ the objective is $EL+E(z-L)_+$. Its infimum is $EL$ by dominated convergence as $z\to-\infty$. For a loss unbounded below no finite threshold attains it.
+
 **Location cancellation.** For fixed out-of-fold means form residuals $z_{ij}=(Y_{ij}^{\rm raw}-\hat\mu_{-i}(x_i))e^{-\hat g_{-i}(x_i)/2}$. Let $\hat q$ be their empirical CVaR and rank the menu by $\hat\mu(x)+\hat q e^{\hat g(x)/2}$. A common additive shift $c$ in all fold and final log variances multiplies every residual by $d=e^{-c/2}>0$. Substituting $z=d u$ in the infimum, using $(dL-du)_+=d(L-u)_+$, proves positive homogeneity. Recalibration thus yields
 $$
 \hat q'=e^{-c/2}\hat q,\qquad
@@ -578,11 +633,18 @@ $$
 $$
 For the stronger identification statement, keep A and replace B by equal masses at $98.9,100.9$. Its moments are unchanged and now B is optimal. Any rule observing only the two mean–variance pairs receives identical inputs in these two worlds and cannot always choose the better action. An archive improving variance estimates alone cannot resolve this ambiguity.
 
+**Two-world moment-only minimax regret theorem.** Any randomized rule based on the oracle moments chooses B with the same probability $p\in[0,1]$ in both worlds. Relative to the world-specific optimum, choosing B in the first world costs $d_B=99.9+\sqrt{19}-101=3.2588989435\ldots$, while choosing A in the second costs $101-100.9=0.1$. Hence worst-case expected regret over any class containing both worlds is at least
+$$
+\max\{d_B p,\,0.1(1-p)\}
+=\max\{3.2588989435\ldots\,p,\,0.1(1-p)\}\ge0.09702283.
+$$
+On the two worlds the maximum is exact. Its increasing and decreasing branches meet at $p^\star=0.1/(d_B+0.1)=0.1/(3.3588989435\ldots)\approx0.02977166$. Randomizing at this probability attains the minimum $0.1(1-p^\star)=0.0970228339\ldots$. This prices the missing tail information even with zero moment estimation error.
+
 ## 6. Theorem 2 and Proposition 2. Sign reversal and acquisition economics
 
 ### 6.1. The price of reversal protection
 
-**Theorem 2.** Consider two target worlds with the same archive law, same known support $\chi$, same baseline log variance $g_0$ and same conditional means, with $g_\pm(x)=g_0(x)\pm b\chi(x)$, $|\chi(x)|=1$. At each of $N$ sites an arbitrary policy chooses the site using the observed past and independent randomness. Its conditional action kernel at a given history is the same in both worlds. Observations are fresh Gaussian batches. Write $q_{\rm obs}=r$ for raw observations with common mean or $r-1$ for sample-variance contrasts. In the contrast-only experiment both the adaptive policy and the final predictor may use only the archive, independent randomization, chosen sites and observed within-batch sample variances. Their histories exclude the raw observations and raw sample means, whose distributions also depend on the variance. The batch degrees of freedom are denoted by $q$ in the reversal bound, distinct from $r/B$ in Section 2. For any common predictor $\hat g$ and probability measure $\pi$ on the test design, put
+**Theorem 2.** Consider two target worlds with the same archive law, same known support $\chi$, same baseline log variance $g_0$ and same conditional means, with $g_\pm(x)=g_0(x)\pm b\chi(x)$, $|\chi(x)|=1$. At each of $N$ steps an arbitrary policy chooses a site using the observed past and independent randomness. Its conditional action kernel at a given history is the same in both worlds. Observations are fresh Gaussian batches. Write $q_{\rm obs}=r$ for raw batches with common mean ($r\ge1$) or $r-1$ for sample-variance contrasts ($r\ge2$). In the contrast-only experiment both the adaptive policy and the final predictor may use only the archive, independent randomization, chosen sites and observed within-batch sample variances. Their histories exclude the raw observations and raw sample means, whose distributions also depend on the variance. For any common predictor $\hat g$ and probability measure $\pi$ on the test design, put
 $$
 R_\pm=(E_\pm\|\hat g-g_\pm\|_{L^2(\pi)}^2)^{1/2}.
 $$
@@ -596,19 +658,40 @@ For one raw observation with common mean and variances $v_+,v_-$, integration of
 
 At every history the triangle inequality gives $\|\hat g-g_+\|+\|\hat g-g_-\|\ge\|g_+-g_-\|=2b$. Multiply by the path density roots' product and integrate. Cauchy–Schwarz bounds the first term by $(\int p_+\|\hat g-g_+\|^2)^{1/2}(\int p_-)^{1/2}=R_+$ and the other by $R_-$. This proves (25), trivially also for infinite risk. No balancing restriction enters this bound. Different archive laws revealing the reversal would change the initial affinity.
 
-**Rank-one floor.** Now write $q_{\rm pair}$ for the number of orthonormal Walsh coordinates and $\theta=b e$ for independent fair target signs, independent of a frozen direction $v$. Even an oracle choosing the scalar after seeing $\theta$ has, for $v\ne0$,
+**Equal-prior sign decision.** Write $c=(\cosh b)^{-Nq_{\rm obs}/2}$ for the path affinity. Cauchy–Schwarz on the difference and sum of the density roots gives
+$$
+\operatorname{TV}(p_+,p_-)
+=\tfrac12\int|\sqrt{p_+}-\sqrt{p_-}|(\sqrt{p_+}+\sqrt{p_-})
+\le\tfrac12\sqrt{(2-2c)(2+2c)}=\sqrt{1-c^2}.
+$$
+Any rule has error at least $\tfrac12\int\min(p_+,p_-)=(1-\operatorname{TV})/2$. Thus
+$$
+P_{\rm err}\ge\frac{1-\sqrt{1-c^2}}{2}.
+$$
+For a **balanced two-site variance comparison** with a common baseline, opposite characters and $k$ residual degrees of freedom per side, the specific rule choosing the smaller sample variance has exact error $F_{k,k}(e^{-2b})$. Indeed the high-to-low sample variance ratio is $e^{2b}$ times the ratio of independent $\chi^2_k/k$ variables. Error means the ratio of sample variances is below one, and $F_{k,k}$ denotes the CDF of the standardized ratio. The preceding affinity inequality applies to all rules with the stipulated histories and fixed call count.
+
+**Rank-one floor.** In a possibly larger orthonormal Walsh dictionary let $S$ be the active set with $|S|=q_{\rm pair}$. Set $\theta_j=b e_j$ on $S$ for independent fair signs $e_j$, and $\theta_j=0$ elsewhere. Condition on a frozen direction $v$ independent of the signs. Even an oracle choosing the scalar after seeing $\theta$ has, for $v\ne0$,
 $$
 E_e\min_\beta\|\theta-\beta v\|^2
 =E_e\left[\|\theta\|^2-\frac{(v^\top\theta)^2}{\|v\|^2}\right]
-=q_{\rm pair}b^2-b^2 .
+=b^2\left(q_{\rm pair}-\frac{\|v_S\|^2}{\|v\|^2}\right)
+\ge(q_{\rm pair}-1)b^2 .
 $$
-The minimizer is $v^\top\theta/\|v\|^2$ by completing the square and $E_e\theta\theta^\top=b^2 I$. For $v=0$ the loss is $q_{\rm pair}b^2$. This proves the $(q_{\rm pair}-1)b^2$ floor conditionally on any independent frozen direction. Orthogonality follows from Section 1 under uniform test design, so coefficient loss equals squared prediction loss in this span. A direction refitted to target signs need not satisfy the floor.
+The minimizer is $v^\top\theta/\|v\|^2$ by completing the square and $E_e(v^\top\theta)^2=b^2\|v_S\|^2$ by independence. Equality in the floor requires $v$ supported on $S$ for $b>0$. For $v=0$ the loss is $q_{\rm pair}b^2$. Orthogonality follows from Section 1 under uniform test design, so coefficient loss equals squared prediction loss in this span. A direction refitted to target signs need not satisfy the floor.
 
 ### 6.2. Proposition 2. Archive acquisition break-even conditions
 
 **Decision model.** A fixed archive costs $A_{\rm off}=M B_s$ simulator calls once. The buyer serves $H\ge1$ future deployments, each with $B_t$ online calls and a menu of $K\ge2$ actions. Menus can be random. In a deployment with population losses $L_1,\ldots,L_K$ (for example, action CVaRs), use integrable regret $L_{\hat k}-\min_k L_k$. Take expectations over tasks, training, menus, the archive and any policy randomization. With stationary deployment marginals and a fixed transfer policy with no cross-deployment adaptation, denote its per-deployment regret by $R_A$. Linearity of expectation makes its total regret $H R_A$ even when the shared archive correlates decisions.
 
 Let $D_K(C)$ be the minimum expected regret of an admissible target-only policy using at most $C$ direct menu calls with the same information at decision time apart from archive data. Fix the direct policy class and task distribution before comparing. Assume the minimum is attained or compare to the infimum as a frontier, in which case equality need not identify an attaining policy. With nested feasible classes, ignoring extra calls proves $D_K$ is nonincreasing. A particular nonmonotone screening rule can be evaluated via the best prespecified truncation at budgets up to $C$. The policy class must allow the screening, allocation and final selection steps it is charged for. All costs here count simulator calls equally. Wall-time or monetary comparisons require their own constraints.
+
+**Information across deployments.** Both transfer and direct competitors must operate with **no sharing of online target histories across deployments**. Transfer can reuse its initial archive. With sharing, direct can learn a common support over time, so $H D_K(C_H)$ need no longer price its best performance.
+
+For any feasible race with population regret $R_{\rm race}(C)$,
+$$
+D_K(C)\le R_{\rm race}(C).
+$$
+If $R_A>R_{\rm race}(B_t)$, then $D_K(C)\le D_K(B_t)<R_A$ for every $C\ge B_t$, ruling out a strict transfer advantage at any horizon. A win against the race alone cannot certify a win over the infimum. Optimizing transfer over a class including every online rule that ignores the archive gives online regret at most $D_K(B_t)$. A fixed fitted transfer policy can lose. For an unattained frontier, equality compares values only.
 
 **Advance menu access.** Suppose calls are freely transferable to each revealed target menu and the direct budget is the same integer for every deployment. The largest such budget satisfying $H C\le H B_t+A_{\rm off}$ is
 $$
@@ -661,23 +744,230 @@ Substitution in (28) provides a closed-form horizon with the equality case intac
 
 If target regimes vary with probabilities $\omega_j$, replace each policy risk by its corresponding mixture $\sum_j\omega_j R_j$ for the information actually available to that policy. This follows by conditioning, with no permission to optimize separately by an unobserved regime. With learning or drift across deployments replace $H R_A$ by $\sum_h R_{A,h}$ and likewise for the direct policy. The cost inequalities remain exact but a single monotone horizon need no longer exist. Neither theorem on information implies a favorable empirical sign for (27).
 
-## 7. Prior-art differentiation matrix
+## 7. Theorem 3. Constructive two-sided acquisition crossover and matched zero-value falsifier
 
-The comparison is by statistical experiment, estimand and decision constraint. The results above do not establish priority for a distribution, correction technique, scheduling objective or regression method.
+### 7.1. A common archive and two menu geometries
+
+Take $K=D=128$ and prespecify the disjoint Walsh pairs $\{2j-1,2j\}$ in $d=256$, writing $\chi_j$ for their products. Draw $J$ uniformly. The buyer purchases $M=48$ source tasks from Theorem 1C, each with $B_s=256$ calls, $r_s=8$, $n=32$, $b=0.4$, an arbitrary positive scale, an independent fair task sign and iid observed uniform rows. The buyer observes within-task proportions of sample variances. The archive costs $A_{\rm off}=12{,}288$ calls.
+
+Let $g$ partition the pairs and $h$ the actions into $L\ge2$ equal groups, with $L$ dividing 128. Both partitions are public and independent of the hidden state. Construct menu rows $x_k\in\{-1,1\}^{256}$ satisfying
+$$
+\chi_j(x_k)=1-2\mathbf1\{g(j)=h(k)\}.
+$$
+Choose a distinct 128-bit sign vector for the first bits of the pairs in each row, possible since $2^{128}\ge K$. Multiply each first bit by the prescribed product to obtain the second bit. Disjointness satisfies all constraints simultaneously. Distinct actions in the same group have identical response laws.
+
+Each deployment inherits $J'=J$ with probability $\rho\in[0,1]$ and otherwise draws $J'$ independently and uniformly, allowing coincidence. A fresh fair sign $\sigma$ is independent of everything drawn so far. At any permitted probe $x$ a target call returns
+$$
+Y\sim N\!\left(0,\exp[\sigma b\chi_{J'}(x)]\right)
+$$
+with independent innovations, including across repeated probes. Both competitors know the model. Neither receives any other deployment's target history. Transfer gets $B_t=32$ raw target calls. In the advance comparison direct gets $C_H$ from (26). We distinguish direct probes confined to the menu from unrestricted probes on the whole cube. The final action always belongs to the menu.
+
+Let $G=g(J')$ be the special group. Under $\sigma=+1$ it alone has low variance, and under $\sigma=-1$ it alone has high variance. With $\phi,\Phi$ the standard normal density and CDF, integration of $z\phi(z)=-\phi'(z)$ above $\Phi^{-1}(.95)$ gives the high-minus-low CVaR gap
+$$
+\Delta=\frac{\phi(\Phi^{-1}(0.95))}{0.05}\left(e^{b/2}-e^{-b/2}\right)>0 .
+$$
+Thus normalized regret is the probability of returning a high-variance action. The marginal $J'$ is uniform at every $\rho$.
+
+**Theorem 3.** At $L=128,\rho=1$, direct strictly beats every archive-assisted rule at $H=1$. The fixed transfer rule below strictly beats every menu-only and every unrestricted direct rule at $H=256$. Its first strict wins under (28) satisfy
+$$
+2\le H^\star_{\rm menu}(m_{\le})\le156,\qquad
+27\le H^\star_{\rm cube}(m_{\le})\le220
+$$
+with the matching direct frontier used in each $m_{\le}$. At $L=2$ the same archive has zero optimal incremental decision value at equal online capacity for every $\rho$ and $H$. These are existence and equivalence results under the specified observation laws.
+
+### 7.2. Exact regret of a fixed archive policy
+
+Decode $\hat J$ by scale-invariant support MAP with a fixed tie rule. Set the first group to $g(\hat J)$, draw the second uniformly among the $L-1$ others, and take 16 independent draws at one representative of each. Return the representative with smaller unbiased sample variance. Put $P_g=\Pr\{g(\hat J)\ne g(J)\}$. The first group misses $G$ with probability $\rho P_g+(1-\rho)(1-1/L)$ by conditioning on inheritance.
+
+If the first group is right, the second is ordinary and the two variances are opposite levels. If the first is wrong and the second right, the same comparison has its labels interchanged. In both cases, for either sign, §6.1 gives error
+$$
+e=F_{15,15}(e^{-0.8})=0.06624852258\ldots\approx0.066248523.
+$$
+If both groups miss, both representatives are high for the positive sign and low for the negative sign. The event of missing both is independent of $\sigma$, giving conditional error $1/2$. Given a first miss the second misses with probability $(L-2)/(L-1)$. Hence
+$$
+\boxed{\frac{R_A}{\Delta}
+=e+\left(\frac12-e\right)\frac{L-2}{L-1}
+\left[\rho P_g+(1-\rho)\left(1-\frac1L\right)\right].}
+\tag{29}
+$$
+
+For $L=128,\rho=1$, $a=7/2$, $T=112$ and $K_T A_0^n=0.366903165246\ldots<0.366903166$. Group error implies support error, so (7) gives
+$$
+P_g\le P_e\le127(K_T A_0^n)^{48}
+<127(0.366903166)^{48}<1.60\times10^{-19}.
+$$
+In particular (29) gives $R_A/\Delta\le0.066249$. This uses a design-averaged archive guarantee. It makes no promise for each realized archive.
+
+### 7.3. Direct wins at one use, even against a revealed support
+
+Reveal $J'$ to transfer. The archive and revealed support have the same joint law under either fresh sign. Knowing $G$, returning $G$ declares $\sigma=+1$ and returning any other group declares $\sigma=-1$. The error event is exactly positive regret. Even adaptive raw probes have path affinity $c=\operatorname{sech}(0.4)^{16}$ by Theorem 2 with $N=32$, $q_{\rm obs}=1$. A rule using fewer calls can be padded with ignored observations. Removing the revelation cannot improve the optimum. Thus every archive-assisted rule satisfies
+$$
+\frac{R_{\rm any}}{\Delta}\ge
+\frac{1-\sqrt{1-\operatorname{sech}(0.4)^{32}}}{2}
+=0.02107849235\ldots>0.021078 .
+\tag{30}
+$$
+
+Direct has $C_1=12{,}320$ calls. Spend $96$ per action, leave 32 unused and choose the smallest sample variance. For $\sigma=+1$ error requires at least one of 127 bad actions to beat the unique good one. The union bound gives $127F_{95,95}(e^{-0.8})$. For $\sigma=-1$ the unique bad action must beat even a particular fixed good action, giving at most $F_{95,95}(e^{-0.8})$. The fair-sign average is at most
+$$
+64 F_{95,95}(e^{-0.8})\approx0.00396050<0.021078.
+$$
+This feasible menu policy also belongs to the cube class. The comparison is strict even against optimal use of the purchased archive.
+
+**Numerical verification.** For independent $\chi^2_k$ energies the first energy divided by their sum has the $\mathrm{Beta}(k/2,k/2)$ law by the Gamma change of variables in §2.1. The comparison error is its probability below $1/(1+e^{2b})$. For odd $k$ one can check both CDF values by a finite recurrence. Substitute $x=(1-\sin\theta)/2$ in the beta integral and put $I_m(z)=\int_z^{\pi/2}\cos^m\theta\,d\theta$. Then
+$$
+F_{k,k}(e^{-2b})=\frac{I_{k-1}(\arcsin(\tanh b))}{2I_{k-1}(0)},\qquad
+I_m(z)=\frac{(m-1)I_{m-2}(z)-\sin z\cos^{m-1}z}{m}.
+$$
+The recursion follows by parts for $m\ge2$ with $I_0(z)=\pi/2-z$. It gives $0.06624852<e<0.06624853$ and $0.00396049<64F_{95,95}(e^{-0.8})<0.00396050$. The checker also accepts a two-call target budget. In that boundary case it uses $Y^2$ at each group, unbiased because the target mean is known to be zero, with one degree of freedom per side.
+
+### 7.4. Repeated use against adaptive menu search
+
+Condition on $\sigma=+1$, even allowing direct to know this sign. Then $G$ is uniform over $L$ groups. Run the policy with its own randomization on an auxiliary simulator that returns independent $N(0,e^b)$ draws everywhere. The entire auxiliary path, including its final choice, is independent of $G$. Couple real and auxiliary draws by common standard normals until the first query to $G$. Before this time both histories and hence actions agree. If $G$ lies outside the union of queried groups and the final guess on the auxiliary path, the real path agrees throughout and fails. Conditional on that path at most $C+1$ groups are covered. Dropping the nonnegative error for the negative sign gives, with $[x]_+=\max(x,0)$,
+$$
+\frac{D_K(C)}{\Delta}\ge\frac12\left[1-\frac{C+1}{L}\right]_+ .
+\tag{31}
+$$
+At $L=128$ the bound is $0.18359375$ at $H=256$ ($C=80$) and $0.06640625$ at $H=156$ ($C=110$). Both exceed $0.066249$. Equations (26)–(28) and the strict one-use comparison now give $2\le H^\star_{\rm menu}(m_\le)\le156$.
+
+### 7.5. Unrestricted cube probes
+
+**An information bound.** Continue with $L=K=128$ and reveal $\sigma=+1$ to direct. A correct menu choice identifies $J'$ exactly. Let $\mathcal H_{t-1}$ be the history before probe $X_t$, including any independent seed. At any realized history and probe $x$, let $Z=b\chi_{J'}(x)$ have its current conditional law. The observation has conditional mean zero and variance $E e^Z$. A Gaussian maximizes differential entropy at that variance, as follows by nonnegativity of relative entropy to the matching Gaussian (Jensen applied to the log density ratio). Given $J'$ the entropy is $\tfrac12\log(2\pi e)+Z/2$. Subtracting its conditional expectation gives
+$$
+I(J';Y_t\mid\mathcal H_{t-1},X_t=x)
+\le\tfrac12(\log E e^Z-EZ)\le b^2/4 .
+$$
+The last step is Hoeffding's lemma. Indeed $f(u)=\log E e^{uZ}$ has $f(0)=0$, $f'(0)=EZ$, and $f''(u)$ equal to the variance under the exponential tilt. Since $Z^2=b^2$, this variance is at most $b^2$. Integrating twice up to $u=1$ bounds $f(1)-f'(0)$ by $b^2/2$.
+
+The action kernel contributes $I(J';X_t\mid\mathcal H_{t-1})=0$. The seed is independent and the chain rule gives $I(J';\mathcal H_C)\le Cb^2/4$. Include final randomization in the seed. If $p_+$ is conditional error for the positive sign, adjoining the error indicator costs at most $\log 2$ in entropy. On success the decision determines $J'$ and on failure at most $K-1$ alternatives remain. Thus Fano's inequality gives
+$$
+\log K-I(J';\mathcal H_C)=\operatorname{Ent}(J'\mid\mathcal H_C)
+\le \log 2+p_+\log(K-1)\le\log 2+p_+\log K .
+$$
+Restoring the sign probability and dropping the other sign's error yields
+$$
+\frac{D_K^{\rm cube}(C)}{\Delta}\ge
+\frac12\left[1-\frac{C b^2/4+\log 2}{\log K}\right]_+ .
+\tag{32}
+$$
+For grouped menus the same argument targets $G$ with entropy $\log L$ since $I(G;\mathcal H_C)\le I(J';\mathcal H_C)$. At $L=128$, (32) gives $0.09881256$ at $H=256$ ($C=80$) and $0.06995866$ at $H=220$ ($C=87$), to eight decimal places. Both strictly exceed the fixed policy's upper bound.
+
+**A constructive direct upper bound.** Take $C$ iid uniform cube rows, observe them and their raw responses, decode the full signed support by MAP under its uniform prior and return any optimal action for that hypothesis. A wrong action requires a decoding error. Write $u=\operatorname{sech}(0.4)^{1/2}$. For the same support and opposite sign each probe has affinity $u$ by §6.1. For a different support with either sign, the observed characters agree after signing with probability $1/2$ by the row lemma. The conditional affinities are one on agreement and $u$ on disagreement, averaging to $(1+u)/2$. Independence raises each affinity to power $C$. The likelihood comparison bound of §3.1, summed over one opposite sign and $2(D-1)=254$ other candidates, gives
+$$
+\frac{D_K^{\rm cube}(C)}{\Delta}
+\le u^C+254\left(\frac{1+u}{2}\right)^C .
+\tag{33}
+$$
+At $H=26$ ($C=504$) the right side is $0.0151598922\ldots\le0.015160<0.021078$, below (30). Monotonicity and the $H=220$ lower bound establish $27\le H^\star_{\rm cube}(m_\le)\le220$. Neither bracket identifies an exact optimum. Shared random shocks across probes, online learning across clients or additional target information would require new bounds.
+
+### 7.6. Inheritance, timing and a cheaper archive
+
+For any $L$, define the zero-inheritance risk in gap units by
+$$
+a_0(L)=e+\left(\tfrac12-e\right)\frac{L-2}{L}.
+$$
+At $L=128$, write $a_0=a_0(128)$. Then (29) is affine in inheritance,
+$$
+\frac{R_A(\rho)}{\Delta}=a_0-s\rho,\qquad
+a_0(128)\approx0.4932226332,\qquad
+s=\left(\tfrac12-e\right)\frac{126}{127}\left(\frac{127}{128}-P_g\right).
+$$
+The archive bound gives $s>0$. A direct rule testing two uniformly chosen distinct groups with the same comparison has risk $a_0$ in gap units. All direct risks for fixed rules are independent of $\rho$ by the marginal target law. Against normalized direct risk $d$, transfer wins exactly when $\rho>(a_0-d)/s$, with equality a tie and $\rho$ confined to $[0,1]$. Substituting the upper bound on $P_g$ gives a lower bound on $s$. With the respective direct lower bounds at $H=256$ the resulting sufficient strict cutoffs are approximately $0.72517016$ and $0.92373299$. Thus $\rho\ge0.726$ suffices for menu probes and $\rho\ge0.924$ for cube probes.
+
+For delayed access let offline capacity expire before the independent menu reveal and suppose no target simulation is available until then. Take $p A_{\rm off}=\Delta$, $\rho=1$. Uniform guessing costs $0.5\Delta$ on average by sign symmetry, so even eliminating all direct regret in one use cannot recover the price. In four uses (31) at $C=B_t=32$ gives $D_K(32)/\Delta\ge0.37109375$. Using (29) with the conservative bound from §7.2, net value in units of $\Delta$ is at least
+$$
+4\left[0.37109375-e-\left(\tfrac12-e\right)\frac{126}{127}(1.60\times10^{-19})\right]-1
+\ge0.21938.
+$$
+This prices expiring capacity separately from the advance-access comparison.
+
+For a cheaper advance-access witness take $M=12$, still at $L=128,\rho=1$. Then $A_{\rm off}=3072$ and $C_{64}=80$. Substituting $127(K_T A_0^n)^{12}<0.000756$ for the group error bound in (29) gives $R_A/\Delta\le0.066574<0.067005$, below both direct lower bounds at $C=80$. The 48-source construction makes no claim of optimal archive size.
+
+### 7.7. Matched two-group falsifier
+
+Keep $K=D=128$, $B_t=32$, $M=48$, $B_s=256$, $r_s=8$, $b=0.4$ and any $\rho\in[0,1]$. Set $L=2$ and fix a representative $x_1$ of the first group. Every pair has opposite characters in the two groups. Write $U=\sigma\chi_{J'}(x_1)$. The fresh fair sign makes $U$ fair and independent of the joint archive and $J'$. The menu log variances are $(bU,-bU)$ by group. Thus conditional on any archive, the full menu response law, including independent repetitions and the identity of the optimal group, is unchanged.
+
+A direct menu rule can simulate an independent archive as internal randomization and run any archive-assisted menu rule. Conditional on $U$, the action and response kernels match successively at every history. This reproduces the joint law of decision and loss. The invariant archive law is free of the nuisance scales.
+
+Even an archive rule using cube probes can be matched. Simulate the archive and a synthetic target support $\widetilde J'$ jointly from their marginal law, independently of the real $U$. For each requested $x$, make one real call to the first group if $\chi_{\widetilde J'}(x)\chi_{\widetilde J'}(x_1)=1$ and to the second otherwise. The returned log variance is $bU\chi_{\widetilde J'}(x)\chi_{\widetilde J'}(x_1)$, exactly the law required with synthetic sign $U\chi_{\widetilde J'}(x_1)$. This sign is fair conditional on the synthetic archive and support. Fresh innovations reproduce the transcript by induction, and the optimal menu group still depends only on $U$.
+
+Consequently direct at $B_t$ is at least as good as any archive-assisted rule. Transfer can ignore the archive, so optimal incremental information value at equal online capacity is exactly zero. The fixed rule has $R_A/\Delta=a_0(2)=e$ by (29), without requiring that this rule be optimal. Since $C_H\ge B_t$, strict acquisition advantage is impossible at every horizon, including sunk capacity. This completes the proof.
+
+## 8. Prior-art differentiation matrix
+
+The comparison is by statistical experiment, estimand and decision constraint. It makes no priority claim for a distribution, correction technique, scheduling objective or regression method.
+
+**Profiling and invariance.** For a fixed polarity the full likelihood at task scale $\lambda$ is proportional to
+$$
+\lambda^{-T}\exp\left(-a\epsilon b\sum_i v_i-\frac a\lambda\sum_i y_i e^{-\epsilon b v_i}\right).
+$$
+Its maximum at $\hat\lambda_\epsilon=n^{-1}\sum_i y_i e^{-\epsilon b v_i}$ gives (2) up to a factor independent of the column and polarity. Thus the invariant likelihood coincides up to factors with profiling at fixed polarity. A sum of profile likelihoods need not equal the profile of the mixture. When the two unique maximizing scales differ, no single scale maximizes both components, and profiling their fair mixture gives a strictly smaller value than averaging their maxima.
 
 | Reference | Established object or method | Specific result here and its boundary |
 |---|---|---|
-| [Breslow & Lin (1995)](https://academic.oup.com/biomet/article-abstract/82/1/81/255361) | Small-variance bias of approximate regression and variance-component estimators in canonical-link mixed models. | Proposition 1 first takes an iid site limit at known latent variance for the **noncanonical Gamma log link**, proves strict sign for every positive variance and computes the cubic term. |
-| [Katsevich (2023)](https://arxiv.org/abs/2306.07262) | High-dimensional Laplace error analysis and a general skew correction. | We specialize the cubic correction to the intercept via the joint Hessian, show cancellation through order two, then quantify its sensitivity to kurtosis. |
-| [Chow (2022), equations (2.4)–(2.6)](https://arxiv.org/pdf/2201.11013#page=5) | Scaled Dirichlet family, common scaling invariance and normalized Gamma construction. | Theorem 1B calculates the fair-sign mixture deficit and its localized optimum. Theorem 1C bounds the cost of discarding the total. |
-| [Wang & Chen (2016)](https://www.informs-sim.org/wsc16papers/029.pdf) | Smoothed variance estimates and simulation allocation for stochastic kriging prediction. | Our criterion is discrimination of a common Walsh support under random task polarity and a per-task scale nuisance. |
-| [Binois, Huang, Gramacy & Ludkovski (2019)](https://arxiv.org/abs/1710.03206) | Lookahead selection between new sites and replicates for global Gaussian process emulation. | We analyze equal depth on iid sites, proving two different asymptotic regimes and a fixed-design aliasing qualification. |
-| [Lanteri, Leorato, López-Fidalgo & Tommasi (JRSS-B, 2023)](https://academic.oup.com/jrsssb/article/85/2/315/7056753) | Discrimination designs for detecting heteroscedasticity in regression relate design criteria to local test power. | Theorems 1 and 1B discriminate between two active variance supports after mixing over task polarity, with equal replication on random sites. |
-| [Hong, Fan & Luo (2021)](https://link.springer.com/article/10.1007/s42524-021-0152-6) | Review of fixed-precision and fixed-budget ranking and selection. | Proposition 2 treats competitive direct selection as the opportunity cost of reusable source data and states the menu timing needed to spend that cost. |
-| [Hu, Xu, Chen & Hu (EJOR, online 2024, issue 2025)](https://doi.org/10.1016/j.ejor.2024.11.049) | Gaussian process regression incorporates spatial correlation among designs into optimal computing budget allocation (OCBA) for correct selection. | Proposition 2 takes the direct policy class as given and prices archive reuse against expected regret at a matched budget. |
+| [Breslow & Lin (1995)](https://doi.org/10.1093/biomet/82.1.81), [Lee & Nelder (1996, JRSS-B)](https://academic.oup.com/jrsssb/article/58/4/619/7027935), [Ning, Hui & Welsh (Statistica Sinica, preprint SS-2023-0343)](https://www3.stat.sinica.edu.tw/statistica/fp/SS-2023-0343.html) | Small-dispersion bias under canonical links, hierarchical likelihood, and penalized quasi-likelihood asymptotics with growing cluster counts and sizes. | Proposition 1 fixes one variance observation per site and known latent variance. For the fixed-shape Gamma log link the limiting joint-mode intercept shift is strictly negative for every $t>0$, including in mean. |
+| [Katsevich (2023)](https://arxiv.org/abs/2306.07262) | High-dimensional Laplace error analysis and a general skew correction. | The joint Hessian gives a specific intercept correction with residual $(a+1)t^3/6+O(t^4)$ after the site limit. Kurtosis mismatch can restore a linear term. |
+| [Chow (2022)](https://arxiv.org/abs/2201.11013), [equations (2.4)–(2.6)](https://arxiv.org/pdf/2201.11013#page=5) | Scaled Dirichlet family, common scaling invariance and normalized Gamma construction. | Theorem 1B calculates the fair-sign mixture deficit and its localized optimum. Theorem 1C bounds the cost of discarding the total. The profiling identity above is componentwise. |
+| [Wang & Chen (2016)](https://www.informs-sim.org/wsc16papers/029.pdf), [Goos, Tack & Vandebroek (2001, JSPI)](https://doi.org/10.1016/S0378-3758(00)00156-7) | Smoothed variance estimates and simulation allocation for stochastic kriging prediction, and optimal designs using sample variances to estimate a variance function. | Theorems 1 and 1B discriminate a common Walsh support under random task polarity and quantify the leading penalty for removing each task scale. |
+| [Binois, Huang, Gramacy & Ludkovski (2019)](https://arxiv.org/abs/1710.03206), [Sun, Apley & Staum (2011, Operations Research)](https://ideas.repec.org/a/inm/oropre/v59y2011i4p998-1007.html) | Lookahead choice between new sites and replicates for GP emulation, and bounded inner replication for estimating the variance of a conditional expectation. | Under a common pair-affinity criterion, equal depth on iid rows has two distinct limit orders. Fixed-column aliasing and conditioning on realized rows delimit the result. |
+| [Lanteri, Leorato, López-Fidalgo & Tommasi (JRSS-B, 2023)](https://academic.oup.com/jrsssb/article/85/2/315/7056753), [Li, Liu & Ying (2016 revision, Annals of Statistics 2018)](https://doi.org/10.1214/16-AOS1532) | Discrimination designs for detecting heteroscedasticity via local test power, and composite Chernoff indices for tests between parametric families. | Here both rivals have active variance supports. The fixed-signal proof controls the polarity mixture and the cost of eliminating scale explicitly, including a uniform finite-budget bound. |
+| [Hong, Fan & Luo (2021)](https://link.springer.com/article/10.1007/s42524-021-0152-6), [Hong & Jiang (2019, APJOR)](https://ideas.repec.org/a/wsi/apjorx/v36y2019i06ns0217595919400153.html) | Fixed-precision and fixed-budget ranking and selection, and offline simulation for online decisions. | Proposition 2 treats competitive direct selection as the opportunity cost of reusable data and states the menu timing needed to spend those calls. |
+| [Hu, Xu, Chen & Hu (EJOR, online 2024, issue 2025)](https://doi.org/10.1016/j.ejor.2024.11.049), [Liu et al. (2022, IISE Transactions)](https://doi.org/10.1080/24725854.2021.2018739), [Keslin et al. (2023 submission, Operations Research 2025)](https://doi.org/10.1287/opre.2023.0378) | GP-based optimal computing budget allocation for correct selection, offline simulation with constrained online use, and contextual selection from offline designs. | Proposition 2 fixes the direct class. Theorem 3 bounds its infimum for both menu and cube probes, with the same online information across deployments. |
 | [Goh & Hall (2013)](https://doi.org/10.1287/mnsc.1120.1653) | Robust satisficing for project cost control and crashing with partial duration information and tail-risk criteria. | Our economic comparison concerns buying simulation information for a future menu. It assumes a specified loss and policy class. |
 | Bertsimas, Natarajan & Teo (2006), [order statistics](https://doi.org/10.1017/S0269964806060414) and [persistence](https://doi.org/10.1007/s10107-006-0710-z) | Moment bounds on expected order statistics and a marginal-moment model for inclusion in optimal solutions. Their [project scheduling report (2002)](https://dspace.mit.edu/entities/publication/f9fcc1eb-1296-45e0-a2d9-99a4ee47880e) bounds expected completion and tardiness. | Section 5 constructs two explicit worlds with the same action moments and opposite optimal tail decisions. It makes no extremal moment-bound claim. |
 | [Peng & Chen (2026)](https://www.sciencedirect.com/science/article/abs/pii/S0926580526001986) | Deep prediction and guided evolutionary search over expected makespan, energy and makespan CVaR. | Our decision boundary compares historical and direct simulation budgets. The allocation results alone give no scheduling-performance guarantee. |
 | [Khayyer, Kennedy & Vinel (TOP, online 2025, issue 2026)](https://doi.org/10.1007/s11750-025-00702-5) | Stochastic kriging predicts CVaR across inputs using extreme value estimates of tail risk and estimation variance. | Section 5.6 isolates the ambiguity of tail decisions based only on action means and variances. Direct tail observations can distinguish the two worlds. |
 | [Troop, Godin & Yu (JRFM, 2022)](https://doi.org/10.3390/jrfm15040172) | Fixed-budget best-arm identification by CVaR uses extreme value estimation with automated threshold selection. | Proposition 2 separates advance from delayed menu access, which determines how many calls a target-only selection rule can spend. |
 | Two-step expected shortfall (ES) regression, [Barendse](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2937665), [He, Tan & Zhou (2023), §2.2](https://academic.oup.com/jrsssb/article/85/4/1223/7198207), [Patton, Ziegel & Chen (2019)](https://arxiv.org/abs/1707.05108), [Dimitriadis & Bayer (2019)](https://arxiv.org/abs/1704.02213) | Barendse's quantile step followed by orthogonal-score ES estimation and its robust extensions are distinct from the related joint quantile–ES models of Patton and coauthors and Dimitriadis and Bayer. | Section 5 proves cancellation for a recalibrated **single residual multiplier** and exhibits its tail-shape failure. Direct conditional ES regression is a relevant competitor. |
+| **Acquisition economics**. [Offline best-arm identification (2023)](https://arxiv.org/abs/2306.09048), [Yang et al. (2025, biased offline data)](https://proceedings.mlr.press/v286/yang25b.html), [Active anomaly detection (2014)](https://arxiv.org/abs/1403.1023), [Expected Net Benefit of Sampling (ENBS, 2020)](https://doi.org/10.1016/j.jval.2020.01.004) | Offline data for arm identification, possible bias in that data, adaptive search for an anomalous location, and the value of sample information net of research costs. | Theorem 3 couples common-support recovery to a fresh polarity and a priced deployment frontier. A fixed policy's gain can be negative. Optimally used information has nonnegative gross value at equal online capacity because the buyer can ignore it. |
+
+## Appendix A. Conditional-design fixed-signal rate corollary
+
+**Corollary.** In Theorem 1C fix $b>0$, integer $r\ge2$, $M\ge1$ and $D\ge2$. For each task use successive prefixes of one infinite iid sequence of uniform design rows, independent across tasks. Let $P_e(X)$ be the minimum support error conditional on the observed designs, averaging over the uniform support, independent fair task polarities and responses. For either known-scale or scale-invariant observations, almost surely,
+$$
+\boxed{\lim_{n\to\infty}\frac{-\log P_e(X)}{Mnr}
+=\frac{r-1}{4r}\log\cosh b .}
+\tag{A.1}
+$$
+
+**A common design event.** For every task, every distinct pair of characters $v,w$ and every fixed $\epsilon,\epsilon'\in\{-1,1\}$, the four joint values of $(\epsilon v_i,\epsilon'w_i)$ have frequencies tending to $1/4$ by the row lemma and the strong law. There are finitely many such events. Fix any design in their probability-one intersection. In particular each task has $n/2+o(n)$ mismatches and $n/4+o(n)$ of each mismatch orientation. All subsequent probabilities condition on this design.
+
+**Error lower bound.** Reveal the scales and realized task signs, taking the same revealed sign under both support hypotheses in each task. Any original decision can still be implemented. For any two supports let $p_0,p_1$ be the resulting product densities, with known scales divided out. A matching row contributes affinity one and a mismatch contributes $\operatorname{sech}^{a}b$ by (9). Thus
+$$
+\mathcal A_X=\int\sqrt{p_0p_1}
+=\exp\{-Mna\log\cosh(b)/2+o(n)\}.
+$$
+Under the geometric-mean law $Q$ with density $\sqrt{p_0p_1}/\mathcal A_X$ the rows remain independent. Matching rows have zero log ratio. On either mismatch, the rescaled observation $Y$ has tilted law $\mathrm{Gamma}(a,a\cosh b)$ by multiplying the roots. The two log ratios are $\pm2a(Y\sinh b-b)$, with opposite means $\pm2a(\tanh b-b)$ and common finite variance $4a\tanh^2 b$. Their count difference is $o(n)$ per task. Since $M$ is fixed, the total log ratio $L=\log(p_0/p_1)$ satisfies
+$$
+E_Q L=o(n),\qquad \operatorname{Var}_Q L=O(n),\qquad
+E_Q|L|\le |E_Q L|+\sqrt{\operatorname{Var}_Q L}=o(n).
+$$
+As in §3.2, $\int\min(p_0,p_1)=\mathcal A_X E_Q e^{-|L|/2}\ge\mathcal A_X e^{-E_Q|L|/2}$. The finite sets of hypotheses and signs allow a common $o(n)$ bound. Applying the ordering inequality of §3.2 and averaging over the revealed signs yields
+$$
+P_e(X)\ge\frac{D-1}{D}\exp\{-Mna\log\cosh(b)/2-o(n)\}.
+$$
+
+**Error upper bound.** For one task and any two fixed signs (now possibly different), shift the second log scale by $z$ as in §3.1. Write $A_{n,X}(z)$ for the full fixed-sign product affinity. By (9),
+$$
+\frac1n\log A_{n,X}(z)
+=-\frac a n\sum_{i=1}^n
+\log\cosh\!\left(\frac{z+b(\epsilon'w_i-\epsilon v_i)}{2}\right).
+$$
+On $[-2b-1,2b+1]$ this expression is a linear combination of four bounded continuous functions with the four empirical frequencies as coefficients. The sup norm of its difference from the limit is bounded by the sum of their sup norms times the absolute frequency errors. Hence convergence is uniform to
+$$
+f(z)=-\frac a2\log\cosh(z/2)
+-\frac a4\log\cosh(z/2+b)-\frac a4\log\cosh(z/2-b).
+$$
+This function is even and strictly concave since $(\log\cosh x)''=\operatorname{sech}^2 x>0$. Its unique maximum is $f(0)=-(a/2)\log\cosh b$. Known scale uses $z=0$. For the invariant experiment factor the conditional Gamma total as in §3.1 with $X$ fixed. The bound $|\delta|\le2b$ holds for every proportion vector. For $I=[-2b-T^{-1/2},2b+T^{-1/2}]$ the same integration gives
+$$
+\mathcal A_X^{\rm inv}
+\le \frac{e^{1/8}\sqrt T}{2}\int_I A_{n,X}(z)\,dz
+\le e^{1/8}(1+2b\sqrt T)\exp\{n f(0)+o(n)\},
+$$
+where $I$ lies in the compact interval for all sufficiently large $n$. The $O(\sqrt T)$ factor costs $O(\log n)=o(n)$ in log units. Mixing the two signs costs at most a factor two per task, multiplying independent tasks adds the exponents, and the MAP union bound costs at most $D-1$. These fixed factors give
+$$
+P_e(X)\le\exp\{-Mna\log\cosh(b)/2+o(n)\}.
+$$
+The bounds agree after taking negative logs and dividing by $Mnr$, since $a/(2r)=(r-1)/(4r)$. This proves (A.1).
+
+**Design control.** Across fixed depths the conditional rate strictly increases with $r$, while the design average in (8) can favor a shallower depth. Indeed $(1+\operatorname{sech}^a b)/2>\operatorname{sech}^{a/2} b$ by the strict arithmetic–geometric mean inequality, so (8) is strictly smaller than (A.1). To see the role of rare poor designs, choose a rate $c$ strictly between the two. By (A.1), $\Pr_X\{P_e(X)>e^{-Mnrc}\}\to0$. The remaining designs contribute at most $e^{-Mnrc}$ to $E_X P_e(X)$, a vanishing fraction of that expectation by (8). The fixed-$r$ proof supplies no optimizer for growing $r$. A buyer must specify whether rows are drawn afresh with performance priced before the draw, already realized and observed, or subject to deliberate design as in §2.4.
