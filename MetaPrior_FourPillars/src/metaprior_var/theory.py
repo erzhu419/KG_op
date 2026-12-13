@@ -180,7 +180,7 @@ def _invariant_log_scores(archive: Sequence[Task], b: float, tau: float) -> Floa
         p /= p.sum()
         sum_v = (x.T @ x)[pairs]
         p_dot_v = np.clip(((x.T * p) @ x)[pairs], -1., 1.)
-        use_log_mass = b > 8.0 or np.min(cosh(b) - np.abs(p_dot_v) * sinh(b)) < 1e-6
+        use_log_mass = b >= 4.0 or np.min(cosh(b) - np.abs(p_dot_v) * sinh(b)) < 1e-6
         if use_log_mass:
             # Even when p·v rounds to ±1, a tiny minority can dominate after
             # the exponential tilt. Retain every positive variance in log space.

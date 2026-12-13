@@ -20,9 +20,14 @@ def main() -> None:
     parser.add_argument("--block-count", type=int, default=1)
     parser.add_argument("--out-dir", type=Path, default=Path(__file__).parent / "phase0_output")
     parser.add_argument("--smoke", action="store_true", help="one small cell (default paired reversal)")
+    parser.add_argument("--allow-reserved-blocks", action="store_true",
+                        help="override guard protecting Phase-0.5 confirmation blocks 32–63")
     args = parser.parse_args()
     if args.block_start < 0 or args.block_count <= 0 or (args.smoke and args.block_count != 1):
         parser.error("use nonnegative start and positive count, with count 1 for smoke")
+    end = args.block_start + args.block_count - 1
+    if not args.allow_reserved_blocks and not (end < 32 or args.block_start > 63):
+        parser.error("blocks 32–63 share streams reserved for Phase-0.5 confirmation (use --allow-reserved-blocks to override)")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     experiments = EXPERIMENTS if args.experiment == "all" else (args.experiment,)
     for experiment in experiments[:1] if args.smoke else experiments:

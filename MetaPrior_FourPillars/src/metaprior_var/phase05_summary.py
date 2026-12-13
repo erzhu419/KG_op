@@ -12,7 +12,7 @@ from .benchmarks import CONTAMINATION
 from .phase05 import (
     EXPERIMENTS, HIGH_RECALL_THRESHOLD, PHASE05_VERSION, STRONG_ARM_B, _PROTECTED, validated_shards,
 )
-from .shards import encode
+from .shards import encode, is_clean_producer
 from .summary import _theorem3 as _fixed_expert_summary, interval
 from .transfer import effective_mask, merge_effective_masks
 
@@ -169,14 +169,15 @@ def _cold_checks(blocks: Blocks) -> dict:
     for method in CHALLENGERS:
         test = interval(x[method] - x[COLD])
         upper = test["ucb95"]
-        checks[method] = dict(**test, passed=None if upper is None else bool(upper <= ADVERSE_TOL))
+        checks[method] = dict(**test, passed=None if upper is None else bool(upper <= ADVERSE_TOL + BOUNDARY_TOL))
     return checks
 
 
-def _materiality(blocks: Blocks, ids: list[int], smoke: bool) -> dict:
-    """Only the full, fresh ladder may decide the operational claim."""
-    eligible = not smoke and ids == CONFIRMATION_BLOCKS and len(blocks) == len(ids)
-    gate = dict(endpoint=ENDPOINT, primary=PRIMARY, experiment=CONFIRMATION, blocks=ids, eligible=eligible,
+def _materiality(blocks: Blocks, ids: list[int], smoke: bool, *, clean_producer: bool = True) -> dict:
+    """Only the full, fresh ladder from a clean producer may decide the operational claim."""
+    eligible = clean_producer and not smoke and ids == CONFIRMATION_BLOCKS and len(blocks) == len(ids)
+    gate = dict(endpoint=ENDPOINT, primary=PRIMARY, experiment=CONFIRMATION, blocks=ids,
+                clean_producer=clean_producer, eligible=eligible,
                 delta_op=DELTA_OP, adverse_tol=ADVERSE_TOL, alpha=ALPHA,
                 adjustment="Holm-Bonferroni", contrasts=[], adverse={}, full_contamination={},
                 candidates={}, passed=None)
@@ -257,7 +258,10 @@ def summarize(shards: Iterable[dict]) -> dict:
             cells.append(dict(experiment=exp, cell=rows[0]["cell"],
                               **_scores([[row] for row in rows])))
     ids = sorted(data.get(CONFIRMATION, {}))
-    gate = _materiality([data[CONFIRMATION][i] for i in ids], ids, smoke)
+    clean = is_clean_producer(producer)
+    if not smoke and ids == CONFIRMATION_BLOCKS and not clean:
+        raise ValueError("confirmation blocks 32–63 require a clean, committed producer")
+    gate = _materiality([data[CONFIRMATION][i] for i in ids], ids, smoke, clean_producer=clean)
     return dict(version=PHASE05_VERSION, smoke=smoke, shards=sum(map(len, data.values())),
                 source_digest=producer["source_digest"], provenance=[producer],
                 experiments=experiments, cells=cells, materiality=gate)
@@ -406,7 +410,11 @@ def report(summary: dict) -> str:
              "Student intervals for paired losses are pointwise. Dashes mark unavailable estimates. "
              "RMSE takes the square root of pooled MSE.", ""]
     if summary["smoke"]:
-        lines.extend(["Smoke estimates use a subset of design cells from one development block. "
+        counts = sorted({s["blocks"] for s in summary["experiments"].values()})
+        count_text = (f"{counts[0]} development block" if counts == [1]
+                      else f"{counts[0]} development blocks" if len(counts) == 1
+                      else "development blocks")
+        lines.extend([f"Smoke estimates use a subset of design cells from {count_text}. "
                       "They verify execution only.", ""])
     lines.extend(_gate_table(summary["materiality"]))
     for exp, scores in summary["experiments"].items():
@@ -426,7 +434,10 @@ def report(summary: dict) -> str:
                   "reversal at 100% (0.54549 vs 0.35858) and wrong support at 25% (0.41814 vs 0.40926).",
                   "The recorded harm fraction was a supplied noninferiority margin. "
                   "The corrected-log transformation preserves information. "
-                  "The known-scale weak-signal optimum is specific to that model.", "",
-                  "The JSON includes paired cell estimates, state probabilities, diagnostic mean "
-                  "models and producer metadata."])
+                  "The known-scale weak-signal optimum is specific to that model.", ""])
+    extras = ["paired cell estimates"]
+    if any(exp in (MULTIPAIR, CONFIRMATION) for exp in summary["experiments"]):
+        extras.extend(["state probabilities", "diagnostic mean models"])
+    extras.append("producer metadata")
+    lines.append(f"The JSON includes {', '.join(extras[:-1])} and {extras[-1]}.")
     return "\n".join(lines)

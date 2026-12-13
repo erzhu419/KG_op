@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from metaprior_var import phase05 as study
-from metaprior_var.shards import atomic_write, claim, code_provenance, encode
+from metaprior_var.shards import atomic_write, claim, code_provenance, encode, is_clean_producer
 
 
 def main() -> None:
@@ -27,12 +27,21 @@ def main() -> None:
     start = args.block_start if args.block_start is not None else (0 if args.smoke else 32)
     if start < 0 or args.block_count < 1 or (args.smoke and args.block_count != 1):
         parser.error("use nonnegative start and positive count, with count 1 for smoke")
-    if args.smoke and 32 <= start <= 63:
-        parser.error("blocks 32–63 are reserved for confirmation and cannot be used for smoke")
-    if not args.smoke and start < 32 and not args.allow_dev_blocks:
-        parser.error("full runs including development blocks 0–31 require --allow-dev-blocks")
+    end = start + args.block_count - 1
+    intersects_confirmation = not (end < 32 or start > 63)
+    if args.smoke:
+        if intersects_confirmation:
+            parser.error("blocks 32–63 are reserved for confirmation and cannot be used for smoke")
+    elif args.allow_dev_blocks:
+        if end > 31:
+            parser.error("--allow-dev-blocks is restricted strictly to development blocks 0–31")
+    else:
+        if start < 32 or end > 63:
+            parser.error("confirmation runs must lie strictly within blocks 32–63 (use --allow-dev-blocks for 0–31)")
     experiments = study.EXPERIMENTS if args.experiment == "all" else (args.experiment,)
     producer = code_provenance()
+    if not args.smoke and not args.allow_dev_blocks and not is_clean_producer(producer):
+        parser.error("confirmation blocks 32–63 require a clean, committed producer (git_dirty=False and valid commit)")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for experiment in experiments:
         for block in range(start, start + args.block_count):

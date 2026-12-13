@@ -451,3 +451,53 @@ def test_only_four_state_primary_can_decide_materiality():
                                   "Protected_4State_Skew": False}
     assert gate["passed"] is False
     assert _synthetic_gate(lambda m, c: .4 if m == stats.PRIMARY else .6)["passed"] is True
+
+
+def test_adverse_boundary_is_symmetric_under_floating_point_rounding():
+    for cold_val, chal_val in ((.500, .525), (.125, .150)):
+        rows = []
+        for cell in study.cells(C):
+            regret = {m: {"fitted_full_d": cold_val} for m in stats.CONTROLS}
+            regret.update({m: {"fitted_full_d": chal_val if cell.get("rho") == 1.0 else cold_val - .1}
+                           for m in stats.CHALLENGERS})
+            rows.append(dict(cell=cell, regret=regret))
+        gate = stats._materiality([rows] * 32, list(range(32, 64)), False)
+        assert all(g[stats.PRIMARY]["passed"] for g in gate["full_contamination"].values())
+        assert gate["passed"] is True
+
+
+def test_decode_pair_invariant_b8_scale_tie_invariance():
+    from metaprior_var.theory import decode_pair_invariant
+    X = np.array([[1, 1, -1], [1, -1, -1], [1, 1, 1], [1, -1, 1], [1, 1, 1], [1, -1, -1]], float)
+    S2 = np.array([1e-9, 5e-9, 1.0, 1e-9, 0.4, 1e-9])
+    assert [decode_pair_invariant([(X, scale * S2, 4)], 8.0, 0.0) for scale in (1.0, 0.1, 1e-5, 1e5)] == [(0, 1)] * 4
+
+
+def test_cli_interval_reservation_and_clean_producer_guard(tmp_path):
+    import subprocess, sys
+    from metaprior_var.shards import is_clean_producer
+    root = Path(__file__).resolve().parents[1]
+    run05 = [sys.executable, str(root / "scripts" / "run_phase05_study.py"), "--out-dir", str(tmp_path)]
+    run00 = [sys.executable, str(root / "scripts" / "run_phase0_pilot.py"), "--out-dir", str(tmp_path)]
+    for cmd in (
+        [*run05, "--allow-dev-blocks", "--block-start", "31", "--block-count", "2"],
+        [*run05, "--block-start", "63", "--block-count", "2"],
+        [*run05, "--block-start", "64", "--block-count", "1"],
+        [*run00, "--smoke", "--experiment", "partial_transfer", "--block-start", "32"],
+    ):
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        assert proc.returncode != 0, f"expected failure for {cmd}"
+    assert is_clean_producer(dict(git_commit="21967f96", git_dirty=False)) is True
+    assert is_clean_producer(dict(git_commit="21967f96", git_dirty=True)) is False
+    assert is_clean_producer(dict(git_commit="unknown", git_dirty=False)) is False
+
+
+def test_smoke_report_wording_matches_actual_blocks_and_experiments(smoke):
+    _, data = smoke
+    shard0 = data[D]
+    shard1 = study.pack(D, 1, True, study.run_block(D, 1, True), shard0["provenance"])
+    summary = stats.summarize([shard0, shard1])
+    text = stats.report(summary)
+    assert "from 2 development blocks." in text
+    assert "state probabilities" not in text
+    assert "diagnostic mean models" not in text

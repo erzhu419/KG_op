@@ -82,12 +82,19 @@ def code_provenance() -> dict:
     else:
         try:
             commit = git("rev-parse", "HEAD").decode("ascii")
-            dirty = bool(git("status", "--porcelain", "--", "."))
+            dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
         except (OSError, subprocess.SubprocessError):
             commit, dirty = "unknown", None
     return dict(git_commit=commit, git_dirty=dirty, source_digest=digest,
                 solver_version="newton2d_v1_skew_v1", python_version=platform.python_version(),
                 numpy_version=np.__version__, scipy_version=scipy.__version__)
+
+
+def is_clean_producer(provenance: dict) -> bool:
+    """Confirm an identified, clean executable checkout or validated manifest."""
+    commit = provenance.get("git_commit")
+    return (isinstance(commit, str) and bool(re.fullmatch(r"[0-9a-f]{4,64}", commit))
+            and provenance.get("git_dirty") is False)
 
 
 def filename(experiment: str, block: int, smoke: bool) -> str:
