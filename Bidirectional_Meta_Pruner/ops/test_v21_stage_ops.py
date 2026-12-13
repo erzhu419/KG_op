@@ -1,6 +1,7 @@
 """Offline Round 8 regression tests. No subprocess, SSH, scheduler, solver or worker."""
 import ast
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 import fcntl
 from io import BytesIO, StringIO
 import json
@@ -28,7 +29,15 @@ WALLS = {"0": 21.25, "187": 41.25}
 FSYNC = os.fsync
 BAD = "0" * 64
 LEASE_IDS = ("19941", "19939", "19940", "19942", "19945", "19943", "19944", "19946")
-SACCT = "".join(f"{job}|COMPLETED|0:0|2026-12-13T23:22:01\n" for job in LEASE_IDS).encode()
+SACCT = b"""19939|COMPLETED|0:0|2026-12-13T17:22:54
+19940|COMPLETED|0:0|2026-12-13T17:22:49
+19941|COMPLETED|0:0|2026-12-13T17:22:54
+19942|COMPLETED|0:0|2026-12-13T17:22:55
+19943|COMPLETED|0:0|2026-12-13T17:42:22
+19944|COMPLETED|0:0|2026-12-13T17:37:40
+19945|COMPLETED|0:0|2026-12-13T17:30:45
+19946|COMPLETED|0:0|2026-12-13T19:46:07
+"""
 
 
 def read(path):
@@ -45,7 +54,7 @@ def printed(function, *args):
     return output.getvalue().encode()
 
 
-def release_tar(raw, *, copies=1, kind=tarfile.REGTYPE):
+def release_tar(raw, *, copies=1, kind=tarfile.REGTYPE, sources=None):
     buf = BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for _ in range(copies):
@@ -53,6 +62,10 @@ def release_tar(raw, *, copies=1, kind=tarfile.REGTYPE):
             member.type = kind
             member.size = len(raw) if member.isfile() else 0
             tar.addfile(member, BytesIO(raw))
+        for name, source in (sources or {}).items():
+            member = tarfile.TarInfo(name)
+            member.size = len(source)
+            tar.addfile(member, BytesIO(source))
     return buf.getvalue()
 
 
@@ -95,6 +108,7 @@ class Cluster:
         self.c = c
         self.local = ops.OPS_DIR
         self.calls, self.posts, self.shows, self.queries = [], [], {}, []
+        self.sent = []
         self.forecast = 200.125
         release = (d.CODE / "release.json").read_bytes()
         self.head = json.loads(release)["commit"]
@@ -108,12 +122,16 @@ class Cluster:
         self.submit_stdout = None
         self.transfer_edit = lambda receipt: None
         self.finish_edit = lambda result: result
+        self.finish_error = None
         self.status = {"tasks": list(c.att["tasks"].values())}
-        self.claims = {"controller": dict(ok=True, claims=[], intents=[])}
+        self.claims = {name: dict(ok=True, claims=[], intents=[]) for name in ops.EXPECTED_CLAIM_CONTROLLERS}
+        monkeypatch.setattr(ops, "_expected_claim_controllers", lambda: ops.EXPECTED_CLAIM_CONTROLLERS)
         self.claims_stderr = b""
         self.squeue = b""
         self.sacct = completed(SACCT)
         self.mirror = True
+        is_dir = Path.is_dir
+        monkeypatch.setattr(Path, "is_dir", lambda path: False if self.mirror and path == c.ledger else is_dir(path))
         self.poll_once = {}
         self.monkeypatch = monkeypatch
         raw = json.dumps(c.att, indent=2).encode()
@@ -174,27 +192,54 @@ class Cluster:
         if cmd == d.transport(cmd[-1]):
             assert shlex.split(cmd[-1])[4:] == [str(d.V2_REMOTE), ",".join(sorted(LEASE_IDS))]
             return completed(self.remote(cmd[-1]))
-        if cmd[:3] != [sys.executable, "-B", str(ops.DISPATCH)]:
+        if cmd[:4] != [sys.executable, "-B", "-c", ops._DISPATCH_SCRIPT]:
             pytest.fail(f"unmocked command {cmd}")
-        action = cmd[3]
-        self.calls.append(action)
-        if action == "--sync":
+        # Exercise the real runner and frozen argument parser. Isolate their
+        # process-local bindings and substitute only the execution boundaries.
+        results = []
+
+        def transport(command, *, check, input=None):
+            assert check
+            results.append(self.transport(command, input))
+
+        def submit(stage, pin):
+            assert pin == self.c.pin and self.file("submit.intent.json", stage).is_file()
+            self.calls.append("--submit")
+            if self.submit_rc:
+                results.append(completed(b"partial output", self.submit_rc, b"interrupted"))
+            else:
+                output = self.release(stage)
+                results.append(completed(output if self.submit_stdout is None else self.submit_stdout(output),
+                                         stderr=b"diagnostic"))
+
+        with self.monkeypatch.context() as patch:
+            patch.setattr(sys, "argv", ["-c", *cmd[4:]])
+            patch.setattr(d, "release_archive", d.release_archive)
+            patch.setattr(d, "Path", d.Path)
+            patch.setattr(d, "subprocess", SimpleNamespace(run=transport))
+            patch.setattr(d, "_submit", submit)
+            exec(compile(cmd[3], "<offline dispatcher>", "exec"), {})
+        result, = results
+        return result
+
+    def transport(self, command, data):
+        if command == d.sync_command(self.c.pin):
+            self.calls.append("--sync")
+            self.sent.append(data)
             return completed(self.sync_pin.encode() + b"\n")
-        if action == "--terminate-v2-and-import":
-            assert cmd[4:] == ["--attestation", str(ops.ATTESTATION)]
-            receipt = d.terminate_v2_and_import(read(ops.ATTESTATION), self.c.pin)
+        if command == d.transport(d.remote_command("--init-v2-1", self.c.pin)):
+            self.calls.append("--terminate-v2-and-import")
+            self.sent.append(data)
+            receipt = d.terminate_v2_and_import(json.loads(data), self.c.pin)
             self.transfer_edit(receipt)
             return completed(d.encode(receipt) + b"\n")
-        stage = cmd[cmd.index("--stage") + 1]
-        if action == "--submit":
-            assert self.file("submit.intent.json", stage).is_file()
-            if self.submit_rc:
-                return completed(b"partial output", self.submit_rc, b"interrupted")
-            output = self.release(stage)
-            return completed(output if self.submit_stdout is None else self.submit_stdout(output),
-                             stderr=b"diagnostic")
-        if action == "--finish":
+        cmd = shlex.split(command[-1])
+        if "--settle" in cmd:
+            stage = cmd[cmd.index("--stage") + 1]
             obs = d._parse_observations(cmd[cmd.index("--observed-wall-sec") + 1])
+            assert command == d.transport(d.remote_command("--settle", self.c.pin, stage,
+                                                           "--observed-wall-sec", d.encode(obs).decode()))
+            self.calls.append("--finish")
             self.posts.append(obs)
             # These must already be durable at the instant of the call.
             mapping = read(self.file("id_map.json", stage))
@@ -202,6 +247,8 @@ class Cluster:
                 path = self.file("shows", stage) / (row["task_id"] + ".json")
                 assert row["show_sha256"] == d.digest(path.read_bytes())
                 assert str(row["start"]) == key
+            if self.finish_error is not None:
+                return self.finish_error
             args = SimpleNamespace(stage=stage, release=self.c.pin, observed_wall_sec=obs)
             try:
                 result = completed(printed(d.finish, args))
@@ -220,7 +267,7 @@ class Cluster:
     def stage(self, name=CAL):
         ops.main(["run-stage", "--stage", name, "--poll-sec", "0"])
 
-    def release(self, stage=CAL):
+    def release(self, stage=CAL, submit_batch=d._submit):
         """Exercise the frozen _submit including the scheduler's unsorted commit text."""
         c = self.c
         inputs = d._stage_inputs(stage, c.pin)
@@ -249,6 +296,7 @@ class Cluster:
         def submit(cmd, **kwargs):
             if "submit-cpu-batch" in cmd:
                 req.template = cmd[cmd.index("--cmd-template") + 1]
+                req.wait = Path(cmd[cmd.index("--wait-for-file-template") + 1])
                 return completed(("\n".join(lines) + "\n").encode())
             argv = shlex.split(cmd[-1])
             assert "--release-submit" in argv
@@ -259,7 +307,7 @@ class Cluster:
         with self.monkeypatch.context() as patch:
             patch.setattr(d, "subprocess", SimpleNamespace(check_output=check_output, run=submit,
                           PIPE=subprocess.PIPE, CalledProcessError=subprocess.CalledProcessError))
-            output = printed(d._submit, stage, c.pin)
+            output = printed(submit_batch, stage, c.pin)
         fx._stand_in_products(c.dst, stage, inputs["n_target"], self.forecast)
         self.shards(req, ids, parts)
         return output
@@ -267,10 +315,8 @@ class Cluster:
     def shards(self, req, ids, parts):
         stage = req.stage
         directory = self.c.ledger / stage
-        wait = directory / "release.ok"
-        if self.mirror:
-            wait = ops._mirror(stage, req.admission)
-            fx._put(wait, (directory / "release.ok").read_bytes())
+        wait = req.wait
+        assert wait.read_bytes() == (directory / "release.ok").read_bytes()
         for alloc, tid, (a, b, w) in zip(req.plan["allocations"], ids, parts, strict=True):
             fx._receipts(directory, req.plan, *alloc, 20., "node001")
             wall = WALLS[str(alloc[0])] if stage == CAL else 21.25
@@ -346,7 +392,9 @@ def batch(small):
     ids = ["t1", "t2"]
     d.save(directory / "release.ok", dict(admission=pin, task_ids=ids, geometry=GEOMETRY))
     cmd = d.batch_command(CAL, 48, h.c.pin, pin, plan["allocations"], slots=16)
-    req = SimpleNamespace(stage=CAL, plan=plan, admission=pin, template=cmd[cmd.index("--cmd-template") + 1])
+    wait = ops._mirror(CAL, pin)
+    fx._put(wait, (directory / "release.ok").read_bytes())
+    req = SimpleNamespace(stage=CAL, plan=plan, wait=wait, template=cmd[cmd.index("--cmd-template") + 1])
     h.shards(req, ids, SLOTS)
     return h
 
@@ -417,6 +465,26 @@ def test_wrong_show_identity(batch, field, bad):
     batch.shows["t1"][field] = bad
     batch.blocked()
     assert set(batch.queries) == {"t1", "t2"}
+
+
+def test_command_newline_before_shard_rejected(batch):
+    task = batch.shows["t1"]
+    original = task["cmd"]
+    task["cmd"] = original.replace(" --shard", "\n--shard")
+    assert task["cmd"] != original and shlex.split(task["cmd"]) == shlex.split(original)
+    batch.blocked()
+    assert "wrong shard command for t1" in read(batch.file("halted_reason.json"))["error"]
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_alternate_wait_path_rejected_even_if_both_copies_match(batch, mounted):
+    batch.mirror = not mounted
+    remote = d.LEDGER / CAL / "release.ok"
+    mirror = ops._mirror(CAL, read(remote)["admission"])
+    assert d.LEDGER.is_dir() is mounted and mirror.read_bytes() == remote.read_bytes()
+    batch.shows["t1"]["wait_for_files"] = [str(mirror if mounted else remote)]
+    batch.blocked()
+    assert "wrong wait file for t1" in read(batch.file("halted_reason.json"))["error"]
 
 
 @pytest.mark.parametrize("flag", ["--release", "--admission", "--stage"])
@@ -506,7 +574,6 @@ def test_invalid_receipts_and_immutable_evidence(batch, fault):
         (release if fault == "release_lf" else mirror).write_bytes(d.encode(sub) + b"\n")
     elif fault == "missing_mirror":
         mirror.unlink()
-        h.monkeypatch.setattr(Path, "is_dir", _unmount(directory.parent))
     elif fault in ("duplicate_json_key", "extra_newline", "junk", "nonfinite"):
         raw = release.read_bytes()
         h.file("submit.json").write_bytes({
@@ -529,11 +596,6 @@ def test_invalid_receipts_and_immutable_evidence(batch, fault):
         assert (h.file("shows") / "t1.json").read_bytes() == b"old show"
     if fault == "conflicting_map":
         assert h.file("id_map.json").read_bytes() == b"old map"
-
-
-def _unmount(ledger):
-    original = Path.is_dir
-    return lambda path: False if path == ledger else original(path)
 
 
 @pytest.mark.parametrize("status,code", [
@@ -908,6 +970,172 @@ def test_recovery_after_one_shot_sync_and_real_transfer(cluster, separate):
     assert d._stage_inputs(d.RECOVERY_STAGE, h.c.pin)["spent_sec"] == 38739
 
 
+def test_verified_snapshot_is_immutable(historical):
+    snapshot = ops._preflight()
+    attestation, raw, archive, release = snapshot
+    assert (raw, archive, release) == (ops.ATTESTATION.read_bytes(), historical.archive, historical.c.pin)
+    assert d.encode(attestation) == d.encode(json.loads(raw))
+    with pytest.raises(AttributeError):
+        snapshot.expected_release = BAD
+    with pytest.raises(TypeError):
+        attestation["tasks"]["t231572"]["id"] = "t9"
+    with pytest.raises(TypeError):
+        attestation["tasks"]["t231572"]["alive_pids"][0] = 0
+
+
+@pytest.mark.parametrize("action", ["sync-only", "transfer-only"])
+def test_dispatch_uses_verified_inputs_after_final_parent_check(cluster, monkeypatch, action):
+    h = cluster
+    archive, raw = h.archive, ops.ATTESTATION.read_bytes()
+    paths = []
+    main = d.main
+
+    def run(cmd):
+        if cmd[:4] == [sys.executable, "-B", "-c", ops._DISPATCH_SCRIPT]:
+            paths.append(Path(cmd[4]))
+            assert paths[0].read_bytes() == archive
+            if action == "transfer-only":
+                paths.append(Path(cmd[-1]))
+                assert str(ops.ATTESTATION) not in cmd and paths[-1].read_bytes() == raw
+            assert all(p.parent == h.local and p.stat().st_mode & 0o777 == 0o600 for p in paths)
+            # Simulate a checkout and replacement after both preflights, before child startup.
+            h.head, h.archive_pin, h.archive = "2" * 40, BAD, b"different archive"
+            ops.ATTESTATION.write_bytes(b"{}")
+        return h.run(cmd)
+
+    def after_child_check():
+        assert d.release_archive() == (archive, h.c.pin)
+        if action == "transfer-only":
+            assert sys.argv[-2:] == ["--attestation", str(paths[1])]
+            paths[1].write_bytes(b"{}")  # Even this late replacement cannot change the CLI read.
+        main()
+
+    monkeypatch.setattr(ops, "_run", run)
+    monkeypatch.setattr(d, "main", after_child_check)
+    ops.main([action])
+    assert h.sent == [archive if action == "sync-only" else d.encode(json.loads(raw))]
+    assert paths and all(not p.exists() for p in paths)
+
+
+@pytest.mark.parametrize("corrupt", [None, d.SCRIPT, "experiments/or_upgrade_design.py"])
+def test_clean_child_loads_controller_modules_from_verified_tar(small, monkeypatch, corrupt):
+    sources = {name: (d.CODE / name).read_bytes() for name in (d.SCRIPT, "experiments/or_upgrade_design.py")}
+    if corrupt:
+        sources[corrupt] += b"\n"
+    small.archive = release_tar((d.CODE / "release.json").read_bytes(), sources=sources)
+    snapshot = ops._preflight()
+    sent = []
+
+    def transport(cmd, *, input, check):
+        assert check and f"--verify --release {small.c.pin}" in cmd[-1]
+        sent.append(input)
+        return completed()
+
+    def run(cmd):
+        if cmd[:4] != [sys.executable, "-B", "-c", ops._DISPATCH_SCRIPT]:
+            return small.run(cmd)
+        with monkeypatch.context() as patch:
+            # Emulate a fresh interpreter with a different checkout on disk.
+            patch.chdir(small.local)
+            patch.syspath_prepend(str(small.local))
+            fx._put(small.local / "experiments/__init__.py", b"raise RuntimeError('changed checkout')")
+            for name in ("experiments", "experiments.or_upgrade_design", "experiments.dispatch_or_upgrade_cluster"):
+                patch.delitem(sys.modules, name)
+            patch.setattr(subprocess, "run", transport)
+            patch.setattr(sys, "argv", ["-c", *cmd[4:]])
+            exec(compile(cmd[3], "<clean child>", "exec"), {})
+        return completed()
+
+    monkeypatch.setattr(ops, "_run", run)
+    if corrupt:
+        with pytest.raises(ValueError, match="dispatcher source digest mismatch"):
+            ops._dispatch("--sync", snapshot)
+        assert not sent
+    else:
+        ops._dispatch("--sync", snapshot)
+        assert sent == [snapshot.archive_bytes]
+
+
+@pytest.mark.parametrize("corrupt", ["archive", "attestation"])
+def test_dispatch_child_rechecks_private_inputs_and_cleans_up(small, monkeypatch, corrupt):
+    snapshot = ops._preflight()
+    paths = {}
+
+    def run(cmd):
+        if cmd[:3] == [sys.executable, "-B", "-c"]:
+            paths.update(archive=Path(cmd[4]), attestation=Path(cmd[-1]))
+            paths[corrupt].write_bytes(b"corrupt")
+        return small.run(cmd)
+
+    monkeypatch.setattr(ops, "_run", run)
+    with pytest.raises(ValueError, match="input digest mismatch"):
+        ops._dispatch("--terminate-v2-and-import", snapshot, "--attestation", str(ops.ATTESTATION))
+    assert paths and all(not p.exists() for p in paths.values())
+    assert small.calls == small.sent == []
+
+
+@pytest.mark.parametrize("change", ["head", "attestation", "archive_padding"])
+def test_sync_and_transfer_rechecks_one_operation_snapshot(historical, monkeypatch, change):
+    h = historical
+    original = h.archive
+    sync, transfer = ops.sync_only, ops.transfer_only
+    snapshots = []
+
+    def sync_then_change(snapshot):
+        snapshots.append(snapshot)
+        sync(snapshot=snapshot)
+        if change == "head":
+            h.head = "2" * 40
+            raw = d.encode(dict(read(d.CODE / "release.json"), commit=h.head))
+            h.archive, h.archive_pin = release_tar(raw), d.digest(raw)
+            pin = ops.RELEASE_PIN_FILE
+            pin.write_bytes(d.encode(dict(read(pin), commit=h.head, release_sha256=h.archive_pin)))
+        elif change == "attestation":
+            raw = ops.ATTESTATION.read_bytes().replace(b"\n", b" ", 1)
+            ops.ATTESTATION.write_bytes(raw)
+            # Even a newly valid pin must not replace the original operation's input.
+            monkeypatch.setattr(ops, "EXPECTED_ATTESTATION_SHA256", d.digest(raw))
+        else:
+            h.archive += bytes(512)  # Same release.json and release digest.
+
+    def transfer_same_snapshot(snapshot):
+        assert snapshot is snapshots[0]
+        transfer(snapshot=snapshot)
+
+    monkeypatch.setattr(ops, "sync_only", sync_then_change)
+    monkeypatch.setattr(ops, "transfer_only", transfer_same_snapshot)
+    with pytest.raises(ValueError, match="release pin changed before dispatch"):
+        ops.main(["sync-and-transfer"])
+    assert h.calls == ["--sync"] and h.sent == [original] and not h.c.voucher.exists()
+
+
+def test_claim_controllers_use_complete_local_configuration(monkeypatch):
+    expected = {"jtl110gpu", "jtl110gpu2", "jtl311linux"}
+    assert set(ops.EXPECTED_CLAIM_CONTROLLERS) == expected
+    enabled = expected | {"new-controller"}
+    manager = SimpleNamespace(enabled_for=enabled.__contains__)
+    scheduler = SimpleNamespace(NODES=enabled | {"disabled"}, _ClaimManager=manager)
+    monkeypatch.setitem(sys.modules, "scheduler", scheduler)
+    prior = sys.path.copy()
+    assert ops._expected_claim_controllers() == enabled
+    enabled.remove("jtl110gpu2")
+    with pytest.raises(ValueError, match="missing configured claims controller"):
+        ops._expected_claim_controllers()
+    assert sys.path == prior
+
+
+@pytest.mark.parametrize("controllers", [
+    ("jtl311linux",), ("jtl110gpu", "jtl311linux"),
+    (*ops.EXPECTED_CLAIM_CONTROLLERS, "unknown"), ("jtl110gpu", "jtl311linux", "unknown"),
+])
+def test_exact_claims_controller_coverage_required(historical, controllers):
+    h = historical
+    h.claims = {node: dict(ok=True, claims=[], intents=[]) for node in controllers}
+    with pytest.raises(ValueError, match="claims controllers"):
+        ops.main(["transfer-only"])
+    assert not h.calls and read(h.local / "pretransfer_sidecheck.json")["cleared"] is False
+
+
 @pytest.mark.parametrize("fault", ["id", "lease_id", "lease_slurm_job_id", "lease_task_key", "signature",
                                    "cwd", "cmd", "claims", "intents", "claim_error", "unattributed",
                                    "node", "old_job", "unexplained_job", "changed_history", "wrong_owner",
@@ -922,9 +1150,9 @@ def test_fresh_sidecheck_union_scan_and_shared_job_attribution(historical, fault
     elif fault in ("signature", "cwd", "cmd"):
         task[fault] = "KG_op/BMP/or_upgrade_v2/stage1-fit"
     elif fault in ("claims", "intents"):
-        h.claims["controller"][fault].append(dict(task_id="t231572"))
+        h.claims["jtl110gpu"][fault].append(dict(task_id="t231572"))
     elif fault == "claim_error":
-        h.claims["controller"].update(ok=False, error="connection reset")
+        h.claims["jtl110gpu"].update(ok=False, error="connection reset")
     elif fault == "unattributed":
         task["project"] = ""
     elif fault == "node":
@@ -982,6 +1210,7 @@ def test_standalone_clearance_checks_all_locks_and_leases_without_transfer(histo
     for tid, task in h.c.att["tasks"].items():
         lease = evidence["historical_leases"][task["lease_slurm_job_id"]]
         assert (lease["task_id"], lease["node"], lease["alive_pids"]) == (tid, task["node"], task["alive_pids"])
+        assert (lease["started_at"], lease["finished_at"]) == (task["started_at"], task["finished_at"])
         assert lease["start_file"] in locks
         assert lease["state"] == ("CANCELLED by 123" if tid == "t231572" else "COMPLETED")
     assert set(evidence["squeue_attribution"]) == {str(job) for job in range(20004, 20008)}
@@ -1008,7 +1237,7 @@ def test_standalone_clearance_checks_all_locks_and_leases_without_transfer(histo
 def test_claims_error_even_with_zero_returncode_and_ok_json(historical, marker, stream):
     h = historical
     if stream == "stdout":
-        h.claims["controller"]["diagnostic"] = marker
+        h.claims["jtl110gpu"]["diagnostic"] = marker
     else:
         h.claims_stderr = marker.encode()
     with pytest.raises(ValueError, match="claims probe error"):
@@ -1058,7 +1287,7 @@ def test_sacct_incomplete_ambiguous_or_failed_blocks_clearance(historical, fault
         "missing": completed(SACCT.split(b"\n", 1)[1]),
         "duplicate": completed(SACCT + SACCT.splitlines(keepends=True)[0]),
         "unknown_job": completed(SACCT.replace(b"19946", b"29946")),
-        "missing_end": completed(SACCT.replace(b"2026-12-13T23:22:01", b"Unknown")),
+        "missing_end": completed(SACCT.replace(b"2026-12-13T19:46:07", b"Unknown")),
         "bad_code": completed(SACCT.replace(b"|0:0|", b"|?|")),
         "nonzero": completed(SACCT, 1, b"accounting unavailable\xff\n"),
     }[fault]
@@ -1067,6 +1296,46 @@ def test_sacct_incomplete_ambiguous_or_failed_blocks_clearance(historical, fault
     assert not h.calls and read(h.local / "pretransfer_sidecheck.json")["cleared"] is False
     assert (h.local / "pretransfer_sacct_stderr.txt").read_bytes() == h.sacct.stderr
     assert (h.local / "pretransfer_sacct_returncode.txt").read_text() == str(h.sacct.returncode)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("started_at", 0), ("started_at", True), ("started_at", float("nan")),
+    ("finished_at", None), ("finished_at", float("inf")), ("finished_at", 1),
+])
+def test_historical_lease_requires_finite_ordered_clocks(historical, key, value):
+    historical.c.att["tasks"]["t231572"][key] = value
+    with pytest.raises(ValueError, match="invalid historical clocks"):
+        ops._historical_leases(historical.c.att)
+
+
+@pytest.mark.parametrize("fault", ["ancient", "pre_start", "pre_finish", "future", "offset", "fraction", "short"])
+def test_sacct_end_bound_to_lease_clocks(historical, fault):
+    h = historical
+    task = h.c.att["tasks"]["t231572"]
+
+    def stamp(epoch):
+        return datetime.fromtimestamp(epoch, timezone(timedelta(hours=8))).strftime("%Y-%m-%dT%H:%M:%S")
+
+    end = {"ancient": "2001-01-01T00:00:00", "pre_start": stamp(task["started_at"] - 1),
+           "pre_finish": stamp(task["finished_at"] - 2), "future": stamp(ops.time.time() + 86400),
+           "offset": "2026-12-13T19:46:07+08:00", "fraction": "2026-12-13T19:46:07.5",
+           "short": "2026-12-13T19:46"}[fault]
+    h.sacct = completed(SACCT.replace(b"2026-12-13T19:46:07", end.encode()))
+    with pytest.raises(ValueError, match="sacct"):
+        ops.main(["transfer-only"])
+    assert not h.calls and read(h.local / "pretransfer_sidecheck.json")["cleared"] is False
+
+
+def test_sacct_end_precision_and_start_boundary(historical, monkeypatch):
+    leases = ops._historical_leases(historical.c.att)
+    locks = {lease["start_file"]: "free" for lease in leases.values()}
+    end = datetime(2026, 12, 13, 19, 46, 7, tzinfo=timezone(timedelta(hours=8))).timestamp()
+    monkeypatch.setattr(ops.time, "time", lambda: end - 300)
+    leases["19946"].update(started_at=end + .5, finished_at=end + 1.75)
+    ops._check_history(leases, locks, SACCT)
+    leases["19946"]["started_at"] = end + 1
+    with pytest.raises(ValueError, match="impossible sacct end"):
+        ops._check_history(leases, locks, SACCT)
 
 
 @pytest.mark.parametrize("rc,data,err,ok", [(0, '{"claims":[]}', "", True), (0, "{}", "", False),
@@ -1325,13 +1594,118 @@ def test_remote_settlement_corruption_does_not_trigger_finish_or_resubmit(releas
     assert h.calls == [] and len(h.posts) == 1
 
 
+@pytest.mark.parametrize("entry", ["run-stage", "archive-stage2-seal"])
+def test_existing_settlement_requires_complete_physical_replay(ready, entry):
+    h = ready
+    stage = CAL if entry == "run-stage" else SEAL
+    if stage == SEAL:
+        h.stage(CAL)
+    h.release(stage)
+    walls = WALLS if stage == CAL else {"0": 21.25}
+    obs = {a: dict(observed_wall_sec=wall, exit_code=0, final=True) for a, wall in walls.items()}
+    printed(d.finish, SimpleNamespace(stage=stage, release=h.c.pin, observed_wall_sec=obs))
+    root = h.c.ledger / stage
+    h.calls.clear()
+    h.queries.clear()
+    argv = [entry, "--stage", stage] if stage == CAL else [entry]
+
+    def rejected(match=None):
+        with pytest.raises(ValueError, match=match):
+            ops.main(argv)
+        assert not h.calls and not h.queries
+        assert not h.file("settlement.json", stage).exists()
+        assert not (h.local / "stage2_seal_telemetry").exists()
+
+    # The four file digests and signed logical seal are genuine throughout.
+    shards = {p: p.read_bytes() for p in root.iterdir() if p.name.startswith(("start-", "done-", "settled-"))}
+    for path in shards:
+        path.unlink()
+    assert {p.name for p in root.iterdir()} == {"admission.json", "release.ok", "settlement.json",
+                                               "observed-wall.json"}
+    rejected("settled ledger files")
+    for path, raw in shards.items():
+        path.write_bytes(raw)
+    for name in ("shard.overrun", "0.overrun", "failed-start-0.json", "contradiction.failure",
+                 "aborted-submit.json", "publishing-0.partial", "extra", "claim-0"):
+        extra = root / name
+        extra.write_bytes(b"{}")
+        rejected()
+        extra.unlink()
+    for path in shards:
+        row = read(path)
+        for key, bad in (("task_id", "t999"), ("release_ok_sha256", BAD), ("workers", float(row["workers"]))):
+            with fx._replace(path, d.encode(dict(row, **{key: bad}))):
+                rejected()
+    settled = root / "settled-0.json"
+    with fx._replace(settled, d.encode(dict(read(settled), wall_sec=21.))):
+        rejected("invalid shard settlement")
+
+    # Rebind the wall digest, leaving logical and physical spend in agreement.
+    # Only replay of the scheduler high-water charge exposes this discrepancy.
+    observed, record = root / "observed-wall.json", root / "settlement.json"
+    rows = read(observed)
+    rows["0"]["observed_wall_sec"] += 1
+    changed = d.encode(rows)
+    rebound = d.encode(dict(read(record), observed_wall_sha256=d.digest(changed)))
+    with fx._replace(observed, changed), fx._replace(record, rebound):
+        rejected("settled shard spend mismatch")
+
+    # Only empty in-range claim directories created by the shard are legitimate.
+    claim = root / "claim-0"
+    claim.mkdir()
+    (claim / "stray").touch()
+    rejected("settled ledger files")
+    (claim / "stray").unlink()
+    outside = root / "claim-99999"
+    outside.mkdir()
+    rejected("settled ledger files")
+    outside.rmdir()
+    ops.main(argv)
+    assert not h.calls and not h.queries
+
+
+def test_physical_wall_can_dominate_scheduler_observation(released):
+    h = released
+    h.shows["t1"].update(finished_at=101., backend_finished_at=101.)
+    h.stage()
+    assert read(h.file("settlement.json"))["spent_sec"] == 38841 + 2 * 20 + 3 * 42
+
+
+def test_finish_transport_failure_before_settlement_preserves_both_attempts(released, monkeypatch):
+    h = released
+    monkeypatch.setattr(ops.time, "time_ns", lambda: 123456789)
+    h.finish_error = completed(b"", 255, b"ssh reset")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        h.stage()
+    assert error.value.returncode == 255
+    remote = h.c.ledger / CAL / "settlement.json"
+    assert not remote.exists() and not h.file("settlement.json").exists()
+    attempts = h.file("finish_attempts")
+    first, = attempts.glob("attempt_*")
+
+    def capture(directory):
+        return {p.name: p.read_bytes() for p in directory.iterdir()}
+
+    failure = {"finish_stdout.txt": b"", "finish_stderr.txt": b"ssh reset", "finish_returncode.txt": b"255"}
+    assert capture(first) == failure
+    h.finish_error = None
+    h.stage()
+    second, = set(attempts.glob("attempt_*")) - {first}
+    assert capture(first) == failure
+    assert capture(second) == {"finish_stdout.txt": remote.read_bytes() + b"\n",
+                               "finish_stderr.txt": b"", "finish_returncode.txt": b"0"}
+    assert h.file("settlement.json").read_bytes() == remote.read_bytes()
+    assert h.calls == ["--finish", "--finish"] and h.posts[0] == h.posts[1]
+
+
 @pytest.mark.parametrize("bad", ["stdout", "rc"])
 def test_unverified_finish_never_claims_local_success(released, bad):
     h = released
     h.finish_edit = lambda result: completed(b"{}\n", 2 if bad == "rc" else 0, b"uncertain")
     with pytest.raises((ValueError, subprocess.CalledProcessError)):
         h.stage()
-    assert h.file("finish_stderr.txt").read_bytes() == b"uncertain"
+    attempt, = h.file("finish_attempts").glob("attempt_*")
+    assert (attempt / "finish_stderr.txt").read_bytes() == b"uncertain"
     assert not h.file("settlement.json").exists()
     h.stage()  # remote already settled, so no new finish
     assert h.calls == ["--finish"] and h.file("settlement.json").exists()
@@ -1419,6 +1793,7 @@ def test_physical_sioux_settlement_verifies_logical_stage1_fit(frozen, monkeypat
     req = fx._admit_recovery(frozen, monkeypatch)
     printed(d.finish, req)
     h = Cluster(frozen, monkeypatch)
+    h.mirror = False  # The pre-existing recovery release was written to the mounted ledger.
     h.stage(d.RECOVERY_STAGE)
     record = read(h.file("settlement.json", d.RECOVERY_STAGE))
     assert record["spent_sec"] == 38841 and record["logical_stage"] == "stage1-fit"

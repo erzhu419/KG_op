@@ -4,8 +4,8 @@ All scientific writes go through the dispatcher CLI. Terminal evidence is immuta
 A halted batch retains its reservation. Never retry or replace a scientific shard.
 """
 import argparse
-from contextlib import contextmanager
-from datetime import datetime
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, timedelta, timezone
 import fcntl
 import inspect
 import io
@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from typing import NamedTuple
 
 BASE_APPROVED_COMMIT = "4759d98629c5926e5cf153abc66e2a471701b4a9"
 EXPECTED_RELEASE_FILE_COUNT = 58
@@ -27,6 +28,8 @@ EXPECTED_RELEASE_FILES_SHA256 = "1f078b94654dc24df560b5eb1adfa199dd7e56c8ae0fac3
 EXPECTED_CODE_HASH = "2e020f1d8de230eda51cf1ff8fa47a9d14b02a70dd454ac24a780eaa44bca479"
 EXPECTED_ATTESTATION_BYTES = 83240
 EXPECTED_ATTESTATION_SHA256 = "c53b13eb32d0577d03e835b33cd2285e8f46eebba41b131a7d8d6635c3cd7ed6"
+EXPECTED_CLAIM_CONTROLLERS = ("jtl110gpu", "jtl110gpu2", "jtl311linux")
+CLUSTER_TZ = timezone(timedelta(hours=8))
 
 BMP = Path(__file__).resolve().parents[1]
 OPS_DIR = BMP.parent / "workflow/03_diagnosis/cluster_or_upgrade_v2_1"
@@ -37,7 +40,6 @@ sys.path.insert(0, str(BMP))
 from experiments import dispatch_or_upgrade_cluster as dispatch
 from experiments import run_or_upgrade_suite as suite
 
-DISPATCH = BMP / dispatch.SCRIPT
 SCHEDULER = dispatch.SKILL / "scheduler.py"
 REMOTE_PYTHON = "/home/zhengliang01/scheduleurm_work/conda_envs/bmp-py310-20261129/bin/python"
 SEAL = "stage2-seal"
@@ -137,17 +139,31 @@ def _remote_read(path):
     return _remote(f"test -f {name} && test ! -L {name} && cat -- {name}")
 
 
-def _stage_files(stage):
+def _stage_files(stage, *, total=0):
     """None means confirmed absent in an accessible ledger, distinct from empty."""
     script = """
-import json, os, sys
+import fcntl, json, os, sys
 os.chdir(sys.argv[1])
-stage = sys.argv[2]
+stage, total = sys.argv[2], int(sys.argv[3])
 if os.path.islink(stage):
     raise ValueError('linked stage')
-print(json.dumps(sorted(os.listdir(stage)) if stage in os.listdir('.') else None))
+names = None
+if stage in os.listdir('.'):
+    names = []
+    # A shard reserves each item by creating an empty claim directory.
+    claims = {f'claim-{i}' for i in range(total)}
+    with os.scandir(stage) as entries:
+        for entry in entries:
+            if (entry.name in claims and entry.is_dir(follow_symlinks=False)
+                    and not os.listdir(entry.path)):
+                continue
+            if total and entry.name.startswith('start-') and entry.is_file(follow_symlinks=False):
+                with open(entry.path, 'rb', opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as f:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            names.append(entry.name)
+print(json.dumps(names))
 """
-    raw = _remote(shlex.join([REMOTE_PYTHON, "-B", "-c", script, str(dispatch.LEDGER), stage]))
+    raw = _remote(shlex.join([REMOTE_PYTHON, "-B", "-c", script, str(dispatch.LEDGER), stage, str(total)]))
     names = json.loads(raw)
     if names is None:
         return None
@@ -168,6 +184,32 @@ def _load_release_pin():
     _require(pin["release_files_sha256"] == EXPECTED_RELEASE_FILES_SHA256, "wrong pinned release tree")
     _require(pin["code_hash"] == EXPECTED_CODE_HASH, "wrong pinned code hash")
     return pin["commit"], pin["release_sha256"]
+
+
+class _FrozenObject(dict):
+    """Preserve JSON encoding while preventing edits inside a verified snapshot."""
+    def _readonly(self, *args, **kwargs):
+        raise TypeError("immutable attestation")
+
+    __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _readonly
+
+
+def _freeze(value):
+    if isinstance(value, dict):
+        return _FrozenObject((k, _freeze(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return tuple(map(_freeze, value))
+    return value
+
+
+class _Snapshot(NamedTuple):
+    attestation_obj: dict
+    attestation_raw: bytes
+    archive_bytes: bytes
+    expected_release: str
+
+    def fingerprint(self):
+        return self.expected_release, dispatch.digest(self.archive_bytes), dispatch.digest(self.attestation_raw)
 
 
 def _preflight():
@@ -198,13 +240,109 @@ def _preflight():
     raw = _local(ATTESTATION)
     _require(len(raw) == EXPECTED_ATTESTATION_BYTES, "wrong attestation length")
     _require(dispatch.digest(raw) == EXPECTED_ATTESTATION_SHA256, "wrong raw attestation hash")
-    return _object(raw), expected_release
+    return _Snapshot(_freeze(_object(raw)), raw, archive_bytes, expected_release)
 
 
-def _dispatch(action, expected_release, *args):
-    # Recheck after long waits, including the wait between submission and finish.
-    _require(_preflight()[1] == expected_release, "release pin changed before dispatch")
-    return _run([sys.executable, "-B", str(DISPATCH), action, *args])
+@contextmanager
+def _dispatch_file(data):
+    with tempfile.NamedTemporaryFile(dir=OPS_DIR, prefix=".dispatch-", delete=False) as tmp:
+        try:
+            os.chmod(tmp.name, 0o600)
+            tmp.write(data)
+            tmp.flush()
+            yield tmp.name
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def _dispatch_runner():
+    """Run in a clean interpreter with the verified inputs bound to the frozen CLI."""
+    from hashlib import sha256
+    from importlib.util import spec_from_loader
+    import io
+    import json
+    from pathlib import Path
+    import sys
+    import tarfile
+
+    def verified(path, expected):
+        data = Path(path).read_bytes()
+        if sha256(data).hexdigest() != expected:
+            raise ValueError("dispatcher input digest mismatch")
+        return data
+
+    archive_path, archive_sha, release, attestation_sha, action, *args = sys.argv[1:]
+    archive = verified(archive_path, archive_sha)
+
+    # A checkout can replace the CLI itself. Load its two controller modules
+    # directly from the verified tar, without extracting the release to disk.
+    class ReleaseLoader:
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname in ("experiments", "experiments.or_upgrade_design",
+                            "experiments.dispatch_or_upgrade_cluster"):
+                return spec_from_loader(fullname, self, is_package=fullname == "experiments")
+
+        def create_module(self, spec):
+            return None  # Use the standard module object.
+
+        def exec_module(self, module):
+            if module.__name__ == "experiments":
+                return
+            name = module.__name__.replace(".", "/") + ".py"
+            source = tar.extractfile(name).read()
+            if sha256(source).hexdigest() != files[name]:
+                raise ValueError("dispatcher source digest mismatch")
+            module.__file__ = str(Path.cwd() / name)
+            exec(compile(source, module.__file__, "exec"), module.__dict__)
+
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r") as tar:
+        manifest = tar.extractfile("release.json").read()
+        if sha256(manifest).hexdigest() != release:
+            raise ValueError("dispatcher release digest mismatch")
+        files = json.loads(manifest)["files"]
+        loader = ReleaseLoader()
+        sys.meta_path.insert(0, loader)
+        try:
+            from experiments import dispatch_or_upgrade_cluster as dispatch
+        finally:
+            sys.meta_path.remove(loader)
+
+    if action == "--terminate-v2-and-import":
+        if len(args) != 2 or args[0] != "--attestation":
+            raise ValueError("expected a single attestation path")
+        path = Path(args[1])
+        attestation = verified(path, attestation_sha)
+
+        # The CLI uses type=Path and later calls read_bytes(). Keep that second
+        # read bound to the verified bytes even if the temporary file changes.
+        class AttestationPath(type(path)):
+            def read_bytes(self):
+                if self != path:
+                    raise ValueError("unexpected attestation path")
+                return attestation
+
+        dispatch.Path = AttestationPath
+    dispatch.release_archive = lambda: (archive, release)
+    sys.argv = [dispatch.SCRIPT, action, *args]
+    dispatch.main()
+
+
+_DISPATCH_SCRIPT = inspect.getsource(_dispatch_runner) + "\n_dispatch_runner()"
+
+
+def _dispatch(action, snapshot, *args):
+    # Recheck after long waits, but always send the operation's original bytes.
+    current = _preflight()
+    fingerprint = snapshot.fingerprint()
+    _require(current.fingerprint() == fingerprint, "release pin changed before dispatch")
+    release, archive_sha, attestation_sha = fingerprint
+    with ExitStack() as files:
+        archive = files.enter_context(_dispatch_file(snapshot.archive_bytes))
+        if action == "--terminate-v2-and-import":
+            _require(args == ("--attestation", str(ATTESTATION)), "unexpected attestation arguments")
+            args = ("--attestation", files.enter_context(_dispatch_file(snapshot.attestation_raw)))
+        return _run([sys.executable, "-B", "-c", _DISPATCH_SCRIPT, archive, archive_sha, release,
+                     attestation_sha, action, *args])
 
 
 def _capture(prefix, proc):
@@ -224,14 +362,16 @@ def _verify_sync(expected_release):
 
 
 def verify_sync():
-    _, expected_release = _preflight()
+    expected_release = _preflight().expected_release
     _verify_sync(expected_release)
     return expected_release
 
 
-def sync_only():
-    _, expected_release = _preflight()
-    proc = _dispatch("--sync", expected_release)
+def sync_only(snapshot=None):
+    if snapshot is None:
+        snapshot = _preflight()
+    expected_release = snapshot.expected_release
+    proc = _dispatch("--sync", snapshot)
     proc.check_returncode()
     _check_pin(proc.stdout, expected_release)
     _save_atomic_once(OPS_DIR / "sync_receipt.txt", proc.stdout)
@@ -291,6 +431,19 @@ def _scheduler(*args):
 def _claims_error(text):
     import re
     return re.search(r"ERROR|rc\s*=\s*255|Broken\s+pipe", text, re.IGNORECASE)
+
+
+def _expected_claim_controllers():
+    """Use the same local configuration filter as the scheduler's claims command."""
+    original = sys.path.copy()
+    try:
+        sys.path.insert(0, str(SCHEDULER.parent))
+        import scheduler
+        configured = {node for node in scheduler.NODES if scheduler._ClaimManager.enabled_for(node)}
+    finally:
+        sys.path[:] = original
+    _require(set(EXPECTED_CLAIM_CONTROLLERS) <= configured, "missing configured claims controller")
+    return configured
 
 
 def _claims_command():
@@ -375,9 +528,10 @@ def _check_queue(attestation, status, claims, squeue, evidence, archived_show):
         task, _ = _show_json(archived_show(tid))
         _require(dispatch.encode(task) == dispatch.encode(old[tid]), f"archived task changed {tid}")
 
-    _require(bool(claims), "empty claims response")
+    _require(isinstance(claims, dict) and set(claims) == set(_expected_claim_controllers()),
+             "incomplete or unexpected claims controllers")
     for node, snapshot in claims.items():
-        _require(snapshot.get("ok") is True, f"claims unavailable for {node}")
+        _require(isinstance(snapshot, dict) and snapshot.get("ok") is True, f"claims unavailable for {node}")
         for key in ("claims", "intents"):
             _require(isinstance(snapshot.get(key), list), f"incomplete claims for {node}")
             for row in snapshot[key]:
@@ -446,9 +600,14 @@ def _historical_leases(attestation):
         task = tasks[tid]
         job = task.get("lease_slurm_job_id")
         _require(isinstance(job, str) and re.fullmatch("[1-9][0-9]*", job) and job not in leases
-                 and task["node"] == row["node"] and task["alive_pids"] == row["alive_pids"],
+                 and task["node"] == row["node"]
+                 and dispatch.encode(task["alive_pids"]) == dispatch.encode(row["alive_pids"]),
                  f"invalid historical lease for {tid}")
+        started, finished = task.get("started_at"), task.get("finished_at")
+        _require(_positive(started) and _positive(finished) and finished >= started,
+                 f"invalid historical clocks for {tid}")
         leases[job] = dict(task_id=tid, node=row["node"], alive_pids=row["alive_pids"],
+                           started_at=started, finished_at=finished,
                            start_file=f"{row['stage']}/start-{row['start']}.json")
     return leases
 
@@ -467,9 +626,15 @@ def _check_history(leases, starts, sacct):
         _require(job in leases and job not in seen, f"unexpected or duplicate sacct job {job}")
         _require(state in terminal or re.fullmatch(r"CANCELLED by [0-9]+", state),
                  f"unconfirmed historical job {job} state {state}")
-        _require(re.fullmatch(r"[0-9]+:[0-9]+", code) and "T" in end, f"incomplete sacct record {job}")
-        datetime.fromisoformat(end)
-        leases[job].update(state=state, exit_code=code, end=end)
+        _require(re.fullmatch(r"[0-9]+:[0-9]+", code)
+                 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", end),
+                 f"incomplete sacct record {job}")
+        end_ts = datetime.fromisoformat(end).replace(tzinfo=CLUSTER_TZ).timestamp()
+        lease = leases[job]
+        _require(end_ts >= math.floor(lease["started_at"])
+                 and end_ts >= math.floor(lease["finished_at"]) - 1
+                 and end_ts <= time.time() + 300, f"impossible sacct end for {job}")
+        lease.update(state=state, exit_code=code, end=end)
         seen.add(job)
     _require(seen == leases.keys(), "missing historical sacct jobs")
 
@@ -532,12 +697,12 @@ print(json.dumps(_historical_probe(sys.argv[1], sys.argv[2]), sort_keys=True))
     return directory
 
 
-def _verify_transfer(receipt, expected_release):
+def _verify_transfer(receipt, snapshot):
     # The CLI returns the voucher's raw hash and the manifest's internal signature.
     for key in ("termination_voucher_sha256", "import_manifest_sha256"):
         _require(isinstance(receipt.get(key), str) and re.fullmatch("[0-9a-f]{64}", receipt[key]),
                  f"invalid {key}")
-    pins = dict(child_release_sha256=expected_release, child_code_hash=EXPECTED_CODE_HASH)
+    pins = dict(child_release_sha256=snapshot.expected_release, child_code_hash=EXPECTED_CODE_HASH)
     expected = dict(pins, **AMOUNTS)
     _require(dispatch.encode({k: receipt.get(k) for k in expected}) == dispatch.encode(expected),
              "wrong child pins or transfer amounts")
@@ -545,7 +710,7 @@ def _verify_transfer(receipt, expected_release):
     _require(dispatch.digest(raw) == receipt["termination_voucher_sha256"], "voucher digest mismatch")
     voucher = suite._checked_record(raw)
     _require(raw == dispatch.encode(voucher) and dispatch.encode(voucher["process_clearance"]) ==
-             dispatch.encode(_object(_local(ATTESTATION))["process_clearance"]), "changed voucher evidence")
+             dispatch.encode(snapshot.attestation_obj["process_clearance"]), "changed voucher evidence")
     _require(dispatch.encode({k: voucher.get(k) for k in expected}) == dispatch.encode(expected),
              "voucher does not match transfer")
     dispatch._verify_v21_voucher(voucher)
@@ -556,17 +721,18 @@ def _verify_transfer(receipt, expected_release):
              and all(manifest.get(k) == v for k, v in pins.items()), "manifest does not match transfer")
 
 
-def transfer_only():
-    attestation, expected_release = _preflight()
-    _verify_sync(expected_release)
-    directory = _pretransfer_sidecheck(attestation)
+def transfer_only(snapshot=None):
+    if snapshot is None:
+        snapshot = _preflight()
+    _verify_sync(snapshot.expected_release)
+    directory = _pretransfer_sidecheck(snapshot.attestation_obj)
     before = _remote_tree()
     _save_atomic_once(OPS_DIR / "v2_tree_before.json", before)
     try:
-        proc = _dispatch("--terminate-v2-and-import", expected_release, "--attestation", str(ATTESTATION))
+        proc = _dispatch("--terminate-v2-and-import", snapshot, "--attestation", str(ATTESTATION))
         _capture(directory / "transfer", proc)
         proc.check_returncode()
-        _verify_transfer(_receipt(proc.stdout, printed=True), expected_release)
+        _verify_transfer(_receipt(proc.stdout, printed=True), snapshot)
     finally:
         after = _remote_tree()
         _save_atomic_once(OPS_DIR / "v2_tree_after.json", after)
@@ -636,7 +802,8 @@ def _check_files(files):
     _require("contradiction.failure" not in files, "contradictory final observations")
 
 
-def _submit(stage, expected_release):
+def _submit(stage, snapshot):
+    expected_release = snapshot.expected_release
     intent = OPS_DIR / f"{stage}_submit.intent.json"
     prior = [p for p in OPS_DIR.glob(f"{stage}_*") if not p.name.startswith(f"{stage}_halted_reason")]
     _require(not prior, f"prior submit intent or local evidence for {stage}")
@@ -644,11 +811,11 @@ def _submit(stage, expected_release):
     if stage == dispatch.RECOVERY_STAGE or _exists(OPS_DIR / "v2_tree_before.json"):
         _require(_local(OPS_DIR / "v2_tree_before.json") == _local(OPS_DIR / "v2_tree_after.json"),
                  "unresolved parent manifest difference")
-        _verify_transfer(_receipt(_local(receipt), printed=True), expected_release)
-    _require(_preflight()[1] == expected_release, "release pin changed before submit")
+        _verify_transfer(_receipt(_local(receipt), printed=True), snapshot)
+    _require(_preflight().fingerprint() == snapshot.fingerprint(), "release pin changed before submit")
     _save_atomic_once(intent, dispatch.encode(dict(stage=stage, release=expected_release,
                                                   created_at_ns=time.time_ns())))
-    proc = _dispatch("--submit", expected_release, "--stage", stage)
+    proc = _dispatch("--submit", snapshot, "--stage", stage)
     _capture(OPS_DIR / f"{stage}_submit", proc)
     proc.check_returncode()
     _check_files(_stage_files(stage))
@@ -708,17 +875,24 @@ def _poll(stage, ids, poll_sec, max_polls=None):
     return records
 
 
+def _read_start(root, plan, allocation, release_sha, tid):
+    start_raw = _remote_read(root / f"start-{allocation[0]}.json")
+    initial = _receipt(start_raw)
+    _require(set(initial) == {"start", "end", "workers", "cap_sec", "admission", "success",
+                              "node", "release_ok_sha256", "task_id"}
+             and all(type(initial[k]) is int for k in ("start", "end", "workers", "cap_sec"))
+             and initial["node"] in dispatch.NODES, f"invalid start for {tid}")
+    dispatch._check_shard_identity(initial, release_sha, tid)
+    dispatch._validate_start(initial, plan, allocation)
+    return initial, dispatch.digest(start_raw)
+
+
 def _identity(plan, sub, release_sha, allocation, tid, task, show_raw):
     stage, pin = plan["stage"], sub["admission"]
     a, b, workers, cap = allocation
     root = dispatch.LEDGER / stage
-    start_raw = _remote_read(root / f"start-{a}.json")
-    initial = _object(start_raw)
-    dispatch._check_shard_identity(initial, release_sha, tid)
-    dispatch._validate_start(initial, plan, allocation)
-    _require(all(type(initial[k]) is int for k in ("start", "end", "workers", "cap_sec"))
-             and initial["node"] in dispatch.NODES and task.get("node") == initial["node"],
-             f"invalid start or node for {tid}")
+    initial, start_sha = _read_start(root, plan, allocation, release_sha, tid)
+    _require(task.get("node") == initial["node"], f"invalid node for {tid}")
     _require(task.get("id") == tid and task.get("cwd") == str(dispatch.CODE), f"wrong id or cwd for {tid}")
     left, right, cores = (task.get(k) for k in ("cpu_parallel_start", "cpu_parallel_end", "cpu_cores"))
     total = plan["total"]
@@ -730,7 +904,8 @@ def _identity(plan, sub, release_sha, allocation, tid, task, show_raw):
     _require(task.get("signature") == f"KG_op/BMP/or_upgrade_v2_1/{stage}/{left}-{right}",
              f"wrong signature for {tid}")
     wait, mirror = task.get("wait_for_files"), _mirror(stage, pin)
-    _require(wait in ([str(root / "release.ok")], [str(mirror)]), f"wrong wait file for {tid}")
+    expected_wait = [str(root / "release.ok")] if dispatch.LEDGER.is_dir() else [str(mirror)]
+    _require(wait == expected_wait, f"wrong wait file for {tid}")
     if wait == [str(mirror)]:
         _require(_local(mirror) == dispatch.encode(sub), f"wrong mirror for {tid}")
     _require(isinstance(task.get("cmd"), str), f"missing cmd for {tid}")
@@ -740,11 +915,10 @@ def _identity(plan, sub, release_sha, allocation, tid, task, show_raw):
     template = batch[batch.index("--cmd-template") + 1]
     expected = (template.replace("{start}", str(left)).replace("{end}", str(right))
                 .replace("{workers}", str(cores)))
-    _require(shlex.split(task["cmd"]) == shlex.split(expected), f"wrong shard command for {tid}")
+    _require(task["cmd"] == expected, f"wrong shard command for {tid}")
     return dict(task_id=tid, start=a, end=b, workers=workers, cap_sec=cap, node=initial["node"],
                 slot_start=left, slot_end=right, admission=pin, release_ok_sha256=release_sha,
-                start_sha256=dispatch.digest(start_raw),
-                show_sha256=dispatch.digest(show_raw))
+                start_sha256=start_sha, show_sha256=dispatch.digest(show_raw))
 
 
 class Halt(RuntimeError):
@@ -797,8 +971,36 @@ def _stored(plan, raw, expected=None):
     return rows
 
 
-def _verify_settlement(stage, plan, release_sha, expected=None):
+def _replay_spend(root, plan, sub, release_sha, rows):
+    """Apply the frozen _charges rules to read-only remote receipts."""
+    stage_charge = items = 0
+    for tid, allocation in zip(sub["task_ids"], plan["allocations"], strict=True):
+        a, b, workers, cap = allocation
+        initial, _ = _read_start(root, plan, allocation, release_sha, tid)
+        done = _receipt(_remote_read(root / f"done-{a}.json"))
+        settled = _receipt(_remote_read(root / f"settled-{a}.json"))
+        for receipt, times in ((done, ("reaped_sec", "reaped_wall_sec")),
+                               (settled, ("reaped_sec", "reaped_wall_sec", "settled_wall_sec", "wall_sec"))):
+            dispatch._check_shard_identity(receipt, release_sha, tid)
+            _require(set(receipt) == set(initial).union(times) and receipt["success"] is True
+                     and all(type(receipt[k]) is int for k in ("start", "end", "workers", "cap_sec"))
+                     and all(_positive(receipt[k]) for k in times), f"invalid shard receipt for {tid}")
+        wall = dispatch._validated_wall(initial, done, settled)
+        observed = rows[str(a)]["observed_wall_sec"]
+        _require(observed <= cap, f"observed wall exceeds cap for {tid}")
+        stage_charge += workers * math.ceil(max(wall, observed))
+        items += b - a
+    _require(items == plan["total"], "incomplete settled batch")
+    return dispatch.check_budget_invariant(plan["spent_sec"] + stage_charge, 0, 0)
+
+
+def _verify_settlement(stage, plan, sub, release_sha, expected=None):
     root = dispatch.LEDGER / stage
+    allowed = {"admission.json", "release.ok", "observed-wall.json", "settlement.json"}
+    allowed.update(f"{kind}-{a}.json" for a, *_ in plan["allocations"]
+                   for kind in ("start", "done", "settled"))
+    files = _stage_files(stage, total=plan["total"])
+    _require(files == allowed, "incomplete or unexpected settled ledger files")
     logical = dispatch.STAGES[1] if stage == dispatch.RECOVERY_STAGE else stage
     raw = _remote_read(root / "settlement.json")
     record = _object(raw)
@@ -811,6 +1013,7 @@ def _verify_settlement(stage, plan, release_sha, expected=None):
              and all(r["final"] and r["exit_code"] == 0 for r in rows.values()),
              "unconfirmed settled observations")
     n, spent = record["n_target"], record["spent_sec"]
+    _require(_replay_spend(root, plan, sub, release_sha, rows) == spent, "settled shard spend mismatch")
     _require(type(n) is int and n in (0, 32, 48) and (stage == SEAL or n == plan["n_target"])
              and type(spent) is int and plan["spent_sec"] <= spent <= dispatch.BUDGET_SEC
              and type(seal["spent_sec"]) is int and seal["spent_sec"] == spent
@@ -823,14 +1026,15 @@ def _verify_settlement(stage, plan, release_sha, expected=None):
     if stage == dispatch.RECOVERY_STAGE:
         physical["logical_stage"] = logical
     _require(dispatch.encode(physical) == raw, "physical settlement or logical seal digest mismatch")
+    _require(_stage_files(stage, total=plan["total"]) == files, "ledger changed during settlement replay")
     return seal, {"settlement.json": raw, "observed-wall.json": observed, f"{logical}.json": sealed}
 
 
 def archive_stage2_seal():
-    _, expected_release = _preflight()
+    expected_release = _preflight().expected_release
     _check_files(_stage_files(SEAL))
-    plan, _, release_sha = _release(SEAL, expected_release)
-    seal, files = _verify_settlement(SEAL, plan, release_sha)
+    plan, sub, release_sha = _release(SEAL, expected_release)
+    seal, files = _verify_settlement(SEAL, plan, sub, release_sha)
     files["admission.json"] = dispatch.encode(plan)
     directory = OPS_DIR / "stage2_seal_telemetry"
     for name, data in files.items():
@@ -861,7 +1065,7 @@ def archive_stage2_seal():
     return n
 
 
-def _finish(stage, plan, observations, by_start):
+def _finish(stage, plan, observations, by_start, snapshot):
     root = dispatch.LEDGER / stage
     failed = any(r["exit_code"] != 0 for r in observations.values())
     # An early terminal task may have been revised while its siblings ran.
@@ -883,9 +1087,15 @@ def _finish(stage, plan, observations, by_start):
         if failed and prior.keys() == observations.keys() and all(r["final"] for r in prior.values()):
             raise Halt("verified_nonzero_exit", already_recorded=True)
     _save_atomic_once(OPS_DIR / f"{stage}_observed_wall.json", dispatch.encode(observations))
-    proc = _dispatch("--finish", plan["release"], "--stage", stage, "--observed-wall-sec",
+    attempts = OPS_DIR / f"{stage}_finish_attempts"
+    attempt_dir = attempts / f"attempt_{time.time_ns()}"
+    try:
+        attempt_dir.mkdir(parents=True)
+    except FileExistsError:
+        attempt_dir = Path(tempfile.mkdtemp(dir=attempts, prefix=attempt_dir.name + "_"))
+    proc = _dispatch("--finish", snapshot, "--stage", stage, "--observed-wall-sec",
                      dispatch.encode(observations).decode())
-    _capture(OPS_DIR / f"{stage}_finish", proc)
+    _capture(attempt_dir / "finish", proc)
     if failed:
         if proc.returncode == 0 or "settlement.json" in _stage_files(stage):
             raise Halt("fatal_failed_batch_accepted", finish_returncode=proc.returncode)
@@ -898,14 +1108,15 @@ def _finish(stage, plan, observations, by_start):
 
 
 def _run_stage(stage, poll_sec, max_polls=None):
-    _, expected_release = _preflight()
+    snapshot = _preflight()
+    expected_release = snapshot.expected_release
     files = _stage_files(stage)
     if files is not None:
         _check_files(files)
     if stage in dispatch.STAGES[4:]:
         if archive_stage2_seal() == 0:
             raise Halt("target_gate_zero")
-    batch = _submit(stage, expected_release) if files is None else _release(stage, expected_release)
+    batch = _submit(stage, snapshot) if files is None else _release(stage, expected_release)
     plan, sub, release_sha = batch
     observations = stdout = None
     if files is None or "settlement.json" not in files:
@@ -925,9 +1136,9 @@ def _run_stage(stage, poll_sec, max_polls=None):
             for start, shard in by_start.items():
                 tid = shard["task_id"]
                 observations[start] = _observation(tid, tasks[tid][0])
-            stdout = _finish(stage, plan, observations, by_start)
+            stdout = _finish(stage, plan, observations, by_start, snapshot)
 
-    _, records = _verify_settlement(stage, plan, release_sha, observations)
+    _, records = _verify_settlement(stage, plan, sub, release_sha, observations)
     raw = records["settlement.json"]
     _require(stdout is None or stdout == raw, "finish stdout differs from physical settlement")
     _save_atomic_once(OPS_DIR / f"{stage}_settlement.json", raw)
@@ -969,12 +1180,15 @@ def main(argv=None):
         return
     with _ops_lock():
         if args.action == "pretransfer-sidecheck":
-            attestation, _ = _preflight()
-            directory = _pretransfer_sidecheck(attestation)
+            directory = _pretransfer_sidecheck(_preflight().attestation_obj)
             print(directory / "pretransfer_sidecheck.json")
-        if args.action in ("sync-only", "sync-and-transfer"):
+        if args.action == "sync-and-transfer":
+            snapshot = _preflight()
+            sync_only(snapshot=snapshot)
+            transfer_only(snapshot=snapshot)
+        if args.action == "sync-only":
             sync_only()
-        if args.action in ("transfer-only", "sync-and-transfer"):
+        if args.action == "transfer-only":
             transfer_only()
         if args.action == "run-stage":
             run_stage(args.stage, args.poll_sec, args.max_polls)
