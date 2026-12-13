@@ -98,8 +98,21 @@ def check_pins():
     return checks
 
 
+def remote_destination(doc, link):
+    # get_links() can return (0, 0) for GoToR even when /D has explicit coordinates.
+    obj = doc.xref_object(link["xref"])
+    match = re.search(r"/D\s*\[\s*(\d+)\s*/XYZ\s+(\S+)\s+(\S+)\s+\S+\s*\]", obj)
+    require(match and int(match[1]) == link["page"], ("Invalid remote /D", link))
+    return fitz.Point(float(match[2]), float(match[3]))
+
+
 def links(page):
-    return [{k: v for k, v in x.items() if k not in ("xref", "id")} for x in page.get_links()]
+    result = []
+    for link in page.get_links():
+        if link["kind"] == fitz.LINK_GOTOR:
+            link["to"] = remote_destination(page.parent, link)
+        result.append({k: v for k, v in link.items() if k not in ("xref", "id")})
+    return result
 
 
 def pdf_differences(ref_file, rebuilt_file):
@@ -157,22 +170,33 @@ def check_pdf(run):
                     source_page = full[i * starts[0] + page.number]
                     require(text == source_page.get_text() and "??" not in text, (name, page.number))
                     require(not STRICT_LEAK_RE.search(text), (name, page.number, "review identifiers"))
-                    links = page.get_links()
-                    require(len(links) == len(source_page.get_links()), "Missing links")
-                    for link in links:
+                    for link, original in zip(page.get_links(), source_page.get_links(), strict=True):
+                        require(link["from"] == original["from"], ("Link rectangle", name, page.number, link))
                         kind = link["kind"]
                         if kind == fitz.LINK_URI:
                             counts["uri"] += 1
-                            require(link["uri"].startswith("https://"), link)
+                            require(original["kind"] == kind and link["uri"] == original["uri"]
+                                    and link["uri"].startswith("https://"), link)
                         else:
                             target = 1 - i if kind == fitz.LINK_GOTOR else i
                             require(kind in (fitz.LINK_GOTO, fitz.LINK_GOTOR) and
                                     0 <= link["page"] < lengths[target], link)
+                            dest = link["page"] + target * starts[0]
+                            require(original["kind"] in (fitz.LINK_NAMED, fitz.LINK_GOTO)
+                                    and original["page"] == dest, ("Wrong target page", name, link, original))
+                            expected = original.get("to", fitz.Point(0, 0))
+                            if original["kind"] == fitz.LINK_GOTO:
+                                expected = expected * ~full[dest].transformation_matrix
                             if kind == fitz.LINK_GOTOR:
                                 require(link["file"] == names[1-i], link)
+                                actual = remote_destination(doc, link)
                                 counts["companion_file"] += 1
                             else:
+                                actual = link["to"] * ~doc[link["page"]].transformation_matrix
                                 counts["internal"] += 1
+                            tolerance = 0.01 if kind == fitz.LINK_GOTOR else 0.1
+                            require(all(abs(a - b) <= tolerance for a, b in zip(actual, expected)),
+                                    ("Wrong /XYZ", name, page.number + 1, link["xref"], actual, expected))
                 require(all(1 <= page <= lengths[i] for _, _, page in doc.get_toc()), name)
                 results[name] = dict(pages=len(doc), links=counts, bookmarks=len(doc.get_toc()))
     return results

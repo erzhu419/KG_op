@@ -34,7 +34,8 @@ def allowed(key):
     return (key in ROOT_FILES or key in CONTROLLED_TRUTH_FILES or key in FIGURES or
             (Path(key).is_relative_to(PAPER) and
              (key.endswith(".tex") or key in {str(PAPER / "build_u4_tables_and_figures.py"),
-                                              str(PAPER / "build_decision_comparisons.py")})))
+                                              str(PAPER / "build_decision_comparisons.py"),
+                                              str(PAPER / "split_review_pdf.py")})))
 
 
 def require(condition, message):
