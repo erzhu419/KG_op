@@ -291,7 +291,10 @@ def _read_receipt(folder, key, arm, sha, expected):
     inventory = _inventory(folder)
     check(digest(raw) == row['inventory'] and read(raw) == inventory,
           'changed inventory at ' + name)
-    if 'proof_sha256' in row:
+    if arm in PROOF_ARMS and row['result']['outcome'] is not None:
+        check(fingerprint(row.get('proof_sha256')) and row['proof_sha256'] == inventory.get(PROOF_FILE),
+              'changed or missing proof_sha256 at ' + name)
+    elif 'proof_sha256' in row:
         check(row['proof_sha256'] == inventory.get(PROOF_FILE), 'changed proof at ' + name)
     observed = _observation(folder, key, arm, sha, row['timing'])
     if row['timing'] is None:
@@ -323,7 +326,8 @@ def _proof_matches(report, row, expected, name, arm, key, sha):
             and report.get('receipt_sha256') == digest(encode(row))
             and report.get('inventory_sha256') == row['inventory']
             and fingerprint(report.get('proof_sha256'))
-            and ('proof_sha256' not in row or report['proof_sha256'] == row['proof_sha256']))
+            and fingerprint(row.get('proof_sha256'))
+            and report['proof_sha256'] == row['proof_sha256'])
 
 
 def verify_proofs(manifest_path, input_root, arms=PROOF_ARMS):

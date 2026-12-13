@@ -300,8 +300,18 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(out['best_score'], optimum)
                 self.assertIs(out['certified_closed'], out['certified_upper'] == optimum)
 
+    @staticmethod
+    def _load_native():
+        root = Path(__file__).resolve().parents[1]
+        sys.path[:0] = [str(root / 'products'), str(root / 'ordered')]
+        try:
+            from products import native
+            return native
+        finally:
+            del sys.path[:2]
+
     def test_native_incomplete_near_deadline_never_counts_as_timelimit(self):
-        from products import native
+        native = self._load_native()
 
         data = list(_instances())[3]
         bits, score = warm(*data)
@@ -317,7 +327,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual((tuple(out['best_bits']), out['best_score']), (bits, score))
 
     def test_native_timelimit_requires_normal_return_with_flower(self):
-        from products import native
+        native = self._load_native()
 
         data = list(_instances())[3]
         bits, score = warm(*data)
@@ -442,6 +452,17 @@ class ReconciliationTests(unittest.TestCase):
                     dict(incumbent_score=99), dict(certified_closed=False), dict(error='bad')]:
             with self.subTest(change=bad), patch.dict(proof, bad):
                 self.assertFalse(self.report()['gate']['A']['passed'])
+        # Legacy receipt missing proof_sha256 must also fail closed.
+        slot0 = self.slot[0, 'C11']
+        saved = self.receipts[slot0].pop('proof_sha256')
+        try:
+            self.proofs[slot0] = dict(self.proofs[slot0],
+                                      receipt_sha256=harness.digest(harness.encode(self.receipts[slot0])),
+                                      proof_sha256='f'*64)
+            self.assertFalse(self.report()['gate']['A']['passed'])
+        finally:
+            self.receipts[slot0]['proof_sha256'] = saved
+            self.proofs[slot0] = _report_for(self.receipts[slot0], self.keys[0])
         self.set_upper(1, 'C11', 101)
         gate = self.report()['gate']
         self.assertFalse(gate['A']['passed'])
