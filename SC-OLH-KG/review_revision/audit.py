@@ -11,7 +11,7 @@ import fitz
 
 import layout_env
 
-from build import BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, allowed, digest, require
+from build import BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, CONTROLLED_TRUTH_FILES, allowed, digest, require
 
 sys.path.insert(0, str(REPO / PAPER))
 from export_review_supplement import STRICT_LEAK_RE
@@ -21,10 +21,11 @@ def check_zip(path):
     require(digest(BASE) == PIN, "Original release changed")
     with ZipFile(BASE) as base, ZipFile(path) as z:
         names = z.namelist()
-        require(len(names) == len(set(names)) == 824, "Duplicate or missing files")
+        require(len(names) == len(set(names)) == 828, "Duplicate or missing files")
         meta = json.loads(z.read(MANIFEST))
         require({row["relpath"] for row in meta["files"]} == set(names) - {MANIFEST}, "Manifest keys")
-        require(set(names) == set(base.namelist()) | set(ROOT_FILES), "Unexpected membership")
+        require(set(names) == set(base.namelist()) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES),
+                "Unexpected membership")
         for field in ("experiment_execution_sha256", "review_supplement_python_sha256"):
             require(meta[field] == json.loads(base.read(MANIFEST))[field], field)
         changed = []
@@ -58,6 +59,8 @@ def check_numbers(run):
     results = json.loads((run / "replay.json").read_bytes())
     archive = json.loads((run / "archive.json").read_bytes())
     decisions = json.loads((run / "decisions.json").read_bytes())
+    controlled_truth = json.loads((run / "controlled_truth.json").read_bytes())
+    require(controlled_truth.get("status") == "PASS", "Controlled truth verification")
     require(decisions.get("status") == "PASS", "Decision receipts")
     require(results.get("status") == archive.get("status") == "PASS", "Offline replay status")
     require(archive["n_tasks"] == 86 and archive["streams_per_arm"] == 172, "Archive panel")
@@ -69,8 +72,8 @@ def check_numbers(run):
     diffs = list(delta(json.loads((orig / b2).read_bytes()),
                        json.loads((run / "plan_b" / b2).read_bytes())))
     require(len(diffs) <= 5, "More than five rounded fields")
-    return dict(**results, decisions=decisions, b2_rounding=diffs, archive_tasks=archive["n_tasks"],
-                archive_streams_per_arm=archive["streams_per_arm"])
+    return dict(**results, decisions=decisions, controlled_truth=controlled_truth, b2_rounding=diffs,
+                archive_tasks=archive["n_tasks"], archive_streams_per_arm=archive["streams_per_arm"])
 
 
 def check_assets(run):

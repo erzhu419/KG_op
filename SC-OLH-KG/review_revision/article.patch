@@ -173,16 +173,77 @@
      ]
      for fam in fams:
          lines.append(r"\midrule")
-@@ -527,7 +527,7 @@
+@@ -519,15 +519,37 @@
+
+
+
+-def build_table_metaprior_decomposition(mp_opsd: dict[str, Any], mp_prop: dict[str, Any]) -> str:
++def _supplemental_cells(contrast: dict[str, Any]) -> tuple[str, str, str, str]:
++    lo, hi = contrast["ci95"]
++    return (
++        rf"${contrast['mean']:+.4f}\,[{lo:+.4f},{hi:+.4f}]$",
++        "/".join(map(str, contrast["right_wins_losses_ties"])),
++        _fmt_p(contrast["p_two_sided"]),
++        f"${contrast['p_holm_4']:.3f}$",
++    )
++
++
++def build_table_metaprior_decomposition(
++    mp_opsd: dict[str, Any], mp_prop: dict[str, Any], controlled_truth: dict[str, Any] | None = None,
++) -> str:
+     fams = ("Inventory_CrossHorizon", "Queueing_CrossHorizon", "OPSD_EuroGrid", "Traffic_Ingolstadt")
+     arms = ("ColdPsi-TargetGP-ECKG", "ColdInit-SourceBasisWeak-ECKG", "ColdInit-MetaPrior-SURE-ECKG", "GP-FTA-ECKG")
+     contrasts = ("pure_metaprior_vs_cold_psi", "coef_coupling_vs_basis_weak", "warmstart_increment_over_cold_metaprior")
+     models = ("TargetGP-RawPsi", "MetaPrior-Scrambled", "MetaPrior-DiagSURE", "MetaPrior-FullSURE")
++    supplement = ""
++    if controlled_truth is not None:
++        cold = controlled_truth["arms"][arms[2]]
++        streams = cold["online"]["streams"]
++        supplement = (
++            f" Panel~C reports intervention minus Cold prior over 86 tasks ({streams} streams per arm). "
++            f"Positive values favor the full Cold prior, which certified {cold['certified']}/{streams} streams. "
++            "The four domain columns give descriptive differences in native units."
++        )
      lines = [
          r"\begin{table}[htbp]\centering\scriptsize",
          r"\renewcommand{\arraystretch}{0.86}",
 -        r"\caption{Deployed cost and held-out policy ranks after eight observations. Panel~A compares the target GP, shared basis with weak coefficients, archive prior with cold initialization, and full warm configuration. Positive differences favor the subtracted configuration. The first two contrasts use Holm adjustment, the third an unadjusted test. Panel~B reports Spearman rank correlations and perturbation sizes.}\label{tab:metaprior_decomp}",
-+        r"\caption{Operating costs (Panel~A) and prediction after eight initial policies (Panel~B). In Panel~A the first three configurations use cold initialization. Weak uses the archive basis and scaling with weak coefficient priors. The cold archive fit also changes the residual model. Warm adds balanced initialization, adaptive source proposals and source variance information. Positive differences favor the subtracted configuration. Within each domain Holm adjusts the two contrasts against the cold prior. Cold minus warm reports raw $p$. Panel~B gives held-out Spearman correlations and perturbation sizes.}\label{tab:metaprior_decomp}",
++        r"\caption{Operating costs (Panel~A) and prediction after eight initial policies (Panel~B). In Panel~A the first three configurations use cold initialization. Weak uses the archive basis and scaling with weak coefficient priors. The cold archive fit also changes the residual model. Warm adds balanced initialization, adaptive source proposals and source variance information. Positive differences favor the subtracted configuration. Within each domain Holm adjusts the two contrasts against the cold prior. Cold minus warm reports raw $p$. Panel~B gives held-out Spearman correlations and perturbation sizes."
++        + supplement + r"}\label{tab:metaprior_decomp}",
          r"\setlength{\tabcolsep}{3.8pt}",
          r"\begin{tabular}{lrrrrrrr}\toprule",
          r"\multicolumn{8}{l}{\textbf{A. Operating loss and task-paired contrasts}} \\",
-@@ -588,7 +588,7 @@
+@@ -559,8 +581,28 @@
+         r"Domain & Raw & Scrambled & Diagonal & Full & $\psi$ RMS & Objective RMS & Constraint RMS \\",
+         r"\midrule",
+         *prediction_rows,
+-        r"\bottomrule\end{tabular}\end{table}",
++        r"\bottomrule\end{tabular}" + (r"\par\smallskip" if controlled_truth is not None else r"\end{table}"),
+     ])
++    if controlled_truth is not None:
++        labels = {
++            "Unary36": "Unary dictionary", "NoWhitening": "No whitening",
++            "NoPruning": "No pruning", "NoLowpass": "No low-pass",
++        }
++        by_pair = {(c["left"], c["right"]): c for c in controlled_truth["structure"]["contrasts"]}
++        lines.extend([
++            r"\resizebox{\textwidth}{!}{%",
++            r"\begin{tabular}{@{}lrrrrrrrrr@{}}\toprule",
++            r"\multicolumn{10}{@{}l}{\textbf{Panel C: Supplemental cold-archive structural ablations ($n=86$ tasks, separate Holm-4 family)}} \\",
++            r"Intervention $-$ Cold prior & Pooled SD [95\% CI] & Full W/L/T & Raw $p$ & Holm $p$ & Cert. & Inv. & Staf. & Grid & Traf. \\",
++            r"\midrule",
++        ])
++        for key, label in labels.items():
++            contrast = by_pair[key, arms[2]]
++            arm = controlled_truth["arms"][key]
++            cells = [label, *_supplemental_cells(contrast), f"{arm['certified']}/{arm['online']['streams']}"]
++            cells.extend(f"${contrast['descriptive_native'][fam]['mean']:+.4f}$" for fam in fams)
++            lines.append(" & ".join(cells) + r" \\")
++        lines.extend([r"\bottomrule\end{tabular}%", r"}", r"\end{table}"])
+     return "\n".join(lines) + "\n"
+
+
+@@ -588,7 +630,7 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -191,7 +252,61 @@
          r"\scriptsize",
          r"\renewcommand{\arraystretch}{0.88}",
          r"\setlength{\tabcolsep}{1.7pt}",
-@@ -780,9 +780,9 @@
+@@ -754,8 +796,33 @@
+     return "\n".join(lines) + "\n"
+
+
+-def build_table_plan_b_facsize_diagnostics(plan_b2: dict[str, Any]) -> str:
+-    """Build FACSIZE-Ext 5-arm attribution, backbone, and stall-telemetry table (native units)."""
++def _facsize_fallback_row(arm: dict[str, Any], backbone: str) -> str:
++    online, steps = arm["online"], arm["steps"]
++    n = online["streams"]
++    mean = arm["mean_native_cost"]
++    closure = (2.7980 - mean) / (2.7980 - 2.3324) * 100
++    return (
++        f"Single-slot KG + shared fallback ({backbone})" r"$^{\ddagger}$"
++        rf" & ${mean:.4f}$ & {closure:.1f}\% & {online['verification']/n:.1f} & {arm['certified']}/{n}"
++        f" & --- & --- & {steps['small_score']/n:.2f} / {steps['fallback']/n:.2f}"
++        f" & {online['summed_online_seconds']/n:.1f}" r" \\"
++    )
++
++
++def _facsize_contrast_row(label: str, diff: str, wlt: str, raw: str, holm: str, *, bold: bool = False) -> str:
++    if bold:
++        label, wlt = rf"\textbf{{{label}}}", rf"\textbf{{{wlt}}}"
++        diff, raw, holm = (rf"$\mathbf{{{v.strip('$')}}}$" for v in (diff, raw, holm))
++    return (
++        rf"\multicolumn{{3}}{{@{{}}l}}{{{label}}} & \multicolumn{{2}}{{c}}{{{diff}}} & "
++        rf"\multicolumn{{2}}{{c}}{{{wlt}}} & {raw} & {holm} \\"
++    )
++
++
++def build_table_plan_b_facsize_diagnostics(
++    plan_b2: dict[str, Any], controlled_truth: dict[str, Any] | None = None,
++) -> str:
++    """Build the FACSIZE-Ext attribution, backbone, and stall-telemetry table (native units)."""
+     arms_d = plan_b2["arms"]
+     tel_d = plan_b2["stall_and_fallback_telemetry"]
+     c_vs = plan_b2["contrasts_vs_cascade_kg"]
+@@ -775,14 +842,28 @@
+     w_adm = tel_d["CascadeKG-Trace"]["mean_voi_admit"]
+     c_ref = tel_d["CascadeKG-ColdTarget"]["mean_voi_refine"]
+     c_adm = tel_d["CascadeKG-ColdTarget"]["mean_voi_admit"]
++    supplement = ""
++    fallback_rows = {}
++    if controlled_truth is not None:
++        supplement = (
++            r" The $^{\ddagger}$ arms share Cascade KG's fallback. The compact release omits their stream-level SE, "
++            r"SQ and Step-59 records. Their wall times include separate stage overheads. "
++            r"Panel~C uses a separate Holm-4 family. Eight-decimal CSV costs leave results unchanged at the reported precision."
++        )
++        facility = controlled_truth["domains"]["FACSIZE-Ext"]
++        for suffix, backbone in (("Trace", "warm"), ("ColdTarget", "cold target-only")):
++            fallback_rows[f"SingleSlotKG-{suffix}"] = _facsize_fallback_row(
++                facility[f"SingleSharedFallback-{suffix}"], backbone,
++            )
+
+     lines = [
          r"\begin{table}[!htbp]",
          r"\centering",
          (
@@ -199,11 +314,12 @@
 +            r"\caption{\texttt{FACSIZE-Ext} search implementations on 24 paired networks (48 streams). Each uses 136 search calls and three-slot verification. Warm and cold differ in prior, initialization, proposals and variance modeling. Closure measures the fraction of the gap from the status quo ($2.7980$) to Ref-400 ($2.3324$) closed. Rows marked $^{\dagger}$ lack step records. SQ counts status-quo queries. Step 59 counts evaluated policies with $a_0\ge .55$ before the last query. Small counts steps with maximum score $\le10^{-14}$. Single-slot KG takes the first maximum on ties and never reranks. At this threshold Cascade KG reranks the full pool ($10.90/60$ steps in each configuration) using $10^{-9}$ times the screen score plus $10^{-11}$ times the single-slot score, zeroing scores for revisits with zero innovation. Mean refinement and admission scores are "
              f"${w_ref:.4f}/{w_adm:.4f}$ (warm) and ${c_ref:.4f}/{c_adm:.4f}$ (cold). "
 -            r"Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the first-listed arm; for the interaction row, $10/14/0$ means $10$ tasks with a larger warm-backbone multi-slot gap and $14$ with a larger cold-backbone gap), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}"
-+            r"Panel~B gives paired installation costs and pointwise intervals. Interaction counts compare larger warm and larger cold gaps. Holm adjusts four tests against warm Cascade KG (tightened marginal, warm single-slot and both cold KG methods). Table~\ref*{tab:frontier_oracle}B uses a separate five-test family.}\label{tab:facsize_diagnostics}"
++            r"Panel~B gives paired installation costs and pointwise intervals. Interaction counts compare larger warm and larger cold gaps. Holm adjusts four tests against warm Cascade KG (tightened marginal, warm single-slot and both cold KG methods). Table~\ref*{tab:frontier_oracle}B uses a separate five-test family."
++            + supplement + r"}\label{tab:facsize_diagnostics}"
          ),
          r"\scriptsize",
          r"\renewcommand{\arraystretch}{0.88}",
-@@ -792,7 +792,7 @@
+@@ -792,7 +873,7 @@
          r"\toprule",
          r"\multicolumn{9}{@{}l}{\textbf{Panel A: Closed-Loop Performance and Search Diagnostics (Shared Three-Slot Verifier, $24$ Networks / $48$ Streams)}} \\",
          r"\textbf{Procedure (Backbone)} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$ (Mean $\pm$ SE)} & \textbf{Ref-400} & \textbf{Verif.} & \textbf{Cert.} & \textbf{SQ} & \textbf{Step-59} & \textbf{Small /} & \textbf{Wall} \\",
@@ -212,7 +328,25 @@
          r"\midrule",
      ]
      for key, label, has_tel in row_specs:
-@@ -827,9 +827,9 @@
+@@ -815,11 +896,16 @@
+         else:
+             sq_s, el_s, st_s = "---", "---", "---"
+         lines.append(f"{label} & {l_str} & {rr} & {vc} & {cert} & {sq_s} & {el_s} & {st_s} & {wall} \\\\")
++        if key in fallback_rows:
++            lines.append(fallback_rows[key])
+
++    contrast_header = (
++        r"\multicolumn{3}{@{}l}{\textbf{Paired Contrast (Arm $-$ Comparator)}} & \multicolumn{2}{c}{\textbf{Mean Diff [95\% CI]}} & \multicolumn{2}{c}{\textbf{Comp./Arm/Tie}} & \textbf{Raw $p$} & \textbf{Holm $p$} \\"
++    )
+     lines.extend([
+         r"\midrule",
+         r"\multicolumn{9}{@{}l}{\textbf{Panel B: Task-Paired Native-Cost Contrasts ($n=24$ Networks, $\mathrm{df}=23$; Positive Favors Subtracted Comparator)}} \\",
+-        r"\multicolumn{3}{@{}l}{\textbf{Paired Contrast (Arm $-$ Comparator)}} & \multicolumn{2}{c}{\textbf{Mean Diff [95\% CI]}} & \multicolumn{2}{c}{\textbf{Comp./Arm/Tie}} & \textbf{Raw $p$} & \textbf{Holm $p$} \\",
++        contrast_header,
+         r"\midrule",
+     ])
+     contrast_rows = [
+@@ -827,9 +913,9 @@
          (r"Nominal marginal ($\alpha\!=\!0.05$) $-$ Tightened marginal", c_fac["marginal_minus_tightened_p50"]["native"], False),
          (r"Warm Single-slot KG $-$ Warm Cascade KG", c_vs["SingleSlotKG-Trace"]["native"], True),
          (r"Cold Single-slot KG $-$ Cold Cascade KG", c_fac["cold_singleslot_minus_cold_cascade"]["native"], False),
@@ -225,7 +359,35 @@
          (r"Cold Single-slot KG $-$ CA-TS", c_fac["cold_singleslot_minus_ca_ts"]["native"], False),
          (r"Cold Cascade KG $-$ CA-TS", c_fac["cold_cascade_minus_ca_ts"]["native"], False),
      ]
-@@ -861,13 +861,13 @@
+@@ -838,9 +924,24 @@
+         wlt_s = f"{st['wins']}/{st['losses']}/{st['ties']}"
+         rp_s = _fmt_p(st["p_two_sided"])
+         hp_s = _fmt_p(st["p_holm_4planb"]) if (show_holm and "p_holm_4planb" in st) else "---"
+-        lines.append(
+-            rf"\multicolumn{{3}}{{@{{}}l}}{{{lbl}}} & \multicolumn{{2}}{{c}}{{{diff_s}}} & \multicolumn{{2}}{{c}}{{{wlt_s}}} & {rp_s} & {hp_s} \\"
+-        )
++        lines.append(_facsize_contrast_row(lbl, diff_s, wlt_s, rp_s, hp_s))
++    if controlled_truth is not None:
++        lines.extend([
++            r"\midrule",
++            r"\multicolumn{9}{@{}l}{\textbf{Panel C: Supplemental Shared-Fallback Decomposition ($n=24$ Networks, $\mathrm{df}=23$; Separate Holm-4 Family)}} \\",
++            contrast_header,
++            r"\midrule",
++        ])
++        by_pair = {(c["left"], c["right"]): c for c in controlled_truth["facsize"]["contrasts"]}
++        for suffix, backbone in (("Trace", "Warm"), ("ColdTarget", "Cold")):
++            for left, right, label in (
++                ("SingleSlotKG", "SingleSharedFallback", "Single-slot KG $-$ Shared fallback"),
++                ("SingleSharedFallback", "CascadeKG", "Shared fallback $-$ Cascade KG"),
++            ):
++                contrast = by_pair[f"{left}-{suffix}", f"{right}-{suffix}"]
++                lines.append(_facsize_contrast_row(
++                    f"{backbone} {label}", *_supplemental_cells(contrast), bold=contrast["p_holm_4"] < 0.05,
++                ))
+     lines.extend([r"\bottomrule", r"\end{tabular}%", r"}", r"\end{table}"])
+     return "\n".join(lines) + "\n"
+
+@@ -861,13 +962,13 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -241,7 +403,7 @@
          r"\textbf{Domain} & \textbf{Variant} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$} & \textbf{Calls (Ver.)} & \textbf{Cert.} & \textbf{Unvis.\ S0} & \textbf{$\Delta\mathcal{L}_{\mathrm{SQ}}$ [95\% CI]} & \textbf{W/L/T} & \textbf{Raw/Holm $p$} \\",
      ]
      for fam_i, fam in enumerate(fams):
-@@ -925,8 +925,8 @@
+@@ -925,8 +1026,8 @@
          r"\resizebox{\textwidth}{!}{%",
          r"\begin{tabular}{llccccccc}",
          r"\toprule",
@@ -252,7 +414,7 @@
          r" & & & \textbf{Ver.} & & \textbf{Ver.} & \textbf{Saving} & \textbf{Lite$-$ECKG (Curt.)} & \textbf{Viol.} \\",
      ])
      gate_labels = (
-@@ -995,13 +995,13 @@
+@@ -995,13 +1096,13 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -268,7 +430,7 @@
          r"\textbf{Domain ($n$)} & \textbf{Head} & \textbf{Full ($8\to 9$)} & \textbf{Iso $-$ Diag} & \textbf{Iso $-$ Full} & \textbf{Diag $-$ Full} & \textbf{Perm.\ $-$ Full} & \textbf{Online Weak $-$ Full} \\",
          r"\midrule",
      ]
-@@ -1045,9 +1045,9 @@
+@@ -1045,9 +1146,9 @@
          r"\resizebox{\textwidth}{!}{%",
          r"\begin{tabular}{lcccccc}",
          r"\toprule",
@@ -280,7 +442,7 @@
          r"\midrule",
      ])
      c72 = rev8_ro["confirm72_definitive_calibration"]
-@@ -1093,7 +1093,7 @@
+@@ -1093,7 +1194,7 @@
              st_u = ctb.get(mk)
 
          if mk == "Online-FullSURE":
@@ -289,7 +451,7 @@
          else:
              d_str = rf"${_fmt_num(st_u['mean_diff'], 2, signed=True)}\,[{_fmt_num(st_u['ci95_lo'], 2)},{_fmt_num(st_u['ci95_hi'], 2)}]$"
              if h_key and h_key in st_u:
-@@ -1126,7 +1126,7 @@
+@@ -1126,7 +1227,7 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -298,7 +460,7 @@
          r"\scriptsize",
          r"\setlength{\tabcolsep}{3.8pt}",
          r"\begin{tabular}{llcccccc}",
-@@ -1172,7 +1172,7 @@
+@@ -1172,7 +1273,7 @@
          r"\begin{tabular}{lccccccc}",
          r"\toprule",
          r"\multicolumn{8}{l}{\textbf{Panel B: Shift-Scale Sensitivity on 72 Unseen DES Tasks ($400$-Draw Plug-in Gate RMSE, \texttt{ColdPsi-GP} $-$ \textbf{Online-FullSURE})}} \\",
@@ -307,7 +469,7 @@
          r"\midrule",
      ])
      sh_map = rev7_ps["shift_scale_sensitivity_10_13_16"]
-@@ -1196,14 +1196,14 @@
+@@ -1196,14 +1297,14 @@
          "",
          r"\begin{table}[htbp]",
          r"\centering",
@@ -326,7 +488,7 @@
          r"\midrule",
      ])
      full_rows = [
-@@ -1254,8 +1254,8 @@
+@@ -1254,8 +1355,8 @@
          r"\begin{tabular}{lcccccc}",
          r"\toprule",
          r"\multicolumn{7}{l}{\textbf{Panel B: Exact-$\omega_M = p/(M_{\mathrm{src}}+p)$ Source-Archive Scaling Across Stratified and Balanced Archives ($n=72$)}} \\",
@@ -337,7 +499,7 @@
          r"\midrule",
      ])
      msrc_all = (
-@@ -1306,8 +1306,8 @@
+@@ -1306,8 +1407,8 @@
          r"HVD DOF buffer \& release cutoff & $0.35/\sqrt{\nu_n}$;\ $0.65$ & Inflates the estimated variance used in the pass probability. Release at $\max(\eta_f,\eta_g)\ge .65$ suppresses source proposals, changes the variance floor, and changes the variance refit when enough policies have replicates; buffer $\{0.15,0.35,0.55\}$ selects the identical query on $" + f"{same_low}/24" + r"$ and $" + f"{same_hi}/24" + r"$ states, and \texttt{SURE} vs.\ discrete \texttt{LOO-PLL} gives $+0.080$ SD on $72$ DES tasks ($p=0.180$; $+0.058$ SD across $86$ tasks, $p=0.251$; Table~\ref*{tab:prospective_contrasts}). \\",
          r"Initial design \& batch $(N_0, r)$ & $(8, 2)$ & Provides $N_0(r-1)=8$ shift-invariant within-policy variance degrees of freedom ($N=100$ vs.\ $N=60$ search trade-off tested in Table~\ref*{tab:contract_gates}A). \\",
          r"Candidate screen \& QMC $(|\mathcal{K}_n|, 2S_{\mathrm{out}}, S_{\mathrm{in}})$ & $16;\ (16, 128)$ & Retains $\le 16$ contenders with $8$ antithetic 4D Sobol pairs ($16$ fantasies) and $128$ 3D Sobol cascade nodes ($0.5$--$0.9\text{s}$/step); $24\times 256\times 1{,}024$ Sobol census quantifies screen vs.\ QMC error in Table~\ref*{tab:ec_screen_census}. \\",
@@ -348,7 +510,7 @@
          r"Compliance weight $\lambda_{\mathrm{pen}}$ & $2.0$ (diagnostic) & Reported after deployment. In traffic, \textbf{GP-FTA-ECKG} has lower penalized cost than \texttt{FeasibleKG} across all $\lambda_{\mathrm{pen}}\in\{1,2,5,10\}$ ($" + f"{tr_lcomp['1']:.3f}" + r"$ vs.\ $" + f"{tr_feas_lcomp['1']:.3f}" + r"$ at $1$; $" + f"{tr_lcomp['10']:.3f}" + r"$ vs.\ $" + f"{tr_feas_lcomp['10']:.3f}" + r"$ at $10$). \\",
          r"\bottomrule",
          r"\end{tabular}%",
-@@ -1350,7 +1350,7 @@
+@@ -1350,7 +1451,7 @@
          r" & & & \textbf{Single-slot} & \textbf{Feas.} & \textbf{Revisit} & \textbf{($\times 10^{-3}$)} & \textbf{Admit} & \textbf{($\times 10^{-3}$)} & \textbf{P95 (s)} \\",
          r"\midrule",
      ]
@@ -357,7 +519,7 @@
          for fam, fam_lbl in (("Queueing_CrossHorizon", "Staffing"), ("Traffic_Ingolstadt", "Traffic")):
              row = prefix["families"][fam][st_key]
              n = row["n_states"]
-@@ -1473,7 +1473,7 @@
+@@ -1473,7 +1574,7 @@
      ]
      comparisons = [
          r"\begin{table}[htbp]\centering",
@@ -366,7 +528,7 @@
          r"\scriptsize\begin{tabular}{llccc}\toprule",
          r"\textbf{Family} & \textbf{Contrast (Former $\to$ Latter)} & \textbf{Former $-$ Latter [95\% CI]} & \textbf{W/L/T} & \textbf{Holm $p$} \\",
      ]
-@@ -1517,7 +1517,7 @@
+@@ -1517,7 +1618,7 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -375,7 +537,7 @@
          r"\scriptsize",
          r"\resizebox{\textwidth}{!}{%",
          r"\begin{tabular}{llcccccc}",
-@@ -1586,7 +1586,7 @@
+@@ -1586,7 +1687,7 @@
      lines = [
          "\\begin{table}[htbp]",
          "\\centering",
@@ -384,7 +546,7 @@
          "\\scriptsize",
          "\\resizebox{\\textwidth}{!}{%",
          "\\begin{tabular}{llccccccc}",
-@@ -1671,7 +1671,7 @@
+@@ -1671,7 +1772,7 @@
      lines = [
          "\\begin{table}[htbp]",
          "\\centering",
@@ -393,7 +555,7 @@
          "\\scriptsize",
          "\\resizebox{\\textwidth}{!}{%",
          "\\begin{tabular}{llccccccc}",
-@@ -1758,7 +1758,7 @@
+@@ -1758,7 +1859,7 @@
      lines = [
          "\\begin{table}[htbp]",
          "\\centering",
@@ -402,7 +564,7 @@
          "\\scriptsize",
          "\\resizebox{\\textwidth}{!}{%",
          "\\begin{tabular}{llcccccc}",
-@@ -1804,12 +1804,12 @@
+@@ -1804,12 +1905,12 @@
      lines = [
          "\\begin{table}[htbp]",
          "\\centering",
@@ -417,7 +579,7 @@
          "\\midrule",
      ]
      min_loss = min(agg_u3[m]["mean_loss"] for m in u3_order)
-@@ -1871,14 +1871,14 @@
+@@ -1871,14 +1972,14 @@
          ("Shared 4-family \\& raw-tail suite, all methods", rows_u3),
          ("Shared OPSD Grid (clipped + raw), all methods", rows_opsd),
          ("Shared OPSD Grid (clipped + raw), GP-FTA-KG/TS", rows_opsd_fta),
@@ -434,7 +596,7 @@
          "\\scriptsize",
          "\\resizebox{\\textwidth}{!}{%",
          "\\begin{tabular}{lcccccc}",
-@@ -1906,7 +1906,7 @@
+@@ -1906,7 +2007,7 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -443,7 +605,7 @@
          r"\scriptsize",
          r"\resizebox{\textwidth}{!}{%",
          r"\begin{tabular}{llrrccccc}",
-@@ -1947,7 +1947,7 @@
+@@ -1947,7 +2048,7 @@
      lines = [
          r"\begin{table}[htbp]",
          r"\centering",
@@ -452,7 +614,7 @@
          r"\scriptsize",
          r"\begin{tabular}{llccrrr}",
          r"\toprule",
-@@ -2175,13 +2175,13 @@
+@@ -2175,13 +2276,13 @@
          xs_eq, ys_eq, color="#0072B2", marker="o", markersize=3.8, linewidth=1.5, zorder=3,
          label="Minimal-sample $K$ (95% CI)",
      )
@@ -468,6 +630,33 @@
      )
      if plan_b1 and "b1a_fair_frozen_replay" in plan_b1:
          b1a_arms = plan_b1["b1a_fair_frozen_replay"]["arms"]
+@@ -2432,6 +2533,8 @@
+     plan_b1_readout = json.loads(plan_b1_path.read_text(encoding="utf-8")) if plan_b1_path.is_file() else None
+     plan_b2_path = ART_DIR / "v2_or_plan_b_facsize_diagnostics_v1/summary.json"
+     plan_b2_readout = json.loads(plan_b2_path.read_text(encoding="utf-8")) if plan_b2_path.is_file() else None
++    controlled_truth_path = ART_DIR / "v2_or_controlled_ab_v1/truth_resolved/diagnostics_resolved.json"
++    controlled_truth = json.loads(controlled_truth_path.read_bytes()) if controlled_truth_path.is_file() else None
+
+     wall_map = _mean_online_wall_by_method(rows_prosp, rows_mp_opsd)
+
+@@ -2447,13 +2550,15 @@
+     )
+     if plan_b2_readout is not None:
+         (tab_dir / "table_facsize_diagnostics.tex").write_text(
+-            build_table_plan_b_facsize_diagnostics(plan_b2_readout), encoding="utf-8"
++            build_table_plan_b_facsize_diagnostics(plan_b2_readout, controlled_truth), encoding="utf-8"
+         )
+     (tab_dir / "table_surge_compliance.tex").write_text(build_table_surge_compliance(prosp_readout, mp_opsd_readout), encoding="utf-8")
+     (tab_dir / "table_contract_and_gates.tex").write_text(
+         build_table_contract_and_gates(rev7_cl_readout, rev8_readout, rev12_readout, rev13_readout), encoding="utf-8"
+     )
+-    (tab_dir / "table_metaprior_decomposition.tex").write_text(build_table_metaprior_decomposition(mp_opsd_readout, mp_prop_readout), encoding="utf-8")
++    (tab_dir / "table_metaprior_decomposition.tex").write_text(
++        build_table_metaprior_decomposition(mp_opsd_readout, mp_prop_readout, controlled_truth), encoding="utf-8"
++    )
+     (tab_dir / "table_direct_propagation.tex").write_text(
+         build_table_direct_propagation(dprop_conf_readout, rev8_readout, rev10_readout, rev12_readout), encoding="utf-8"
+     )
 --- a/main_or.tex
 +++ b/main_or.tex
 @@ -52,7 +52,7 @@
@@ -488,9 +677,11 @@
 
  \FloatBarrier
  \clearpage
-@@ -92,15 +92,15 @@
+@@ -91,16 +91,17 @@
+ \renewcommand{\textfraction}{0.03}
  \renewcommand{\floatpagefraction}{0.88}
  \section*{Tables}
++\TableSpaced
  \begin{table}[!htbp]\centering\scriptsize
 -\caption{Decision roadmap (`Comparator $-$ \texttt{Cascade KG}', $>0$ favors \texttt{Cascade KG}; 86-task contrasts over 172 streams in within-domain status-quo SD, facility contrasts in installation-cost units).}\label{tab:rq_roadmap}
 +\caption{Decision roadmap. Positive comparator-minus-\texttt{Cascade KG} differences favor the cascade. Units are within-domain status-quo SD for the 86-task panel, installation cost for facility sizing. Intervals are pointwise and $p$-values are raw unless labeled Holm.}\label{tab:rq_roadmap}
@@ -504,7 +695,7 @@
 -Match binary-indicator likelihood & Model~B Probit-GP vs.\ Gaussian link, \texttt{SimOpt} (8 streams) & Probit-GP \texttt{CA-TS} ($734.31$, $7/8$ certified, $7/0/1$ W/L/T) and \texttt{Cascade KG} ($734.86$, $8/8$ certified, $8/0/0$ W/L/T) lower cost by $163$--$165$ units ($p\le 0.0013$).\\
 +Anticipate certification during search & Marginal KG, 86 tasks & The nominal contrast is $+0.159$ SD (Holm $p=0.017$). Tightening the cap to $0.01494$ leaves $+0.034$ SD ($p=0.484$), and tightening to $1/112$ leaves $+0.116$ SD ($p=0.045$).\\
 +Choose a search method & \texttt{CA-TS} and \texttt{Latent NEI}, 86 tasks & \texttt{CA-TS} ran $1.8$--$4.3\times$ faster ($+0.012$ SD $[-0.101,0.126]$, $p=0.830$), warm \texttt{Latent NEI} $2.4\times$ faster ($+0.099$ SD $[-0.005,0.202]$, $p=0.061$). They certified 41 and 30 of 48 Traffic runs, respectively, versus 35.\\
-+Compare search implementations & Single-slot KG, 24 facility networks & With common three-slot verification, the warm gap was $+0.0737$ $[0.0227,0.1248]$ (four-test Holm $p=0.020$), the cold gap $+0.0749$ $[0.0334,0.1164]$ ($p=0.001$). Both lookahead and fallback differed.\\
++Compare search implementations & Single-slot KG, 24 facility networks & With common three-slot verification, the warm gap was $+0.0737$ $[0.0227,0.1248]$ (Holm $p=0.020$) and the cold gap $+0.0749$ $[0.0334,0.1164]$ ($p=0.001$). Sharing Cascade KG's small-score fallback left $+0.0851$ $[0.0212,0.1490]$ (Holm $p=0.045$) cold and $+0.0497$ $[0.0029,0.0966]$ (Holm $p=0.115$) warm.\\
 +Divide the verification budget & Full-error single slot, 86 tasks (172 streams) & At $K=253,260$ (389, 396 calls versus 389.116 on average with full blocks), re-nomination cost $+0.119,+0.084$ SD and safeguarded redesign $+0.202,+0.169$ SD. Keeping the original primary at the common 516-call cap gave $+0.070$ SD ($p=0.017$).\\
 +Model binary feedback & Probit-GP procedures, one \texttt{SimOpt} instance (8 streams) & Probit-GP \texttt{CA-TS} and \texttt{Cascade KG} averaged $734.31$ and $734.86$ ($7/8$ and $8/8$ certified), versus $897.70$ for Gaussian-link \texttt{Cascade KG}. Objective fitting, scoring and nomination also changed.\\
  \bottomrule\end{tabular}\end{table}
@@ -528,7 +719,7 @@
 -\item \emph{Lightweight and multi-slot search backends under a shared summary (Sections~\ref{sec:model} and~\ref{sec:independent_results}).} Across 86 four-domain tasks, \texttt{Cascade KG} lowers deployed cost by $0.159$ within-domain standard deviations (SD) over nominal marginal KG (Holm $p=0.017$); tightening marginal KG to the 50\%-power median ($0.0149$) recovers an estimated 79\% of this gap ($p=0.484$ vs.\ \texttt{Cascade KG}), whereas tightening to $1/112$ overshoots ($+0.116$ SD, $p=0.045$). Archive-free \texttt{CA-TS} differs insignificantly in pooled cost ($+0.012$ SD, $[-0.101, 0.126]$, $p=0.830$) at $1.8$--$4.3\times$ lower runtime, trading warm Staffing gains for higher Traffic certification ($41/48$ vs.\ $35/48$), while warm-stack \texttt{Latent NEI} is likewise competitive and faster ($+0.099$ SD, $p=0.061$) yet certifies fewer Traffic runs ($30/48$). On 24 joint-stockout facility networks under a shared three-slot verifier, \texttt{Cascade KG} lowers native installation cost relative to single-slot lookahead under both warm ($+0.0737$ units, Holm $p=0.020$) and cold ($+0.0749$ units, $p=0.001$) backbones---combining multi-slot lookahead with different small-score fallback handling, with close observed mean cost to archive-free \texttt{CA-TS} under the cold backbone ($2.680$ vs.\ $2.683$, $p=0.921$)---whereas median-power tightening fails to close the gap ($+0.0875$ units, Holm $p=0.001$).
 -\item \emph{Equal-budget multi-slot verification (Section~\ref{sec:contract_gates_results}).} Across 86 tasks (172 streams), three-slot certification outperforms full-$\delta$ single-slot testing on fair frozen re-nominations (using the same pass-power safeguard without backup discounting) at $K=253$ ($+0.119$ SD, $p=0.001$) and $K=260$ ($+0.084$ SD, raw $p < 0.008$), safeguarded co-designed single-slot KG ($+0.202, +0.169$ SD, raw $p < 0.004$; Inventory $K=260$ inconclusive at $-0.027$ SD), and the $K=380$ cap ($+0.070$ SD, $p=0.017$). Unguarded backup rescue retains $+0.105$ SD over fair $K=253$ testing ($p=0.005$) in $84.7$ fewer mean calls ($304.3$ vs.\ $389.0$).
 +\item \emph{Certification and search.} We derive the optimal interior margin on smooth frontiers with positive boundary saving and shadow price (Theorem~\ref{thm:cert_price}). Theorem~\ref{thm:cascade_vs_single} gives a finite-budget criterion for testing a fixed pair in order without a guard. Theorem~\ref{thm:consistency} establishes consistency for idealized, unscreened finite-menu rules. Theorem~\ref{thm:vkg_safety} controls false certification under the verification law, including when tests stop as soon as the decision is determined.
-+\item \emph{Search under a finite test.} Across 86 tasks, \texttt{Cascade KG} lowers deployed cost by $0.159$ within-domain standard deviations (SD) relative to nominal marginal KG (Holm $p=0.017$). Tightening the marginal risk cap to the primary test's median-power point recovers an estimated $79\%$ of the difference. Archive-free \texttt{CA-TS} runs $1.8$--$4.3$ times faster than \texttt{Cascade KG}. Its estimated additional cost is $0.012$ SD, with a 95\% interval of $[-0.101,0.126]$. The choice depends on the application. Warm-start \texttt{Cascade KG} performs well in staffing, while \texttt{CA-TS} certifies more traffic plans. Section~\ref{sec:independent_results} separates these comparisons from a study of 24 facility networks where the methods also differ in how they handle near-zero scores.
++\item \emph{Search under a finite test.} Across 86 tasks, \texttt{Cascade KG} lowers deployed cost by $0.159$ within-domain standard deviations (SD) relative to nominal marginal KG (Holm $p=0.017$). Tightening the marginal risk cap to the primary test's median-power point recovers an estimated $79\%$ of the difference. Archive-free \texttt{CA-TS} runs $1.8$--$4.3$ times faster than \texttt{Cascade KG}. Its estimated additional cost is $0.012$ SD, with a 95\% interval of $[-0.101,0.126]$. The choice depends on the application. Warm-start \texttt{Cascade KG} performs well in staffing, while \texttt{CA-TS} certifies more traffic plans. Section~\ref{sec:independent_results} separates these comparisons from 24 facility networks where cold \texttt{Cascade KG} retains a $0.0851$-unit advantage (Holm $p=0.045$) even after equipping \texttt{Single-slot KG} with the same small-score fallback.
 +\item \emph{The value of a backup.} We compare three-slot verification with a single test that receives the entire error budget. Re-selecting a single nominee on the same search histories costs $0.119$ SD more at $389$ simulation calls versus a full-block mean of $389.116$ for the cascade. Designing search for that single test from the first query with a terminal power safeguard yields a gap of $0.202$ SD. Section~\ref{sec:contract_gates_results} also examines a common worst-case cap and the cost of comparing two passing policies.
  \end{enumerate}
 
@@ -731,7 +922,7 @@
 +Each main-panel task and facility network has two runs paired by task and starting seed. Adaptive methods may consume shocks differently. The primary procedures use 136 search calls (eight initial and 60 adaptive batches of two) and up to 380 verification draws. Audits are separate. We average paired differences within task, divide pooled four-domain contrasts by the domain sample SD of task-mean status-quo costs, then weight tasks equally. Inventory, Staffing and Traffic each contribute $24/86$, Grid $14/86$. Facility costs retain their original units. Two-sided paired $t$ intervals are pointwise (85 or 23 degrees of freedom), treating scales as fixed and tasks as independent. Shared calibration or random streams can affect this approximation. We report raw $p$-values unless labeled Holm.
 
 -The original 72-task DES study specified four contrasts against \texttt{Cascade KG}---\texttt{Marginal KG}, \texttt{Single-slot KG}, \texttt{Target-LOO KG} (leaving out one target policy at a time to weight source vs.\ target predictions), and \texttt{CA-TS}---and the 14-market grid extension ran the same arms. Table~\ref{tab:rq_roadmap} also summarizes the 86-task pool, 24-network facility study (comparing search acquisitions under a shared three-slot verifier across warm and cold target-only backbones), equal-budget full-$\delta$ single-slot verification controls (frozen replays across $K \in \{59,\dots,386\}$, fair frozen single-slot re-nominations, and closed-loop co-designed single-slot KG at $K \in \{253,260\}$ both unthresholded and safeguarded at $a_0\ge 0.55$), and tightened marginal KG ($\alpha' \in \{0.01494, 1/112\}$) under the three-slot verifier. These test distinct mechanisms rather than one pre-specified family; the factorial, call-pricing curves, upstream \texttt{FACSIZE-1}, and stratum splits are exploratory (Companion Table~\ref*{tab:ec_protocol_diff}).
-+We compare \texttt{Cascade KG} with \texttt{Marginal KG}, \texttt{Single-slot KG}, \texttt{Target-LOO KG} (source weights based on leaving out one target policy at a time) and \texttt{CA-TS}. Each of the 72-task DES panel, the 14-market Grid extension and their combined 86-task analysis uses a separate four-test Holm adjustment. The combined analysis reuses both panels. Other adjustments are local to the families in Companion Table~\ref*{tab:ec_protocol_diff}. The fixed-budget curve has pointwise intervals. Factorial contrasts, call prices, upstream \texttt{FACSIZE-1} and stratum splits are exploratory.
++We compare \texttt{Cascade KG} with \texttt{Marginal KG}, \texttt{Single-slot KG}, \texttt{Target-LOO KG} (source weights based on leaving out one target policy at a time) and \texttt{CA-TS}. Each of the 72-task DES panel, the 14-market Grid extension and their combined 86-task analysis uses a separate four-test Holm adjustment. The combined analysis reuses both panels. Other adjustments are local to the families in Companion Table~\ref*{tab:ec_protocol_diff}, including two prespecified supplemental four-test Holm families reusing the 24 facility networks (shared-fallback attribution) and the 86 main-panel tasks (cold-archive structural ablations). The fixed-budget curve has pointwise intervals. Factorial contrasts, call prices, upstream \texttt{FACSIZE-1} and stratum splits are exploratory.
 
  \paragraph{Compared procedures.}
 -\texttt{Marginal KG}, \texttt{Single-slot KG}, and \texttt{Cascade KG} share the same archive model and three-slot certification contract while valuing latent feasibility, primary-slot pass power, and three-slot cascade utility, respectively (a matched-screen variant holds cost-sorted targets fixed between marginal and single-slot KG, \texttt{Lite} pairs diagonal coefficient covariance with single-slot lookahead, and \texttt{Latent NEI} adapts noisy expected improvement \citep{letham2019constrained} as an internal warm-stack acquisition substitution using $32$ antithetic joint posterior draws and a nominal $p\le 0.05$ threshold under the identical archive model, proposal generator, and three-slot verifier). \texttt{CA-TS} (Table~\ref*{tab:method_names}) fits a target-only GP and within-policy variance model on $\psi(x)$ from cold-DCT initial points, selects queries via single-draw primary pass power, and uses the identical proposal generator and three-slot verifier without historical archives. External comparators include full-pool adapted \texttt{cKG} \citep{ungredda2024bayesian} on raw controls or $\psi(x)$, within-leave-one-out ranking ensembles (\texttt{RGPE}; \citealp{feurer2018scalable}) and bootstrap-ranked GP ensembles (\texttt{Bootstrap rank GP}) on $\psi(x)$, fixed-archive discrepancy GP (\texttt{MISO}; \citealp{poloczek2017multi}) on $\psi(x)$, and raw-space trust-region \texttt{SCBO} \citep{eriksson2021scalable}.
@@ -759,7 +950,7 @@
 +
 +An archive-free cold start yielded a similar gain. Cold \texttt{Cascade KG} ($2.6804$, $25.3\%$ closure or $4.20\%$ native reduction, $48/48$, $250.0$ calls) saved $0.0749$ units over cold \texttt{Single-slot KG} ($2.7553$, $9.2\%$ closure, $47/48$, $204.7$ calls; $[0.0334,0.1164]$, $20/4/0$, raw $p=0.001$), with an imprecise interaction estimate ($-0.0012$, $[-0.0632,0.0608]$, $p=0.969$). Joint warm-versus-cold shifts ($+0.0240$, $p=0.342$; $+0.0252$, $p=0.224$) were not statistically separated, while cold \texttt{Cascade KG} ($2.6804$, $24.2$\,s) and \texttt{CA-TS} ($2.6829$, $24.7\%$ closure, $46/48$, $7.1$\,s) had close observed sample means ($-0.0025$, $[-0.0547,0.0496]$, $12/12/0$, $p=0.921$) with a clear runtime advantage for \texttt{CA-TS}.
 +
-+These facility results compare implementations. Over 60 adaptive steps, \texttt{Cascade KG} reduced status-quo revisits from 12.81 to 2.23 with warm starts and from 18.44 to 2.75 with cold starts. Counts of evaluated policies with $a_0\ge.55$ at step~59 rose from 3.79 to 7.96 and 4.67 to 9.29, respectively (Table~\ref*{tab:facsize_diagnostics}). Single-slot KG took the first maximum on exact ties and never reranked, even on the 12.33 warm and 18.29 cold steps with very small scores. When the maximum was at most $10^{-14}$ (10.90 steps in each configuration), \texttt{Cascade KG} reranked the full pool by $10^{-9}S_{\rm scr}+10^{-11}V_{\rm single}$, zeroing scores for revisits with zero innovation. Aggregate curves cannot link individual fallback steps to revisits or separate their effect from lookahead. This search fallback precedes any certification or abstention.
++These facility results compare implementations. Over 60 adaptive steps, \texttt{Cascade KG} reduced status-quo revisits from 12.81 to 2.23 with warm starts and from 18.44 to 2.75 with cold starts, while evaluated policies with $a_0\ge.55$ at step~59 rose from 3.79 to 7.96 and 4.67 to 9.29 (Table~\ref*{tab:facsize_diagnostics}). Single-slot KG took the first maximum on exact ties and never reranked, even on the 12.33 warm and 18.29 cold steps with scores at most $10^{-14}$, whereas \texttt{Cascade KG} reranked the full pool by $10^{-9}S_{\rm scr}+10^{-11}V_{\rm single}$ on 10.90 steps in each configuration (zeroing revisits with zero innovation). In a prespecified supplemental comparison on the same 24 networks (Table~\ref*{tab:facsize_diagnostics}, Panel~C), equipping \texttt{Single-slot KG} with \texttt{Cascade KG}'s small-score reranking rule produced no detectable cost reduction under cold initialization (original minus modified, $-0.0102$, $95\%$ CI $[-0.0616,0.0412]$, $10/10/4$, Holm-adjusted $p=0.685$). \texttt{Cascade KG} retained a $0.0851$-unit advantage over the modified procedure ($[0.0212,0.1490]$, $16/8/0$, Holm-adjusted $p=0.045$). Under warm initialization, sharing the fallback gave $+0.0240$ ($[-0.0096,0.0577]$, Holm $p=0.307$) and the residual advantage for \texttt{Cascade KG} was $+0.0497$ ($[0.0029,0.0966]$, $15/8/1$, raw $p=0.038$, Holm $p=0.115$; $67.4\%$ of the observed gap). All six arms had zero observed operating-audit point estimates above $5\%$ ($0/288$; one cold \texttt{Cascade KG} audit was boundary-ambiguous at $86/2{,}000=4.3\%$, $[3.45\%,5.28\%]$). Because the modified and cascade procedures still differ in scoring, screening, fallback triggers ($953$ vs.\ $523$ cold and $611$ vs.\ $523$ warm steps out of $2{,}880$), verification calls ($221.2$ vs.\ $250.0$ cold; $217.5$ vs.\ $250.5$ warm), and subsequent search paths, these results challenge a fallback-only explanation of the cold advantage without isolating a pure causal lookahead effect.
 
  \paragraph{Lightweight \texttt{CA-TS}, warm-stack \texttt{Latent NEI}, and multi-slot \texttt{Cascade KG}.}
 -Across all 86 tasks, archive-free \texttt{CA-TS} showed no statistically distinguishable pooled deployed-cost difference versus \texttt{Cascade KG} ($+0.012$ SD, $[-0.101,0.126]$, $p=0.830$) at $1.8$--$4.3\times$ lower online time ($8.0$--$28.5$\,s vs.\ $32.8$--$52.2$\,s; Table~\ref{tab:prospective_main}). Yet the backends divided by regime: warm \texttt{Cascade KG} led in \textbf{Staffing} ($+0.0643$, Holm $p=0.002$) and \textbf{Inventory} ($+0.0171$, raw $p=0.029$, Holm $p=0.116$), whereas in \textbf{Traffic}---where all $24$ legacy anchors are non-compliant ($63.50\%$ mean violation)---\texttt{CA-TS} led the six main procedures in certification ($41/48$ vs.\ $35/48$ for \texttt{Cascade KG}, $30/48$ for \texttt{Marginal KG} and \texttt{Lite}), deployed cost ($1.0598$ vs.\ $1.0790$, Holm $p=0.463$), operating violation ($12.91\%$ vs.\ $21.07\%$--$31.66\%$, including $22.63\%$ for \texttt{Cascade KG}), and compliance-penalized loss $\calL_{\mathrm{comp}}(\rho_{\rm pen}=2)$ ($1.3622$ vs.\ $1.5644$--$1.8423$; Companion Table~\ref*{tab:surge_compliance}).
@@ -815,7 +1006,7 @@
 +
 +With two replications per probe (160 candidates, source-basis reference), a target GP raised MSE by $0.00558$ relative to the archive fit (P1, Holm $p=.042$). Generic features raised it by $0.0273$ relative to domain summaries. Seed $3{,}100{,}001+10{,}007\,t$ lacks a domain offset and may couple domains at task index $t$. With four replications (128 candidates, target-only reference, different seeds and family), target minus archive was $0.00533$ (P3, Holm $p=.087$, Table~\ref*{tab:direct_prop}). These designs measure local prediction.
 +
-+Do these gains translate to lower operating costs? Holding cascade search and certification fixed, we compared four configurations. The target GP uses public summaries and a cold start. The weak-coefficient fit also uses an archive-derived basis and scaling. The cold archive fit transfers coefficients and changes residual modeling, with no source variance prior. The warm archive adds balanced initialization, adaptive template proposals and source variance information. Across 86 tasks the cold archive cost $0.023$ SD more than the target GP ($[-0.082,0.128]$), while the warm archive saved $0.037$ SD ($[-0.064,0.139]$). All four exploratory archive contrasts had Holm $p=1$. The warm configuration saved $0.0453$ units relative to the cold archive in Staffing (raw $p=.0026$, Table~\ref*{tab:metaprior_decomp}). This local gain combines several changes.
++Do these gains translate to lower operating costs? Holding cascade search and certification fixed, we compared four configurations: a cold target GP on public summaries, a weak-coefficient fit on the archive basis, a cold archive fit transferring coefficients (with updated residual modeling and no source variance prior), and the warm archive adding balanced initialization, adaptive template proposals, and source variance information. Across 86 tasks the cold archive cost $0.023$ SD more than the target GP ($[-0.082,0.128]$), while the warm archive saved $0.037$ SD ($[-0.064,0.139]$); all four exploratory archive contrasts had Holm $p=1$, and the warm configuration saved $0.0453$ units over the cold archive in Staffing (raw $p=.0026$, Table~\ref*{tab:metaprior_decomp}). In a prespecified supplemental family on the same 86 tasks (Table~\ref*{tab:metaprior_decomp}, Panel~C), none of four structural modifications to the cold archive prior---replacing paired terms with a unary dictionary ($-0.0845$ SD, $[-0.2054,0.0364]$, Holm $p=0.673$), omitting whitening ($+0.0032$ SD, $[-0.1435,0.1498]$, Holm $p=1.000$), omitting sparse pruning ($-0.1015$ SD, $[-0.2621,0.0591]$, Holm $p=0.673$), or omitting low-pass filtering ($-0.0011$ SD, $[-0.1483,0.1461]$, Holm $p=1.000$)---established a pooled operating-cost advantage for the full cold prior. Point estimates favored the unary and unpruned variants overall (and unpruned descriptively in Staffing, $-0.0400$, $[-0.0650,-0.0149]$), while intervals included zero, leaving the incremental operating value of individual structural refinements unresolved.
 
 -After the eight initial policies ($16$ draws), $\max(\eta_f,\eta_g)\ge 0.65$ suppressed source templates in the first pool on $145/172$ runs while keeping posterior weights $1-\eta$ (e.g., $47.1\%$ objective-slope weight in Inventory; Section~\ref*{ec:posterior_spec}). On the fixed cold-start inventory basis, the full prior saved $0.0129$ units over a weak prior ($[-0.0044,0.0303]$, Holm $p=0.136$); in staffing, the warm stack saved $0.0453$ units over the cold prior ($p=0.0026$) via joint warm start, templates, and variance priors. Archive-free \texttt{CA-TS} minus cold target-only \texttt{Cascade KG} averaged $-0.025$ SD across $86$ tasks ($[-0.116,+0.066]$, $p=0.585$; staffing $2.6293$ vs.\ $2.6082$, vs.\ $2.5649$ warm), so neither contrast isolates an independent closed-loop gain from coefficient covariance (Table~\ref*{tab:metaprior_decomp}). Across $N \in \{8,15,30,60\}$, the full warm stack led at $N=15$ in staffing ($2.535$ in $254.4$ calls vs.\ $2.596$ in $385.1$ calls for $N=60$ \texttt{CA-TS}), while longer target-only search gave lower mean cost in the other three domains (Tables~\ref*{tab:ablations} and~\ref*{tab:amortization}).
 +After initialization, the release rule suppressed templates in the first proposal pool on $145/172$ runs. Transfer could persist through the fitted coefficients. The mean objective slope weight $1-\eta$ was $47.1\%$ across 48 initial Inventory fits.
@@ -836,7 +1027,7 @@
 -Three limits warrant emphasis. First, heuristic nomination and screening can match restricted maximization via decision agreement or flat surfaces (Section~\ref{sec:theory}): a $16$-contender cap retained $99.8\%$ of cap-$64$ mean single-slot value on $24$ frozen states while admitting the unrestricted winner on only $1/6$ late staffing states, and diagonal single-slot \texttt{Lite} saved $26$\,s/run across the $48$ safe-anchor inventory and staffing tasks at $+0.053$ SD higher mean cost (vs.\ $+0.133$ SD across $86$ tasks), with a statistically indistinguishable contrast across initial $\mathcal{F}_0$-median pass-power strata ($\hat a_{0,\mathrm{med}} < 0.25$ on both $\mathcal{C}_0$ and a fixed-template pool; Table~\ref{tab:prospective_contrasts}, Panel~B). Second, certification guarantees apply strictly to $\mathbb{Q}_t^{\mathrm{ver}}$: on Grid, $0/25$ certified runs exceeded $5\%$ on the verification pool, whereas $4/25$ exceeded $5\%$ in point estimate ($2/25$ in full CI) on a disjoint historical block pool; in Traffic, microscopic \texttt{SUMO} checks at $N=15$ favored archive-prior single-slot \texttt{Archive KG} ($0.9439$ vs.\ $0.9696$ for \texttt{CA-TS}, $8/16$ vs.\ $5/16$ certified; Table~\ref*{tab:live_sumo}), and abstention on non-compliant anchors retains legacy violation risk. Third, summaries encode structural knowledge (on the $24$ facility networks, three load-group features determine expected nominal cost up to $10^{-4}$ noise SD), only Grid uses field series, and Probit-GP covers one three-facility \texttt{SimOpt} instance ($8$ streams) changing likelihood, objective fit, and nomination jointly, bounding universal transfer or lookahead claims without informative summaries.
 +A small average cost difference can obscure different decisions. On 24 frozen states the 16-contender screen retained $99.8\%$ of the mean single-nomination gain in guarded-list utility at cap 64 but included the full-pool winner in only one of six late Staffing states (Table~\ref*{tab:ec_screen_census}). Generalization also depends on the available inputs. Three public load-group features effectively determine expected facility installation costs. Only Grid uses field series.
 +
-+In Grid, \texttt{Cascade KG} certified 25 policies (15, six and four from slots 0, 1 and 2). Their verification-pool audit estimates averaged $0.47\%$, with none above $5\%$. On the disjoint historical pool, four point estimates exceeded $5\%$ and two intervals lay wholly above it. Across eight arms the corresponding point counts were $0/201$ and $19/201$. Theorem~\ref{thm:vkg_safety} provides no protection against such shifts. In Traffic, separate microscopic \texttt{SUMO} runs at $N=15$ favored \texttt{Archive KG} ($0.9439$ versus $0.9696$ for \texttt{CA-TS}, $8/16$ versus $5/16$ certified, Table~\ref*{tab:live_sumo}). Even with fresh tests, abstention can keep a high-risk legacy plan in service.
++In Grid, \texttt{Cascade KG} certified 25 policies (15, six and four from slots 0, 1 and 2). Their verification-pool audit estimates averaged $0.47\%$, with none above $5\%$. On the disjoint historical pool, four point estimates exceeded $5\%$ and two intervals lay wholly above it. Across eight arms the corresponding point counts were $0/201$ and $19/201$ (in the supplemental seven-arm structural panel, $0/175$ under the verification law versus $13/175$ under the disjoint operating law, nine confidently unsafe, alongside $0/258$ certified Traffic exceedances versus $78/78$ unsafe Traffic abstention anchors). Theorem~\ref{thm:vkg_safety} provides no protection against such shifts. In Traffic, separate microscopic \texttt{SUMO} runs at $N=15$ favored \texttt{Archive KG} ($0.9439$ versus $0.9696$ for \texttt{CA-TS}, $8/16$ versus $5/16$ certified, Table~\ref*{tab:live_sumo}). Even with fresh tests, abstention can keep a high-risk legacy plan in service.
 --- a/sections/08_conclusion.tex
 +++ b/sections/08_conclusion.tex
 @@ -1,5 +1,7 @@
@@ -846,7 +1037,7 @@
 +An independent finite-sample test changes the search problem. On smooth frontiers with positive boundary saving and shadow price, approaching the risk limit at rate $O(K^{-1/2})$ leaves nonvanishing regret. The optimal margin has order $\sqrt{(\log K)/K}$ asymptotically. At small budgets, binomial power and the beta-density elasticity govern the tradeoff (Theorem~\ref{thm:cert_price}). For a fixed unguarded pair with no boundary atoms, fixed budget fractions and fixed error shares, the limiting gain over testing the primary alone is $d_1h_{01}$ (Theorem~\ref{thm:cascade_vs_single}). The idealized search results require finite menus and a known reference cost. Error control for a frozen list rests on fresh verification draws (Theorems~\ref{thm:consistency} and~\ref{thm:vkg_safety}).
 
 -Empirically, five design choices guide practice. First, invest in zero-leakage public operational summaries, which deliver the largest gain over raw-space constrained BO ($+0.572$ SD within \texttt{cKG}). Second, embed finite-test pass power rather than nominal $5\%$ feasibility: \texttt{Cascade KG} saves $0.159$ SD over nominal \texttt{Marginal KG} across $86$ tasks (Holm $p=0.017$; $\alpha'=0.0149$ tightening recovers $79\%$, whereas $1/112$ overshoots). Third, default to archive-free \texttt{CA-TS} when runtime or non-compliant anchors dominate: it shows no resolved pooled cost difference ($+0.012$ SD, $p=0.830$) at $1.8$--$4.3\times$ lower runtime, leads Traffic certification ($41/48$ vs.\ $35/48$, $12.91\%$ vs.\ $22.63\%$ operating violation; warm \texttt{Latent NEI} is likewise fast at $+0.099$ SD, $p=0.061$, yet certifies $30/48$), and excels under Model~B Probit-GP on binary \texttt{SimOpt FACSIZE-1} ($734.31$, $7/8$, alongside $734.86$, $8/8$ for Probit-GP \texttt{Cascade KG}). Fourth, use \texttt{Cascade KG} for warm-archive staffing ($2.5649$ vs.\ $2.6293$) or joint-stockout networks where the implemented multi-slot lookahead and small-score fallback backend beats single-slot KG---saving $0.0737$ (warm, Holm $p=0.020$) and $0.0749$ (cold, $p=0.001$) native installation-cost units across $24$ facility networks where $\alpha'=0.0149$ tightening falls short ($+0.0875$ units, Holm $p=0.001$), with close observed mean cost to cold \texttt{CA-TS} ($2.6804$ vs.\ $2.6829$, $p=0.921$, $24.2$ vs.\ $7.1$\,s). Fifth, split verification across ordered backups: three-slot certification beats equal-budget full-$\delta$ single-slot controls on fair frozen re-nominations ($+0.119, +0.084$ SD, raw $p<0.008$), safeguarded co-design ($+0.202, +0.169$ SD, raw $p<0.004$; Inventory $K=260$ inconclusive at $-0.027$ SD), and the $K=380$ cap ($+0.070$ SD, $p=0.017$).
-+The planner's first decision is how to represent a policy. Within the same constrained knowledge gradient procedure, replacing raw controls with operational summaries reduced cost by $0.572$ SD. On those summaries, the simpler archive-free \texttt{CA-TS} offers a useful starting point when online time matters. We found no clear pooled cost advantage for the more expensive \texttt{Cascade KG} over \texttt{CA-TS}. The case for using historical records was strongest for the complete warm-start procedure in staffing. The contribution of the individual prior components to deployment remains uncertain.
++The planner's first decision is how to represent a policy. Within the same constrained knowledge gradient procedure, replacing raw controls with operational summaries reduced cost by $0.572$ SD. On those summaries, the simpler archive-free \texttt{CA-TS} offers a useful starting point when online time matters. We found no clear pooled cost advantage for the more expensive \texttt{Cascade KG} over \texttt{CA-TS}. The case for using historical records was strongest for the complete warm-start procedure in staffing; across 86 tasks, individual structural archive refinements showed no established pooled operating-cost gain (Holm $p\ge 0.673$), whereas cold-start \texttt{Cascade KG} retained a statistically significant advantage on facility sizing even under a shared small-score fallback (Holm $p=0.045$).
 +
 +The clearest gain came at verification. On fixed search histories, single-slot re-nomination with the entire error allowance cost $0.119$ SD more than the guarded cascade at 389 versus 389.116 full-block calls on average. The cascade required up to 516 calls. A planner must also assess the retained policy and the stability of the verification law. In Traffic, abstention left a high-risk plan in service. In Grid, four certified policies had audit point estimates above the limit on a separate historical pool.
 --- a/sections/09_electronic_companion.tex
@@ -919,7 +1110,7 @@
  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.27\textwidth}>{\raggedright\arraybackslash}p{.62\textwidth}r@{}}
  \toprule
  Outcome and cohort & Comparison family & Tests\\
-@@ -243,27 +250,48 @@
+@@ -243,27 +250,55 @@
  Deployed cost, 72 DES tasks & \texttt{Single-slot KG}, \texttt{Marginal KG}, \texttt{Target-LOO KG}, \texttt{CA-TS} vs.\ \texttt{Cascade KG} & 4\\
  Deployed cost, 14 Grid tasks & Same four comparisons on $336$-coordinate storage policies & 4\\
  Deployed cost, 86 pooled tasks & Same four comparisons, scaled within domain (\texttt{Matched screen} is diagnostic) & 4\\
@@ -937,13 +1128,15 @@
  Facility cost, 24 networks & \texttt{Single-slot KG}, \texttt{Marginal KG}, \texttt{cKG-raw}, \texttt{SCBO}, \texttt{CA-TS} vs.\ \texttt{Cascade KG} & 5\\
 -Gate MSE, 72 tasks ($r=4$) & Target-only GP, weak prior, empirical-Bayes dictionary, \texttt{MISO}, \texttt{RGPE} vs.\ full online prior & 5\\
 +Gate MSE, 72 tasks ($r=4$) & P3, target-only GP, weak prior, empirical-Bayes dictionary, \texttt{MISO}, \texttt{RGPE} vs.\ full online prior & 5\\
++Supplemental structural ablations, 86 tasks & Unary dictionary, no whitening, no pruning, no low-pass vs.\ cold archive prior (reuses main panel) & 4\\
++Supplemental facility fallback, 24 networks & Warm and cold \texttt{Single-slot KG} $-$ shared fallback, and shared fallback $-$ \texttt{Cascade KG} (reuses networks) & 4\\
  \bottomrule
  \end{tabular}
  \end{table}
 
  \FloatBarrier
 -Across the $70$ tests listed in Table~\ref{tab:ec_protocol_diff}, a single global Bonferroni threshold would be $.05/70=.00071$: pooled \texttt{Marginal KG} (raw $p=.0042$), \texttt{MISO} ($.0023$), facility \texttt{Single-slot KG} ($.0066$), and two-replicate pass-power MSE over target-only GP ($.0083$) pass their designated blockwise Holm adjustments while exceeding $.00071$. Mechanism-focused follow-up studies---equal-budget frozen single-slot verification replays, fair single-slot frozen re-nominations and safeguarded closed-loop co-designed single-slot KG ($K\in\{253,260\}$), tightened-$\alpha'$ marginal KG ($\alpha'\in\{0.01494,1/112\}$), five-arm \texttt{FACSIZE-Ext} acquisition and backbone diagnostics (Table~\ref{tab:facsize_diagnostics}), and the matched-pool Model~B \texttt{SimOpt} Probit-GP check---form separate diagnostic evaluations outside Table~\ref{tab:ec_protocol_diff}; the four-domain follow-ups report task-weighted standardized two-sided Student $t$-tests and pointwise 95\% confidence intervals ($n=86, \mathrm{df}=85$), the \texttt{FACSIZE-Ext} diagnostic suite reports native-cost paired $t$-tests ($n=24, \mathrm{df}=23$; plus four-arm Holm $p$ against warm \texttt{Cascade KG}), and the eight-stream \texttt{SimOpt} check reports paired-$t$ intervals alongside two-sided $2^8$ sign-flip $p$-values (exact under sign symmetry of paired differences, coinciding with the exact binomial sign test on the four reported Gaussian--Probit contrasts, where all nonzero stream differences share one sign).
-+The DES, Grid and pooled cost rows each use a separate four-test family. The pooled analysis combines the two panels and supplies no independent replication. P1 and P2 compare the full online prior with target-only, weak coefficients and an empirical-Bayes dictionary. P1 adds pooled GP and bootstrap ranking. P2 adds \texttt{MISO} and within-LOO \texttt{RGPE}. P3 repeats the P2 comparisons under the four-replication protocol. Pooling the 70 listed tests for illustration gives $.05/70=.00071$. No study-wide adjustment covers every follow-up.
++The DES, Grid and pooled cost rows each use a separate four-test family. The pooled analysis combines the two panels and supplies no independent replication. P1 and P2 compare the full online prior with target-only, weak coefficients and an empirical-Bayes dictionary. P1 adds pooled GP and bootstrap ranking. P2 adds \texttt{MISO} and within-LOO \texttt{RGPE}. P3 repeats the P2 comparisons under the four-replication protocol. Pooling the 78 listed tests for illustration gives $.05/78=.00064$. No study-wide adjustment covers every follow-up. Both supplemental four-test families reuse previously studied tasks and provide supplemental evidence rather than independent confirmation.
 +
 +The four exploratory archive comparisons and the eight fair-control sensitivity tests have separate Holm adjustments. Fixed-$K$ curves have pointwise intervals. Four-domain follow-ups use task-weighted standardized paired two-sided $t$-tests ($n=86$). The \texttt{FACSIZE-Ext} diagnostic uses paired native costs ($n=24$) with four comparisons against warm \texttt{Cascade KG}, distinct from the five in the main facility family. The eight-stream \texttt{SimOpt} comparison gives paired-$t$ intervals and two-sided $2^8$ sign-flip tests, exact under sign symmetry. All nonzero differences within each reported Gaussian--Probit contrast have the same sign.
 
@@ -970,10 +1163,15 @@
 +
 +In Inventory, cold saves $0.0129$ cost units over weak ($[-0.0044,0.0303]$, Holm $p=0.136$, Table~\ref{tab:metaprior_decomp}). Across 86 tasks, archive-free \texttt{CA-TS} minus target-only \texttt{Cascade KG} gives $-0.025$ SD ($[-0.116,0.066]$, $p=0.585$).
 +
++\paragraph{Supplemental structural ablations, shared-fallback attribution, and audit amendment disclosure.}
++Two prespecified supplemental families evaluate $1{,}492$ arm-stream observations ($784$ new plus $708$ historical reference observations across $86$ structural tasks and $24$ \texttt{FACSIZE-Ext} networks, averaging two paired streams per task and applying separate four-test Holm adjustments). In the structural family (Table~\ref{tab:metaprior_decomp}, Panel~C), each pipeline substitution alters coupled downstream steps rather than isolating a single mathematical operation: replacing the paired dictionary with $36$ unary terms changes dictionary width and downstream spectral processing (while residual modeling can still introduce nonadditivity); omitting whitening substitutes diagonal standardization and can alter effective rank; omitting sparse pruning changes retained rank, residual allocation, and dimension-dependent covariance shrinkage; and omitting low-pass filtering changes which features enter whitening and selection. In the \texttt{FACSIZE-Ext} family (Table~\ref{tab:facsize_diagnostics}, Panel~C), primary estimates use native costs at $12$ significant digits; eight-decimal CSV sensitivity leaves every displayed estimate and inferential decision unchanged at reported precision (maximum mean shift $<4.90\times 10^{-10}$, maximum Holm-$p$ shift $<8.20\times 10^{-9}$).
++
++The original audit protocol withheld the entire operating-outcome panel before any new truth evaluation because eight historical audit keys affecting seven streams lacked the required corroboration. After certification and before new truth evaluation, we froze a bounded amendment requiring fresh evaluation of exactly these eight keys under the original simulator, policies, sampling laws, seeds, and sample sizes. The amendment retained all completed search and verification decisions and required withholding both supplemental inferential families upon any material reconciliation discrepancy. All eight evaluations reproduced every comparable archived field exactly ($31/31$ fields; $0$ material discrepancies). One historical Grid verification-law objective had not been retained and was excluded from comparison without imputation. The reconciliation establishes numerical reproducibility under the frozen identities. The supplemental analyses reuse previously studied tasks. Across the $784$ new streams ($727$ certified, $57$ abstained), incremental expenditure was $106{,}624$ search calls, $194{,}304$ verification calls ($300{,}928$ online calls), $3{,}630{,}000$ physical audit draws ($2{,}870{,}000$ operating and $760{,}000$ verification-law; $3{,}602{,}000$ brand-new plus $28{,}000$ amended fresh evaluations, versus $3{,}894{,}000$ logical draws after $170{,}000$ anchor, $90{,}000$ corroborated-historical, and $4{,}000$ within-batch reuse draws), and zero new source-simulation calls ($9$ reused and $7$ newly fitted source models from archived inputs). Historical expenditure counters from prior campaigns overlap with those baselines and are reported separately above to avoid double counting.
++
  \input{tables/table_metaprior_decomposition}
  \input{tables/table_contract_and_gates}
  \input{tables/table_direct_propagation}
-@@ -292,6 +320,8 @@
+@@ -292,6 +327,8 @@
 
  Figure~\ref{fig:horizon_scaling}, Figure~\ref{fig:ec_diagnostics}, and Tables~\ref{tab:broad_summary}--\ref{tab:amortization} report the $9{,}796$-run multi-budget and stress-test suite: $7{,}544$ shared-panel runs across search budgets $N \in \{8,15,30,60\}$ (Section~\ref{ec:shared_panel_sub}), $2{,}108$ heterogeneous-archive runs, and $144$ calibrated microscopic \texttt{SUMO} runs (Section~\ref{ec:live_sumo_sub}, alongside $40$ uncalibrated stress runs and source-archive amortization).
 
@@ -982,7 +1180,7 @@
  \input{tables/table_broad_summary}
  \input{tables/table_main}
  \input{tables/table_ablations}
-@@ -303,7 +333,7 @@
+@@ -303,7 +340,7 @@
  \begin{figure}[!htbp]
    \centering
    \includegraphics[width=0.96\textwidth]{figures/fig3_diagnostics_and_messy.pdf}
@@ -1223,11 +1421,11 @@
  \begin{table}[!htbp]
  \centering
 -\caption{\texttt{FACSIZE-Ext} acquisition attribution, warm-versus-cold backbone comparison, and search-stall diagnostics across $24$ paired networks ($48$ streams; status-quo anchor $2.7980$, finite $400$-candidate reference \texttt{Ref-400} $=2.3324$; all arms share $136$ search calls and the identical three-slot terminal verifier while differing in realized verification calls). `Ref-400 Closure' is the anchor-to-\texttt{Ref-400} gap fraction closed ($25.3\%$ equals $4.20\%$ native reduction from anchor). Rows marked $^{\dagger}$ come from the paired \texttt{FACSIZE-Ext} run set without step-level diagnostics. Diagnostics record mean status-quo queries per $60$ steps (`SQ/60'), step-$59$ modeled eligible evaluated count ($a_0\!\ge\!0.55$ before the final query), and small-score steps ($\le\!10^{-14}$) versus executed small-score fallbacks separately; wall times are descriptive recorded means. Single-slot variants execute zero small-score fallbacks on sub-$10^{-14}$ steps whereas Cascade KG invokes its fallback (which zeros zero-innovation revisit scores) on all $10.90/60$ sub-$10^{-14}$ steps; mean recorded refinement and admission scores across all $60$ steps are $0.0072/0.0056$ (warm) and $0.0073/0.0062$ (cold). Panel~B reports task-paired native installation-cost contrasts ($n=24$, $\mathrm{df}=23$) with pointwise 95\% CIs, explicit `Comp./Arm/Tie' counts (tasks favoring the subtracted comparator vs.\ the first-listed arm; for the interaction row, $10/14/0$ means $10$ tasks with a larger warm-backbone multi-slot gap and $14$ with a larger cold-backbone gap), and raw two-sided $p$-values (plus four-arm Holm $p$ against warm Cascade KG where applicable).}\label{tab:facsize_diagnostics}
-+\caption{\texttt{FACSIZE-Ext} search implementations on 24 paired networks (48 streams). Each uses 136 search calls and three-slot verification. Warm and cold differ in prior, initialization, proposals and variance modeling. Closure measures the fraction of the gap from the status quo ($2.7980$) to Ref-400 ($2.3324$) closed. Rows marked $^{\dagger}$ lack step records. SQ counts status-quo queries. Step 59 counts evaluated policies with $a_0\ge .55$ before the last query. Small counts steps with maximum score $\le10^{-14}$. Single-slot KG takes the first maximum on ties and never reranks. At this threshold Cascade KG reranks the full pool ($10.90/60$ steps in each configuration) using $10^{-9}$ times the screen score plus $10^{-11}$ times the single-slot score, zeroing scores for revisits with zero innovation. Mean refinement and admission scores are $0.0072/0.0056$ (warm) and $0.0073/0.0062$ (cold). Panel~B gives paired installation costs and pointwise intervals. Interaction counts compare larger warm and larger cold gaps. Holm adjusts four tests against warm Cascade KG (tightened marginal, warm single-slot and both cold KG methods). Table~\ref*{tab:frontier_oracle}B uses a separate five-test family.}\label{tab:facsize_diagnostics}
++\caption{\texttt{FACSIZE-Ext} search implementations on 24 paired networks (48 streams). Each uses 136 search calls and three-slot verification. Warm and cold differ in prior, initialization, proposals and variance modeling. Closure measures the fraction of the gap from the status quo ($2.7980$) to Ref-400 ($2.3324$) closed. Rows marked $^{\dagger}$ lack step records. SQ counts status-quo queries. Step 59 counts evaluated policies with $a_0\ge .55$ before the last query. Small counts steps with maximum score $\le10^{-14}$. Single-slot KG takes the first maximum on ties and never reranks. At this threshold Cascade KG reranks the full pool ($10.90/60$ steps in each configuration) using $10^{-9}$ times the screen score plus $10^{-11}$ times the single-slot score, zeroing scores for revisits with zero innovation. Mean refinement and admission scores are $0.0072/0.0056$ (warm) and $0.0073/0.0062$ (cold). Panel~B gives paired installation costs and pointwise intervals. Interaction counts compare larger warm and larger cold gaps. Holm adjusts four tests against warm Cascade KG (tightened marginal, warm single-slot and both cold KG methods). Table~\ref*{tab:frontier_oracle}B uses a separate five-test family. The $^{\ddagger}$ arms share Cascade KG's fallback. The compact release omits their stream-level SE, SQ and Step-59 records. Their wall times include separate stage overheads. Panel~C uses a separate Holm-4 family. Eight-decimal CSV costs leave results unchanged at the reported precision.}\label{tab:facsize_diagnostics}
  \scriptsize
  \renewcommand{\arraystretch}{0.88}
  \setlength{\tabcolsep}{2.4pt}
-@@ -9,7 +9,7 @@
+@@ -9,13 +9,15 @@
  \toprule
  \multicolumn{9}{@{}l}{\textbf{Panel A: Closed-Loop Performance and Search Diagnostics (Shared Three-Slot Verifier, $24$ Networks / $48$ Streams)}} \\
  \textbf{Procedure (Backbone)} & \textbf{$\mathcal{L}_{\mathrm{SQ}}$ (Mean $\pm$ SE)} & \textbf{Ref-400} & \textbf{Verif.} & \textbf{Cert.} & \textbf{SQ} & \textbf{Step-59} & \textbf{Small /} & \textbf{Wall} \\
@@ -1236,7 +1434,15 @@
  \midrule
  Marginal KG (warm, $\alpha\!=\!0.05$)$^{\dagger}$ & $2.7959 \pm 0.0071$ & 0.4\% & 149.8 & 46/48 & --- & --- & --- & 7.5 \\
  Tightened marginal KG (warm, $\alpha'\!=\!0.0149$) & $2.7931 \pm 0.0111$ & 1.1\% & 176.5 & 47/48 & 8.60 & 2.40 & 16.62 / 0.00 & 7.9 \\
-@@ -26,9 +26,9 @@
+ Single-slot KG (warm) & $2.7793 \pm 0.0191$ & 4.0\% & 190.3 & 47/48 & 12.81 & 3.79 & 12.33 / 0.00 & 9.6 \\
++Single-slot KG + shared fallback (warm)$^{\ddagger}$ & $2.7553$ & 9.2\% & 217.5 & 47/48 & --- & --- & 12.73 / 12.73 & 16.6 \\
+ Cascade KG (warm) & $2.7055 \pm 0.0216$ & 19.9\% & 250.5 & 47/48 & 2.23 & 7.96 & 10.90 / 10.90 & 29.1 \\
+ Single-slot KG (cold target-only) & $2.7553 \pm 0.0163$ & 9.2\% & 204.7 & 47/48 & 18.44 & 4.67 & 18.29 / 0.00 & 8.1 \\
++Single-slot KG + shared fallback (cold target-only)$^{\ddagger}$ & $2.7655$ & 7.0\% & 221.2 & 47/48 & --- & --- & 19.85 / 19.85 & 16.6 \\
+ \textbf{Cascade KG (cold target-only)} & $\mathbf{2.6804} \pm 0.0205$ & 25.3\% & 250.0 & 48/48 & 2.75 & 9.29 & 10.90 / 10.90 & 24.2 \\
+ CA-TS (cold target-only)$^{\dagger}$ & $2.6829 \pm 0.0240$ & 24.7\% & 247.6 & 46/48 & --- & --- & --- & 7.1 \\
+ \midrule
+@@ -26,11 +28,19 @@
  \multicolumn{3}{@{}l}{Nominal marginal ($\alpha\!=\!0.05$) $-$ Tightened marginal} & \multicolumn{2}{c}{$+0.0028\,[-0.0130,+0.0187]$} & \multicolumn{2}{c}{4/2/18} & $0.714$ & --- \\
  \multicolumn{3}{@{}l}{Warm Single-slot KG $-$ Warm Cascade KG} & \multicolumn{2}{c}{$+0.0737\,[+0.0227,+0.1248]$} & \multicolumn{2}{c}{17/6/1} & $0.007$ & $0.020$ \\
  \multicolumn{3}{@{}l}{Cold Single-slot KG $-$ Cold Cascade KG} & \multicolumn{2}{c}{$+0.0749\,[+0.0334,+0.1164]$} & \multicolumn{2}{c}{20/4/0} & $0.001$ & --- \\
@@ -1248,7 +1454,17 @@
 +\multicolumn{3}{@{}l}{Warm Cascade KG $-$ Cold Cascade KG (full configurations)} & \multicolumn{2}{c}{$+0.0252\,[-0.0165,+0.0668]$} & \multicolumn{2}{c}{15/9/0} & $0.224$ & --- \\
  \multicolumn{3}{@{}l}{Cold Single-slot KG $-$ CA-TS} & \multicolumn{2}{c}{$+0.0724\,[+0.0183,+0.1264]$} & \multicolumn{2}{c}{17/7/0} & $0.011$ & --- \\
  \multicolumn{3}{@{}l}{Cold Cascade KG $-$ CA-TS} & \multicolumn{2}{c}{$-0.0025\,[-0.0547,+0.0496]$} & \multicolumn{2}{c}{12/12/0} & $0.921$ & --- \\
++\midrule
++\multicolumn{9}{@{}l}{\textbf{Panel C: Supplemental Shared-Fallback Decomposition ($n=24$ Networks, $\mathrm{df}=23$; Separate Holm-4 Family)}} \\
++\multicolumn{3}{@{}l}{\textbf{Paired Contrast (Arm $-$ Comparator)}} & \multicolumn{2}{c}{\textbf{Mean Diff [95\% CI]}} & \multicolumn{2}{c}{\textbf{Comp./Arm/Tie}} & \textbf{Raw $p$} & \textbf{Holm $p$} \\
++\midrule
++\multicolumn{3}{@{}l}{Warm Single-slot KG $-$ Shared fallback} & \multicolumn{2}{c}{$+0.0240\,[-0.0096,+0.0577]$} & \multicolumn{2}{c}{7/5/12} & $0.153$ & $0.307$ \\
++\multicolumn{3}{@{}l}{Warm Shared fallback $-$ Cascade KG} & \multicolumn{2}{c}{$+0.0497\,[+0.0029,+0.0966]$} & \multicolumn{2}{c}{15/8/1} & $0.038$ & $0.115$ \\
++\multicolumn{3}{@{}l}{Cold Single-slot KG $-$ Shared fallback} & \multicolumn{2}{c}{$-0.0102\,[-0.0616,+0.0412]$} & \multicolumn{2}{c}{10/10/4} & $0.685$ & $0.685$ \\
++\multicolumn{3}{@{}l}{\textbf{Cold Shared fallback $-$ Cascade KG}} & \multicolumn{2}{c}{$\mathbf{+0.0851\,[+0.0212,+0.1490]}$} & \multicolumn{2}{c}{\textbf{16/8/0}} & $\mathbf{0.011}$ & $\mathbf{0.045}$ \\
  \bottomrule
+ \end{tabular}%
+ }
 --- a/tables/table_frontier_and_oracle.tex
 +++ b/tables/table_frontier_and_oracle.tex
 @@ -1,6 +1,6 @@
@@ -1314,10 +1530,28 @@
  \begin{table}[htbp]\centering\scriptsize
  \renewcommand{\arraystretch}{0.86}
 -\caption{Deployed cost and held-out policy ranks after eight observations. Panel~A compares the target GP, shared basis with weak coefficients, archive prior with cold initialization, and full warm configuration. Positive differences favor the subtracted configuration. The first two contrasts use Holm adjustment, the third an unadjusted test. Panel~B reports Spearman rank correlations and perturbation sizes.}\label{tab:metaprior_decomp}
-+\caption{Operating costs (Panel~A) and prediction after eight initial policies (Panel~B). In Panel~A the first three configurations use cold initialization. Weak uses the archive basis and scaling with weak coefficient priors. The cold archive fit also changes the residual model. Warm adds balanced initialization, adaptive source proposals and source variance information. Positive differences favor the subtracted configuration. Within each domain Holm adjusts the two contrasts against the cold prior. Cold minus warm reports raw $p$. Panel~B gives held-out Spearman correlations and perturbation sizes.}\label{tab:metaprior_decomp}
++\caption{Operating costs (Panel~A) and prediction after eight initial policies (Panel~B). In Panel~A the first three configurations use cold initialization. Weak uses the archive basis and scaling with weak coefficient priors. The cold archive fit also changes the residual model. Warm adds balanced initialization, adaptive source proposals and source variance information. Positive differences favor the subtracted configuration. Within each domain Holm adjusts the two contrasts against the cold prior. Cold minus warm reports raw $p$. Panel~B gives held-out Spearman correlations and perturbation sizes. Panel~C reports intervention minus Cold prior over 86 tasks (172 streams per arm). Positive values favor the full Cold prior, which certified 157/172 streams. The four domain columns give descriptive differences in native units.}\label{tab:metaprior_decomp}
  \setlength{\tabcolsep}{3.8pt}
  \begin{tabular}{lrrrrrrr}\toprule
  \multicolumn{8}{l}{\textbf{A. Operating loss and task-paired contrasts}} \\
+@@ -19,4 +19,16 @@
+ Staffing & $0.791$ & $0.755$ & $0.786$ & $0.785$ & $0.16$ & $0.17$ & $0.31$ \\
+ Grid & $0.272$ & $0.255$ & $0.277$ & $0.275$ & $2.82$ & $1.60$ & $0.57$ \\
+ Traffic & $0.535$ & $0.553$ & $0.557$ & $0.560$ & $0.13$ & $0.18$ & $0.17$ \\
+-\bottomrule\end{tabular}\end{table}
++\bottomrule\end{tabular}\par\smallskip
++\resizebox{\textwidth}{!}{%
++\begin{tabular}{@{}lrrrrrrrrr@{}}\toprule
++\multicolumn{10}{@{}l}{\textbf{Panel C: Supplemental cold-archive structural ablations ($n=86$ tasks, separate Holm-4 family)}} \\
++Intervention $-$ Cold prior & Pooled SD [95\% CI] & Full W/L/T & Raw $p$ & Holm $p$ & Cert. & Inv. & Staf. & Grid & Traf. \\
++\midrule
++Unary dictionary & $-0.0845\,[-0.2054,+0.0364]$ & 28/55/3 & $0.168$ & $0.673$ & 160/172 & $+0.0072$ & $-0.0195$ & $-0.0010$ & $-0.0183$ \\
++No whitening & $+0.0032\,[-0.1435,+0.1498]$ & 37/47/2 & $0.966$ & $1.000$ & 156/172 & $+0.0076$ & $-0.0059$ & $-0.0023$ & $+0.0041$ \\
++No pruning & $-0.1015\,[-0.2621,+0.0591]$ & 39/47/0 & $0.213$ & $0.673$ & 160/172 & $+0.0103$ & $-0.0400$ & $-0.0005$ & $-0.0204$ \\
++No low-pass & $-0.0011\,[-0.1483,+0.1461]$ & 38/46/2 & $0.988$ & $1.000$ & 157/172 & $+0.0043$ & $-0.0230$ & $+0.0009$ & $+0.0012$ \\
++\bottomrule\end{tabular}%
++}
++\end{table}
 --- a/tables/table_native_facility.tex
 +++ b/tables/table_native_facility.tex
 @@ -1,6 +1,6 @@

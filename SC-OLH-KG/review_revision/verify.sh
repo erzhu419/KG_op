@@ -31,8 +31,9 @@ next_step offline_replay
 "$py" verify_plan_b_readouts.py --output-dir ../plan_b | tee ../replay.json
 "$py" verify_archive_contrasts.py --output ../archive.json | tee ../contrasts.log
 "$py" verify_decision_receipts.py | tee ../decisions.json
+"$py" verify_controlled_truth_resolved.py | tee ../controlled_truth.json
 next_step unit_tests
-"$py" -m pytest -q -p no:cacheprovider test_plan_b_replay.py test_archive_contrasts.py | tee ../tests.log
+"$py" -m pytest -q -p no:cacheprovider test_plan_b_replay.py test_archive_contrasts.py test_controlled_truth_resolved.py | tee ../tests.log
 next_step regenerate_assets
 paper=SC-OLH-KG/manuscript_v2_or
 "$py" "$paper/build_u4_tables_and_figures.py" --output-dir ../report > ../report.log

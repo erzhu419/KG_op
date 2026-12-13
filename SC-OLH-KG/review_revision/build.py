@@ -18,7 +18,12 @@ MANIFEST = "REPLICATION_MANIFEST.json"
 ROOT_FILES = {
     "README_REPLICATION.md": "README_REVIEW.md", "U3_REPLAY.md": "U3_REVIEW_REPLAY.md",
     **{s: s for s in ("verify_decision_receipts.py", "verify_plan_b_readouts.py", "test_plan_b_replay.py",
-                      "verify_archive_contrasts.py", "test_archive_contrasts.py")},
+                      "verify_archive_contrasts.py", "test_archive_contrasts.py",
+                      "verify_controlled_truth_resolved.py", "test_controlled_truth_resolved.py")},
+}
+CONTROLLED_TRUTH_FILES = {
+    f"SC-OLH-KG/paper_artifacts/v2_or_controlled_ab_v1/truth_resolved/{name}": name
+    for name in ("diagnostics_resolved.json", "quarantined_reconciliation.json")
 }
 
 
@@ -26,7 +31,7 @@ FIGURES = {str(PAPER / "figures" / f"fig1_prospective_eckg.{fmt}") for fmt in ("
 
 
 def allowed(key):
-    return (key in ROOT_FILES or key in FIGURES or
+    return (key in ROOT_FILES or key in CONTROLLED_TRUTH_FILES or key in FIGURES or
             (Path(key).is_relative_to(PAPER) and
              (key.endswith(".tex") or key in {str(PAPER / "build_u4_tables_and_figures.py"),
                                               str(PAPER / "build_decision_comparisons.py")})))
@@ -62,10 +67,14 @@ def build(out):
                        cwd=root / PAPER, check=True)
         for dest, name in ROOT_FILES.items():
             shutil.copyfile(REPLICATION / name, root / dest)
+        for dest, name in CONTROLLED_TRUTH_FILES.items():
+            (root / dest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(HERE / "controlled_truth_resolved" / name, root / dest)
         for dest in sorted(FIGURES):
             shutil.copyfile(HERE / "figures" / Path(dest).name, root / dest)
         after = records(root)
-        require(set(after) == set(before) | set(ROOT_FILES), "Unexpected packaged files")
+        require(set(after) == set(before) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES),
+                "Unexpected packaged files")
         changed = sorted(k for k in after if before.get(k) != after[k])
         for key in changed:
             require(allowed(key), f"Unexpected modification {key}")

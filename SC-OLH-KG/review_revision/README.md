@@ -7,9 +7,9 @@ python3 -B SC-OLH-KG/review_revision/build.py /tmp/paper1-zip-check
 bash SC-OLH-KG/review_revision/verify.sh /tmp/paper1-full-check
 ```
 
-`build.py` 核对历史 ZIP 的 SHA-256 和清单中的 819 个条目，在临时目录应用 `article.patch`，替换说明、核验脚本和图 1 的图例，新增四份文件。旧投稿包、原 TeX、已封存实验与历史账本保持原状。本版通过 `build.py` 应用补丁，加入跨实现核验脚本与修订图件。
+`build.py` 核对历史 ZIP 的 SHA-256 和清单中的 819 个条目，在临时目录应用 `article.patch`，替换说明、核验脚本和图 1 的图例，新增八份文件（四份 Plan B / 历史归档 / 决策回执核验脚本，以及两份补充真值核验脚本和两份封存真值 JSON）。旧投稿包、原 TeX、已封存实验与历史账本保持原状。本版通过 `build.py` 应用补丁，加入跨实现核验脚本、补充真值核验与修订图件。
 
-`verify.sh` 解压新包、核查清单、重建 Plan B、提取 86 个任务的配对结果，核对 172 条流及 1,632 条历史对照的选槽、用临时副本测试损坏输入并重建表图。随后从仓库拷入出版模板，运行四遍 pdfLaTeX 和一遍 BibTeX，拆分 PDF 并调用 `audit.py` 验收。模板和作者材料不写入 ZIP。验证过程不下载依赖或外发数据。
+`verify.sh` 解压新包、核查清单、重建 Plan B、提取 86 个任务的配对结果，核对 172 条流及 1,632 条历史对照的选槽、核验补充真值与 8 条隔离复核记录、用临时副本测试损坏输入并重建表图。随后从仓库拷入出版模板，运行四遍 pdfLaTeX 和一遍 BibTeX，拆分 PDF 并调用 `audit.py` 验收。模板和作者材料不写入 ZIP。验证过程不下载依赖或外发数据。
 
 ## 作者端排版环境
 
