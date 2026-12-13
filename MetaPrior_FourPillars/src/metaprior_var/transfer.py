@@ -146,6 +146,9 @@ class BlockwiseGammaTransfer:
         blocks = [{"cold": (zeros, K)} for K in cold]
         if self.archive is not None and self.masks != (MASKS[0],):
             for states, K, src in zip(blocks, cold, (self.archive.main, self.archive.pair)):
+                if len(src.indices) == 0:
+                    states["structure"] = states["signed"] = states["cold"]
+                    continue
                 features = src.features(Z)
                 mean = features @ src.coef
                 V = (features @ src.V) @ features[:n].T
@@ -169,9 +172,15 @@ class BlockwiseGammaTransfer:
             raise ValueError("one variance required per site")
         if n and gaussian:
             z, noise = corrected_log_variance(y, r)
+        # With no identifiable source basis every mask has exactly the cold fit.
+        empty = self.archive is None or not (len(self.archive.main.indices)
+                                             or len(self.archive.pair.indices))
+        priors = self._priors(X, test)
+        if empty:
+            priors = priors[:1]
         evidence = np.zeros(len(self.masks))
-        means = np.empty((len(self.masks), len(test)))
-        for j, (mu, K) in enumerate(self._priors(X, test)):
+        means = np.empty((len(priors), len(test)))
+        for j, (mu, K) in enumerate(priors):
             if not n:
                 means[j] = mu
                 continue
@@ -184,12 +193,14 @@ class BlockwiseGammaTransfer:
                 fit = fit_gamma_laplace(y, r, mu[:n], K[:n])
                 alpha, evidence[j] = fit.alpha, fit.log_Z
             means[j] = mu[n:] + K[n:] @ alpha
-        w = softmax(np.log(self.prior) + evidence) if n else self.prior.copy()
+        if empty:
+            evidence.fill(evidence[0])
+        w = softmax(np.log(self.prior) + evidence) if n and not empty else self.prior.copy()
         q = np.zeros((2, 3))
         for weight, mask in zip(w, self.masks):
             for j, state in enumerate(mask):
                 q[j, STATES.index(state)] += weight
-        return EvidenceResult(w @ means, w, evidence, q)
+        return EvidenceResult(means[0] if empty else w @ means, w, evidence, q)
 
     def predict_protected_sequential(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike,
                                      X_test: ArrayLike, L: float, *,

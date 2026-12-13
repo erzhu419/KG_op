@@ -7,9 +7,10 @@ from scipy.special import softmax
 
 from metaprior_var.archive import fit_source_archive
 from metaprior_var.baselines import (
-    ArchiveOnlyBaseline, BlockOracle, DSP_Het_Gamma, GlobalWarmCold,
+    ArchiveOnlyBaseline, BlockOracle, DSP_Het_Gamma, FixedZeroBaseline, GlobalWarmCold,
     Isotropic_Gamma, LogVarGaussian_OAK, PooledConstBaseline, Signed1SlopeGamma,
-    Signed2SlopeGamma, SKIMFA_Gamma, TargetOnlyOAK, UnconditionalPool,
+    Signed1SlopeGammaReg, Signed2SlopeGamma, Signed2SlopeGammaReg, SKIMFA_Gamma,
+    TargetOnlyOAK, UnconditionalPool,
 )
 from metaprior_var.likelihood import corrected_log_variance, gamma_score
 from metaprior_var.transfer import BlockwiseGammaTransfer, PRIOR
@@ -58,6 +59,25 @@ def test_single_site_sources_reduce_signed_controls_to_pooling():
     for model in (Signed1SlopeGamma(archive), Signed2SlopeGamma(archive)):
         np.testing.assert_allclose(model.predict(X, Y, R, TEST), expected)
         np.testing.assert_array_equal(model.beta, np.zeros_like(model.beta))
+
+
+@pytest.mark.parametrize("legacy,regularized", [
+    (Signed1SlopeGamma, Signed1SlopeGammaReg), (Signed2SlopeGamma, Signed2SlopeGammaReg),
+])
+def test_preregistered_standard_normal_slope_prior(archive, legacy, regularized):
+    original, model = legacy(archive), regularized(archive)
+    assert original.ridge == 1e-6 and model.ridge == 0.5
+    expected = legacy(archive, ridge=0.5).predict(X, Y, R, TEST)
+    np.testing.assert_array_equal(model.predict(X, Y, R, TEST), expected)
+    score = gamma_score(model.predict(X, Y, R, X), Y, R)
+    np.testing.assert_allclose(model._design(X).T @ score + model.beta, 0, atol=1e-8)
+    assert np.linalg.norm(model.beta) < np.linalg.norm(original.fit(X, Y, R).beta)
+
+
+def test_fixed_zero_is_independent_of_archive_and_contrasts(archive):
+    for src, y in ((archive, Y), (None, Y * 1e5)):
+        np.testing.assert_array_equal(FixedZeroBaseline(src).predict(X, y, R, TEST),
+                                      np.zeros(len(TEST)))
 
 
 def test_global_and_oracle_only_use_selected_masks(archive):

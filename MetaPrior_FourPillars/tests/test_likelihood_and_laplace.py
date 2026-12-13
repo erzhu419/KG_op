@@ -158,6 +158,24 @@ def test_raw_data_challengers_count_normal_observations_once():
     assert_allclose(var, expected.diagonal(), rtol=0, atol=1e-12)
 
 
+def test_joint_unknown_mean_selects_lowest_profile_mode():
+    # The other local minimum at f ≈ -0.891 has negative log posterior 2.903.
+    Y = np.array([[-1.3, -0.7], [1.99, 2.01]])
+    fit = fit_joint_normal_gamma_laplace(Y, 0.0, 4 * np.eye(2), f=None)
+    residual = Y - fit.f_mode
+    nlp = (fit.f_mode**2 + fit.mode @ fit.mode) / 8 + fit.mode.sum()
+    nlp += 0.5 * (residual**2).sum(axis=1) @ np.exp(-fit.mode)
+    assert nlp <= 2.202
+    assert_allclose(fit.f_mode, 1.985755314543299, atol=1e-10, rtol=0)
+    assert abs(fit.f_mode / 4 - residual.sum(axis=1) @ np.exp(-fit.mode)) < 1e-10
+
+
+def test_joint_unknown_mean_coincident_profile_starts():
+    fit = fit_joint_normal_gamma_laplace([[-1.0, 1.0], [0.0, 0.0]], 0.0, np.eye(2), f=None)
+    assert fit.f_mode == 0.0
+    assert np.isfinite(fit.log_Z)
+
+
 def test_empty_and_invalid_data(caplog):
     fit = fit_gamma_laplace([], [], [], np.empty((0, 0)))
     assert fit.log_Z == 0.0 and fit.cov.shape == (0, 0)

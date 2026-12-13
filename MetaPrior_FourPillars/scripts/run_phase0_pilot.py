@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from metaprior_var.benchmarks import EXPERIMENTS, run_block
-from metaprior_var.shards import atomic_write, completed, encode, filename, load, pack
+from metaprior_var.shards import atomic_write, claim, completed, encode, filename, load, pack, validate
 
 
 def main() -> None:
@@ -28,13 +28,18 @@ def main() -> None:
     for experiment in experiments[:1] if args.smoke else experiments:
         for block in range(args.block_start, args.block_start + args.block_count):
             path = args.out_dir / filename(experiment, block, args.smoke)
-            if completed(path):
-                print("skip", path.name, flush=True)
-                continue
-            rows = run_block(experiment, block, args.smoke)
-            atomic_write(path, encode(pack(experiment, block, args.smoke, rows)))
-            load(path)
-            print("wrote", path.name, len(rows), "rows", flush=True)
+            with claim(path):
+                if completed(path):
+                    print("skip", path.name, flush=True)
+                    continue
+                if path.exists():
+                    print("replacing invalid or stale shard", path.name, flush=True)
+                rows = run_block(experiment, block, args.smoke)
+                shard = pack(experiment, block, args.smoke, rows)
+                validate(shard)
+                atomic_write(path, encode(shard))
+                load(path)
+                print("wrote", path.name, len(rows), "rows", flush=True)
 
 
 if __name__ == "__main__":

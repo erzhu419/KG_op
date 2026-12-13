@@ -9,7 +9,7 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from metaprior_var.shards import atomic_write, encode, load
+from metaprior_var.shards import atomic_write, encode, load_shards
 from metaprior_var.summary import report, summarize
 
 
@@ -20,8 +20,7 @@ def main() -> None:
     parser.add_argument("--harm-fraction", type=float, default=0., help="fraction of reference loss")
     args = parser.parse_args()
     source = args.in_dir or args.out_dir
-    paths = sorted(p for p in source.rglob("phase0_*.json") if p.name != "phase0_summary.json")
-    summary = summarize((load(p) for p in paths), args.harm_fraction)
+    summary = summarize(load_shards(source), args.harm_fraction)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(args.out_dir / "phase0_summary.json", encode(summary))
     atomic_write(args.out_dir / "phase0_report.md", report(summary))

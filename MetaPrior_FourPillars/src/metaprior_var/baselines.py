@@ -30,6 +30,16 @@ def _intercept(y: Float, a: Float, offset: ArrayLike) -> float:
 
 
 @dataclass
+class FixedZeroBaseline:
+    """Known central forecast for the paired reversal experiment."""
+
+    archive: SourceArchive | None = None
+
+    def predict(self, X: ArrayLike, S2: ArrayLike, r: ArrayLike, X_test: ArrayLike) -> Float:
+        return np.zeros(len(X_test))
+
+
+@dataclass
 class PooledConstBaseline:
     archive: SourceArchive | None = None
 
@@ -118,6 +128,20 @@ class Signed2SlopeGamma(Signed1SlopeGamma):
 
     def _design(self, X: ArrayLike) -> Float:
         return np.column_stack(self.archive.scores(X))
+
+
+@dataclass
+class Signed1SlopeGammaReg(Signed1SlopeGamma):
+    """Preregistered standard-normal prior on the common slope."""
+
+    ridge: float = 0.5
+
+
+@dataclass
+class Signed2SlopeGammaReg(Signed2SlopeGamma):
+    """Independent standard-normal priors on main and pair slopes."""
+
+    ridge: float = 0.5
 
 
 class _LatticeControl:

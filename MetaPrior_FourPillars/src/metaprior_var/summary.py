@@ -9,8 +9,9 @@ from typing import Iterable
 import numpy as np
 from scipy.stats import binomtest, t
 
-from .shards import encode
-from .theory import theorem1, theorem2
+from .benchmarks import MEAN_MODELS
+from .shards import encode, validate
+from .theory import affinity_error_bounds, theorem1, theorem2
 
 
 @lru_cache(maxsize=128)
@@ -31,18 +32,14 @@ def interval(values: Iterable[float]) -> dict:
 
 
 def _comparisons(loss: dict[str, np.ndarray], margin: float) -> dict:
-    candidates = ("GammaEB", "Protected", "DecodedGamma", "dct_decay")
-    references = ("TargetOnlyOAK", "Signed1SlopeGamma", "Signed2SlopeGamma",
-                  "GlobalWarmCold", "GlobalProtected", "SKIMFA_Gamma",
-                  "LogVarGaussian_OAK", "BasisGammaRidge", "PooledConstBaseline",
-                  "DSP_Het_Gamma", "raw_oak", "dct_flat", "dct_permuted")
+    candidates = ("GammaEB", "Protected", "DecodedGamma", "dct_decay", "raw_oak_depnorm")
     results = {}
     for method in candidates:
         if method not in loss:
             continue
         paired = {}
-        for ref in references:
-            if ref not in loss:
+        for ref in sorted(loss):
+            if ref == method:
                 continue
             delta = loss[method] - loss[ref]
             info = interval(delta)
@@ -63,6 +60,7 @@ def _theorem1(rows: list[dict]) -> dict:
     errors = sum(1 - r["recovered"] for r in data)
     ci = binomtest(errors, len(data)).proportion_ci()
     return dict(**ref, analytic_ok=valid, recovery=1 - errors / len(data),
+                supplemental_affinity=affinity_error_bounds(cell["n_s"], ref["t"], ref["rho"], tau),
                 statistic_recovery=float(np.mean([r["statistic_recovered"] for r in data])),
                 screen_recall=float(np.mean([r["screened"] for r in data])),
                 error_ci95=[ci.low, ci.high],
@@ -109,17 +107,20 @@ def _theorem2(cell: dict, pairs: dict[int, dict]) -> dict:
         ci = binomtest(mistakes, len(records)).proportion_ci()
         info[key] = dict(**ref, analytic_ok=valid, observed_error=mistakes / len(records),
                          error_ci95=[ci.low, ci.high], compatible=bool(ci.low <= ref["error"] <= ci.high))
-    risk = {}
-    for method in first["mse"]:
-        label = "raw" if method in ("JointRaw", "BayesRaw") else "contrast"
-        lower = info[label]["lower"]
-        losses = [interval(w[world]["mse"][method] for w in worlds) for world in ("plus", "minus")]
-        total = sum(sqrt(v["mean"]) for v in losses)
-        # Two one-sided 97.5% limits yield a conservative joint 95% upper limit.
-        upper = sum(sqrt(v["ci95"][1]) for v in losses) if len(worlds) > 1 else None
-        risk[method] = dict(experiment=label, joint_rmse=total, gap=total - lower,
-                            upper95=upper, flag=None if upper is None else bool(upper < lower))
-    return dict(cell=cell, blocks=len(worlds), archive_match=True, risks=risk, **info)
+    for metric, key in (("mse", "risks"), ("mse_clipped", "risks_clipped")):
+        risk = {}
+        for method in first[metric]:
+            label = "raw" if method in ("JointRaw", "BayesRaw") else "contrast"
+            lower = info[label]["lower"]
+            losses = [interval(w[world][metric][method] for w in worlds)
+                      for world in ("plus", "minus")]
+            total = sum(sqrt(v["mean"]) for v in losses)
+            # Two one-sided 97.5% limits yield a conservative joint 95% upper limit.
+            upper = sum(sqrt(v["ci95"][1]) for v in losses) if len(worlds) > 1 else None
+            risk[method] = dict(experiment=label, joint_rmse=total, gap=total - lower,
+                                upper95=upper, flag=None if upper is None else bool(upper < lower))
+        info[key] = risk
+    return dict(cell=cell, blocks=len(worlds), archive_match=True, **info)
 
 
 def summarize(shards: Iterable[dict], margin: float = 0.) -> dict:
@@ -131,6 +132,7 @@ def summarize(shards: Iterable[dict], margin: float = 0.) -> dict:
     seen, mode = set(), set()
     maxima = {}
     for shard in shards:
+        validate(shard)
         experiment, block = shard["experiment"], shard["block"]
         if (experiment, block) in seen:
             raise ValueError("duplicate experiment and block")
@@ -150,19 +152,26 @@ def summarize(shards: Iterable[dict], margin: float = 0.) -> dict:
     cells = []
     for (experiment, _), rows in sorted(groups.items()):
         first = rows[0]
-        loss = {name: np.array([row["mse"][name] for row in rows]) for name in first["mse"]}
-        info = dict(experiment=experiment, cell=first["cell"], blocks=len(rows),
-                    rmse={k: sqrt(v.mean()) for k, v in loss.items()},
-                    paired_mse=_comparisons(loss, margin))
+        info = dict(experiment=experiment, cell=first["cell"], blocks=len(rows))
+        for metric in ("mse", "mse_clipped"):
+            if metric in first:
+                loss = {m: np.array([row[metric][m] for row in rows]) for m in first[metric]}
+                info["r" + metric] = {m: sqrt(v.mean()) for m, v in loss.items()}
+                info["paired_" + metric] = _comparisons(loss, margin)
         if "theorem1" in first:
             info["theorem1"] = _theorem1(rows)
         if "protected" in first:
             info["theorem3"] = {m: _theorem3(rows, m) for m in first["protected"]}
             info["q"] = np.mean([row["q"] for row in rows], axis=0).tolist()
+        if "screen_recall" in first:
+            for key in ("screen_recall", "screen_ranks"):
+                info[key] = {k: np.mean([row[key][k] for row in rows], axis=0).tolist()
+                             for k in ("main", "pair")}
         if "regret" in first:
             info["regret"] = {}
-            for mean in ("fitted", "oracle"):
-                costs = {m: np.array([row["regret"][m][mean] for row in rows]) for m in loss}
+            for mean in MEAN_MODELS:
+                costs = {m: np.array([row["regret"][m][mean] for row in rows])
+                         for m in first["regret"]}
                 info["regret"][mean] = dict(mean={k: float(v.mean()) for k, v in costs.items()},
                                             paired=_comparisons(costs, margin))
         cells.append(info)
@@ -171,40 +180,56 @@ def summarize(shards: Iterable[dict], margin: float = 0.) -> dict:
                 max_quadrature_error=maxima)
 
 
+def _paired_table(label: str, scores: dict, comparisons: dict) -> list[str]:
+    lines = []
+    for method, references in comparisons.items():
+        for ref, diff in references.items():
+            ci = diff["ci95"]
+            interval_text = f"[{ci[0]:.4g}, {ci[1]:.4g}]" if ci else "—"
+            upper = f"{diff['harm_ucb95']:.4g}" if ci else "—"
+            lines.append(f"| {label} | {method} | {scores[method]:.4g} | {ref} | {scores[ref]:.4g} "
+                         f"| {diff['mean']:.4g} {interval_text} | {upper} |")
+    return lines
+
+
 def report(summary: dict) -> str:
     kind = "smoke" if summary["smoke"] else "full"
     lines = [f"# Phase 0 · {kind}", "",
              f"{summary['shards']} experiment shards. Each interval uses independent blocks.",
-             "Paired differences subtract the reference MSE. Intervals are pointwise.",
-             f"The one-sided harm contrast allows {summary['harm_fraction']:.1%} of reference MSE.",
-             "One block gives no t interval. These diagnostics do not establish a safety guarantee.", "",
-             "| Experiment and cell | Blocks | Method | RMSE | Reference | Δ MSE [95% CI] | Harm UCB |",
-             "|---|---:|---|---:|---|---:|---:|"]
-    for group in summary["cells"]:
-        name = group["experiment"] + " " + ", ".join(f"{k}={v}" for k, v in group["cell"].items())
-        for method, refs in group["paired_mse"].items():
-            for ref, diff in refs.items():
-                if ref not in ("TargetOnlyOAK", "GlobalWarmCold", "Signed2SlopeGamma", "dct_flat"):
-                    continue
-                ci = diff["ci95"]
-                text = f"[{ci[0]:.4g}, {ci[1]:.4g}]" if ci else "—"
-                upper = f"{diff['harm_ucb95']:.4g}" if ci else "—"
-                lines.append(f"| {name} | {group['blocks']} | {method} | {group['rmse'][method]:.4g} "
-                             f"| {ref} | {diff['mean']:.4g} {text} | {upper} |")
-    lines.extend(["", "## Theorem diagnostics", ""])
+             "Paired differences subtract the reference loss. Intervals are pointwise.",
+             f"The one-sided harm contrast allows {summary['harm_fraction']:.1%} of reference loss.",
+             "One block gives no t interval. These diagnostics do not establish a safety guarantee.",
+             "", "## Theorem diagnostics", ""]
+    if any("theorem1" in g for g in summary["cells"]):
+        lines.extend([
+            "T1 gives a positive lower bound only for J < log(1770/2) and an upper bound",
+            "below one only for J > 128 log(1769). These ranges are disjoint.",
+            "The supplemental affinity interval bounds uniform-prior MAP error separately.",
+            "The weak random-sign optimum maximizes the leading coefficient as b approaches zero.",
+            "",
+        ])
     for group in summary["cells"]:
         if "theorem1" in group:
             ref, c = group["theorem1"], group["cell"]
+            affinity = ref["supplemental_affinity"]
+            optimum = (f" r_star_weak_random_sign={ref['r_star_weak_random_sign']:.3f}"
+                       if "r_star_weak_random_sign" in ref else "")
             lines.append(f"- T1 {c['polarity']} B={c['B']} r={c['r_s']} b={c['b']} "
-                         f"J={ref['J']:.4g} recovery={ref['recovery']:.3f} "
-                         f"r*={ref['r_star']:.3f} compatible={ref['compatible']}")
+                         f"J={ref['J']:.4g} weak coefficient={ref['weak_information']:.5g}{optimum} "
+                         f"recovery={ref['recovery']:.3f} "
+                         f"error bounds=[{ref['error_lower']:.4g}, {ref['error_upper']:.4g}] "
+                         f"compatible={ref['compatible']} "
+                         f"supplemental affinity=[{affinity['lower']:.4g}, {affinity['upper']:.5g}]")
     for info in summary["theorem2"]:
         c = info["cell"]
-        alerts = [m for m, check in info["risks"].items() if check["flag"]]
+        alerts = [f"{k}/{m}" for k in ("risks", "risks_clipped")
+                  for m, check in info[k].items() if check["flag"]]
         status = str(alerts) if info["blocks"] > 1 else "insufficient blocks"
         lines.append(f"- T2 N={c['N']} r={c['r']} b={c['b']} "
                      f"contrast bound={info['contrast']['lower']:.5g} raw bound={info['raw']['lower']:.5g} "
-                     f"contrast sign error={info['contrast']['error']:.5g} flags={status}")
+                     f"contrast sign error={info['contrast']['error']:.5g} "
+                     f"FixedZeroBaseline joint RMSE={info['risks']['FixedZeroBaseline']['joint_rmse']:.5g} "
+                     f"flags={status}")
     seq = [v for g in summary["cells"] for v in g.get("theorem3", {}).values()]
     if seq:
         lines += [f"- T3 maximum conditional MGF {max(v['max_mgf'] for v in seq):.10g}, "
@@ -214,14 +239,32 @@ def report(summary: dict) -> str:
         for r, errors in summary["max_quadrature_error"].items():
             lines.append(f"- At r={r}, maximum absolute log evidence gap {errors['log_Z']:.6g} "
                          f"and mode to mean gap {errors['mean']:.6g}.")
+    lines.extend(["", "## Paired losses on fresh sites", "",
+                  "mse uses forecasts as delivered. mse_clipped applies the same range to every method.",
+                  "The two RMSE columns take square roots after averaging block losses."])
+    for group in summary["cells"]:
+        name = group["experiment"] + " " + ", ".join(f"{k}={v}" for k, v in group["cell"].items())
+        lines.extend(["", f"### {name} ({group['blocks']} blocks)", ""])
+        if "screen_recall" in group:
+            recall = group["screen_recall"]
+            lines.extend([f"Mean support recall was {recall['main']:.3f} for mains "
+                          f"and {recall['pair']:.3f} for pairs.", ""])
+        lines.extend(["| Loss | Method | RMSE | Reference | Ref. RMSE | Δ MSE [95% CI] | Harm UCB |",
+                      "|---|---|---:|---|---:|---:|---:|"])
+        for metric in ("mse", "mse_clipped"):
+            if "paired_" + metric in group:
+                lines.extend(_paired_table(metric, group["r" + metric], group["paired_" + metric]))
+
     if any("regret" in g for g in summary["cells"]):
         lines.extend(["", "## Gaussian 95% VaR regret", "",
-                      "| Contamination | Fraction | Method | Fitted mean | Oracle mean |",
-                      "|---|---:|---|---:|---:|"])
-        for g in summary["cells"]:
-            if "regret" in g:
-                for m in ("GammaEB", "Protected", "TargetOnlyOAK", "Signed2SlopeGamma"):
-                    value = g["regret"]
-                    lines.append(f"| {g['cell']['kind']} | {g['cell']['rho']} | {m} | "
-                                 f"{value['fitted']['mean'][m]:.4g} | {value['oracle']['mean'][m]:.4g} |")
+                      "fitted_full_d is the primary ridge mean. All methods share each mean fit."])
+        for group in summary["cells"]:
+            if "regret" in group:
+                cell = group["cell"]
+                lines.extend(["", f"### {cell['kind']} at fraction {cell['rho']}", "",
+                              "| Mean model | Method | Regret | Reference | Ref. regret | Δ regret [95% CI] | Harm UCB |",
+                              "|---|---|---:|---|---:|---:|---:|"])
+                for mean in MEAN_MODELS:
+                    value = group["regret"][mean]
+                    lines.extend(_paired_table(mean, value["mean"], value["paired"]))
     return "\n".join(lines)

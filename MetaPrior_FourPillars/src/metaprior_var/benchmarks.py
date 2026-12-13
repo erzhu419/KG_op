@@ -24,14 +24,40 @@ EXPERIMENTS = ("sign_reversal", "partial_transfer", "allocation_sqrt2b",
                "spectral_and_contamination")
 BUDGETS = ((16, 2), (8, 4), (28, 2), (14, 4))
 REVERSAL_BUDGETS = BUDGETS + ((16, 4), (28, 4))
+REVERSAL_AMPLITUDES = (0.05, 0.4)
 ALLOCATIONS = {32: ((16, 2), (8, 4), (4, 8), (2, 16), (1, 32)),
-               64: ((32, 2), (16, 4), (8, 8), (4, 16), (2, 32))}
+               64: ((32, 2), (16, 4), (8, 8), (4, 16), (2, 32)),
+               128: ((64, 2), (32, 4), (16, 8), (8, 16), (4, 32))}
 REGIMES = ("main_signed_pair_flipped", "main_flipped_pair_signed",
            "main_signed_pair_support_random_sign", "support_shift_matched_var")
 CONTAMINATION = ("indep_sign_flip", "coherent_adversarial", "wrong_support", "random_outliers")
 RATES = (0., 0.25, 0.5, 1.)
 M, N_EVAL, MENU = 24, 256, 200
 Surface = Callable[[Float], Float]
+COMPARATORS = (
+    controls.PooledConstBaseline, controls.ArchiveOnlyBaseline, controls.TargetOnlyOAK,
+    controls.UnconditionalPool, controls.GlobalWarmCold, controls.Signed1SlopeGamma,
+    controls.Signed2SlopeGamma, controls.Signed1SlopeGammaReg, controls.Signed2SlopeGammaReg,
+    controls.SKIMFA_Gamma, controls.LogVarGaussian_OAK, controls.DSP_Het_Gamma,
+    controls.Isotropic_Gamma,
+)
+SPECTRAL_KERNELS = (*SPECTRAL_CONTROLS, "raw_oak_depnorm")
+MEAN_MODELS = ("fitted_full_d", "fitted_known_support", "oracle")
+
+
+def allocation_cells() -> Iterator[dict]:
+    """Append sensitivities after the original 40 cells to preserve their RNG streams."""
+    for budgets, amplitudes, laws in (
+        ((32, 64), (0.25, 0.45), ("signed", "random_sign")),
+        ((32, 64), (0.26,), ("signed", "random_sign")),
+        ((128,), (0.25,), ("signed", "random_sign")),
+        ((32, 64, 128), (0.10,), ("random_sign",)),
+    ):
+        for B in budgets:
+            for n, r in ALLOCATIONS[B]:
+                for law in laws:
+                    for b in amplitudes:
+                        yield dict(B=B, n_s=n, r_s=r, polarity=law, b=b, N=16, r=2)
 
 
 def _streams(experiment: str, block: int, cell: int) -> tuple[Generator, ...]:
@@ -84,7 +110,7 @@ class Target:
 
 
 def reversal_archive(block: int, b: float) -> list[Task]:
-    source, *_ = _streams(EXPERIMENTS[0], block, (0.05, 0.4).index(b))
+    source, *_ = _streams(EXPERIMENTS[0], block, REVERSAL_AMPLITUDES.index(b))
     return [_source(source, 150, lambda x: b * _phi(x)) for _ in range(M)]
 
 
@@ -93,7 +119,7 @@ def sign_reversal_pair(block: int, b: float, N: int, r: int) -> tuple[Target, Ta
 
     The first returned object in the target tuple is positive for scoring only.
     """
-    _, design, noise, panel, _ = _streams(EXPERIMENTS[0], block, (0.05, 0.4).index(b))
+    _, design, noise, panel, _ = _streams(EXPERIMENTS[0], block, REVERSAL_AMPLITUDES.index(b))
     if (N, r) not in REVERSAL_BUDGETS:
         raise ValueError("unknown reversal budget")
     # The budget ID is public and the target sign is never a seed component.
@@ -123,10 +149,7 @@ def _predict(src: SourceArchive, target: Target, L: float,
     seq = {"Protected": transfer.predict_protected_sequential(*args, L=L),
            "GlobalProtected": controls.GlobalWarmCold(src).predict_protected_sequential(*args, L)}
     pred.update({name: result.mean for name, result in seq.items()})
-    for cls in (controls.PooledConstBaseline, controls.ArchiveOnlyBaseline, controls.TargetOnlyOAK,
-                controls.UnconditionalPool, controls.GlobalWarmCold, controls.Signed1SlopeGamma,
-                controls.Signed2SlopeGamma, controls.SKIMFA_Gamma, controls.LogVarGaussian_OAK,
-                controls.DSP_Het_Gamma, controls.Isotropic_Gamma):
+    for cls in COMPARATORS:
         pred[cls.__name__] = cls(src).predict(*args)
     pred["BlockOracle"] = controls.BlockOracle(src, oracle).predict(*args)
     # Matched source-selected Walsh basis with a fixed, equal ridge penalty.
@@ -142,17 +165,24 @@ def _losses(pred: dict[str, Float], truth: Float) -> dict[str, float]:
     return {m: float(np.mean((g[:len(truth)] - truth)**2)) for m, g in pred.items()}
 
 
+def _record_losses(row: dict, pred: dict[str, Float], truth: Float, L: float) -> None:
+    """Score each forecast as delivered and with the same public range on fresh sites."""
+    clipped = {m: np.clip(g[:len(truth)], -L / 2, L / 2) for m, g in pred.items()}
+    row.setdefault("mse", {}).update(_losses(pred, truth))
+    row.setdefault("mse_clipped", {}).update(_losses(clipped, truth))
+
+
 def _evaluate(src: SourceArchive, target: Target, surface: Surface, L: float,
               oracle: Mask) -> tuple[dict, dict[str, Float]]:
     pred, seq, info = _predict(src, target, L, oracle)
     truth = surface(target.X)
     info["protected"] = {m: v.diagnostics(truth, target.Y.shape[1]) for m, v in seq.items()}
-    info["mse"] = _losses(pred, surface(target.test[:N_EVAL]))
+    _record_losses(info, pred, surface(target.test[:N_EVAL]), L)
     return info, pred
 
 
 def _reversal(block: int, smoke: bool) -> Iterator[dict]:
-    for b in ((0.4,) if smoke else (0.05, 0.4)):
+    for b in (REVERSAL_AMPLITUDES[-1:] if smoke else REVERSAL_AMPLITUDES):
         tasks = reversal_archive(block, b)
         src = fit_source_archive(tasks)
         digest = _digest(tasks)
@@ -180,7 +210,9 @@ def _reversal(block: int, smoke: bool) -> Iterator[dict]:
                     extra["BayesRaw" if full else "BayesContrast"] = b * np.tanh(llr / 2)
                     checks[label] = dict(**theorem2(N, r, b, raw=full),
                                          mistake=int(sign * llr < 0))
-                row["mse"].update(_losses({m: value * _phi(test) for m, value in extra.items()}, truth))
+                forecasts = {m: value * _phi(test) for m, value in extra.items()}
+                forecasts["FixedZeroBaseline"] = controls.FixedZeroBaseline().predict(X, y, r, test)
+                _record_losses(row, forecasts, truth, 2 * b)
                 discrepancy = {"log_Z": abs(lap.log_Z - ref.log_Z), "mean": abs(lap.mode - ref.mean)}
                 yield dict(cell=dict(b=b, N=N, r=r, world="plus" if sign > 0 else "minus"),
                            archive_hash=digest, theorem2=checks, quadrature=discrepancy, **row)
@@ -193,6 +225,18 @@ def _effects(X: Float, main: float, pairs: Float, shift: int = 0) -> Float:
     return 0.15 * main * X[:, mi].sum(axis=1) + 0.25 * ((X[:, pi] * X[:, pi + 1]) @ pairs)
 
 
+def _screen_diagnostics(src: SourceArchive, count: int, pair_shift: int = 0) -> dict:
+    """Score the frozen source screen against the clean target's active coordinates."""
+    mains = [(j,) for j in range(3)]
+    pairs = [(j + pair_shift, j + pair_shift + 1) for j in range(3, 3 + 2 * count, 2)]
+    recall, ranks = {}, {}
+    for name, block, terms in (("main", src.main, mains), ("pair", src.pair, pairs)):
+        selected = set(map(tuple, block.indices))
+        recall[name] = len(selected.intersection(terms)) / len(terms)
+        ranks[name] = [int(block.ranks[u]) for u in terms]
+    return dict(screen_recall=recall, screen_ranks=ranks)
+
+
 def _partial(block: int, smoke: bool) -> Iterator[dict]:
     for j, regime in enumerate(REGIMES):
         source, design, noise, panel, _ = _streams(EXPERIMENTS[1], block, j)
@@ -202,6 +246,7 @@ def _partial(block: int, smoke: bool) -> Iterator[dict]:
             signs = source.choice([-1., 1.], count) if j == 2 else np.ones(count)
             tasks.append(_source(source, 100, lambda X: _effects(X, 1, signs)))
         src = fit_source_archive(tasks)
+        screen = _screen_diagnostics(src, count, pair_shift=10 if j == 3 else 0)
         main = -1 if j == 1 else 1
         pairs = design.choice([-1., 1.], count) if j == 2 else np.full(count, -1. if j == 0 else 1.)
         mask = (("signed", "structure"), ("structure", "signed"),
@@ -217,16 +262,16 @@ def _partial(block: int, smoke: bool) -> Iterator[dict]:
             X = cube(design, N, 100)
             target = Target(X, _raw(noise, surface(X), r), cube(panel, N_EVAL, 100))
             row, _ = _evaluate(src, target, surface, 2.4, mask)
-            yield dict(cell=dict(regime=regime, N=N, r=r), archive_hash=_digest(tasks), **row)
+            yield dict(cell=dict(regime=regime, N=N, r=r), archive_hash=_digest(tasks),
+                       **screen, **row)
             if smoke:
                 return
 
 
 def _allocation(block: int, smoke: bool) -> Iterator[dict]:
-    for index, (budget, n, r, tau, b) in enumerate(
-        (cost, n, r, tau, b) for cost, grid in ALLOCATIONS.items()
-        for n, r in grid for tau in (1, 0) for b in (0.25, 0.45)
-    ):
+    for index, cell in enumerate(allocation_cells()):
+        n, r, b = cell["n_s"], cell["r_s"], cell["b"]
+        tau = int(cell["polarity"] == "signed")
         source, design, noise, panel, _ = _streams(EXPERIMENTS[2], block, index)
         truth = tuple(sorted(map(int, source.choice(60, size=2, replace=False))))
 
@@ -254,9 +299,8 @@ def _allocation(block: int, smoke: bool) -> Iterator[dict]:
         info = theorem1(n, r, b, tau)
         info.update(recovered=int(truth == decoded), statistic_recovered=int(tuple(selected) == truth),
                     screened=int(any(tuple(u) == truth for u in src.pair.indices)))
-        label = "signed" if tau else "random_sign"
-        yield dict(cell=dict(B=budget, n_s=n, r_s=r, polarity=label, b=b, N=16, r=2),
-                   mse=_losses(pred, b * term(test)), theorem1=info, archive_hash=_digest(tasks))
+        yield dict(cell=cell, mse=_losses(pred, b * term(test)), theorem1=info,
+                   archive_hash=_digest(tasks))
         if smoke:
             return
 
@@ -268,7 +312,7 @@ def _spectral(block: int) -> Iterator[dict]:
     raw = idct(scores, type=2, axis=1, norm="ortho")
     centered = raw - raw[:N].mean(axis=0)
     _, _, vt = np.linalg.svd(centered[:N], full_matrices=False)
-    gram = {name: 4 + spectral_kernel(raw, raw[:N], name) for name in SPECTRAL_CONTROLS}
+    gram = {name: 4 + spectral_kernel(raw, raw[:N], name) for name in SPECTRAL_KERNELS}
     for name, features in (("DCT8", scores[:, :8]), ("FPCA8", centered @ vt[:8].T)):
         gram[name] = 4 + features @ features[:N].T / np.mean(np.sum(features[:N]**2, axis=1))
 
@@ -277,27 +321,36 @@ def _spectral(block: int) -> Iterator[dict]:
         y = sample_variance(_raw(noise, g[:N], r))
         pred = {}
         for name, K in gram.items():
-            if name in SPECTRAL_CONTROLS:
+            if name in SPECTRAL_KERNELS:
                 alpha = fit_gamma_laplace(y, r, 0., K[:N]).alpha
             else:
                 alpha = _linear_alpha(y, r, K[:N])
             pred[name] = K[N:] @ alpha
-        yield dict(cell=dict(part="spectral", frequency=label, N=N, r=r), mse=_losses(pred, g[N:]))
+        row = dict(cell=dict(part="spectral", frequency=label, N=N, r=r))
+        _record_losses(row, pred, g[N:], 1.2)
+        yield row
 
 
 def _var_regret(pred: dict[str, Float], target: Target, g: Float, f: Float) -> dict:
-    """Fit the same ridge mean on target sample means for every variance method."""
-    def basis(X):
-        return np.column_stack([np.ones(len(X)), X[:, -2:]])
-
-    A = basis(target.X)
-    mean = basis(target.test[-MENU:]) @ np.linalg.solve(A.T @ A + np.eye(3), A.T @ target.Y.mean(1))
+    """Share each menu mean across methods. Only the oracle sees the true mean."""
+    X, menu = target.X, target.test[-MENU:]
+    y = target.Y.mean(axis=1)
+    # Dual form of unit ridge on all slopes with an unpenalized intercept.
+    center = X.mean(axis=0)
+    centered = X - center
+    alpha = np.linalg.solve(centered @ centered.T + np.eye(len(X)), y - y.mean())
+    full = y.mean() + (menu - center) @ (centered.T @ alpha)
+    # Preserve the legacy two-coordinate fit (including its intercept penalty).
+    A = np.column_stack([np.ones(len(X)), X[:, -2:]])
+    known = np.column_stack([np.ones(MENU), menu[:, -2:]]) @ np.linalg.solve(
+        A.T @ A + np.eye(3), A.T @ y)
+    means = dict(zip(MEAN_MODELS, (full, known, f)))
     cost = f + 1.64485 * np.exp(g / 2)
     result = {}
     for name, estimate in pred.items():
         premium = 1.64485 * np.exp(estimate[-MENU:] / 2)
         result[name] = {key: float(cost[np.argmin(mu + premium)] - cost.min())
-                        for key, mu in (("fitted", mean), ("oracle", f))}
+                        for key, mu in means.items()}
     return result
 
 
@@ -338,6 +391,7 @@ def _contamination(block: int) -> Iterator[dict]:
         state = ("signed" if not rho else
                  "structure" if kind in ("indep_sign_flip", "coherent_adversarial") else "cold")
         row, pred = _evaluate(src, target, clean, 1.9, (state, state))
+        row.update(_screen_diagnostics(src, 2))
         row["regret"] = _var_regret(pred, target, clean(candidates), f(candidates))
         yield dict(cell=dict(part="contamination", kind=kind, rho=rho, N=N, r=r),
                    archive_hash=_digest(tasks), **row)

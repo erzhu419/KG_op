@@ -9,14 +9,16 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.fft import dct
+from scipy.fft import dct, idct
 from scipy.special import erf, roots_legendre
 
 
 Array = NDArray[np.float64]
 Measure = Literal["sign_cube", "uniform_cube"]
-Control = Literal["raw_oak", "dct_flat", "dct_decay", "dct_permuted"]
+Control = Literal["raw_oak", "dct_flat", "dct_decay", "dct_permuted", "raw_oak_depnorm"]
+# These four controls use unit variance under their declared product references.
 SPECTRAL_CONTROLS = ("raw_oak", "dct_flat", "dct_decay", "dct_permuted")
+RAW_CONTROLS = ("raw_oak", "raw_oak_depnorm")
 
 
 def _rbf_mean(s: Array, lengthscale: float) -> Array:
@@ -126,9 +128,9 @@ def spectral_weights(
     d: int, control: Control, decay: float = 1.0, seed: int = 739
 ) -> Array:
     """Fixed mode ratios with angular frequencies measured in DCT index units."""
-    if d < 1 or control not in SPECTRAL_CONTROLS:
+    if d < 1 or control not in (*SPECTRAL_CONTROLS, "raw_oak_depnorm"):
         raise ValueError("Expected a positive dimension and a known spectral control")
-    if control in ("raw_oak", "dct_flat"):
+    if control in RAW_CONTROLS or control == "dct_flat":
         return np.full(d, 1 / d)
     if not np.isfinite(decay) or decay <= 0:
         raise ValueError("Expected positive finite spectral decay")
@@ -138,6 +140,47 @@ def spectral_weights(
     if control == "dct_permuted":
         return np.random.default_rng(seed).permutation(weights)
     return weights
+
+
+@lru_cache(maxsize=32)
+def raw_oak_deployment_variance(
+    d: int, main_fraction: float = 0.5, lengthscale: float = 1.0
+) -> float:
+    """Integrate the raw non-intercept diagonal for X = IDCT(U), U iid uniform.
+
+    Cosine quadrature expands q(x,x) on the full support |x| <= sqrt(d).
+    For a cosine at frequency pi*v the exact expectation over U is
+    prod_k sinc(v_k). Pair terms use cos(a)cos(b) = (cos(a+b)+cos(a-b))/2,
+    preserving the dependence of the raw coordinates.
+    """
+    if d < 1 or not 0 <= main_fraction <= 1 or (d == 1 and main_fraction < 1):
+        raise ValueError("Invalid dimension or main fraction for raw OAK")
+    c, tau = _projection(lengthscale)
+    # Extend to the flat tail of the squared RBF mean. Its Fourier envelope
+    # at the cutoff is at most exp(-(4*pi)^2/4).
+    radius = max(np.sqrt(d), 1 + 7 * lengthscale)
+    order = int(np.ceil(4 * radius / lengthscale))
+    nodes = (np.arange(order) + 0.5) * radius / order
+    diagonal = (1 - _rbf_mean(nodes, lengthscale)**2 / c) / tau
+    weights = dct(diagonal, type=2) / order
+    weights[0] /= 2
+    basis = idct(np.eye(d), type=2, norm="ortho", axis=0)
+    freq = basis[:, None, :] * (np.arange(order) / radius)[:, None]
+    main = np.mean(np.sinc(freq).prod(axis=-1) @ weights)
+    if main_fraction == 1:
+        return float(main)
+
+    # For d a power of two, multiplying frequency indices by any odd
+    # (2*i+1) modulo 2*d and reflecting into [0,d) permutes the U's up
+    # to signs and takes row 0 to row i. Thus all row averages coincide.
+    rows = 1 if d & (d - 1) == 0 else d
+    pairs = []
+    for i in range(rows):
+        for j in range(i + 1, d):
+            plus = np.sinc(freq[i, :, None] + freq[j]).prod(axis=-1)
+            minus = np.sinc(freq[i, :, None] - freq[j]).prod(axis=-1)
+            pairs.append(weights @ ((plus + minus) / 2) @ weights)
+    return float(main_fraction * main + (1 - main_fraction) * np.mean(pairs))
 
 
 def spectral_kernel(
@@ -150,16 +193,16 @@ def spectral_kernel(
     seed: int = 739,
     lengthscale: float = 1.0,
 ) -> Array:
-    """Unit integrated variance under each control's final uniform reference.
+    """Non-intercept kernel on raw schedules.
 
-    Inputs are raw schedules, including when their generating scores are
-    independent uniforms. The raw control uses a declared reference law only.
+    raw_oak_depnorm has unit variance under the generating schedule law.
+    The original four controls use their respective final uniform references.
     """
     x, y = np.asarray(X, dtype=float), np.asarray(Y, dtype=float)
     weights = spectral_weights(x.shape[1], control, decay, seed)
     if not 0 <= main_fraction <= 1:
         raise ValueError("Main fraction must lie in [0, 1]")
-    if control != "raw_oak":
+    if control not in RAW_CONTROLS:
         x = dct(x, type=2, axis=1, norm="ortho")
         y = dct(y, type=2, axis=1, norm="ortho")
     pair_mass = pair_integral(weights)
@@ -170,4 +213,7 @@ def spectral_kernel(
         x, y, main_fraction * weights, weights, pair_scale,
         measure="uniform_cube", lengthscale=lengthscale,
     )
-    return main + pairs
+    kernel = main + pairs
+    if control == "raw_oak_depnorm":
+        kernel /= raw_oak_deployment_variance(x.shape[1], main_fraction, lengthscale)
+    return kernel

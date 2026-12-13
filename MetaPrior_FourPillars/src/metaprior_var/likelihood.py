@@ -249,14 +249,35 @@ def fit_joint_normal_gamma_laplace(
         mode = conditional(mu).mode
         return float(mu / mean_variance + (r * np.exp(-mode)) @ (mu - ybar))
 
-    mu = brentq(derivative, min(0.0, ybar.min()), max(0.0, ybar.max()), xtol=1e-14)
-    fit = conditional(mu)
-    precision = r * np.exp(-fit.mode)
-    cross = precision * (ybar - mu)
-    v = fit.cov @ cross
-    schur = 1 / mean_variance + precision.sum() - cross @ v
-    if schur <= 0:
-        raise RuntimeError("profiled joint stationary point is not a local mode")
+    # Every stationary mean is a precision-weighted average of zero and
+    # the site means. Search this interval from multiple brackets, adding
+    # the site means and their local scales to resolve narrow minima.
+    lo, hi = min(0.0, ybar.min()), max(0.0, ybar.max())
+    spread = np.sqrt(Q / r)
+    starts = np.unique(np.r_[np.linspace(lo, hi, 33), 0.0, ybar,
+                             np.clip(ybar - spread, lo, hi), np.clip(ybar + spread, lo, hi)])
+    slopes = np.array([derivative(x) for x in starts])
+    roots = starts[slopes == 0].tolist()
+    for i in np.flatnonzero((slopes[:-1] < 0) & (slopes[1:] > 0)):
+        roots.append(brentq(derivative, starts[i], starts[i + 1], xtol=1e-14))
+
+    best = None
+    best_nlp = np.inf
+    for mu in roots:
+        fit = conditional(mu)
+        precision = r * np.exp(-fit.mode)
+        cross = precision * (ybar - mu)
+        v = fit.cov @ cross
+        schur = 1 / mean_variance + precision.sum() - cross @ v
+        # Rank local modes by the joint negative log posterior, excluding
+        # the Laplace determinant correction used for evidence.
+        nlp = 0.5 * (mu**2 / mean_variance + (fit.mode - m) @ fit.alpha
+                     + r @ fit.mode) + fit._sqrt_w @ fit._sqrt_w
+        if schur > 0 and nlp < best_nlp:
+            best_nlp, best = nlp, (mu, fit, cross, v, schur)
+    if best is None:
+        raise RuntimeError("no local mode found for the profiled joint posterior")
+    mu, fit, cross, v, schur = best
     direction = cross - fit._sqrt_w**2 * v
     return replace(
         fit, f_mode=mu, cov=fit.cov + np.outer(v, v) / schur,

@@ -36,7 +36,7 @@ def theorem1(n: int, r: int, b: float, tau: float, M: int = 24,
     """Equal-depth archive information and minimax bounds for all d choose 2 pairs.
 
     weak_information omits the leading b² (signed) or b⁴ (fair signs).
-    The interior r_star optimizes the latter coefficient at budget n*r.
+    Only fair signs have the reported weak-signal interior optimum at budget n*r.
     """
     if n < 1 or r < 2 or M < 1 or d < 3 or not -1 <= tau <= 1 or not isfinite(b) or b < 0:
         raise ValueError("Invalid Theorem 1 experiment")
@@ -46,13 +46,45 @@ def theorem1(n: int, r: int, b: float, tau: float, M: int = 24,
     t = _gamma_information(r, b)
     J = M * min(n * t, tau**2 * n * t + n * (n - 1) * t**2)
     weak = tau**2 * n * a if tau else n * (n - 1) * a**2
-    return {
+    result = {
         "t": t, "rho": rho, "J": J,
         "error_lower": max(0.0, 1 - (J + log(2)) / log(P)),
         "error_upper": min(1.0, (P - 1) * exp(-J / 128)),
         "weak_information": M * weak,
-        "r_star": (sqrt(1 + 8 * n * r) - 1) / 2,
     }
+    if tau == 0:
+        result["r_star_weak_random_sign"] = (sqrt(1 + 8 * n * r) - 1) / 2
+    return result
+
+
+def affinity_error_bounds(n: int, t: float, rho: float, tau: float, M: int = 24,
+                          d: int = 60) -> dict[str, float]:
+    """Supplemental bounds on uniform-prior MAP error, separate from Theorem 1.
+
+    Distinct Walsh pair columns agree half the time. Revealing task signs gives
+    affinity A=((1+rho)/2)^(nM), a lower bound after marginalizing signs.
+    Averaging binary testing bounds over all pairs gives error >= A²/4.
+    For pairwise affinity at most U, integrate sum p_i <= sqrt(max p_i) sum
+    sqrt(p_i) and apply Cauchy-Schwarz. MAP success is >= 1/(1+(P-1)U).
+    Ties do not affect the uniform-prior average.
+    """
+    if (n < 1 or M < 1 or d < 3 or not -1 <= tau <= 1
+            or not 0 <= t <= 1 or not 0 <= rho <= 1):
+        raise ValueError("Invalid affinity experiment")
+    P = d * (d - 1) // 2
+    A = ((1 + rho) / 2)**(n * M)
+    U = A
+    if abs(tau) < 1:
+        # For one task and supports u,v let F=sum_{i<j} D_i D_j (u_i u_j - v_i v_j).
+        # Under p (support u), E[F]=C t²=-E_q[F]. Counting identical, overlapping
+        # and disjoint index pairs gives E_p[F²]=E_q[F²]=C t² V. For m=(p+q)/2
+        # and delta=(p-q)/(p+q), affinity² <= 1-E_m[delta²] <= 1-C t²/V
+        # by Jensen and Cauchy-Schwarz using E_m[F delta]=C t².
+        C = n * (n - 1) / 2
+        V = 2 + 2 * (n - 2) * t + (n - 2) * (n - 3) * t**2 / 2
+        U = (1 - C * t**2 / V)**(M / 2)
+    odds = (P - 1) * U
+    return {"lower": A**2 / 4, "upper": odds / (1 + odds)}
 
 
 def walsh_statistics(archive: Sequence[Task], b: float) -> tuple[Float, Float]:

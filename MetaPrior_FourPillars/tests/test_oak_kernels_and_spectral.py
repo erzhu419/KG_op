@@ -13,6 +13,7 @@ from metaprior_var.kernels import (
     oak_blocks,
     pair_integral,
     projected_kernel,
+    raw_oak_deployment_variance,
     spectral_kernel,
     spectral_weights,
 )
@@ -119,3 +120,30 @@ def test_integrated_trace_under_declared_final_reference(control):
         spectral_kernel(rows, rows, control).diagonal() for rows in np.array_split(X, 32)
     ])
     assert abs(law @ diag - 1) < 1e-12
+
+
+@pytest.mark.parametrize("d,fraction", [(2, 0.25), (3, 0.5)])
+def test_raw_oak_deployment_normalization_matches_direct_quadrature(d, fraction):
+    # Independently integrate over the generating scores, before basis change.
+    z, w = roots_legendre(15)
+    scores = np.stack(np.meshgrid(*([z] * d), indexing="ij"), axis=-1).reshape(-1, d)
+    law = np.prod(np.meshgrid(*([w / 2] * d), indexing="ij"), axis=0).ravel()
+    X = idct(scores, type=2, norm="ortho", axis=1)
+    for control, expected in (("raw_oak", raw_oak_deployment_variance(d, fraction)),
+                              ("raw_oak_depnorm", 1.0)):
+        diag = np.concatenate([
+            spectral_kernel(rows, rows, control, main_fraction=fraction).diagonal()
+            for rows in np.array_split(X, 32)
+        ])
+        assert abs(law @ diag - expected) < 1e-12
+
+
+def test_deployment_normalized_cross_kernel_matches_audit_at_d64():
+    # The audit integrated all 2,016 raw pairs independently.
+    scale = raw_oak_deployment_variance(64)
+    assert abs(scale - 0.891020013) < 5e-10
+    X = idct(np.random.default_rng(371).uniform(-1, 1, (30, 64)), type=2, norm="ortho")
+    raw = spectral_kernel(X, X[:12], "raw_oak")
+    matched = spectral_kernel(X, X[:12], "raw_oak_depnorm")
+    assert_allclose(matched, raw / scale, rtol=0, atol=1e-13)
+    check_psd(matched[:12])

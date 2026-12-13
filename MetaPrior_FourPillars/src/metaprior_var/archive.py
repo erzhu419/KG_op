@@ -7,7 +7,6 @@ from typing import Iterable
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.linalg import cho_factor, cho_solve
-from scipy.special import logsumexp
 
 Float = NDArray[np.float64]
 Task = tuple[ArrayLike, ArrayLike, ArrayLike]
@@ -43,6 +42,7 @@ class SourceBlock:
     C: Float
     U: Float
     activity: Float
+    ranks: NDArray[np.int64]  # One-based dictionary ranks, indexed by j or by (j, k), j < k.
 
     def features(self, X: Float) -> Float:
         if self.indices.shape[1] == 1:
@@ -90,9 +90,22 @@ class SourceArchive:
                 self.pair.features(X) @ self.pair.coef)
 
 
-def _screen(tasks: list[tuple[Float, Float, Float]], pairs: bool, k: int
-            ) -> tuple[NDArray[np.int64], Float]:
-    """Combine signed cross-task correlation and within-task, off-diagonal energy."""
+def _mad_se(v: Float) -> float:
+    """Estimate the null scale of a task average across the candidate dictionary."""
+    return max(1.4826 * float(np.median(abs(v - np.median(v)))), 1e-12)
+
+
+@dataclass(frozen=True)
+class _Screen:
+    indices: NDArray[np.int64]
+    activity: Float
+    ranks: NDArray[np.int64]
+    signed: Float
+
+
+def _screen(tasks: list[tuple[Float, Float, Float]], pairs: bool, k: int,
+            main: _Screen | None = None) -> _Screen:
+    """Rank signed and off-diagonal energy signals on separate source-only scales."""
     d = tasks[0][0].shape[1]
     idx = np.column_stack(np.triu_indices(d, 1)) if pairs else np.arange(d)[:, None]
     energy = np.zeros(len(idx))
@@ -102,16 +115,31 @@ def _screen(tasks: list[tuple[Float, Float, Float]], pairs: bool, k: int
         n = len(X)
         if n == 1:
             continue  # A free intercept saturates a one-site task.
-        # Negative null Gamma gradient, scaled to log-effect units.
-        w = a * (y / np.average(y, weights=a) - 1) / a.mean()
+        if main is not None:
+            # Remove a first-order estimate of the common main log effects.
+            y = y * np.exp(-(X[:, main.indices[:, 0]] @ main.signed))
+        residual = y / np.average(y, weights=a) - 1
+        if pairs:
+            # Bound outlier influence on the quadratic statistic. This symmetric
+            # relative residual has unit derivative at the Gamma null.
+            residual = 2 * residual / (2 + residual)
+            residual -= np.average(residual, weights=a)
+        w = a * residual / a.mean()
         corr = ((X.T * w) @ X)[idx[:, 0], idx[:, 1]] if pairs else X.T @ w
         energy += _off_diagonal(corr, w)
         signed += corr / n
         used += 1
-    score = (signed / max(1, used)) ** 2 + np.maximum(0, energy / max(1, used))
-    selected = np.argsort(-score, kind="stable")[:k]
-    selected = selected[score[selected] > np.finfo(float).eps**2]
-    return idx[selected], score[selected]
+    signed /= max(1, used)
+    energy /= max(1, used)
+    score = np.maximum(abs(signed) / _mad_se(signed), np.maximum(0, energy) / _mad_se(energy))
+    order = np.argsort(-score, kind="stable")
+    ranks = np.zeros((d, d) if pairs else d, dtype=np.int64)
+    ranks[tuple(idx[order].T)] = np.arange(1, len(order) + 1)
+    # EM needs a variance in squared-effect units, independent of z calibration.
+    activity = signed**2 + np.maximum(0, energy)
+    selected = order[:k]
+    selected = selected[activity[selected] > (8 * np.finfo(float).eps)**2]
+    return _Screen(idx[selected], activity[selected], ranks, signed[selected])
 
 
 def _random_effects(tasks: list[tuple[Float, Float, Float]], activity: Float,
@@ -133,7 +161,7 @@ def _random_effects(tasks: list[tuple[Float, Float, Float]], activity: Float,
         grad, hess, intercepts = [], [], []
         for row, (X, log_y, linear, mass) in zip(t, data):
             logits = log_y - X @ row
-            alpha = logsumexp(logits) - np.log(mass)
+            alpha = np.logaddexp.reduce(logits) - np.log(mass)
             value += linear @ row + mass * alpha
             intercepts.append(alpha)
             if derivatives:
@@ -199,16 +227,18 @@ def fit_source_archive(archive: Iterable[Task], *, top_main: int = 6,
         tasks.append((X, y, a))
     if not tasks:
         raise ValueError("at least one source task is required")
-    main, sm = _screen(tasks, False, top_main)
-    pair, si = _screen(tasks, True, top_pair)
-    design = [(np.column_stack((X[:, main[:, 0]], X[:, pair[:, 0]] * X[:, pair[:, 1]])),
+    main = _screen(tasks, False, top_main)
+    pair = _screen(tasks, True, top_pair, main)
+    j, k = pair.indices.T
+    design = [(np.column_stack((X[:, main.indices[:, 0]], X[:, j] * X[:, k])),
                y, a) for X, y, a in tasks]
-    mu, var, U, intercepts = _random_effects(design, np.r_[sm, si], em_rounds)
+    mu, var, U, intercepts = _random_effects(design, np.r_[main.activity, pair.activity], em_rounds)
 
-    def block(indices, score, section):
+    def block(screen, section):
         # Declare a block-diagonal EB approximation after the joint fit.
-        return SourceBlock(*map(_frozen, (indices, mu[section], np.diag(var[section]),
-                                          U[section, section], score)))
+        return SourceBlock(*map(_frozen, (screen.indices, mu[section], np.diag(var[section]),
+                                          U[section, section], screen.activity, screen.ranks)))
 
-    return SourceArchive(tasks[0][0].shape[1], block(main, sm, slice(len(sm))),
-                         block(pair, si, slice(len(sm), None)), _frozen(intercepts))
+    n_main = len(main.indices)
+    return SourceArchive(tasks[0][0].shape[1], block(main, slice(n_main)),
+                         block(pair, slice(n_main, None)), _frozen(intercepts))

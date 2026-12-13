@@ -7,7 +7,9 @@ import pytest
 from scipy.integrate import quad
 from scipy.stats import f
 
-from metaprior_var.theory import decode_pair, theorem1, theorem2, walsh_statistics
+from metaprior_var.theory import (
+    affinity_error_bounds, decode_pair, theorem1, theorem2, walsh_statistics,
+)
 
 
 def test_known_baseline_walsh_statistics():
@@ -57,10 +59,42 @@ def test_weak_signal_information_and_allocation():
     ref = theorem1(8, 8, 0.25, 0)
     assert ref["weak_information"] == 24 * weak(8)
     assert theorem1(8, 8, 0.25, 1)["weak_information"] == 24 * B * 7 / 16
-    r_star = ref["r_star"]
+    r_star = ref["r_star_weak_random_sign"]
     assert r_star == (sqrt(1 + 8 * B) - 1) / 2
     assert weak(r_star - 0.01) < weak(r_star) > weak(r_star + 0.01)
     assert weak(1) == weak(B) == 0
+    for tau in (-1.0, 0.5, 1.0):
+        assert "r_star_weak_random_sign" not in theorem1(8, 8, 0.25, tau)
+
+
+def test_allocation_128_weak_optimum_exact_information_and_separate_bounds():
+    grid = {r: theorem1(128 // r, r, .25, 0) for r in (2, 4, 8, 16, 32)}
+    assert all(abs(x["r_star_weak_random_sign"] - 15.507810593582121) < 1e-12
+               for x in grid.values())
+    assert max(grid, key=lambda r: grid[r]["weak_information"]) == 16
+    assert max(grid, key=lambda r: grid[r]["J"]) == 8
+    # Original bounds require J < log(P/2) and J > 128 log(P-1), respectively.
+    P = comb(60, 2)
+    assert log(P / 2) < 128 * log(P - 1)
+    assert all((x["error_lower"], x["error_upper"]) == (0, 1) for x in grid.values())
+    bounds = {r: affinity_error_bounds(128 // r, x["t"], x["rho"], 0)
+              for r, x in grid.items()}
+    assert all(0 < x["lower"] < x["upper"] < 1 for x in bounds.values())
+    assert min(bounds, key=lambda r: bounds[r]["upper"]) == 16
+    assert bounds[16]["upper"] == pytest.approx(.8009601542717665, abs=1e-12)
+
+
+def test_affinity_bounds_known_sign_and_unidentifiable_support():
+    # With one site and fair signs all supports tie, so uniform MAP guesses.
+    t, rho, M, d = .4, .75, 3, 4
+    tied = affinity_error_bounds(1, t, rho, 0, M, d)
+    assert tied["upper"] == pytest.approx(1 - 1 / comb(d, 2))
+    n = 5
+    A = ((1 + rho) / 2)**(n * M)
+    for tau in (-1, 1):
+        result = affinity_error_bounds(n, t, rho, tau, M, d)
+        assert result["lower"] == pytest.approx(A**2 / 4)
+        assert result["upper"] == pytest.approx(1 - 1 / (1 + (comb(d, 2) - 1) * A))
 
 
 @pytest.mark.parametrize("tau", [-1.0, 0.0, 0.35, 1.0])
