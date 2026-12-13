@@ -211,7 +211,8 @@ def _solve_rlt2(system, stop):
     phase1._ok(model.addRows(len(b), np.full(len(b), -hs.kHighsInf), b, A.nnz,
                              A.indptr, A.indices, A.data))
     model.setMaximize()
-    left = stop - process_time() - 4.0
+    # Leave time for the last solver step and exact dyadic certification.
+    left = stop - process_time() - 12.0
     if left <= 0.05:
         return None, None, 'timelimit'
     phase1._ok(model.setOptionValue('time_limit', left))
@@ -236,8 +237,9 @@ def _solve_rlt2(system, stop):
 def solve_c8p(C, P, D, W, B, *, deadline, warm_bits, warm_score,
               finish_reserve=2.5, proof_path=None, stats_path=None,
               case_key='', npz_sha256='') -> dict:
-    stop = deadline - finish_reserve
-    info = dict(cert_8a=None, cert_8b=None, rlt2_dual_upper=None,
+    reserve = max(6.0, finish_reserve)
+    stop = deadline - reserve
+    info = dict(finish_reserve=reserve, cert_8a=None, cert_8b=None, rlt2_dual_upper=None,
                 lp1_status='not_started', rlt2_status='not_started',
                 rlt2_dual_certified_on_timelimit=False)
     upper = numerical = None

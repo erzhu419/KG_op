@@ -20,7 +20,8 @@ from pyscipopt import Model
 from ckp_phase1.h1_swap_cert import _Problem
 from ckp_stage2b import controls_s2b as ctl
 from ckp_stage2b import harness_s2b as harness
-from ckp_stage2b.warm_s2b import _best_move, _candidates, _delta_22, warm_s2b
+from ckp_stage2b.warm_s2b import (_ascent, _best_move, _candidates, _delta_22,
+                                 _perturbations, warm_s2b)
 from ordered.warm import exact_score, warm
 from products.stats import _CONTEXT, _FIELDS, flower_counts
 
@@ -101,8 +102,32 @@ class WarmTests(unittest.TestCase):
 
         with patch.object(_Problem, 'expand', start), patch('ckp_stage2b.warm_s2b._best_move', count):
             warm_s2b(*_warm_fixture(100))
-        self.assertEqual(len(steps), 4)
-        self.assertEqual(max(steps), 12)
+        self.assertEqual(len(steps), 8)
+        self.assertEqual(max(steps[:4]), 12)
+        self.assertTrue(all(1 <= count <= 8 for count in steps[4:]))
+
+    def test_perturbation_ranks_and_dynamic_refill(self):
+        self.assertEqual(_perturbations([1, 1, 1, 1, 0], [9, 4, 6, 12, 99], [10, 1, 6, 2, 10]),
+                         ([0, 2], [1, 2, 0], [0, 2], [3]))
+        # After adding item 2, the new marginal of 4 exceeds that of 3.
+        # Hold the original pair out of the refill, then allow ascent to re-add it.
+        c, p = np.array([12, 12, 8, 7, 1]), np.zeros((5, 5), int)
+        p[2, 4] = 10
+        data = c, p, np.zeros((5,) * 3, int), [1] * 5, 2
+        problem = _Problem(*data, 12, float('inf'))
+        for steps, expected in ((0, [0, 0, 1, 0, 1]), (1, [1, 1, 0, 0, 0])):
+            value, bits, g = _ascent(problem, np.ones(5, int), [1, 1, 0, 0, 0], steps, [0, 1])
+            self.assertEqual(bits, expected)
+            self.assertEqual(value, exact_score(*data, bits))
+            np.testing.assert_array_equal(g, problem.expand(np.flatnonzero(bits))[1])
+
+    def test_restarts_can_improve_the_four_starts(self):
+        data = _ckp(40, 7)
+        with patch('ckp_stage2b.warm_s2b._perturbations', return_value=()):
+            _, initial = warm_s2b(*data)
+        bits, score = warm_s2b(*data)
+        self.assertGreater(score, initial)
+        self.assertEqual(score, exact_score(*data, bits))
 
     def test_all_five_move_families(self):
         # Small linear instances force each family to be uniquely best.
@@ -160,7 +185,7 @@ class WarmTests(unittest.TestCase):
                 self.assertGreater(score, base)
             self.assertEqual(warm_s2b(*data), (bits, score))
 
-    def test_dense_and_sparse_warm_in_16_fresh_workers(self):
+    def test_dense_sparse_and_scaled_warm_in_16_fresh_workers(self):
         script = """
 import json, sys
 from time import process_time
@@ -176,13 +201,18 @@ for path in sys.argv[1:]:
         flags = ['-O'] if sys.flags.optimize else []
         with TemporaryDirectory() as tmp:
             cases = {}
-            for density in (100, 25):
+            for density, scale in ((100, 1), (25, 1), (100, 10**12)):
                 key = f'{density}_80_1'
-                path = Path(tmp) / f'{key}.npz'
-                np.savez(path, **dict(zip('CPDWB', _warm_fixture(density))))
+                path = Path(tmp) / f'{density}x{scale}.npz'
+                c, p, d, w, b = _warm_fixture(density)
+                np.savez(path, C=c*scale, P=p*scale, D=d*scale, W=w, B=b)
                 blob = path.read_bytes()
                 data = harness.inputs(blob, sha256(blob).hexdigest(), key)
-                cases[path] = data, warm(*data)[1], warm_s2b(*data)
+                base_bits, base_score = warm(*data)
+                expected = warm_s2b(*data)
+                if scale > 1:
+                    self.assertEqual(expected, (list(base_bits), base_score))
+                cases[path] = data, base_score, expected, 0.05 if scale > 1 else 0.35
             for seed in range(16):
                 env = harness.guard120._environment()
                 env['PYTHONHASHSEED'] = str(seed)
@@ -191,12 +221,12 @@ for path in sys.argv[1:]:
                     cwd=Path(__file__).resolve().parents[1], env=env)
                 rows = child.splitlines()
                 self.assertEqual(len(rows), len(cases))
-                for row, (data, base, expected) in zip(rows, cases.values()):
+                for row, (data, base, expected, limit) in zip(rows, cases.values()):
                     bits, score, cpu = json.loads(row)
                     self.assertEqual((bits, score), expected)
                     self.assertGreaterEqual(score, base)
                     self.assertEqual(score, exact_score(*data, bits))
-                    self.assertLessEqual(cpu, 0.35)
+                    self.assertLessEqual(cpu, limit)
 
 
 class ControlTests(unittest.TestCase):
@@ -318,8 +348,9 @@ class ControlTests(unittest.TestCase):
         for n in (6, 8, 9, 10, 12, 16):
             data = _ckp(n)
             optimum = max(_optima(data))
-            out = _solve(ctl.solve_c8p, data)
+            out = _solve(ctl.solve_c8p, data, deadline=process_time() + 25.)
             info = out['telemetry']
+            self.assertEqual(info['finish_reserve'], 6.)
             self.assertTrue(info['lp_complete'])
             self.assertFalse(info['rlt2_dual_certified_on_timelimit'])
             self.assertEqual(info['rlt2_status'], 'optimal')
@@ -330,12 +361,16 @@ class ControlTests(unittest.TestCase):
 
     def test_c8p_rlt2_respects_remaining_time_after_reserve(self):
         now = round(process_time()) + 1
-        for left in (-0.25, 0.04, 0.125):
+        for requested, reserve, left in ((2.5, 6., -0.25), (6., 6., 0.04),
+                                         (2.5, 6., 0.125), (9., 9., 0.125)):
             first, second = hs.Highs(), Mock(wraps=hs.Highs())
-            with self.subTest(left=left), patch.object(hs, 'Highs', side_effect=[first, second]), \
+            with self.subTest(requested=requested, left=left), \
+                    patch.object(hs, 'Highs', side_effect=[first, second]), \
                     patch.object(ctl, 'process_time', return_value=now):
-                out = _solve(ctl.solve_c8p, _ckp(), deadline=now + 2.5 + 4. + left)
+                out = _solve(ctl.solve_c8p, _ckp(), deadline=now + reserve + 12. + left,
+                             finish_reserve=requested)
                 info = out['telemetry']
+                self.assertEqual(info['finish_reserve'], reserve)
                 if left <= 0.05:
                     second.run.assert_not_called()
                     self.assertEqual(info['rlt2_status'], 'timelimit')
@@ -355,8 +390,8 @@ class ControlTests(unittest.TestCase):
         now = round(process_time())
         with patch.object(hs, 'Highs', side_effect=[first, second]), \
                 patch.object(ctl, 'process_time', return_value=now):
-            out = _solve(ctl.solve_c8p, data, deadline=now + 15)
-        second.setOptionValue.assert_any_call('time_limit', 15 - 2.5 - 4.)
+            out = _solve(ctl.solve_c8p, data, deadline=now + 118.5)
+        second.setOptionValue.assert_any_call('time_limit', 100.5)
         info = out['telemetry']
         self.assertEqual(info['rlt2_status'], 'timelimit')
         self.assertTrue(info['rlt2_dual_certified_on_timelimit'])
@@ -374,7 +409,7 @@ class ControlTests(unittest.TestCase):
         second.getSolution.side_effect = lambda: SimpleNamespace(
             dual_valid=True, row_dual=[-1.] * second.getNumRow())
         with patch.object(hs, 'Highs', side_effect=[first, second]):
-            out = _solve(ctl.solve_c8p, data)
+            out = _solve(ctl.solve_c8p, data, deadline=process_time() + 25.)
         # All row prices clip to zero. Every positive objective coefficient
         # (including just the feasible triples) must be paid at its box limit.
         expected = int(c.sum() + p.sum()) + sum(
@@ -393,7 +428,7 @@ class ControlTests(unittest.TestCase):
             second.getSolution.side_effect = lambda: SimpleNamespace(
                 dual_valid=valid, row_dual=bad if isinstance(bad, list) else [bad] * second.getNumRow())
             with patch.object(hs, 'Highs', side_effect=[first, second]):
-                out = _solve(ctl.solve_c8p, _ckp())
+                out = _solve(ctl.solve_c8p, _ckp(), deadline=process_time() + 25.)
             info = out['telemetry']
             self.assertIsNone(info['cert_8b'])
             self.assertFalse(info['rlt2_dual_certified_on_timelimit'])
@@ -874,7 +909,7 @@ class WorkerTests(unittest.TestCase):
             harness._collect(self.manifest, self.prior)
 
     def test_worker_passes_arm_specific_reserves(self):
-        for arm, reserve in [('C6', 12.), ('C9P', 6.), ('C2', 2.5)]:
+        for arm, reserve in [('C6', 12.), ('C8P', 6.), ('C9P', 6.), ('C2', 2.5)]:
             folder = self.root / arm
             folder.mkdir()
             solve = Mock(side_effect=RuntimeError('stop at solver entry'))

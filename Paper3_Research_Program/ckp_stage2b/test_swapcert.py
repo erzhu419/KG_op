@@ -248,8 +248,117 @@ class SwapCert(unittest.TestCase):
             anchor = h1._Anchor(search.problem, range(5))
             for fm, fp in [((0,), ()), ((), (6,)), ((2, 3), (7, 8)), ((1,), (5,))]:
                 state = h1._State(anchor, 3, fm=fm, fp=fp)
-                self.assertEqual(search._combinatorial(state), h1._nonspec(state, *state.expand()))
+                base, _ = s._expansions(state)
+                self.assertEqual(search._comb_bound(state, 1, base, s._slice(state)),
+                                 h1._nonspec(state, *state.expand()))
             self.assertEqual(anchor.value, search.problem.expand(anchor.selected)[0])
+
+    def test_fast_bounds_and_incremental_expansions_after_reduction(self):
+        rng = np.random.default_rng(279)
+
+        def check_expansion(actual, expected):
+            self.assertEqual(actual[0], expected[0])
+            np.testing.assert_array_equal(actual[1], expected[1])
+            np.testing.assert_array_equal(actual[2], expected[2])
+
+        def check_state(state, parent=None):
+            problem = state.anchor.problem
+            base, fixed = s._expansions(state, parent)
+            reference = state.expand()
+            check_expansion(base, reference)
+            check_expansion(fixed, problem.expand(state.zm + state.fp))
+            if state.u:
+                d_u = s._slice(state)
+                with patch.object(h1, '_cubic', return_value=1 << 200):
+                    pair = h1._nonspec(state, *reference)
+                self.assertEqual(s._pair_triple_fast(state, *base, d_u), pair)
+                self.assertEqual(s._pivot(state, pair[1]), h1._pivot(state, pair[1]))
+                self.assertEqual(s._pair_triple_fast(state, *base, d_u, check_quad=True),
+                                 h1._nonspec(state, *reference))
+                self.assertEqual(s._baseline_node_fast(state, d_u, fixed), h1._baseline_node(state))
+                np.testing.assert_array_equal(d_u, problem.d[np.ix_(state.u, state.u, state.u)])
+            return SimpleNamespace(state=state, base_expansion=base, fixed_expansion=fixed)
+
+        for scale in (1, 2**79 + 1):
+            checked, reductions = 0, set()
+            for trial in range(24):
+                n = int(rng.integers(10, 18))
+                k = n // 2
+                r = int(rng.integers(1, k))
+                c, p, d, w, _ = instance(rng, n, rng.random(), 50)
+                if scale > 1:
+                    c, p, d = (a.astype(object) * scale for a in (c, p, d))
+                # Anchor on the lightest k and vary the slack over the cheapest r-swap.
+                weights = sorted(map(int, w))
+                budget = sum(weights[:k-r]) + sum(weights[k:k+r]) + (5, 20, 75, 95)[trial % 4]
+                problem = h1.v1._Problem(c, p, d, w.tolist(), budget, 100*scale, float('inf'))
+                anchor = h1._Anchor(problem, problem.order[:k])
+                root, _ = h1._reduce(h1._State(anchor, r))
+                parent = check_state(root)
+                checked += bool(root.u)
+                for free, sides in ((root.um, ('fm', 'zm')), (root.up, ('fp', 'zp'))):
+                    if not free:
+                        continue
+                    pivot = int(rng.choice(free))
+                    for side in sides:
+                        with self.subTest(scale=scale, trial=trial, side=side):
+                            child, steps = h1._reduce(root.fix(**{side: (pivot,)}))
+                            reductions.update(key for step in steps for key, value in step.items()
+                                              if key.startswith('add_') and value)
+                            check_state(child, parent)
+                            checked += bool(child.u)
+                            check_expansion(parent.base_expansion, problem.expand(root.base))
+                            check_expansion(parent.fixed_expansion, problem.expand(root.zm + root.fp))
+            self.assertGreaterEqual(checked, 50)
+            self.assertEqual(reductions, {'add_f_minus', 'add_z_minus', 'add_f_plus', 'add_z_plus'})
+
+    def test_compact_frontier_and_tied_weight_prices(self):
+        rng = np.random.default_rng(237)
+        profits = instance(rng, 20, 1., 50)[:3]
+        for scale in (1, 100_000, 10**8, 10**13):
+            data = tuple(a*scale for a in profits) + (np.arange(20) % 2 + 10, 106)
+            search = s._Search(data, [0]*20, 0, float('inf'))
+            search.baseline()
+            state = h1._State(h1._Anchor(search.problem, range(10)), 4)
+            base, fixed = s._expansions(state)
+            for side in (0, 1, 1, 0):
+                parent = SimpleNamespace(state=state, base_expansion=search._cache(base),
+                                         fixed_expansion=search._cache(fixed))
+                state = h1._children(state, side, (state.up if side else state.um)[0])[0]
+                state, _ = h1._reduce(state)
+                base, fixed = s._expansions(state, parent)
+                d_u = s._slice(state, search.tensor)
+                self.assertEqual(s._pair_triple_fast(state, *base, d_u, check_quad=True),
+                                 h1._nonspec(state, *state.expand()))
+                self.assertEqual(s._baseline_node_fast(state, d_u, fixed), h1._baseline_node(state))
+                frozen = search.spectral(state, 1)
+                self.assertEqual(search._global(s._ExpandedState(state, base), 1), frozen)
+
+    def test_conditional_group_sums_match_individual_centers(self):
+        rng = np.random.default_rng(913)
+        for scale in (1, 2**73):
+            data = instance(rng, 15, .7, 50)
+            profits = tuple(a.astype(object)*scale for a in data[:3])
+            problem = h1.v1._Problem(*profits, [1]*15, 7, 100*scale, float('inf'))
+            anchor = h1._Anchor(problem, range(7))
+            for r in range(2, 7):
+                state = h1._State(anchor, r, fm=(0,), zp=(14,))
+                signs = rng.choice([-1, 1], len(state.u)).tolist()
+                caps, lams = s._cond_slice_caps(state, signs, lambda *_: 3*scale)
+                qm, qp = state.quotas
+                ref = set(state.um[:qm] + state.up[:qp])
+                for idx, u in enumerate(state.u):
+                    minus = tuple(i for i in state.um if i != u)
+                    plus = tuple(i for i in state.up if i != u)
+                    a = qm - int(u in state.um and u not in ref)
+                    b = qp - int(u in state.up and u not in ref)
+                    free = minus + plus
+                    matrix = signs[idx] * problem.d[u][np.ix_(free, free)]
+                    m = len(minus)
+                    const, values, den = h1._centered(matrix, (m, len(plus)), (a, b), lams[idx])
+                    top = (sum(sorted(values[:m], reverse=True)[:a]) +
+                           sum(sorted(values[m:], reverse=True)[:b]))
+                    self.assertEqual(caps[idx], Fraction(const + top, den))
 
     def test_batched_route_b_matches_dfs_for_both_signs_and_complements(self):
         rng = np.random.default_rng(407)
@@ -268,6 +377,88 @@ class SwapCert(unittest.TestCase):
             self.assertEqual(search.stats['subsets_enumerated'], size)
             bits = [int(i in search.items) for i in range(n)]
             self.assertEqual(exact_score(*data, bits), expected['ub'])
+
+    def test_batched_two_group_joins_and_subcell_budget(self):
+        rng = np.random.default_rng(779)
+        for n, k, r, scale in ((20, 10, 4, 1), (19, 8, 5, 1), (20, 10, 6, 1),
+                               (16, 8, 3, 1), (16, 8, 5, 2**75)):
+            profits = instance(rng, n, .75, 50)[:3]
+            if scale > 1:
+                profits = tuple(a.astype(object)*scale for a in profits)
+            weights = np.arange(n) % 3 + 10
+            data = profits + (weights, 11*k)
+            search = s._Search(data, [0]*n, 0, float('inf'))
+            search.baseline()
+            state = h1._State(h1._Anchor(search.problem, range(k)), r)
+            expected = h1._enumerate(state, lambda *_: None, search.stop)
+            size = expected['expected_count']
+            with patch.object(search, 'enumerate', side_effect=AssertionError('unexpected DFS')):
+                if n > 16:
+                    self.assertGreater(size, 4_000)
+                    actual = search._route_b_enum(state, size)
+                else:
+                    self.assertLessEqual(size, 4_000)
+                    with patch.object(s, '_ENUM_TOTAL', 0), \
+                            patch.object(s, '_ROUTE_B_ENUM_TOTAL', size - 1), \
+                            patch.object(search, '_bound', return_value=({}, None)) as bound:
+                        search.cell(state, 1)
+                        bound.assert_called_once()
+                        self.assertEqual(search.stats['route_b_subsets'], 0)
+                    with patch.object(s, '_ROUTE_B_ENUM_TOTAL', size):
+                        actual, task = search.cell(state, 1)
+                    self.assertIsNone(task)
+            self.assertEqual(actual, expected)
+            self.assertEqual(search.stats['route_b_subsets'], size)
+            bits = [int(i in search.items) for i in range(n)]
+            self.assertEqual(exact_score(*data, bits), expected['ub'])
+
+    def test_greedy_completion_repairs_overweight_once(self):
+        data = (np.array([1, 20, 3, 4, 8, 50]), np.zeros((6, 6), int), np.zeros((6,)*3, int),
+                np.array([10, 16, 20, 14, 18, 24]), 50)
+        search = s._Search(data, [0]*6, 0, float('inf'))
+        search.baseline()
+        state = h1._State(h1._Anchor(search.problem, range(3)), 1)
+        base, fixed = s._expansions(state)
+        self.assertEqual(search._greedy(state, base[1].tolist()), ([2], [5]))
+        search._complete(state, base, fixed, 1)
+        self.assertEqual(search.items, {0, 1, 5})
+        self.assertEqual(search.best, exact_score(*data, [1, 1, 0, 0, 0, 1]))
+
+    def test_one_slice_lazy_pruning_and_periodic_probes(self):
+        data = instance(np.random.default_rng(687), 40, .8, 50)[:3] + (np.ones(40, int), 100)
+        search = s._Search(data, [0]*40, 0, float('inf'))
+        search.baseline()
+        state = h1._State(h1._Anchor(search.problem, range(20)), 5)
+        base, fixed = s._expansions(state)
+        parent = SimpleNamespace(state=state, prefer_spectral=False, leaf=dict(ub=10**8),
+                                 base_expansion=base, fixed_expansion=fixed)
+        with patch.object(s, '_slice', wraps=s._slice) as slices, \
+                patch.object(s, '_pair_triple_fast', wraps=s._pair_triple_fast) as pair, \
+                patch.object(s, '_baseline_node_fast', return_value=dict(ub=10**8)) as baseline, \
+                patch.object(h1, '_cubic', return_value=10**8) as cubic:
+            for _ in range(16):
+                search._bound(state, 5, parent)
+            self.assertEqual((slices.call_count, pair.call_count), (1, 16))
+            self.assertEqual((baseline.call_count, cubic.call_count), (2, 1))
+            self.assertIs(pair.call_args.args[-1], baseline.call_args.args[1])
+            search.best = 10**9
+            _, task = search._bound(state, 1, parent)
+            self.assertIsNone(task)
+            self.assertEqual(baseline.call_count, 2)
+            self.assertEqual(search.stats['pruned_by_cert']['comb'], 1)
+
+    def test_siblings_reuse_only_quota_compatible_triple_sums(self):
+        data = branch_case()
+        search = s._Search(data, [0]*10, 0, float('inf'))
+        search.baseline()
+        root = h1._State(h1._Anchor(search.problem, range(5)), 3)
+        for side, pivot in ((0, 2), (1, 7)):
+            with patch.object(s, '_slice', wraps=s._slice) as gather:
+                for child in h1._children(root, side, pivot):
+                    base, _ = s._expansions(child)
+                    actual = search._comb_bound(child, 1, base, search._gather(child))
+                    self.assertEqual(actual, h1._nonspec(child, *child.expand()))
+                self.assertEqual(gather.call_count, 1)
 
     @patch.object(s, '_ENUM_LIMIT', 1)
     def test_bounded_route_b_falls_through_to_branch(self):
@@ -300,8 +491,11 @@ class SwapCert(unittest.TestCase):
                                    (2, 3, True), (2, 4, True), (3, 4, True)):
             with self.subTest(r=r, depth=depth, spectral=spectral):
                 before = calls.copy()
-                parent = SimpleNamespace(prefer_spectral=spectral, leaf=dict(ub=3000))
-                _, child = search._bound(h1._State(anchor, r), depth, parent)
+                state = h1._State(anchor, r)
+                base, fixed = s._expansions(state)
+                parent = SimpleNamespace(prefer_spectral=spectral, leaf=dict(ub=3000),
+                                         state=state, base_expansion=base, fixed_expansion=fixed)
+                _, child = search._bound(state, depth, parent)
                 self.assertTrue(child.comb_done)
                 self.assertEqual(calls['spec_global'] - before['spec_global'], int(spectral))
                 self.assertEqual(calls['comb'] - before['comb'], int(not spectral or depth == 4))
@@ -318,14 +512,15 @@ class SwapCert(unittest.TestCase):
         for r, ceiling in ((2, 3000), (3, 2500), (4, 2500)):
             state = h1._State(anchor, r)
             task = s._Task(state, 0, dict(ub=3000), (), (), True, None, 3000, None)
+            task.base_expansion, task.fixed_expansion = s._expansions(state)
             search.push(task, (), ceiling)
             tasks.append(task)
         # First root closes. The second improves but still exceeds its
         # inherited ceiling, so the third must get its turn before refinement.
-        def combinatorial(state):
+        def combinatorial(state, *args, **kwargs):
             return dict(ub={2: 1500, 3: 2800, 4: 3000}[state.r]), [1]*len(state.u)
 
-        with patch.object(search, '_combinatorial', combinatorial), \
+        with patch.object(s, '_pair_triple_fast', combinatorial), \
                 patch.object(search, 'refine', side_effect=s._Cutoff) as refine:
             with self.assertRaises(s._Cutoff):
                 search.branch_and_certify()

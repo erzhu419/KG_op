@@ -174,7 +174,7 @@ def worker_main(case_key, arm, expected_npz_sha, input_root, out_dir):
     put(folder / 'warm.json', dict(stamp, cpu=process_time(), bits=bits, score=lb))
     solve = load_arm(arm)
     options = dict(deadline=deadline, warm_bits=bits, warm_score=lb,
-                   finish_reserve=12.0 if arm == 'C6' else 6.0 if arm == 'C9P' else 2.5)
+                   finish_reserve=12.0 if arm == 'C6' else 6.0 if arm in ('C8P', 'C9P') else 2.5)
     if arm in PROOF_ARMS:
         options.update(proof_path=folder / PROOF_FILE, case_key=case_key,
                        npz_sha256=expected_npz_sha)
