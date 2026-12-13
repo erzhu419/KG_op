@@ -1,0 +1,40 @@
+{
+  "project_name": "MetaPrior_FourPillars",
+  "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
+  "codex_model": "gpt-6.3-astra",
+  "codex_effort": "ultra",
+  "codex_project": null,
+  "web_expected_model": "6.3 Astra Pro",
+  "web_aliases": {
+    "default": "MetaPrior-FourPillars-code-gpt",
+    "diagnosis": "MetaPrior-FourPillars-code-gpt",
+    "plan": "MetaPrior-FourPillars-code-gpt",
+    "brainstorm": "MetaPrior-FourPillars-code-gpt"
+  },
+  "model_routing": {
+    "antigravity": {
+      "harness_and_triage": "Neon",
+      "code_and_experiments": "Neon Harness + Codex gpt-6.3-astra (ultra)",
+      "analysis_writing_push": "Neon"
+    },
+    "codex_audit": {
+      "purpose": "code_project_data_verification",
+      "model": "gpt-6.3-astra",
+      "deep_effort": "ultra",
+      "quick_effort": "xhigh"
+    },
+    "web_reviewers": {
+      "diagnosis_and_strategy": {
+        "provider": "chatgpt_web",
+        "expected_model": "6.3 Astra Pro",
+        "effort": "max"
+      },
+      "paper_review": {
+        "provider": "gemini_web",
+        "expected_model": null
+      }
+    }
+  },
+  "updated_at": "2026-12-13T15:48:53+0800",
+  "web_alias": "MetaPrior-FourPillars-code-gpt"
+}
