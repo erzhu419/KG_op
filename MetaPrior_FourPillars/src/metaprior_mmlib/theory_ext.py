@@ -6,8 +6,9 @@ of the *sample variance*. The output kurtosis kappa includes the Gaussian 3.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from decimal import Decimal, localcontext
 from math import (
-    ceil, exp, expm1, floor, inf, isfinite, log, log1p, sinh, sqrt, tanh,
+    ceil, exp, expm1, floor, inf, isfinite, log, log1p, remainder, sinh, sqrt, tanh,
 )
 from numbers import Integral
 
@@ -51,18 +52,36 @@ def fixed_signal_exponent(r: float, b: float) -> float:
     return _information(_rate(b) * (r - 1)) / r
 
 
-def _prefer_deeper(lo: int, hi: int, k: float) -> bool:
-    """Compare exponents by a secant, avoiding rounded ties for small k."""
+def _prefer_deeper(lo: int, hi: int, b: float, k: float) -> bool:
+    """Recompute near ties from the input amplitude, before rounding log cosh."""
+    if lo == hi:
+        return False
     gap = hi - lo
     x, delta = k * (lo - 1), k * gap
+    difference = _information(x + delta) / hi - _information(x) / lo
+    if abs(difference) >= 1e-11:
+        return difference > 0
+    # For x >= 2, (x+k)/(1+exp(x)) <= 2x/(1+exp(x)) < information(x).
+    # The exponent is already decreasing, even for b too large to exponentiate.
+    if x >= 2:
+        return False
+    with localcontext() as ctx:
+        ctx.prec = 100
+        amplitude = Decimal.from_float(float(b))
+        cosh_b = (amplitude.exp() + (-amplitude).exp()) / 2
+        rate = cosh_b.ln() / 2
+
+        def exponent(r: int) -> Decimal:
+            return (2 / (1 + (-rate * (r - 1)).exp())).ln() / r
+
+        if rate:
+            return exponent(hi) > exponent(lo)
+    # If even Decimal rounded cosh(b) to one, use a secant for the weak
+    # signal expansion g(r) = k/2 - (k/2 + log cosh(x/2))/r.
     if x + delta < 1:
-        # g(r) = k/2 - (k/2 + log cosh(x/2))/r. Use the addition
-        # formula for the log cosh increment to cancel k/2 analytically.
         increment = log1p(2 * sinh(delta / 4)**2 + tanh(x / 2) * sinh(delta / 2))
         return gap * (k / 2 + _log_cosh(x / 2)) > lo * increment
-    # f(x+delta) - f(x) for f(x) = log(2/(1+exp(-x))).
-    increment = -log1p(expit(-x) * expm1(-delta))
-    return lo * increment > gap * _information(x)
+    return difference > 0
 
 
 def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[str, float]:
@@ -102,7 +121,7 @@ def fixed_signal_optimum(b: float, grid: Iterable[int] | None = None) -> dict[st
             raise ValueError("Empty depth grid")
     integer = depths[0]
     for candidate in depths[1:]:
-        if not _prefer_deeper(integer, candidate, k):
+        if not _prefer_deeper(integer, candidate, b, k):
             break  # The remaining grid points are farther down the decreasing branch.
         integer = candidate
     return dict(continuous=continuous, integer=integer,
@@ -206,22 +225,25 @@ def _solve_bias(a: float, t: float, R: _Vector, weights: _Vector) -> tuple[float
     # The remaining expectation is O(t), even before summing over Z.
     baseline = mass * R * np.exp(offset) if a * t < .1 else None
 
-    def score(c: float) -> float:
+    # Solve for u = c/t so absolute root tolerances remain meaningful as
+    # t tends to zero. Scale the small-t score by t for the same reason.
+    def score(u: float) -> float:
+        c = t * u
         tw = wrightomega(log_arg - c)
         if baseline is not None and abs(c) < 1:
-            residual = np.sum(baseline * np.expm1(-tw))
-            return a * (expm1((a + .5) * t - c) + exp(-c) * float(residual))
-        return float(np.sum(mass * (tw / t - a)))
+            residual = np.sum(baseline * (np.expm1(-tw) / t))
+            return a * (expm1((a + .5 - u) * t) / t + exp(-c) * float(residual))
+        return float(np.sum(mass * (tw / t - a))) / t
 
     left, right = -1., 1.
     while score(left) < 0:
         left *= 2
     while score(right) > 0:
         right *= 2
-    raw = brentq(score, left, right, xtol=1e-25)
+    raw = t * brentq(score, left, right, xtol=1e-25)
     tw = wrightomega(log_arg - raw)
     curvature = mass * tw / (1 + tw)
-    update = t / 2 * np.sum(curvature / (1 + tw)) / curvature.sum()
+    update = t / 2 * (np.sum(curvature / (1 + tw)) / curvature.sum())
     return raw, float(raw + update)
 
 
@@ -304,8 +326,12 @@ def location_cancellation_check(
     probs = np.full(z.size, 1 / z.size)
 
     def scores(c: float) -> _Vector:
-        q = _upper_tail(z * exp(-c / 2), probs, alpha)
-        return mu + q * np.exp((g + c) / 2)
+        # In log space write c/2 = k log(2) + h. Positive homogeneity
+        # cancels 2**(-k) against 2**k exactly. Recompute the empirical
+        # tail after applying the bounded residual scale, even for |c| >> 1.
+        h = remainder(c / 2, log(2))
+        q = _upper_tail(z * exp(-h), probs, alpha)
+        return mu + q * np.exp(g / 2 + h)
 
     return float(np.max(np.abs(scores(shift_c) - scores(0.))))
 

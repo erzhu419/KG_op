@@ -259,7 +259,7 @@ def test_day_one_tail_reversal_and_fractional_boundary():
     assert ctl.cvar(A) == (101, 101)
     assert ctl.cvar(B)[0] == pytest.approx(104.258899, abs=1e-6)
     assert ctl.cvar(B)[1] == B[0]
-    assert np.argmin(ctl.oracle_moment(np.stack((A, B)), np.stack((A, B)))) == 1
+    assert np.argmin(ctl.oracle_moment(np.stack((A, B)))) == 1
     value, threshold = ctl.cvar(np.r_[np.zeros(19), 2., 4.])
     assert threshold == 2 and value == pytest.approx((4+.05*2)/1.05)
 
@@ -290,10 +290,14 @@ def test_penalties_and_exact_pinball():
     assert ctl.lock_penalties([tied]) == dict(mean=10, quantile=10, es=10)
     # Two siblings of class 1 do not get twice the weight of class 3.
     rows = [r for r in dev_templates() if r["class_id"] in (1, 3) and r["sibling_id"] <= 2]
-    records = [dict(r, losses=dict(tied, mean=[0, 2, 5, 6] if r["class_id"] == 1 else [3, 0, 5, 6]))
+    records = [dict(r, namespace=gate.TUNE_NAMESPACE, calls=3584*3, smoke=False,
+                    losses=dict(tied, mean=[0, 2, 5, 6] if r["class_id"] == 1 else [3, 0, 5, 6]))
                for r in rows[:3]]
     lock, info = gate.tuning_lock(records)
     assert lock["mean"] == .1 and info["classes"] == 2
+    assert info["namespace"] == "dev_penalty_tune" and info["calls"] == 3*3584*3
+    with pytest.raises(ValueError, match="tuning stream"):
+        gate.tuning_lock([dict(records[0], namespace="target")])
 
 
 def test_grid_and_call_accounting():
@@ -343,6 +347,15 @@ def test_cli_guard_and_smoke(tmp_path, monkeypatch, script_environment):
     path = tmp_path / "J1001_1.dev.json"
     record = gate.read_shard(path)
     assert record["smoke"] and record["filename"] == DEV
+    for key, value in gate.producer_provenance().items():
+        assert record[key] == value
+    tune = gate.read_shard(tmp_path / "J1001_1.tune.json")
+    assert tune["namespace"] == "dev_penalty_tune" and tune["calls"] == 3584
+    locked = json.loads((tmp_path / "locked_dev_config.json").read_text())
+    assert locked["timing"]["namespace"] == "dev_timing_calibration"
+    assert locked["timing_cap_ms"] == int(np.ceil(np.percentile(locked["timing"]["primary_ms"], 95)))
+    assert record["decisions"][0]["wall_cap_ms"] == locked["timing_cap_ms"] > 0
+    assert record["decisions"][0]["timed_order"] == gate.timed_order(record["sha256"], 0, 0, 256)
     p = record["decisions"][0]["policies"]
     for name in ("Primary", "FullBudgetCold", "QuantileRegression", "DirectESRegression",
                  "DirectSAA", "DirectAdaptiveRace", "BalancedDesign", "Race_H1",
@@ -350,7 +363,12 @@ def test_cli_guard_and_smoke(tmp_path, monkeypatch, script_environment):
         assert p[name]["calls"] == 4096
     assert p["IncrementalCold"]["calls"] == p["Race_Hinf"]["calls"] == 1024
     assert p["NominalSchedule"]["calls"] == p["PrecedenceCP"]["calls"] == 0
-    assert p["TimedPrimary"]["choice"] == p["Primary"]["choice"]
+    for name in ("TimedPrimary", "TimedRace"):
+        if p[name]["fallback"]:
+            assert p[name]["choice"] == p["NominalSchedule"]["choice"]
+        elif name == "TimedPrimary":
+            assert p[name]["choice"] == p["Primary"]["choice"]
+            assert p[name]["elapsed_seconds"] * 1000 <= locked["timing_cap_ms"]
     assert p["Primary"]["conservative"] == 0
     assert "unrefined_cvar" in p["Primary"]
     raw = path.read_bytes()
@@ -364,10 +382,28 @@ def test_cli_guard_and_smoke(tmp_path, monkeypatch, script_environment):
     summary = json.loads((tmp_path / "mmlib_dev_summary.json").read_text())
     assert len(summary["gates"]) == 17
     assert summary["power"]["confirm_classes"] == 78
+    assert summary["power"]["cluster"]["effective_n"] == 25
+    assert summary["timing"]["fallbacks"] == {k: int(p[k]["fallback"])
+                                               for k in ("TimedPrimary", "TimedRace")}
+    assert summary["tuning"]["calls"] == 3584
+    assert "pseudo-response" in summary["es_penalty_objective"]
+    assert "empirical dev-grid crossing" in summary["crossing_definition"]
+    assert summary["delayed_menu"]["by_budget"]["256"]["budget"] == 1024
+    assert summary["fast_gate_diagnostic_only"] and summary["gate_7_incomplete"]
+    assert not summary["joint_gate_eligible"] and not summary["joint_gate_passed"]
+    assert not summary["family"]["all_points"] and not summary["family"]["all_uppers"]
+    assert "fast_gate_diagnostic_only" in summary["ineligibility_reasons"]
     assert summary["templates"] == summary["classes"] == summary["components"] == 1
     assert summary["penalties"] == record["penalties"] and not summary["complete_dev"]
     assert set(summary["horizons"]) == {"1", "4", "16", "64", "inf"}
     assert "Smoke" in (tmp_path / "mmlib_dev_report.md").read_text()
+    # A syntactically intact record with both counter fields forged to one
+    # must still be flagged for the individual policy before any clearance.
+    p["DirectESRegression"].update(calls=1, paid_calls=1)
+    malformed = runpy.run_path(str(SUMMARY))["summarize"]([dict(record, D=0)])
+    assert not malformed["joint_gate_eligible"] and not malformed["joint_gate_passed"]
+    assert any("DirectESRegression" in msg for msg in malformed["ineligibility_reasons"])
+    assert any("D > 0" in msg for msg in malformed["ineligibility_reasons"])
     path.write_text(json.dumps(dict(json.loads(raw), D=0)))
     with pytest.raises(ValueError, match="checksum"):
         gate.read_shard(path)
@@ -380,7 +416,7 @@ def test_indexed_training_prefixes_and_independence(tmp_path, monkeypatch):
                            nominal=np.ones(2048), cp=np.ones(2048), D=1., template_sha256="test")
     monkeypatch.setattr(gate, "build_pool", lambda *a, **k: pool)
     monkeypatch.setattr(gate.controls, "features", lambda *a: None)
-    s = gate.Study(DEV, tmp_path, mode="full_45cell")
+    s = gate.Study(DEV, tmp_path, mode="full_45cell", require_c_backend=False)
     assert len(s.budgets)*len(s.rs)*len(s.rt) == 45
     monkeypatch.setattr(s, "_paths", lambda rows, panel, zeta: panel[..., 0]+panel[..., 3])
     i, x = s.target(1, 64, 2)
@@ -390,6 +426,26 @@ def test_indexed_training_prefixes_and_independence(tmp_path, monkeypatch):
     np.testing.assert_array_equal(x[:64], y[:, :2])
     assert not np.array_equal(x[0], x[1])
     assert not np.array_equal(x, s.target(2, 64, 2)[1])
+    for namespace in ("dev_penalty_tune", "dev_timing_calibration"):
+        stream = s._stream(namespace)
+        sites, panel = stream.target(1, 0, 4)
+        eval_sites, eval_panel = s.target(1, 0, 4)
+        assert not np.array_equal(sites, eval_sites)
+        assert not np.array_equal(panel, eval_panel)
+        np.testing.assert_array_equal(sites, s._stream(namespace).target(1, 0, 4)[0])
+        np.testing.assert_array_equal(panel, s._stream(namespace).target(1, 0, 4)[1])
+    observed = []
+
+    def validation(X, y, offset, rows):
+        observed.append((rows, y))
+        return {"mean": [1., 2.]}
+
+    monkeypatch.setattr(ctl, "validation_losses", validation)
+    assert s.validate_penalties()["namespace"] == "dev_penalty_tune"
+    for regime, draws in enumerate(observed):
+        expected = s._stream("dev_penalty_tune").target(regime, 0, 4)
+        for actual, expected_draws in zip(draws, expected):
+            np.testing.assert_array_equal(actual, expected_draws)
     for (ia, sa, _), (ib, sb, _) in zip(s.source_tasks(64, 8), s.source_tasks(256, 8)):
         np.testing.assert_array_equal(ia, ib[:8])
         np.testing.assert_array_equal(sa, sb[:8])
@@ -425,3 +481,241 @@ def test_gate_margins_and_cluster_weights(script_environment):
     assert power["standardized_80"] == pytest.approx(.284045, abs=1e-6)
     assert power["standardized_joint_80"] == pytest.approx(.446635, abs=1e-6)
     assert not family["all_uppers"]
+
+
+def test_malformed_shards_cannot_clear_joint_gate(script_environment):
+    summary = runpy.run_path(str(SUMMARY))
+    row = dict(guard(DEV), mode="fast_gate", smoke=False, D=0, n_pool=2048,
+               n_menu=64, truth_panel_size=1, producer="stale", seed=0,
+               decisions=[dict(regime=0, bs=64, policies={"Primary": dict(calls=1)})])
+    for records in ([], [None], [{}], [row], [dict(row, smoke=True)], [row, row]):
+        report = summary["summarize"](records)
+        assert report["joint_gate_eligible"] is report["joint_gate_passed"] is False
+        assert report["ineligibility_reasons"]
+        assert report["family"] == dict(all_points=False, all_uppers=False)
+    report = summary["summarize"]([row])
+    assert report["gate_7_incomplete"] and report["fast_gate_diagnostic_only"]
+    assert any("D > 0" in msg for msg in report["ineligibility_reasons"])
+
+
+def test_backend_enforcement_precedes_scheduling(monkeypatch, tmp_path):
+    monkeypatch.setattr(sched, "c_available", lambda: False)
+    with pytest.raises(RuntimeError, match="C scheduler required"):
+        gate.Study(DEV, tmp_path)
+    assert not list(tmp_path.iterdir())
+    assert gate.producer_provenance()["scheduler_backend"] == "python_fallback"
+    with pytest.raises(RuntimeError, match="C scheduler required"):
+        gate.producer_provenance(require_c=True)
+
+
+def test_independent_oracle_selection_and_truth_lock(monkeypatch):
+    from types import SimpleNamespace
+
+    study = object.__new__(gate.Study)
+    study.smoke = False
+    study.menu = study.truth_rows = np.arange(64)
+    study.pool = SimpleNamespace(nominal=np.ones(64), cp=np.ones(64), D=1.)
+    choices = [dict(bs=64, policies={"Primary": dict(choice=0, calls=4096)})]
+    keys = []
+
+    def stream(*key):
+        keys.append(key)
+        return np.random.default_rng(len(keys))
+
+    def paths(rows, shocks, zeta):
+        assert shocks.shape == (4096, 104)
+        if len(keys) > 1:
+            assert choices[0]["policies"]["OracleMomentDiagnostic"]["choice"] == 2
+        # Action 2 wins the selection panel and loses on both truth panels.
+        return np.broadcast_to(np.arange(64)[:, None] * (1. if len(keys) > 1 else 0.)
+                               - (np.arange(64)[:, None] == 2), (64, 4096))
+
+    monkeypatch.setattr(study, "rng", stream)
+    monkeypatch.setattr(study, "_paths", paths)
+    study._evaluate(0, choices)
+    assert keys == [("oracle_selection_panel", 0), ("truth", 0, "A"), ("truth", 0, "B")]
+    oracle = choices[0]["policies"]["OracleMomentDiagnostic"]
+    assert oracle["choice"] == 2 and oracle["cvar"] == 1. and oracle["conservative"] == -1.
+
+
+def test_timing_calibration_cap_and_deadlines(monkeypatch):
+    from types import SimpleNamespace
+
+    # The upper-tail sample affects a single cap shared by every decision.
+    samples = [100.25] * 8 + [203.5]
+    row = dict(guard(DEV), smoke=False, namespace="dev_timing_calibration",
+               primary_ms=samples, calls=4096*9, warmup_calls=4096, preprocessing_seconds=3.)
+    cap, info = gate.timing_lock([row])
+    assert cap == 163 and info["samples"] == 9
+    assert info["calls"] == 4096*9 and info["warmup_calls"] == 4096
+    with pytest.raises(ValueError, match="timing calibration"):
+        gate.timing_lock([dict(row, calls=0)])
+    study = object.__new__(gate.Study)
+    study.seed, study.namespace, study.nominal = 0, (), 23
+    study.design, study.primary_rt, study.timing_cap_ms = None, 4, cap
+    study.pool = SimpleNamespace(template_sha256=row["sha256"])
+    with pytest.raises(ValueError, match="timing_cap_ms"):
+        study.run({}, 0)
+
+    clock = [0.]
+    monkeypatch.setattr(gate, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(ctl, "perf_counter", lambda: clock[0])
+
+    def archive(*args, **kwargs):
+        clock[0] += .2
+
+    def paired(*args):
+        clock[0] += .2  # race RNG setup alone exhausted the deadline
+        return lambda *a: pytest.fail("late simulation")
+
+    monkeypatch.setattr(cat, "fit_source_archive", archive)
+    monkeypatch.setattr(study, "paired", paired)
+    monkeypatch.setattr(study, "target", lambda *a: pytest.fail("late target"))
+    orders = set()
+    for regime in range(3):
+        for bs in gate.INVARIANT:
+            order, results = study._timed(regime, bs)
+            assert order == list(results) == gate.timed_order(row["sha256"], 0, regime, bs)
+            orders.add(tuple(order))
+            for record in results.values():
+                assert record["fallback"] and record["choice"] == 23 and record["calls"] == 0
+    assert len(orders) == 2
+
+    # Both stage winners must be completed before the applicable deadlines.
+    sizes = []
+
+    def draw(actions, k):
+        sizes.append((len(actions), k))
+        clock[0] += .26 if len(actions) == 64 else .8
+        return np.broadcast_to(actions[:, None], (len(actions), k))
+
+    assert ctl.timed_race(draw, 1., 23) == (23, 72, True)
+    assert sizes == [(64, 1), (8, 1)]
+
+    # A late second batch must leave the earlier timely ranking intact.
+    increments = iter([.26, .1, .8])
+    timing = {}
+
+    def delayed_draw(actions, k):
+        clock[0] += next(increments)
+        return np.broadcast_to(actions[:, None], (len(actions), k))
+
+    choice, calls, fallback = ctl.timed_race(delayed_draw, 1., 23, timing=timing)
+    assert not fallback and choice == 0 and calls > 72
+    assert timing == pytest.approx(dict(finalists_seconds=.26, result_seconds=.36))
+
+
+def test_duplicate_cp_and_indexed_objective_retry(monkeypatch):
+    from types import SimpleNamespace
+
+    # J10011_1 has the same first optimum under both integer objectives.
+    # Force two more collisions in the first random objective. Its third
+    # optimum is the final job's mode 2. No new random draw is allowed.
+    def indexed(seed):
+        assert seed.entropy[-1] == 2
+        c = np.tile([0., 10., 20.], 100)
+        c[-2:] = [1., 2.]
+        return SimpleNamespace(standard_normal=lambda size: c)
+
+    monkeypatch.setattr(np.random, "default_rng", indexed)
+    pool = build_pool(parse_mm("J10011_1.mm"), 3, 3)
+    np.testing.assert_array_equal(pool.modes[:, :-1], 0)
+    np.testing.assert_array_equal(pool.modes[:, -1], [0, 1, 2])
+    assert pool.cp[1] == 28 and pool.nominal[1] == 38
+
+
+def test_pool_and_whitening_cache_integrity(instance, tmp_path):
+    import scipy
+    from metaprior_mmlib.feasible_pool import _checksum
+
+    pool = build_pool(instance, 6, 3, cache_dir=tmp_path)
+    cat.build_design(pool.modes[:, :6], cache_dir=tmp_path)
+    pool_path = next(tmp_path.glob("pool-*.npz"))
+    design_path = next(tmp_path.glob("helmert-*.npz"))
+    for path in (pool_path, design_path):
+        with np.load(path, allow_pickle=False) as z:
+            assert z["cache_schema_version"].item() == 2
+            assert len(z["implementation_sha256"].item()) == 64
+            assert z["scipy_version"].item() == scipy.__version__
+
+    with np.load(design_path, allow_pickle=False) as z:
+        data = dict(z)
+    data["cold"] += 1
+    np.savez(design_path, **data)
+    with pytest.raises(ValueError, match="checksum"):
+        cat.build_design(pool.modes[:, :6], cache_dir=tmp_path)
+
+    # Even with a fresh checksum, validate every mode and recompute the scores.
+    with np.load(pool_path, allow_pickle=False) as z:
+        data = dict(z)
+    data.pop("content_sha256")
+    for k in ("nominal", "cp"):
+        changed = dict(data, **{k: data[k] + 100})
+        np.savez(pool_path, content_sha256=_checksum(changed), **changed)
+        with pytest.raises(ValueError, match=f"cached {k}"):
+            build_pool(instance, 6, 3, cache_dir=tmp_path)
+    for invalid in (pool.modes[0], np.zeros(100, int)):  # duplicate, nonrenewable excess
+        changed = dict(data, modes=pool.modes.copy())
+        changed["modes"][-1] = invalid
+        np.savez(pool_path, content_sha256=_checksum(changed), **changed)
+        with pytest.raises(RuntimeError, match="invalid feasible pool"):
+            build_pool(instance, 6, 3, cache_dir=tmp_path)
+    np.savez(pool_path, content_sha256=_checksum(data), **data)
+    demand = instance.r1.copy()
+    demand[0, pool.modes[-1, 0]] = instance.ren_cap[0] + 1
+    with pytest.raises(RuntimeError, match="invalid feasible pool"):
+        build_pool(replace(instance, r1=demand), 6, 3, cache_dir=tmp_path)
+
+
+def test_signed_cancellation_precedes_rms_and_mad():
+    X = np.array(list(product([-1., 1.], repeat=2)))
+    y = 1 + .2*X[:, 0] + .1*X[:, 1] + .4*X.prod(axis=1)
+    tasks = [(np.arange(4), u, np.ones(4)) for u in (y, y[[2, 3, 0, 1]])]
+    for (_, values, a), sign in zip(tasks, (1, -1)):
+        w = cat.screening_weights(values, a)
+        np.testing.assert_allclose(w @ X / 4, [sign*.2, .1])
+        assert (cat.off_diagonal_energy(X, w) < 0).all()
+    both = cat._screen(X, np.ones(2, int), tasks, 2)
+    assert both.groups.tolist() == [1, 0]
+    assert both.signed[1] == both.activity[1] == 0.
+    assert cat._screen(X, np.ones(2, int), tasks, 1).groups.tolist() == [1]
+
+
+def test_frozen_diagre_and_block_diagonal_transfer():
+    """Use a complete sign basis so both archives retain the same features."""
+    from metaprior_var import archive, baselines
+    from scipy.linalg import block_diag
+    from scipy.special import softmax
+
+    X = np.array(list(product([-1., 1.], repeat=4)))
+    j, k = np.triu_indices(4, 1)
+    cold = np.eye(16)/2 + X @ X.T/8
+    d = cat.CategoricalDesign((X+1)/2, np.column_stack((j, k)), X, X[:, j]*X[:, k],
+                              np.ones(4, int), np.ones(6, int), cold, None, {})
+    rng = np.random.default_rng(222)
+    tasks = [(rng.permutation(16)[:12], np.exp(rng.normal(size=12)), 4) for _ in range(12)]
+    a = cat.fit_source_archive(d, tasks, diagnostics=False)
+    ref = archive.fit_source_archive([(X[rows], y, r) for rows, y, r in tasks])
+    basis = np.column_stack((ref.main.features(X), ref.pair.features(X)))
+    # Allow different rankings within each block. Compare in site coordinates.
+    V = block_diag(ref.main.V, ref.pair.V)
+    np.testing.assert_allclose(a.phi @ a.V @ a.phi.T, basis @ V @ basis.T, atol=1e-13)
+    assert not a.U[:a.main_width, a.main_width:].any()
+    rows, y, r = tasks[0]
+    pred = cat.predict(d, a, rows, y, r, np.arange(16))
+    np.testing.assert_allclose(pred[cat.DIAG], baselines.DiagRE_Gamma(ref).predict(
+        X[rows], y, r, X), atol=1e-12)
+
+    scores = np.column_stack(ref.scores(X))
+    means = [np.zeros(16), scores.sum(axis=1), np.zeros(16)]
+    kernels = [cold, basis @ V @ basis.T + .05*cold, scores @ scores.T + .05*cold]
+    evidence, predictions = [], []
+    for mean, kernel in zip(means, kernels):
+        cross = 4 + kernel[:, rows]
+        fit = fit_gamma_laplace(y, r, mean[rows], cross[rows])
+        evidence.append(fit.log_Z)
+        predictions.append(fit.predict_skew(mean, cross, 1.)[0])
+    primary = softmax(evidence[:2]) @ np.array(predictions[:2])
+    calibrated = softmax(np.log([.5, .25, .25]) + evidence) @ np.array(predictions)
+    np.testing.assert_allclose(pred[cat.PRIMARY], primary, atol=1e-12)
+    np.testing.assert_allclose(pred[cat.CAL], calibrated, atol=1e-12)

@@ -1,32 +1,38 @@
 """Dev-only MMLIB100 design, paired policy experiment and resumable records.
 
-A shard is one template with all of its source budgets and regimes. Validation
-runs before decisions, sharing the same indexed full-budget target data. The
-truth stream is opened only after choices in a regime have been fixed.
+A shard is one template with all of its source budgets and regimes. Penalty
+validation and timing calibration have independent random streams. The truth
+stream opens only after choices in a regime (including the oracle) are fixed.
 """
 from __future__ import annotations
 
+from copy import copy
 from hashlib import sha256
 import json
 import math
 import os
 from pathlib import Path
+import subprocess
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 
 import numpy as np
+import scipy
 
 from . import categorical_transfer as transfer
 from . import controls
 from .feasible_pool import build_pool
 from .manifest import MANIFEST_SHA256, MODES, ROOT, guard
 from .parser import parse_mm
-from .scheduler import draw_shocks, simulate_batch
+from .scheduler import backend_info, draw_shocks, simulate_batch
 
 REGIMES = ((0., .02), (.45, .02), (-.45, .075))
 INVARIANT = {64: 8, 128: 8, 256: 16}
 KNOWN = {64: 8, 128: 16, 256: 16}
 SOURCE_DEPTHS = (2, 4, 8, 16, 32)
+TUNE_NAMESPACE = "dev_penalty_tune"
+TIMING_NAMESPACE = "dev_timing_calibration"
+ORACLE_NAMESPACE = "oracle_selection_panel"
 
 
 def producer_digest():
@@ -40,6 +46,34 @@ def producer_digest():
         h.update(f.name.encode())
         h.update(f.read_bytes())
     return h.hexdigest()
+
+
+def producer_provenance(*, require_c=False):
+    """Identify the executable checkout and the actual runtime, including dirty edits."""
+    def git(*args):
+        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT,
+                                       stderr=subprocess.DEVNULL, timeout=10).strip()
+
+    try:
+        commit = git("rev-parse", "HEAD").decode("ascii")
+        dirty = bool(git("status", "--porcelain", "--", "src", "scripts"))
+    except (OSError, subprocess.SubprocessError):
+        commit, dirty = "unknown", None
+    digest = producer_digest()
+    return dict(producer=digest, mmlib_source_digest=digest, git_commit=commit,
+                git_dirty=dirty, numpy_version=np.__version__, scipy_version=scipy.__version__,
+                **backend_info(require_c=require_c))
+
+
+def timed_order(template_sha256, seed, regime, bs):
+    """A separate seeded coin per decision, reproducible across worker schedules."""
+    key = encode([template_sha256, seed, "timed_policy_order", regime, bs])
+    names = ["TimedPrimary", "TimedRace"]
+    return names[::-1] if sha256(key.encode()).digest()[0] & 1 else names
+
+
+def lock_digest(penalties, tuning, timing, timing_cap_ms):
+    return sha256(encode([penalties, tuning, timing, timing_cap_ms]).encode()).hexdigest()
 
 
 def atomic_write(path, text):
@@ -80,24 +114,63 @@ def tuning_lock(records):
     grouped = {}
     for r in records:
         guard(r)
+        if (r["namespace"] != TUNE_NAMESPACE
+                or r["calls"] != 3584 * (1 if r["smoke"] else len(REGIMES))):
+            raise ValueError("invalid penalty tuning stream or budget")
         grouped.setdefault(r["class_id"], []).append(r["losses"])
     by_class = [_average(rows) for rows in grouped.values()]
-    info = dict(templates=len(records), classes=len(grouped), losses=_average(by_class))
+    info = dict(templates=len(records), classes=len(grouped), losses=_average(by_class),
+                filenames=sorted(r["filename"] for r in records), namespace=TUNE_NAMESPACE,
+                calls=sum(r["calls"] for r in records))
     return controls.lock_penalties(by_class), info
 
 
-def variance_predictions(design, archive, train, y, menu, methods, cold_fit=None):
+def calibrated_cap(times):
+    """Use the entire calibration distribution, with one rounding at the end."""
+    if not times or not all(math.isfinite(t) and t > 0 for t in times):
+        raise ValueError("invalid primary timing samples")
+    return math.ceil(np.percentile(times, 95))
+
+
+def timing_lock(records):
+    """Lock a single pooled, warmed per-decision p95 before comparing policies."""
+    times = []
+    for row in records:
+        guard(row)
+        n = 1 if row["smoke"] else len(REGIMES) * len(INVARIANT)
+        if (row["namespace"] != TIMING_NAMESPACE or len(row["primary_ms"]) != n
+                or row["calls"] != 4096*n or row["warmup_calls"] != 4096):
+            raise ValueError("invalid timing calibration stream or budget")
+        times.extend(row["primary_ms"])
+    info = dict(namespace=TIMING_NAMESPACE, templates=len(records), samples=len(times),
+                filenames=sorted(r["filename"] for r in records), primary_ms=times,
+                calls=sum(r["calls"] for r in records),
+                warmup_calls=sum(r["warmup_calls"] for r in records),
+                preprocessing_seconds=[r["preprocessing_seconds"] for r in records])
+    return calibrated_cap(times), info
+
+
+class _DeadlineExceeded(Exception):
+    pass
+
+
+def variance_predictions(design, archive, train, y, menu, methods, cold_fit=None,
+                         checkpoint=None):
     """Hold out whole sites. No estimate in a held-out fold uses its variances."""
     s2 = y.var(axis=1, ddof=1)
     reps = y.shape[1]
     labels = np.arange(len(train)) % 4
     oof = {m: np.empty(len(train)) for m in methods}
     for fold in range(4):
+        if checkpoint:
+            checkpoint()
         val = labels == fold
         fitted = transfer.predict(design, archive, train[~val], s2[~val], reps, train[val],
                                   methods=methods, cold_fit=cold_fit)
         for m in methods:
             oof[m][val] = fitted[m]
+    if checkpoint:
+        checkpoint()
     final = transfer.predict(design, archive, train, s2, reps, menu,
                              methods=methods, cold_fit=cold_fit)
     return {m: (oof[m], final[m]) for m in methods}
@@ -111,11 +184,16 @@ class Study:
     so the 4,096-call comparisons still charge all paths.
     """
 
-    def __init__(self, template, cache_dir, *, mode="fast_gate", smoke=False, seed=0):
+    def __init__(self, template, cache_dir, *, mode="fast_gate", smoke=False, seed=0,
+                 require_c_backend=None):
         start = perf_counter()
         self.meta = guard(template)
         if mode not in MODES:
             raise ValueError("unknown dev mode")
+        backend_info(require_c=not smoke if require_c_backend is None else require_c_backend)
+        self.namespace = ()
+        self.deadline = None
+        self.path_count = 0
         self.cache_dir, self.mode, self.smoke, self.seed = cache_dir, mode, smoke, seed
         self.instance = parse_mm(self.meta)
         self.pool = p = build_pool(self.instance, 64 if smoke else 2048, 64, cache_dir=cache_dir)
@@ -135,12 +213,27 @@ class Study:
         self.full_rt = 56 if smoke else 4
         self.preprocess = perf_counter() - start
 
+    def _stream(self, *namespace):
+        """Share immutable design arrays only. Prefix every site and scenario seed."""
+        study = copy(self)
+        study.namespace = self.namespace + namespace
+        study.path_count = 0
+        return study
+
     def rng(self, *keys):
-        name = encode([self.pool.template_sha256, self.seed, *keys])
+        name = encode([self.pool.template_sha256, self.seed, *self.namespace, *keys])
         return np.random.default_rng(np.random.SeedSequence(int(sha256(name.encode()).hexdigest(), 16)))
 
+    def _checkpoint(self):
+        if self.deadline is not None and perf_counter() >= self.deadline:
+            raise _DeadlineExceeded
+
     def _paths(self, rows, shocks, zeta):
-        return simulate_batch(self.instance, self.pool.modes[rows], shocks, zeta=zeta) / self.pool.D
+        self._checkpoint()
+        result = simulate_batch(self.instance, self.pool.modes[rows], shocks, zeta=zeta) / self.pool.D
+        self.path_count += result.size
+        self._checkpoint()
+        return result
 
     def _independent(self, stream, task, rows, r, zeta, p):
         # Separate normal and Bernoulli streams per replication. Changing the
@@ -174,11 +267,12 @@ class Study:
         return sites, y
 
     def validate_penalties(self):
+        tune = self._stream(TUNE_NAMESPACE)
         losses = []
         for regime in self.regimes:
-            rows, y = self.target(regime, 0, self.full_rt)
+            rows, y = tune.target(regime, 0, self.full_rt)
             losses.append(controls.validation_losses(self.X, y, self.offset, rows))
-        return _average(losses)
+        return dict(losses=_average(losses), namespace=TUNE_NAMESPACE, calls=tune.path_count)
 
     def paired(self, regime, *namespace):
         rng = self.rng("paired", regime, *namespace)
@@ -206,10 +300,13 @@ class Study:
     def _fit(self, regime, rows, y, archive, methods, *, mean=None, cold_fit=None):
         if mean is None:
             mean = self._mean(rows, y)
-        pred = variance_predictions(self.design, archive, rows, y, self.menu, methods, cold_fit)
+        pred = variance_predictions(self.design, archive, rows, y, self.menu, methods, cold_fit,
+                                    self._checkpoint)
         decisions = {}
         for method, estimates in pred.items():
+            self._checkpoint()
             score = controls.calibrate(y, *mean, *estimates)
+            self._checkpoint()
             # Cold spends only the incremental target budget on these sites.
             paid = y.size if method == transfer.COLD else y.size + archive.calls
             decisions[method] = self._rank(regime, score, paid)
@@ -235,21 +332,65 @@ class Study:
         choice, calls, fallback = outcome
         return dict(choice=choice, calls=calls, fallback=fallback)
 
+    def _timed_primary(self, regime, bs, cap_ms=None):
+        """Replay from source draws through fresh finalist ranking, without fit caches.
+
+        Check the clock at simulation and fitting boundaries. A numerical
+        kernel can finish late, but a late result can never enter the contrast.
+        """
+        start = perf_counter()
+        trial = self._stream()
+        if cap_ms is not None:
+            trial.deadline = start + cap_ms / 1000
+        try:
+            trial._checkpoint()
+            tasks = trial.source_tasks(bs, INVARIANT[bs])
+            archive = transfer.fit_source_archive(trial.design, tasks, diagnostics=False)
+            trial._checkpoint()
+            rows, y = trial.target(regime, bs, trial.primary_rt)
+            primary = trial._fit(regime, rows, y, archive, [transfer.PRIMARY])[transfer.PRIMARY]
+            end = perf_counter()
+            if trial.deadline is not None and end >= trial.deadline:
+                raise _DeadlineExceeded
+            if trial.path_count != primary["calls"] or primary["calls"] != 4096:
+                raise ValueError("incomplete primary timing budget")
+        except _DeadlineExceeded:
+            primary = dict(choice=self.nominal, calls=trial.path_count, fallback=True)
+            end = perf_counter()
+        return dict(primary, elapsed_seconds=end - start)
+
+    def _prepare(self, penalties):
+        start = perf_counter()
+        self.penalties = penalties
+        self.design = transfer.build_design(self.pool.modes, cache_dir=self.cache_dir, smoke=self.smoke)
+        return self.preprocess + perf_counter() - start
+
+    def calibrate_timing(self, penalties):
+        """Warm up once, then sample every development regime and share separately."""
+        preprocessing = self._prepare(penalties)
+        warmup = self._stream(TIMING_NAMESPACE, "warmup")._timed_primary(0, self.budgets[0])
+        trials = [self._stream(TIMING_NAMESPACE, regime, bs)._timed_primary(regime, bs)
+                  for regime in self.regimes for bs in self.budgets]
+        return dict(namespace=TIMING_NAMESPACE, warmup_calls=warmup["calls"],
+                    calls=sum(r["calls"] for r in trials), preprocessing_seconds=preprocessing,
+                    primary_ms=[1000*r["elapsed_seconds"] for r in trials])
+
     def _timed(self, regime, bs):
-        # Dev diagnostic: replay the warmed primary end to end, with no
-        # archive or fit cache. Its own elapsed time sets the opponent's cap.
-        start = perf_counter()
-        archive = transfer.fit_source_archive(self.design, self.source_tasks(bs, INVARIANT[bs]),
-                                              diagnostics=False)
-        rows, y = self.target(regime, bs, self.primary_rt)
-        primary = self._fit(regime, rows, y, archive, [transfer.PRIMARY])[transfer.PRIMARY]
-        elapsed = perf_counter() - start
-        ms = math.ceil(1000 * elapsed)
-        start = perf_counter()
-        draw = self.paired(regime, "wall", bs)
-        race = self._race(controls.timed_race(draw, ms / 1000, self.nominal))
-        return ms, dict(TimedPrimary=dict(primary, elapsed_seconds=elapsed),
-                        TimedRace=dict(race, elapsed_seconds=perf_counter() - start))
+        """Both warmed policies receive the same precommitted wall-clock allowance."""
+        order = timed_order(self.pool.template_sha256, self.seed, regime, bs)
+        results = {}
+        for name in order:
+            if name == "TimedPrimary":
+                results[name] = self._timed_primary(regime, bs, self.timing_cap_ms)
+            else:
+                start = perf_counter()
+                draw = self.paired(regime, "wall", bs)
+                timing = {}
+                outcome = controls.timed_race(draw, self.timing_cap_ms / 1000,
+                                              self.nominal, start=start, timing=timing)
+                results[name] = dict(self._race(outcome), elapsed_seconds=perf_counter() - start,
+                                     **timing)
+        return order, results
 
     def _decision(self, regime, bs, common, archives):
         policies = dict(common)
@@ -281,18 +422,23 @@ class Study:
                 draw = self.paired(regime, "reuse", bs, str(h))
                 outcome = self._race(controls.adaptive_race(draw, budget))
             policies[f"Race_H{h}"] = dict(outcome, budget=budget)
-        ms, timed = self._timed(regime, bs)
+        order, timed = self._timed(regime, bs)
         policies.update(timed)
-        return dict(regime=regime, bs=bs, wall_cap_ms=ms, policies=policies)
+        return dict(regime=regime, bs=bs, wall_cap_ms=self.timing_cap_ms,
+                    timed_order=order, policies=policies)
 
     def _evaluate(self, regime, decisions):
         # Truth is never passed to a fitting or choice function. A precedence
         # choice outside the menu sees the same shocks as the 64 menu actions.
         zeta, p = REGIMES[regime]
         n = 64 if self.smoke else 4096
+        panel = self._paths(self.menu, draw_shocks(self.rng(ORACLE_NAMESPACE, regime), n, p), zeta)
+        oracle = int(np.argmin(controls.oracle_moment(panel)))
+        for decision in decisions:
+            decision["policies"]["OracleMomentDiagnostic"] = dict(
+                choice=oracle, calls=0, fallback=False)
         A, B = [self._paths(self.truth_rows, draw_shocks(self.rng("truth", regime, name), n, p),
                             zeta) for name in ("A", "B")]
-        oracle = int(np.argmin(controls.oracle_moment(A[:64], B[:64])))
         risk = (controls.cvar(A)[0] + controls.cvar(B)[0]) / 2
         primary = {d["bs"]: d["policies"]["Primary"]["choice"] for d in decisions}
         for decision in decisions:
@@ -304,7 +450,6 @@ class Study:
                 if bs != decision["bs"]:
                     cons, ordinary = controls.paired_difference(A, B, primary[decision["bs"]], rival)
                     decision["share_contrasts"][str(bs)] = dict(conservative=cons, ordinary=ordinary)
-            locked["OracleMomentDiagnostic"] = dict(choice=oracle, calls=0, fallback=False)
             evaluated = {}
             for name, policy in locked.items():
                 compare = "TimedPrimary" if name == "TimedRace" else "Primary"
@@ -312,20 +457,20 @@ class Study:
                 row = self.truth_rows[choice]
                 cons, ordinary = controls.paired_difference(A, B, locked[compare]["choice"], choice)
                 congestion = (self.pool.nominal[row] - self.pool.cp[row]) / self.pool.D
-                entry = dict(policy, cvar=float(risk[choice]), conservative=cons,
+                entry = dict(policy, paid_calls=policy["calls"], cvar=float(risk[choice]), conservative=cons,
                              ordinary=ordinary, congestion=float(congestion))
                 if "unrefined" in policy:
                     entry["unrefined_cvar"] = float(risk[policy["unrefined"]])
                 evaluated[name] = entry
             decision["policies"] = evaluated
 
-    def run(self, penalties):
-        start = perf_counter()
-        self.penalties = penalties
-        self.design = transfer.build_design(self.pool.modes, cache_dir=self.cache_dir, smoke=self.smoke)
+    def run(self, penalties, timing_cap_ms):
+        if type(timing_cap_ms) is not int or timing_cap_ms <= 0:
+            raise ValueError("a locked positive integer timing_cap_ms is required")
+        self.timing_cap_ms = timing_cap_ms
+        preprocessing = self._prepare(penalties)
         self.balanced = controls.balanced_order(self.design.main, (3584 - 12*min(self.budgets)) //
                                                 self.primary_rt)
-        preprocessing = self.preprocess + perf_counter() - start
         archives = {(bs, rs): transfer.fit_source_archive(self.design, self.source_tasks(bs, rs))
                     for bs in self.budgets for rs in self.rs}
         groups = {}
@@ -338,8 +483,11 @@ class Study:
         for regime, group in groups.items():
             self._evaluate(regime, group)
         decisions = [d for group in groups.values() for d in group]
+        panel_size = 64 if self.smoke else 4096
         return dict(D=self.pool.D, menu=self.menu.tolist(), truth_rows=self.truth_rows.tolist(),
-                    n_pool=len(self.pool.modes), truth_size=64 if self.smoke else 4096,
+                    n_pool=len(self.pool.modes), n_menu=len(self.menu), truth_size=panel_size,
+                    truth_panel_size=panel_size, oracle_selection_panel_size=panel_size,
+                    oracle_namespace=ORACLE_NAMESPACE, timing_cap_ms=timing_cap_ms,
                     preprocessing_seconds=preprocessing, aliasing=self.design.diagnostics,
                     archives={f"{bs}_{rs}": arc.diagnostics for (bs, rs), arc in archives.items()},
                     decisions=decisions)

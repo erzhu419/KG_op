@@ -8,9 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
-from pathlib import Path
-import tempfile
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
@@ -18,6 +15,10 @@ from scipy.special import softmax
 
 from metaprior_var.likelihood import (
     _positive_definite, _solve_sites, contrast_data, corrected_log_variance, fit_gamma_laplace,
+)
+
+from .feasible_pool import (
+    CACHE_SCHEMA_VERSION, _cache_identity, _cache_path, _load_cache, _save_cache,
 )
 
 
@@ -113,17 +114,6 @@ def _canonical(blocks, smoke):
                 max_canonical_correlation=float(min(1., maximum)))
 
 
-def _cache(path, diagnostics, **arrays):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        try:
-            np.savez(f, diagnostics=json.dumps(diagnostics, allow_nan=False), **arrays)
-            f.close()
-            os.replace(f.name, path)
-        finally:
-            Path(f.name).unlink(missing_ok=True)
-
-
 def build_design(modes, *, cache_dir=None, smoke=False):
     """Use empirical mode counts for all moments, without looping over 4,950 SVDs.
 
@@ -139,16 +129,18 @@ def build_design(modes, *, cache_dir=None, smoke=False):
     pairs = np.column_stack((j, k))
     path = None
     if cache_dir is not None:
-        key = hashlib.sha256(modes.tobytes()).hexdigest()
-        path = Path(cache_dir) / f"helmert-v2-{n}-{d}-{int(smoke)}-{key}.npz"
+        pool_hash = hashlib.sha256(modes.tobytes()).hexdigest()
+        key = f"helmert-v{CACHE_SCHEMA_VERSION}-{n}-{d}-{int(smoke)}-{pool_hash}"
+        identity = _cache_identity(key, "categorical_transfer.py", "feasible_pool.py")
+        path = _cache_path(cache_dir, identity)
     cold = None
     if path is not None and path.is_file():
-        with np.load(path, allow_pickle=False) as z:
-            m_table, m_keep = z["m_table"], z["m_keep"]
-            p_table, p_keep = z["p_table"], z["p_keep"]
-            rectangles = z["rectangles"]
-            cold = z["cold"]
-            diagnostics = json.loads(z["diagnostics"].item())
+        z = _load_cache(path, identity)
+        m_table, m_keep = z["m_table"], z["m_keep"]
+        p_table, p_keep = z["p_table"], z["p_keep"]
+        rectangles = z["rectangles"]
+        cold = z["cold"]
+        diagnostics = json.loads(z["diagnostics"].item())
     else:
         indicators = (modes[:, :, None] == np.arange(3)).astype(float)
         joint = indicators.reshape(n, -1)
@@ -170,8 +162,9 @@ def build_design(modes, *, cache_dir=None, smoke=False):
                            dropped_fraction=1 - (a+b)/(2*d + 4*len(j)),
                            effective_rank=float(np.trace(mm)**2/norm2) if norm2 else 0.)
         if path is not None:
-            _cache(path, diagnostics, cold=cold, rectangles=rectangles,
-                   m_table=m_table, m_keep=m_keep, p_table=p_table, p_keep=p_keep)
+            _save_cache(path, identity, diagnostics=json.dumps(diagnostics, allow_nan=False),
+                        cold=cold, rectangles=rectangles, m_table=m_table, m_keep=m_keep,
+                        p_table=p_table, p_keep=p_keep)
     return CategoricalDesign(modes, pairs, main, pair, mr, pr, cold, rectangles, diagnostics)
 
 
@@ -211,7 +204,6 @@ def _screen(features, rank, tasks, k, main_effect=None):
     starts = (rank.cumsum() - rank)[active]
     signed = np.zeros(features.shape[1])
     energy = np.zeros_like(signed)
-    rms = np.zeros(len(active))
     for rows, y, a in tasks:
         if main_effect is not None:
             # A common log shift cancels when dividing by the weighted mean.
@@ -221,10 +213,10 @@ def _screen(features, rank, tasks, k, main_effect=None):
         X = features[rows]
         corr = w @ X / len(w)
         signed += corr
-        rms += np.sqrt(np.add.reduceat(corr*corr, starts) / rank[active])
         energy += off_diagonal_energy(X, w)
+    # Opposite source polarities cancel before the within-group RMS.
     signed /= len(tasks)
-    rms /= len(tasks)
+    rms = np.sqrt(np.add.reduceat(signed**2, starts) / rank[active])
     energy /= len(tasks)
     group_energy = np.add.reduceat(energy, starts) / rank[active]
     score = np.maximum(rms / _mad(rms), np.maximum(0., group_energy) / _mad(group_energy))
@@ -358,7 +350,12 @@ class SourceArchive:
 
 
 def fit_source_archive(design, tasks, *, diagnostics=True):
-    """Fit once per (template, source budget, depth), outside all target folds."""
+    """Jointly fit the main and pair coefficients, then freeze two EB blocks.
+
+    As in metaprior_var.archive, retain V_main = C_main + U_main and
+    V_pair = C_pair + U_pair on the block diagonal. The joint EM updates
+    use the full uncertainty, but only within-block covariance transfers.
+    """
     data = []
     for rows, s2, r in tasks:
         rows = np.asarray(rows)
@@ -375,6 +372,9 @@ def fit_source_archive(design, tasks, *, diagnostics=True):
     pair = _screen(design.pair, design.pair_rank, data, 8, X @ main.signed)
     phi = np.column_stack((X, design.pair[:, pair.columns]))
     mu, C, U, intercepts = _random_effects(phi, data, np.r_[main.activity, pair.activity])
+    p = X.shape[1]
+    # C is diagonal by construction. Discard only the cross-block entries of U.
+    U[:p, p:] = U[p:, :p] = 0.
     report = {}
     if diagnostics:
         ranks = [int(np.linalg.matrix_rank(phi[rows] - phi[rows].mean(axis=0)))
@@ -414,16 +414,21 @@ def predict(design, archive, train, s2, r, test, *, methods=None, cold_fit=None)
     K0 = design.cold[np.ix_(rows, train)]
     zero = np.zeros(len(rows))
 
-    def expert(mean, kernel):
+    def expert(mean, kernel, *, factor=False):
         K = kernel + 4.  # single shared intercept
         try:
-            fit = fit_gamma_laplace(s2, r, mean[:n], K[:n])
+            if factor:
+                # The frozen basis control supports a singular prior exactly.
+                s, a = contrast_data(s2, r)
+                fit = _solve_sites(s, a, mean[:n], K[:n])
+            else:
+                fit = fit_gamma_laplace(s2, r, mean[:n], K[:n])
         except RuntimeError:
             # Rare pool modes give large kernel entries. If cancellation in
             # K @ alpha stalls Newton, repeat the same frozen site solve with
             # extended precision products and the original gradient tolerance.
             s, a = contrast_data(s2, r)
-            prior, jitter = _positive_definite(K[:n], n, 1e-6)
+            prior, jitter = (K[:n], 0.) if factor else _positive_definite(K[:n], n, 1e-6)
             fit = _solve_sites(s, a, mean[:n], prior.astype(np.longdouble), jitter)
         raw = mean[n:] + K[n:] @ fit.alpha
         # A test diagonal only enters the unused predictive variance.
@@ -462,6 +467,8 @@ def predict(design, archive, train, s2, r, test, *, methods=None, cold_fit=None)
         w = softmax(np.log([.5, .25, .25]) + [cold.log_Z, warm.log_Z, cal.log_Z])
         out[CAL] = w[0]*cold.skew + w[1]*warm.skew + w[2]*cal.skew
     if DIAG in methods:
-        diag = expert(mean, (X * np.diag(archive.V)) @ X[:n].T + floor)
+        # Frozen DiagRE has zero mean and independent source second moments.
+        basis = X * np.sqrt(np.diag(archive.V) + archive.mu**2)
+        diag = expert(zero, basis @ basis[:n].T, factor=True)
         out[DIAG] = diag.skew
     return {method: out[method] for method in methods}

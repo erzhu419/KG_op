@@ -81,11 +81,17 @@ def test_balanced_column_aliasing_by_fourth_moments(changed):
         counts = np.bincount([i, j, k, l])
         numerator = prod(a+m for count in counts for m in range(count))
         fourth += contrast[i, j] * contrast[k, l] * numerator
-    fourth /= prod(T+m for m in range(4))
     rho = v @ w / n
-    assert (T*(T+1)/2)**2 * fourth == pytest.approx(
+    # The unnormalized Gamma observations and the proportions give
+    # different coefficients, even for a fixed pair of balanced columns.
+    known = fourth/4
+    invariant = (T*(T+1)/2)**2 * fourth / prod(T+m for m in range(4))
+    assert known == pytest.approx(T**2*(1-rho**2))
+    assert invariant == pytest.approx(
         T**3*(T+1)*(1-rho**2) / ((T+2)*(T+3))
     )
+    if abs(rho) < 1:
+        assert invariant < known
 
 
 def test_uniform_weak_expansion_and_localized_optima():
@@ -145,6 +151,13 @@ def test_integer_optimum_when_adjacent_exponents_round_together():
         optimum = max(depths, key=objective)
         assert fixed_signal_optimum(float(b))["integer"] == optimum
         assert fixed_signal_optimum(float(b), depths)["integer"] == optimum
+
+
+def test_fixed_signal_integer_winner_on_both_sides_of_binary64_tie():
+    b = 1.4462429780959922  # g(4)-g(3) is about -7.11e-19.
+    for grid in (None, [2, 3, 4, 5]):
+        assert fixed_signal_optimum(b, grid)["integer"] == 3
+        assert fixed_signal_optimum(np.nextafter(b, 0.), grid)["integer"] == 4
 
 
 @pytest.mark.parametrize("r,b", [(2, .1), (4, .4), (11, 1.2)])
@@ -326,6 +339,11 @@ def test_higher_order_bias_depends_on_more_than_kurtosis():
     assert abs(symmetric["raw"] - skewed["raw"]) > .001
 
 
+def test_population_root_is_accurate_below_absolute_root_tolerance():
+    raw = nongaussian_prop1_bias(3, 1e-40, 3)["raw"]
+    assert raw == pytest.approx(-5e-41, rel=1e-12, abs=0.)
+
+
 def test_tail_reversal_and_empirical_location_cancellation():
     risks = tail_reversal_counterexample()
     assert risks["A"]["mean"] == pytest.approx(100.)
@@ -339,6 +357,52 @@ def test_tail_reversal_and_empirical_location_cancellation():
     for shift in (-3.5, .7, 6.):
         err = location_cancellation_check([97., 98., 99.], [-2., 0., 3.], residuals, shift)
         assert 0 <= err < 1e-12
+
+
+@pytest.mark.parametrize("shift", [-1e4, 1e4])
+def test_log_scale_recalibration_with_extreme_shifts(shift):
+    with np.errstate(over="raise", invalid="raise"):
+        for residuals in ([1., 2., 4.], [-4., -2., -1.], [0., 0.]):
+            change = location_cancellation_check([2., 1.], [-2., 3.], residuals, shift, .5)
+            assert change < 1e-12
+
+
+@pytest.mark.parametrize("contrasts_only", [True, False])
+def test_adaptive_reversal_affinity_and_prediction_bound(contrasts_only):
+    # Theorem 2 with two batches and known zero mean. In the contrast
+    # experiment the energy is (r-1)*S², excluding the sample mean.
+    r, b = 3, .45
+    q = r - int(contrasts_only)
+
+    def density(x, site, world):
+        scale = 2*exp(world*site*b)
+        return x**(q/2-1)*exp(-x/scale)/(gamma(q/2)*scale**(q/2))
+
+    # The first site has sign +1. The second sign is randomized using
+    # the first energy, so its marginal law changes between worlds.
+    def kernel(x, site):
+        return .5 + .3*site*(x-q)/(x+q)
+
+    affinity = 0.
+    mistakes = {1: 0., -1: 0.}
+    for site in (1, -1):
+        first = quad(lambda x: kernel(x, site)*sqrt(
+            density(x, 1, 1)*density(x, 1, -1)), 0, np.inf)[0]
+        second = quad(lambda y: sqrt(
+            density(y, site, 1)*density(y, site, -1)), 0, np.inf)[0]
+        affinity += first*second
+        action_probs = {}
+        for world in (1, -1):
+            action_probs[world] = quad(
+                lambda x: kernel(x, site)*density(x, 1, world), 0, np.inf)[0]
+            # Predict the world by site * sign(second energy - q).
+            interval = (0, q) if world == site else (q, np.inf)
+            mistakes[world] += action_probs[world]*quad(
+                lambda y: density(y, site, world), *interval)[0]
+        assert abs(action_probs[1]-action_probs[-1]) > .05
+    assert affinity == pytest.approx(cosh(b)**(-2*q/2), rel=1e-9)
+    risks = [2*b*sqrt(p) for p in mistakes.values()]
+    assert sum(risks) >= 2*b*affinity
 
 
 def test_direct_budget_floor_and_delayed_menu():
@@ -359,6 +423,45 @@ def test_critical_horizons_with_exact_ties():
         assert (direct < transfer) == (H < 1 + 36//4)
         assert (direct <= transfer) == (H < 1 + 36//3)
         assert Fraction(1, budgets["delayed"]+1) > transfer
+
+
+def test_leftover_calls_require_ex_ante_assignment():
+    # A random permutation presents one easy and one hard menu. Only
+    # the hard menu has positive regret, eliminated by one extra call.
+    H, offline, online = 2, 3, 4
+    C = archive_breakeven_budget(1, offline, online, H)["advance"]
+    j = offline % H
+
+    def regret(hard, calls):
+        return int(hard and calls < online+2)
+
+    def direct(calls):
+        return sum(regret(hard, calls) for hard in (False, True))/2
+
+    ex_ante = sum(regret(hard, C+(i == 0)) for order in [(True, False), (False, True)]
+                  for i, hard in enumerate(order))/(2*H)
+    adaptive = sum(regret(hard, C+hard) for hard in (True, False))/H
+    assert ex_ante == ((H-j)*direct(C)+j*direct(C+1))/H == .25
+    assert adaptive == 0.
+
+
+@pytest.mark.parametrize("gain,price,first_strict", [
+    (Fraction(1, 20), Fraction(1, 120), 7),  # exact tie at H=6
+    (Fraction(1, 20), Fraction(1, 100), 8),
+    (Fraction(1, 20), 0, 1),
+    (0, 0, np.inf),
+    (0, Fraction(1, 100), np.inf),
+    (Fraction(-1, 20), 0, np.inf),
+])
+def test_priced_delayed_menu_horizon_endpoints(gain, price, first_strict):
+    M, B_s, B_t = 4, 9, 10
+    transfer = Fraction(1, B_t+1) - gain
+    for H in range(1, 12):
+        delayed = archive_breakeven_budget(M, B_s, B_t, H)["delayed"]
+        direct_loss = H*Fraction(1, delayed+1)
+        archive_loss = H*transfer + price*M*B_s
+        assert (archive_loss < direct_loss) == (H >= first_strict)
+        assert (archive_loss == direct_loss) == (H*gain == price*M*B_s)
 
 
 def test_supplied_bias_law_and_boundaries():

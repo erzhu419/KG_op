@@ -27,10 +27,23 @@ _JOBS = np.arange(100)
 
 
 @lru_cache(maxsize=1)
-def _library():
-    """Serialize builds per source/architecture and publish only complete binaries."""
+def _compiler():
     gcc = shutil.which("gcc")
     if not gcc or os.name != "posix":
+        return None, None
+    try:
+        version = subprocess.check_output([gcc, "--version"], text=True,
+                                          timeout=10).splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        return None, None
+    return gcc, version
+
+
+@lru_cache(maxsize=1)
+def _library():
+    """Serialize builds per source/architecture and publish only complete binaries."""
+    gcc, version = _compiler()
+    if gcc is None:
         return None
     import fcntl
     source = Path(__file__).with_name("scheduler_c.c")
@@ -40,7 +53,8 @@ def _library():
         info = cache.lstat()
         if cache.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise OSError("unsafe scheduler cache directory")
-        key = f"{platform.system()}-{platform.machine()}-{sha256(source.read_bytes()).hexdigest()}"
+        digest = sha256(version.encode() + b"\0" + source.read_bytes()).hexdigest()
+        key = f"{platform.system()}-{platform.machine()}-{digest}"
         shared = cache / (key + ".so")
         with (cache / (key + ".lock")).open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -66,6 +80,23 @@ def _library():
 
 def c_available() -> bool:
     return _library() is not None
+
+
+def backend_info(*, require_c=False):
+    """Identify the single cached scheduler implementation used by this worker."""
+    compiled = c_available()
+    if require_c and not compiled:
+        raise RuntimeError("C scheduler required for this run. Check gcc and the build cache.")
+    cpu = platform.processor() or platform.machine()
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.partition(":")[0].strip() in ("model name", "Hardware"):
+                cpu = line.partition(":")[2].strip()
+                break
+    except OSError:
+        pass
+    return dict(scheduler_backend="c_compiled" if compiled else "python_fallback",
+                compiler_version=_compiler()[1], cpu_identifier=cpu)
 
 
 def draw_shocks(rng: np.random.Generator, shape, p: float) -> np.ndarray:

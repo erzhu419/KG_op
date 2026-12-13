@@ -2,17 +2,72 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import warnings
 
 import numpy as np
+import scipy
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix, csr_matrix, eye, hstack, kron, vstack
 
 from .manifest import guard
 from .parser import remaining_path
+
+
+CACHE_SCHEMA_VERSION = 2
+
+
+def _cache_identity(name, *sources):
+    """Bind cached arrays to their inputs, implementation and numerical libraries."""
+    digest = sha256()
+    for source in sources:
+        path = Path(__file__).with_name(source)
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    return dict(key=name, cache_schema_version=CACHE_SCHEMA_VERSION,
+                implementation_sha256=digest.hexdigest(),
+                numpy_version=np.__version__, scipy_version=scipy.__version__)
+
+
+def _checksum(arrays):
+    digest = sha256()
+    for name, value in sorted(arrays.items()):
+        x = np.asarray(value)
+        digest.update(repr((name, x.dtype.str, x.shape)).encode())
+        digest.update(np.ascontiguousarray(x).view(np.uint8))
+    return digest.hexdigest()
+
+
+def _cache_path(directory, identity):
+    return Path(directory) / f"{identity['key']}-{_checksum(identity)}.npz"
+
+
+def _load_cache(path, identity):
+    with np.load(path, allow_pickle=False) as z:
+        data = dict(z)
+    checksum = data.pop("content_sha256", None)
+    if checksum is None or checksum.item() != _checksum(data):
+        raise ValueError(f"cache checksum mismatch: {path}")
+    for k, v in identity.items():
+        if k not in data or data.pop(k).item() != v:
+            raise ValueError(f"cache metadata mismatch for {k}: {path}")
+    return data
+
+
+def _save_cache(path, identity, *, compressed=False, **arrays):
+    data = dict(identity, **arrays)
+    save = np.savez_compressed if compressed else np.savez
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        try:
+            save(f, content_sha256=_checksum(data), **data)
+            f.close()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -110,6 +165,15 @@ def _lex_optimum(model, c, horizon=None):
     return modes
 
 
+def _exclude(model, modes):
+    """Apply the no-good cut to all solves, including every lexical prefix."""
+    bounds, binary, base = model
+    columns = 3 * np.arange(100) + modes
+    cut = csr_matrix((np.ones(100), columns, [0, 100]), shape=(1, len(binary)))
+    return bounds, binary, LinearConstraint(vstack((base.A, cut), format="csc"),
+                                            np.r_[base.lb, -np.inf], np.r_[base.ub, 99])
+
+
 def _assignments(instance, count):
     linear = _model(instance, False)
     bounds, binary, base = linear
@@ -119,49 +183,61 @@ def _assignments(instance, count):
                 & (instance.nr1[:, None, :] <= instance.nr1[:, :, None])
                 & (instance.nr2[:, None, :] <= instance.nr2[:, :, None]))
     words = np.frombuffer(bytes.fromhex(instance.sha256), dtype="<u4").tolist()
-    seen, excluded, cuts = set(), set(), []
+    seen = set()
     rows = []
-    for attempt in range(10 * count + 2):
-        if attempt == 0:
-            modes = _lex_optimum(linear, instance.dur.ravel().astype(float))
-        elif attempt == 1:
-            modes = _lex_optimum(_model(instance, True), np.r_[np.zeros(400), 1.],
-                                 remaining_path(instance, rows[0]).max())
+    for index in range(count):
+        model, horizon = linear, None
+        if index == 0:
+            c = instance.dur.ravel().astype(float)
+        elif index == 1:
+            model = _model(instance, True)
+            c = np.r_[np.zeros(400), 1.]
+            # The excluded solution can be the only one at its CP deadline.
+            horizon = remaining_path(instance, instance.dur.argmax(axis=1)).max()
         else:
-            rng = np.random.default_rng(np.random.SeedSequence([*words, attempt]))
+            rng = np.random.default_rng(np.random.SeedSequence([*words, index]))
             c = rng.standard_normal(300)
-            model = linear
-            if not cuts:
+        # Lazy cuts are local to the objective. A new index can start uncut
+        # because we check its optimum against the entire pool each time.
+        excluded = set()
+        while True:
+            if index < 2:
+                modes = _lex_optimum(model, c, horizon)
+            elif not excluded:
                 cheaper = c.reshape(100, 1, 3) < c.reshape(100, 3, 1)
                 dominated = (replaces & cheaper).any(axis=2).ravel()
-                model = Bounds(0, bounds.ub * ~dominated), binary, base
-            modes = _solve(model, c, cuts).x.reshape(100, 3).argmax(1)
-        key = tuple(modes)
-        if key in seen:
-            if key not in excluded:
-                excluded.add(key)
-                cut = np.zeros(300)
-                cut[3 * np.arange(100) + modes] = 1
-                cuts.append(LinearConstraint(cut, -np.inf, 99))
-            continue
+                reduced = Bounds(0, bounds.ub * ~dominated), binary, base
+                modes = _solve(reduced, c, []).x.reshape(100, 3).argmax(1)
+            else:
+                modes = _solve(model, c, []).x.reshape(100, 3).argmax(1)
+            key = tuple(modes)
+            if key not in seen:
+                break
+            if key in excluded:
+                raise RuntimeError(f"{instance.filename}: solver violated an exclusion cut")
+            excluded.add(key)
+            model = _exclude(model, modes)
         seen.add(key)
         rows.append(modes)
-        if len(rows) == count:
-            return np.array(rows, np.int32)
-    raise RuntimeError(f"{instance.filename}: found only {len(rows)}/{count} distinct assignments")
+    return np.array(rows, np.int32)
 
 
-def _pool(instance, modes, nominal, cp, n_pool, n_menu):
+def _pool(instance, modes, n_pool, n_menu, **auth):
+    """Validate all assignments before scheduling, even on cache hits."""
+    from .scheduler import simulate_batch
+
     j = np.arange(100)
     if (modes.shape != (n_pool, 100) or modes.dtype.kind not in "iu"
             or np.any((modes < 0) | (modes > 2)) or len(np.unique(modes, axis=0)) != n_pool
             or np.any(instance.r1[j, modes] > instance.ren_cap[0])
             or np.any(instance.r2[j, modes] > instance.ren_cap[1])
             or np.any(instance.nr1[j, modes].sum(1) > instance.nonren_cap[0])
-            or np.any(instance.nr2[j, modes].sum(1) > instance.nonren_cap[1])
-            or nominal.shape != (n_pool,) or cp.shape != nominal.shape
-            or not np.all(np.isfinite(nominal) & (nominal >= cp) & (cp > 0))):
+            or np.any(instance.nr2[j, modes].sum(1) > instance.nonren_cap[1])):
         raise RuntimeError(f"{instance.filename}: invalid feasible pool")
+    cp = remaining_path(instance, modes).max(1)
+    nominal = simulate_batch(instance, modes, **auth)[:, 0]
+    if not np.all(np.isfinite(nominal) & (nominal >= cp) & (cp > 0)):
+        raise RuntimeError(f"{instance.filename}: invalid deterministic schedule")
     menu = np.lexsort((*modes.T[::-1], nominal))[:n_menu]
     return Pool(instance.sha256, modes, nominal, cp, menu, float(nominal[menu[0]]))
 
@@ -172,22 +248,20 @@ def build_pool(instance, n_pool=2048, n_menu=64, *, cache_dir=None,
     guard(instance, **auth)
     if not 1 <= n_menu <= n_pool:
         raise ValueError("require 1 <= n_menu <= n_pool")
-    key = f"pool-v1-{instance.sha256}-{n_pool}-{n_menu}"
     if cache_dir is not None:
-        path = Path(cache_dir) / (key + ".npz")
+        key = f"pool-v{CACHE_SCHEMA_VERSION}-{instance.sha256}-{n_pool}-{n_menu}"
+        identity = _cache_identity(key, "feasible_pool.py", "parser.py",
+                                   "scheduler.py", "scheduler_c.c")
+        path = _cache_path(cache_dir, identity)
         if path.exists():
-            with np.load(path, allow_pickle=False) as f:
-                if f["key"].item() != key:
-                    raise RuntimeError(f"wrong pool cache key: {path}")
-                return _pool(instance, f["modes"], f["nominal"], f["cp"], n_pool, n_menu)
-    from .scheduler import simulate_batch
+            data = _load_cache(path, identity)
+            pool = _pool(instance, data["modes"], n_pool, n_menu, **auth)
+            for k in ("nominal", "cp"):
+                if not np.array_equal(data[k], getattr(pool, k)):
+                    raise ValueError(f"cached {k} disagrees with schedule: {path}")
+            return pool
     modes = _assignments(instance, n_pool)
-    cp = remaining_path(instance, modes).max(1)
-    nominal = simulate_batch(instance, modes, **auth)[:, 0]
-    pool = _pool(instance, modes, nominal, cp, n_pool, n_menu)
+    pool = _pool(instance, modes, n_pool, n_menu, **auth)
     if cache_dir is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            np.savez_compressed(f, key=key, modes=modes, nominal=nominal, cp=cp)
-        os.replace(f.name, path)
+        _save_cache(path, identity, compressed=True, modes=modes, nominal=pool.nominal, cp=pool.cp)
     return pool

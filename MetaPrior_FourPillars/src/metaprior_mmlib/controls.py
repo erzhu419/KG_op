@@ -44,9 +44,9 @@ def paired_difference(A, B, P, R):
     return float((ab + ba) / 2 - rival), float((ca + cb) / 2 - rival)
 
 
-def oracle_moment(A, B):
-    """Truth-only diagnostic with a common pooled standardized tail multiplier."""
-    y = np.concatenate((A, B), axis=1)
+def oracle_moment(selection_panel):
+    """Fit moments and a pooled tail multiplier on independent selection data."""
+    y = np.asarray(selection_panel)
     mu, sd = y.mean(axis=1), y.std(axis=1)
     keep = sd > 0
     if not np.any(keep):
@@ -215,6 +215,12 @@ def tail_scores(X, y, offset, train, test, quantile_penalty, es_penalty):
 def validation_losses(X, y, offset, train):
     """Four-fold path losses for dev tuning, with nested ES cross-fitting.
 
+    DirectESRegression minimizes squared error against the Rockafellar-Uryasev
+    pseudo-response z_hat(x) + 20 (T - z_hat(x))_+ at cross-fitted quantiles.
+    Its conditional mean is H(x, z_hat), which can exceed population CVaR
+    under quantile misspecification. This surrogate then differs from squared
+    error against population CVaR.
+
     ES losses are indexed by [quantile penalty, ES penalty]. This allows one
     global quantile penalty to be locked before choosing the ES penalty. A
     pair of held-out folds shares an inner fit, so the outer validation data
@@ -310,17 +316,21 @@ def adaptive_race(draw, budget=4096, *, uniform=False, nominal=0):
     return int(finalists[np.argmin(scores)]), spent + fresh * len(finalists), False
 
 
-def timed_race(draw, seconds, nominal):
+def timed_race(draw, seconds, nominal, *, start=None, timing=None):
     """Run two timed stages, charging all draws and using only timely results.
 
     Choose batch sizes from measured throughput in the current stage. The first
     batch is a single complete round. Later batches use at most half the
-    estimated remaining capacity, reserving time for ranking as well.
+    estimated remaining capacity, reserving time for ranking as well. Report
+    the last valid ranking time separately from exit time. A late batch is
+    charged but cannot overwrite the last complete decision.
     """
-    start = perf_counter()
+    # The caller starts the clock before constructing the scenario generator.
+    if start is None:
+        start = perf_counter()
     calls = 0
 
-    def stage(actions, deadline, keep):
+    def stage(actions, deadline, keep, stamp):
         nonlocal calls
         panels = []
         completed = 0
@@ -339,10 +349,12 @@ def timed_race(draw, seconds, nominal):
             choice = np.sort(actions[order])
             now = perf_counter()
             remaining = deadline - now
-            if remaining < 0:
+            if remaining <= 0:
                 break
             selected = choice
             completed += rounds
+            if timing is not None:
+                timing[stamp] = now - start
             # Ranking revisits all prior rounds, even for a one-round batch.
             rank_time = now - rank_start
             unit = (rank_start - before) / rounds + rank_time / completed
@@ -350,12 +362,14 @@ def timed_race(draw, seconds, nominal):
             if available < 1.1 * unit:
                 break
             rounds = min(512, max(1, int(.5 * available / max(unit, 1e-9))))
-            before = now
+            before = perf_counter()
         return selected
 
-    finalists = stage(np.arange(64), start + seconds / 2, 8)
+    if timing is not None:
+        timing.update(finalists_seconds=None, result_seconds=None)
+    finalists = stage(np.arange(64), start + seconds / 2, 8, "finalists_seconds")
     if finalists is not None:
-        choice = stage(finalists, start + seconds, 1)
+        choice = stage(finalists, start + seconds, 1, "result_seconds")
         if choice is not None:
             return int(choice[0]), calls, False
     return int(nominal), calls, True
