@@ -13,6 +13,7 @@ PROCESS_BEGAN = time.monotonic()
 
 import argparse
 from concurrent.futures import Future, TimeoutError as ReadTimeout
+from contextlib import ExitStack, contextmanager
 import fcntl
 from fractions import Fraction
 from hashlib import sha256
@@ -27,7 +28,6 @@ import socket
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,9 +182,21 @@ def sync_command(pin):
                      f"tar -xf - -C {CODE} && " + remote_command("--verify", pin), True)
 
 
+@contextmanager
+def _ledger_lock(exclusive: bool, blocking: bool = True):
+    """Keep the entire predecessor chain stable until the transaction closes."""
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    if not blocking:
+        mode |= fcntl.LOCK_NB
+    with (LEDGER / ".ledger.lock").open("a+b") as lock:
+        fcntl.flock(lock, mode)
+        yield
+
+
 def _ledger_entries(root):
     names = {p.name for p in root.iterdir()}
-    if any(f.endswith((".overrun", ".settled")) or f.startswith("failed-start-") for f in names):
+    if any(f.endswith((".overrun", ".settled", ".failed", ".failure"))
+           or f.startswith("failed-") for f in names):
         raise ValueError("failed or obsolete shard record")
     if any(f.endswith(".partial") for f in names):
         return None
@@ -192,20 +204,23 @@ def _ledger_entries(root):
 
 
 def _stage_inputs(stage, pin):
+    with _ledger_lock(exclusive=False):
+        return _stage_inputs_locked(stage, pin)
+
+
+def _stage_inputs_locked(stage, pin):
     """Check each predecessor against its recorded bytes before opening a new stage."""
     spent, targets, prior = 0, 48, None
     for name in stage_counts():
         if name == stage:
             break
         root = LEDGER / name
-        with (root / ".settle.lock").open("a+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH)
-            raw = (root / "settlement.json").read_bytes()
-            record = json.loads(raw)
-            observed_bytes = (root / "observed-wall.json").read_bytes()
-            if (_ledger_entries(root) is None
-                    or record.get("observed_wall_sha256") != digest(observed_bytes)):
-                raise ValueError(f"unconfirmed scheduler observations at {name}")
+        raw = (root / "settlement.json").read_bytes()
+        record = json.loads(raw)
+        observed_bytes = (root / "observed-wall.json").read_bytes()
+        if (_ledger_entries(root) is None
+                or record.get("observed_wall_sha256") != digest(observed_bytes)):
+            raise ValueError(f"unconfirmed scheduler observations at {name}")
         sealed = (OUT / f"{name}.json").read_bytes()
         manifest = json.loads(sealed)
         if (record["release"] != pin or record["prior"] != prior
@@ -241,10 +256,26 @@ def allocation_plan(spent_sec, total, geometry):
     return allocations
 
 
-def admission(stage, pin, geometry):
-    plan = _stage_inputs(stage, pin)
+def _admission_locked(stage, pin, geometry):
+    plan = _stage_inputs_locked(stage, pin)
     allocations = allocation_plan(plan["spent_sec"], plan["total"], geometry)
     return dict(plan, geometry=[part[:3] for part in allocations])
+
+
+def admission(stage, pin, geometry):
+    with _ledger_lock(exclusive=False):
+        return _admission_locked(stage, pin, geometry)
+
+
+def admit_stage(stage_name, release_pin, geometry, expected_admission=None):
+    with _ledger_lock(exclusive=True):
+        plan = _admission_locked(stage_name, release_pin, geometry)
+        if expected_admission is not None and digest(encode(plan)) != expected_admission:
+            raise ValueError("stage changed while planning")
+        stage = LEDGER / stage_name
+        stage.mkdir()
+        save(stage / "admission.json", plan)
+        return plan
 
 
 def _submit(stage, pin):
@@ -268,13 +299,24 @@ def _submit(stage, pin):
     subprocess.run(batch_command(stage, plan["n_target"], pin, pin_plan, allocations), check=True)
 
 
-def check_admission(args):
-    stage = LEDGER / args.stage
-    raw = (stage / "admission.json").read_bytes()
-    plan = admission(args.stage, args.release, json.loads(raw)["geometry"])
-    if raw != encode(plan) or args.admission and digest(raw) != args.admission:
+@contextmanager
+def _admission_snapshot(args):
+    """Expose the stored geometry for observation intake, then validate the same bytes."""
+    raw = (LEDGER / args.stage / "admission.json").read_bytes()
+    stored = json.loads(raw)
+    yield stored
+    plan = _admission_locked(args.stage, args.release, stored["geometry"])
+    expected = getattr(args, "admission", None)
+    if raw != encode(plan) or (expected is not None and digest(raw) != expected):
         raise ValueError("batch admission mismatch")
-    return plan
+
+
+def check_admission(args, *, defer_until=None):
+    """Only a writer holding the ledger lock can defer validation until evidence is saved."""
+    if defer_until is not None:
+        return defer_until.enter_context(_admission_snapshot(args))
+    with _ledger_lock(exclusive=False), _admission_snapshot(args) as plan:
+        return plan
 
 
 def _observations(plan, observed):
@@ -299,7 +341,7 @@ def _observations(plan, observed):
 
 
 def _observation_snapshot(root, plan, updates=None):
-    """Read once under the stage lock. Only the exclusive owner may merge updates."""
+    """Read once under the ledger lock. Only the exclusive owner may merge updates."""
     path = root / "observed-wall.json"
     try:
         raw = path.read_bytes()
@@ -324,12 +366,11 @@ def _observation_snapshot(root, plan, updates=None):
 def completed(stage, plan, active_start=None):
     """Release only verified reservations. A pending transaction grants no credit."""
     root = LEDGER / stage
-    with (root / ".settle.lock").open("a+b") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return []
-        return _charges(root, plan, _observation_snapshot(root, plan), active_start)
+    try:
+        with _ledger_lock(exclusive=False, blocking=False):
+            return _charges(root, plan, _observation_snapshot(root, plan), active_start)
+    except BlockingIOError:
+        return []
 
 
 def _charges(root, plan, observed_bytes, active_start=None):
@@ -384,11 +425,10 @@ def _charges(root, plan, observed_bytes, active_start=None):
 
 def finish(args):
     stage = LEDGER / args.stage
-    with (stage / ".settle.lock").open("a+b") as lock:
-        # A waiting update must also block admission between successive lock owners.
-        with tempfile.NamedTemporaryFile(dir=stage, prefix=".reconcile-", suffix=".partial"):
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            plan = check_admission(args)
+    with _ledger_lock(exclusive=True):
+        # A later rejection must never discard a scheduler charge or failed exit.
+        with ExitStack() as intake:
+            plan = check_admission(args, defer_until=intake)
             observed_bytes = _observation_snapshot(stage, plan, getattr(args, "observed_wall_sec", None))
         _settle(stage, args, plan, observed_bytes)
 
@@ -401,23 +441,39 @@ def _settle(stage, args, plan, observed_bytes):
     spent = float(exact)
     if spent < exact:
         spent = math.nextafter(spent, math.inf)
-    from experiments import run_or_upgrade_suite as suite
-    seal = suite.finish_stage(OUT, args.stage, spent)
+    path = stage / "settlement.json"
+    seal_path = OUT / f"{args.stage}.json"
+    if path.exists():
+        existing = path.read_bytes()
+        try:
+            sealed = seal_path.read_bytes()
+            seal = json.loads(sealed)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ValueError("changed settlement") from exc
+        if (not isinstance(seal, dict) or seal.get("stage") != args.stage
+                or seal.get("micro") is not False or seal.get("spent_sec") != spent
+                or "n_target" not in seal):
+            raise ValueError("changed settlement")
+    else:
+        from experiments import run_or_upgrade_suite as suite
+        existing = None
+        seal = suite.finish_stage(OUT, args.stage, spent)
+        sealed = seal_path.read_bytes()
     targets = seal["n_target"]
+    record = dict(stage=args.stage, release=args.release, prior=plan["prior"],
+                  n_target=targets, spent_sec=spent,
+                  observed_wall_sha256=digest(observed_bytes), seal=digest(sealed))
+    if existing is not None and existing != encode(record):
+        raise ValueError("changed settlement")
     if (seal["spent_sec"] != spent or targets not in (0, 32, 48) or
             (args.stage != "stage2-seal" and targets != plan["n_target"])):
         raise ValueError("unexpected stage decision")
-    record = dict(stage=args.stage, release=args.release, prior=plan["prior"],
-                  n_target=targets, spent_sec=spent,
-                  observed_wall_sha256=digest(observed_bytes),
-                  seal=digest((OUT / f"{args.stage}.json").read_bytes()))
     if _ledger_entries(stage) is None:
         raise ValueError("pending settlement update")
-    path = stage / "settlement.json"
-    if not path.exists():
+    if existing is None:
         save(path, record)
-    if path.read_bytes() != encode(record) or _ledger_entries(stage) is None:
-        raise ValueError("changed or pending settlement")
+        if path.read_bytes() != encode(record) or _ledger_entries(stage) is None:
+            raise ValueError("changed or pending settlement")
     print(encode(record).decode())
 
 
@@ -745,12 +801,7 @@ def main():
     if args.stage_inputs:
         print(encode(_stage_inputs(args.stage, args.release)).decode())
     elif args.admit:
-        plan = admission(args.stage, args.release, args.geometry)
-        if args.admission and digest(encode(plan)) != args.admission:
-            raise ValueError("stage changed while planning")
-        stage = LEDGER / args.stage
-        stage.mkdir()
-        save(stage / "admission.json", plan)
+        plan = admit_stage(args.stage, args.release, args.geometry, args.admission)
         print(encode(plan).decode())
     elif args.settle:
         finish(args)
