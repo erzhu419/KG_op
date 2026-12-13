@@ -305,6 +305,15 @@ def witness_grid_index_unconditional(p_arc: np.ndarray, y_bin: np.ndarray | str,
     return next((j for j, g in enumerate(grid) if g - EPS_FP > gamma), len(grid) - 1)
 
 
+def _exact_fraction(value: int | float | np.integer | np.floating) -> Fraction:
+    """Convert Python or NumPy scalars to arbitrary-precision Fraction safely."""
+    if isinstance(value, bool):
+        raise ValueError(f"expected numeric scalar, got bool {value!r}")
+    if isinstance(value, (int, np.integer)):
+        return Fraction(int(value))
+    return Fraction(float(value))
+
+
 def _round_unit_up(exact: Fraction) -> float:
     """Smallest binary64 value at least as large as a rational in [0, 1]."""
     val = float(exact)
@@ -332,9 +341,9 @@ def compute_ub_crc_loss_curve(
     if (not ref_valid or l_ref is None or u_ref is None
             or not 0 < l_ref <= u_ref < math.inf):
         return losses
-    lower = Fraction(l_ref)
-    cutoff = (1 + Fraction(r_cut)) * lower
-    scale = Fraction(m_sev) * lower
+    lower = _exact_fraction(l_ref)
+    cutoff = (1 + _exact_fraction(r_cut)) * lower
+    scale = _exact_fraction(m_sev) * lower
 
     def register(j: int, u: float | None) -> None:
         if u is None or not 0 < u < math.inf:
@@ -342,7 +351,7 @@ def compute_ub_crc_loss_curve(
         _integer(j, 0)
         if j >= grid_len:
             raise ValueError("witness index outside grid")
-        upper = Fraction(u)
+        upper = _exact_fraction(u)
         if upper <= cutoff:
             loss = Fraction(0)
         elif scale == 0:
@@ -367,10 +376,10 @@ def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: float = .05) -> dict:
         raise ValueError("expected bounded non-increasing rows ending in zero")
     n, width = mat.shape
     curve = np.empty(width, dtype=np.float64)
-    threshold = Fraction(alpha) * (n + 1)
+    threshold = _exact_fraction(alpha) * (n + 1)
     idx = width - 1
     for j, col in enumerate(mat.T):
-        numerator = sum(Fraction(float(v)) for v in col) + 1
+        numerator = sum(_exact_fraction(v) for v in col) + 1
         if numerator <= threshold and j < idx:
             idx = j
         curve[j] = _round_unit_up(numerator / (n + 1))
@@ -390,7 +399,10 @@ def ub_crc_markov_tail_bound(alpha: float, m_sev: float, r_cut: float,
     _nonnegative(alpha, m_sev, r_cut, excess_tau)
     if alpha > 1 or excess_tau == 0:
         raise ValueError("require alpha <= 1 and positive excess")
-    return min(1., alpha * max(1., m_sev / excess_tau)) if alpha else 0.
+    if alpha == 0:
+        return 0.
+    exact = min(Fraction(1), _exact_fraction(alpha) * max(Fraction(1), _exact_fraction(m_sev) / _exact_fraction(excess_tau)))
+    return _round_unit_up(exact)
 
 
 @dataclass(frozen=True)
@@ -513,8 +525,8 @@ def is_relative_gap_certified(u: float, lower: float, eps: float = .02,
     if not _positive_finite(lower) or not _positive_finite(u):
         return False
     _nonnegative(eps, tol)
-    bound = Fraction(lower)
-    return Fraction(u) - bound <= (Fraction(eps) + Fraction(tol)) * bound
+    bound = _exact_fraction(lower)
+    return _exact_fraction(u) - bound <= (_exact_fraction(eps) + _exact_fraction(tol)) * bound
 
 
 def cs_warm_should_stop(u_best: float, l_best: float, g_hat: float | None,

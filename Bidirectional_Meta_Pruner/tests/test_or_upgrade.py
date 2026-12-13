@@ -602,6 +602,21 @@ class SafeWarmScore(unittest.TestCase):
         self.assertEqual(errors, 2)
         self.assertLessEqual(errors / len(traces), .10)
 
+    def test_numpy_int_fraction_and_tail_bound_upward_rounding(self):
+        # Regression for Fraction(np.int64(16)) fixed-width int64 overflow.
+        curve_sev = compute_ub_crc_loss_curve(
+            15., 15., True, 1, [(0, np.int64(16))], grid_len=2, m_sev=.1
+        )
+        self.assertGreaterEqual(curve_sev[0], 0.5666666666666666)
+        self.assertEqual(curve_sev[1], 0.)
+        curve_bin = compute_ub_crc_loss_curve(
+            np.int64(15), np.int64(15), True, 1, [(0, np.int64(16))], grid_len=2, m_sev=0.
+        )
+        self.assertEqual(curve_bin.tolist(), [1., 0.])
+        self.assertFalse(is_relative_gap_certified(np.int64(16), np.int64(15), .02, 1e-12))
+        # Directed upward rounding on Markov tail bound where exact probability is 1.
+        self.assertEqual(ub_crc_markov_tail_bound(.41, .67, 0., .2747), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
