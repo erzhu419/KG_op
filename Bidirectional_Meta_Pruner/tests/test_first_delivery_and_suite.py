@@ -852,9 +852,14 @@ def publish_release(path, plan):
     return pin
 
 
+def shard_identity(path, index=0):
+    raw = (path / "release.ok").read_bytes()
+    return dict(release_ok_sha256=dispatch.digest(raw), task_id=json.loads(raw)["task_ids"][index])
+
+
 def publish_single_shard_receipts(path, plan, pin, wall):
     initial = dict(start=0, end=plan["total"], workers=1, cap_sec=plan["allocations"][0][3],
-                   success=False, admission=pin)
+                   success=False, admission=pin, **shard_identity(path))
     done = dict(initial, success=True, reaped_sec=wall - dispatch.SUPERVISOR_SLACK_SEC,
                 reaped_wall_sec=wall)
     dispatch.save(path / "start-0.json", initial)
@@ -927,7 +932,7 @@ class SettlementTests(unittest.TestCase):
         dispatch.save(self.stage / "admission.json", self.plan)
         publish_release(self.stage, self.plan)
         self.row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=0, end=1,
-                        workers=1, cap_sec=600, success=True)
+                        workers=1, cap_sec=600, success=True, **shard_identity(self.stage))
         self.clock = 584.
         for mock in (patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
                      patch.object(dispatch, "check_admission", return_value=self.plan),
@@ -1113,9 +1118,9 @@ class SchedulerReconciliationTests(unittest.TestCase):
         dispatch.save(self.stage / "admission.json", self.plan)
         publish_release(self.stage, self.plan)
         self.previous = {}
-        for start, end, workers, cap in self.plan["allocations"]:
+        for i, (start, end, workers, cap) in enumerate(self.plan["allocations"]):
             row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=start, end=end,
-                       workers=workers, cap_sec=cap, success=False)
+                       workers=workers, cap_sec=cap, success=False, **shard_identity(self.stage, i))
             dispatch.save(self.stage / f"start-{start}.json", row)
             if start == 0 and not publish:
                 continue
@@ -1279,11 +1284,11 @@ class AllocationTests(unittest.TestCase):
 
     def test_late_startup_cannot_revive_expired_allocation(self):
         args = SimpleNamespace(stage="stage1-fit", start=0, end=1, workers=1,
-                               admission="pin", pool=False, release="pin",
+                               pool=False, release="pin",
                                allocation_plan=[[0, 1, 1, 600], [1, 10, 1, 5400]])
         env = dict.fromkeys(dispatch.THREADS, "1")
         env.update(SCHEDULEURM_CPU_SHARD_START="0", SCHEDULEURM_CPU_SHARD_END="1",
-                   SCHEDULEURM_CPU_WORKERS="1")
+                   SCHEDULEURM_CPU_WORKERS="1", SCHEDULEURM_TASK_ID="t0")
         plan = dict(total=10, n_target=48, spent_sec=94800, geometry=[[0, 1, 1], [1, 10, 1]],
                     allocations=args.allocation_plan)
         # Two seconds elapsed before Python entered the shard.
@@ -1299,12 +1304,12 @@ class AllocationTests(unittest.TestCase):
               patch.object(dispatch, "_arm_parent_deadline"),
               patch.object(dispatch, "_hold_until_exit", side_effect=late),
               patch.object(dispatch, "verify_release"),
-              patch.object(dispatch, "_check_release"),
               patch.object(dispatch, "check_admission", return_value=plan),
               patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
               patch.object(dispatch.subprocess, "Popen") as start, patch("builtins.print")):
             stage = Path(d) / args.stage
             stage.mkdir()
+            args.admission = publish_release(stage, plan)
             with self.assertRaises(TimeoutError):
                 dispatch.shard(args, clock[0])
             start.assert_not_called()
@@ -1416,6 +1421,8 @@ class AllocationTests(unittest.TestCase):
                   patch("builtins.print")):
                 path = Path(d) / "aggregate" / "done-0.json"
                 path.parent.mkdir()
+                publish_release(path.parent, plan)
+                row.update(shard_identity(path.parent))
                 save(path.parent / "start-0.json", dict(row, success=False))
                 if reaped + delay + dispatch.LAUNCH_BOOKKEEPING_SLACK_SEC <= 600:
                     dispatch._publish_shard(path, 0., row)
@@ -1452,6 +1459,8 @@ class AllocationTests(unittest.TestCase):
               patch.object(dispatch.os, "link", side_effect=delayed_ack), patch("builtins.print")):
             path = Path(d) / "aggregate" / "done-0.json"
             path.parent.mkdir()
+            publish_release(path.parent, plan)
+            row.update(shard_identity(path.parent))
             dispatch.save(path.parent / "start-0.json", dict(row, success=False))
             with self.assertRaises(TimeoutError):
                 dispatch._publish_shard(path, 0., row)

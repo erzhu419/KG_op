@@ -257,16 +257,18 @@ class LedgerLockTests(unittest.TestCase):
 
     def publish(self, name, geometry, walls):
         plan = dispatch.admit_stage(name, "pin", geometry)
-        dispatch.save(self.root / name / "release.ok", dict(
-            admission=dispatch.digest(dispatch.encode(plan)), geometry=geometry,
-            task_ids=[f"t{i}" for i in range(len(geometry))]))
         self.write_receipts(self.root / name, plan, walls)
         return plan
 
     def write_receipts(self, stage, plan, walls):
-        for (start, end, workers, cap), wall in zip(plan["allocations"], walls):
+        release = dict(admission=dispatch.digest(dispatch.encode(plan)), geometry=plan["geometry"],
+                       task_ids=[f"t{i}" for i in range(len(plan["geometry"]))])
+        dispatch.save(stage / "release.ok", release)
+        release_sha = dispatch.digest((stage / "release.ok").read_bytes())
+        for (start, end, workers, cap), wall, tid in zip(
+                plan["allocations"], walls, release["task_ids"], strict=True):
             row = dict(start=start, end=end, workers=workers, cap_sec=cap, success=False,
-                       admission=dispatch.digest(dispatch.encode(plan)))
+                       admission=release["admission"], task_id=tid, release_ok_sha256=release_sha)
             dispatch.save(stage / f"start-{start}.json", row)
             elapsed = wall - dispatch.SUPERVISOR_SLACK_SEC
             with patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: elapsed)):
@@ -285,11 +287,11 @@ class LedgerLockTests(unittest.TestCase):
         owner, method = (suite, "finish_stage") if during_seal else (dispatch, "_charges")
         original = getattr(owner, method)
 
-        def pause(*args):
+        def pause(*args, **kwargs):
             if not paused.is_set():
                 paused.set()
                 self.assertTrue(waiting.wait(3))
-            return original(*args)
+            return original(*args, **kwargs)
 
         def contend(lock, mode):
             if mode == fcntl.LOCK_EX and paused.is_set():
@@ -564,6 +566,7 @@ if __name__ == "__mp_main__" and case == "delayed":
 def check(args):
     report("pool")
     args.release_ok_sha256 = "offline"
+    args.task_id = os.environ["SCHEDULEURM_TASK_ID"]
     return dict(n_target=48, total=1), "offline"
 
 def sleep_item(*args):
@@ -578,10 +581,13 @@ def sleep_item(*args):
     Path("late").touch()
 
 if __name__ == "__main__":
+    d.LEDGER = Path.cwd()
     if "--pool" in sys.argv:
         d._check_allocation, d._run_item = check, sleep_item
         d.main()
     else:
+        (d.LEDGER / "aggregate").mkdir()
+        d.save(d.LEDGER / "aggregate/start-0.json", dict(release_ok_sha256="offline", task_id="t1"))
         cmd = [sys.executable, "-B", __file__, "--shard",
                "--stage", "aggregate", "--start", "0", "--end", "1", "--workers", "1",
                "--allocation-plan", d.encode([[0, 1, 1, cap]]).decode()]
@@ -610,7 +616,8 @@ if __name__ == "__main__":
             root = Path(tmp)
             driver = root / "driver.py"
             driver.write_text(self.sleeper)
-            env = dict(os.environ, PYTHONPATH=str(dispatch.ROOT), OR_TEST_CAP_SEC=str(cap), OR_TEST_CASE=case)
+            env = dict(os.environ, PYTHONPATH=str(dispatch.ROOT), OR_TEST_CAP_SEC=str(cap),
+                       OR_TEST_CASE=case, SCHEDULEURM_TASK_ID="t1")
             cmd = [sys.executable, "-B", str(driver)]
             if outer:
                 with patch.object(dispatch, "environment", return_value=cmd):

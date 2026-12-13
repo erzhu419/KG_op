@@ -53,6 +53,10 @@ def _archive(code, parent):
 def _receipts(root, plan, start, end, workers, cap, wall, node):
     initial = dict(start=start, end=end, workers=workers, cap_sec=cap, success=False,
                    admission=dispatch.digest(dispatch.encode(plan)), node=node)
+    if plan["stage"] in dispatch.RECOVERY_SEQUENCE:
+        raw = (root / "release.ok").read_bytes()
+        position = plan["geometry"].index([start, end, workers])
+        initial.update(release_ok_sha256=dispatch.digest(raw), task_id=json.loads(raw)["task_ids"][position])
     path = root / f"start-{start}.json"
     if path.exists():
         assert path.read_bytes() == dispatch.encode(initial)
@@ -1684,6 +1688,124 @@ def _admit_recovery(c, monkeypatch):
     return req
 
 
+def test_p1_rel_01_unsorted_submission_keeps_ids_with_their_ranges(tmp_path, monkeypatch):
+    inputs = dict(stage=CAL, release="pin", prior="prior", spent_sec=38841,
+                  n_target=48, total=750, max_workers=None)
+    proposal = dict(total_items=16, plan=[dict(start=4, end=16, workers=3),
+                                          dict(start=0, end=4, workers=2)])
+    output = (json.dumps(proposal) + "\nsubmitted t777 cpu=3\nsubmitted t778 cpu=2\n"
+              "submitted 2 CPU batch shard(s) via one state-lock transaction")
+    geometry, ids = [[0, 187, 2], [187, 750, 3]], ["t778", "t777"]
+    assert dispatch._submission_geometry(output, 750, 16, ["t777", "t778"]) == (geometry, ids)
+    plan = dispatch._plan(inputs, geometry)
+    pin = dispatch.digest(dispatch.encode(plan))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(dispatch, "LEDGER", tmp_path / "unmounted")
+    replies = [dispatch.encode(obj) for obj in (inputs, proposal, plan)]
+    monkeypatch.setattr(dispatch.subprocess, "check_output", Mock(side_effect=replies))
+    submit = Mock(side_effect=[subprocess.CompletedProcess([], 0, stdout=output.encode()), None])
+    monkeypatch.setattr(dispatch.subprocess, "run", submit)
+    dispatch._submit(CAL, "pin")
+    command = shlex.split(submit.call_args.args[0][-1])
+    assert "--release-submit" in command
+    record = json.loads(command[command.index("--submission") + 1])
+    assert record == dict(admission=pin, geometry=geometry, task_ids=ids)
+    assert dispatch._release_task_map(record, plan) == {0: "t778", 187: "t777"}
+    with pytest.raises(ValueError, match="invalid batch release"):
+        dispatch._release_task_map(dict(record, task_ids=["t777", "t777"]), plan)
+
+
+@pytest.fixture
+def shard_startup(roots, monkeypatch):
+    """Exercise the second shard with real admission and release reads, without launching workers."""
+    c = roots
+    inputs = dict(stage=SEAL, release=c.pin, prior="prior", spent_sec=39000,
+                  n_target=48, total=10, max_workers=None)
+    monkeypatch.setattr(dispatch, "_stage_inputs_locked", lambda *args: inputs)
+    plan = dispatch.admit_stage(SEAL, c.pin, [[0, 5, 1], [5, 10, 2]])
+    pin = dispatch.digest(dispatch.encode(plan))
+    directory = c.ledger / SEAL
+    dispatch.save(directory / "release.ok", dict(admission=pin, geometry=plan["geometry"],
+                                                  task_ids=["t777", "t778"]))
+    for key in dispatch.THREADS:
+        monkeypatch.setenv(key, "1")
+    monkeypatch.setenv("SCHEDULEURM_CPU_SHARD_START", "2")
+    monkeypatch.setenv("SCHEDULEURM_CPU_SHARD_END", "4")
+    monkeypatch.setenv("SCHEDULEURM_CPU_WORKERS", "2")
+    monkeypatch.setenv("SCHEDULEURM_TASK_ID", "t778")
+    monkeypatch.setattr(dispatch.socket, "gethostname", lambda: "node001")
+    monkeypatch.setattr(dispatch, "verify_release", lambda pin: dispatch._verify_archive(dispatch.CODE, pin))
+    monkeypatch.setattr(dispatch, "_allocation_began", lambda began: began)
+    monkeypatch.setattr(dispatch.signal, "signal", Mock())
+    for name in ("_arm_parent_deadline", "_arm_child", "_hold_until_exit", "_run_guarded", "run_pool"):
+        monkeypatch.setattr(dispatch, name, Mock())
+    args = SimpleNamespace(stage=SEAL, admission=pin, release=c.pin, start=5, end=10, workers=2,
+                           allocation_plan=plan["allocations"], pool=False)
+    return directory, args
+
+
+@pytest.mark.parametrize("runtime_id", [None, "t777"])
+def test_p1_rel_01_wrong_or_missing_runtime_task_cannot_start(shard_startup, monkeypatch, runtime_id):
+    directory, args = shard_startup
+    if runtime_id is None:
+        monkeypatch.delenv("SCHEDULEURM_TASK_ID")
+    else:
+        monkeypatch.setenv("SCHEDULEURM_TASK_ID", runtime_id)
+    with pytest.raises(ValueError, match="^task identity mismatch$"):
+        dispatch.shard(args, dispatch.time.monotonic())
+    assert not (directory / "start-5.json").exists() and not list(directory.glob("claim-*"))
+    failure = json.loads((directory / "failed-start-5.json").read_bytes())
+    assert failure["charged_sec"] == 2 * args.allocation_plan[1][3]
+    dispatch._run_guarded.assert_not_called()
+
+
+def test_p1_rel_01_parent_pool_and_all_three_receipts_share_identity(shard_startup):
+    directory, args = shard_startup
+    release, start = directory / "release.ok", directory / "start-5.json"
+    raw = release.read_bytes()
+    child = SimpleNamespace(**dict(vars(args), pool=True, expected_ppid=1, expected_pgid=1,
+                                   shard_began=0., child_deadline_sec=10))
+
+    def guarded(cmd, began, row):
+        with _replace(release, raw + b" "), pytest.raises(ValueError, match="release"):
+            dispatch.shard(child, began)
+        initial = json.loads(start.read_bytes())
+        with (_replace(start, dispatch.encode(dict(initial, task_id="t777"))),
+              pytest.raises(ValueError, match="task identity")):
+            dispatch.shard(child, began)
+        dispatch.run_pool.assert_not_called()
+        dispatch.shard(child, began)
+        dispatch.run_pool.assert_called_once()
+        row["success"] = True
+
+    dispatch._run_guarded.side_effect = guarded
+    dispatch.shard(args, dispatch.time.monotonic())
+    for kind in ("start", "done", "settled"):
+        receipt = json.loads((directory / f"{kind}-5.json").read_bytes())
+        assert receipt["release_ok_sha256"] == dispatch.digest(raw)
+        assert receipt["task_id"] == "t778"
+
+
+def test_p1_rel_01_item_entry_and_revalidation_check_startup_identity(roots):
+    c = roots
+    _unit_release(c, RECOVERY)
+    release = c.ledger / RECOVERY / "release.ok"
+    start = release.with_name("start-0.json")
+    with _active_shard(c) as (_, _, shard):
+        worker = dict(action="run_item", family=SIOUX, item_idx=0, shard=shard)
+        original = _pins(c, RECOVERY)
+        initial = json.loads(start.read_bytes())
+        for path, changed in ((release, release.read_bytes() + b" "),
+                              (start, dispatch.encode(dict(initial, task_id="t778")))):
+            with _replace(path, changed), pytest.raises(ValueError, match="release|task identity"):
+                with suite.dispatcher_execution_context(c.dst, **_pins(c, RECOVERY), **worker):
+                    pytest.fail("authorized a different startup identity")
+            with suite.dispatcher_execution_context(c.dst, **original, **worker), _replace(path, changed):
+                with pytest.raises(ValueError, match="release|task identity"):
+                    suite.run_item(c.dst, RECOVERY, SIOUX, 0)
+    assert not (c.dst / FIT / SIOUX / "000.claim").exists()
+
+
 def test_p0_01_formal_cli_and_unauthorized_calls_blocked(frozen, monkeypatch):
     c = frozen
     _init(c)
@@ -2077,6 +2199,129 @@ def test_p0_03_reconstruct_predecessor_from_original_receipts(frozen, monkeypatc
         with _replace(observed, forged), _replace(physical, dispatch.encode(changed)), pytest.raises(ValueError):
             dispatch._stage_inputs(CAL, c.pin)
     assert dispatch._stage_inputs(CAL, c.pin)["spent_sec"] == 38739 + 102
+
+
+@pytest.mark.parametrize("change", ["valid_id", "whitespace", "key_order"])
+def test_p1_rel_01_changed_release_before_first_settlement(frozen, monkeypatch, change):
+    c = frozen
+    req = _admit_recovery(c, monkeypatch)
+    directory = c.ledger / RECOVERY
+    release = directory / "release.ok"
+    original = release.read_bytes()
+    assert json.loads(original)["task_ids"] == ["t777"]
+    if change == "valid_id":
+        changed = dispatch.encode(dict(req.submission, task_ids=["t778"]))
+    elif change == "whitespace":
+        changed = original + b"\n"
+    else:
+        changed = json.dumps(dict(reversed(json.loads(original).items()))).encode()
+    assert changed != original
+    release.write_bytes(changed)
+    plan = json.loads((directory / "admission.json").read_bytes())
+    assert dispatch._check_release(req, plan) == dispatch.digest(changed)
+    with pytest.raises(ValueError, match="release"):
+        dispatch.finish(req)
+    observed = dispatch.encode({"0": dict(req.observed_wall_sec["0"], attested_final_wall_sec=101.25)})
+    assert (directory / "observed-wall.json").read_bytes() == observed
+    with pytest.raises(ValueError, match="release"):
+        dispatch.completed(RECOVERY, plan)
+    # Even fresh caller pins and the correct expenditure cannot supersede startup.
+    for spent in (None, 38841):
+        with pytest.raises(ValueError, match="release"), suite.dispatcher_execution_context(
+                c.dst, **_pins(c, RECOVERY), action="finish_stage", expected_spent_sec=spent):
+            pytest.fail("entered direct sealing with a different release")
+    assert not (directory / "settlement.json").exists() and not (c.dst / "stage1-fit.json").exists()
+    with pytest.raises(FileNotFoundError, match="settlement.json"):
+        dispatch._stage_inputs(CAL, c.pin)
+
+
+def test_p1_rel_01_release_changes_between_logical_seal_and_physical_settlement(frozen, monkeypatch):
+    c = frozen
+    req = _admit_recovery(c, monkeypatch)
+    directory = c.ledger / RECOVERY
+    release = directory / "release.ok"
+    replay = suite._stage1_only_replay
+
+    def change_at_last_replay(root, graph):
+        result = replay(root, graph)
+        if graph == design.GRAPHS[-1]:
+            release.write_bytes(release.read_bytes() + b" ")
+        return result
+
+    monkeypatch.setattr(suite, "_stage1_only_replay", change_at_last_replay)
+    with pytest.raises(ValueError, match="changed settlement release"):
+        dispatch.finish(req)
+    assert (c.dst / "stage1-fit.json").is_file() and (directory / "observed-wall.json").is_file()
+    assert not (directory / "settlement.json").exists()
+    with pytest.raises(FileNotFoundError, match="settlement.json"):
+        dispatch._stage_inputs(CAL, c.pin)
+
+
+def test_p1_rel_01_two_valid_tasks_swapped_before_first_settlement(frozen, monkeypatch):
+    c = frozen
+    dispatch.finish(_admit_recovery(c, monkeypatch))
+    plan = dispatch.admit_stage(CAL, c.pin, [[0, 187, 2], [187, 750, 3]])
+    pin = dispatch.digest(dispatch.encode(plan))
+    release = dict(admission=pin, geometry=plan["geometry"], task_ids=["t1", "t2"])
+    req = SimpleNamespace(stage=CAL, release=c.pin, admission=pin, abort_submit=False, submission=release,
+                          observed_wall_sec={str(a): dict(observed_wall_sec=20., exit_code=0, final=True)
+                                             for a, _, _ in plan["geometry"]})
+    dispatch._record_submission(req)
+    directory = c.ledger / CAL
+    _stand_in_products(c.dst, CAL, 48, 200.)
+    for allocation in plan["allocations"]:
+        _receipts(directory, plan, *allocation, 20., "node001")
+    swapped = dispatch.encode(dict(release, task_ids=["t2", "t1"]))
+    (directory / "release.ok").write_bytes(swapped)
+    assert dispatch._check_release(req, plan) == dispatch.digest(swapped)
+    with pytest.raises(ValueError, match="release"):
+        dispatch.finish(req)
+    observed = json.loads((directory / "observed-wall.json").read_bytes())
+    assert observed == {k: dict(v, attested_final_wall_sec=20.) for k, v in req.observed_wall_sec.items()}
+    assert not (directory / "settlement.json").exists() and not (c.dst / f"{CAL}.json").exists()
+    with pytest.raises(FileNotFoundError, match="settlement.json"):
+        dispatch._stage_inputs(SEAL, c.pin)
+
+
+def test_p1_rel_01_identical_reread_and_unchanged_eight_task_parent(frozen, monkeypatch):
+    c = frozen
+    parent = c.parent / "ledger"
+    before = _tree(parent)
+    starts = list(parent.glob("*/start-*.json"))
+    assert len(starts) == 8
+    for path in starts:
+        assert {"release_ok_sha256", "task_id"}.isdisjoint(json.loads(path.read_bytes()))
+    req = _admit_recovery(c, monkeypatch)
+    directory = c.ledger / RECOVERY
+    release = directory / "release.ok"
+    release.write_bytes(release.read_bytes())
+    dispatch.finish(req)
+    physical = directory / "settlement.json"
+    settled = physical.read_bytes()
+    with suite.dispatcher_execution_context(c.dst, **_pins(c, RECOVERY), action="finish_stage"):
+        assert suite.finish_stage(c.dst, RECOVERY, 38841)["spent_sec"] == 38841
+    dispatch.finish(req)
+    assert physical.read_bytes() == settled
+    assert dispatch._stage_inputs(CAL, c.pin)["spent_sec"] == 38841
+    assert _tree(parent) == before
+
+    # Updating the settlement pin together with the release cannot replace startup evidence.
+    changed = release.read_bytes() + b" "
+    forged = dict(json.loads(settled), release_ok_sha256=dispatch.digest(changed))
+    with _replace(release, changed), _replace(physical, dispatch.encode(forged)):
+        with pytest.raises(ValueError, match="release"):
+            dispatch._stage_inputs(CAL, c.pin)
+    # Keep all three receipts internally consistent and the original digest intact.
+    with ExitStack() as stack:
+        for kind in ("start", "done", "settled"):
+            path = directory / f"{kind}-0.json"
+            wrong = dict(json.loads(path.read_bytes()), task_id="t778")
+            stack.enter_context(_replace(path, dispatch.encode(wrong)))
+        with pytest.raises(ValueError, match="task identity"):
+            dispatch.finish(req)
+        with pytest.raises(ValueError, match="task identity"):
+            dispatch._stage_inputs(CAL, c.pin)
+    assert physical.read_bytes() == settled
 
 
 def test_p1_03_release_revalidated_before_seal_and_on_every_successor(frozen, monkeypatch):

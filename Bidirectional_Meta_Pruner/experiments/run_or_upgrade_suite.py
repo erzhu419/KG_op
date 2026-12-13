@@ -168,7 +168,8 @@ def dispatcher_execution_context(root, *, stage, ledger_root, admission_pin, rel
             shard = tuple(shard)
 
         def revalidate():
-            dispatch._check_item_allocation(directory, plan, shard, family, item_idx)
+            dispatch._check_item_allocation(directory, plan, shard, family, item_idx,
+                                            release_ok_sha256=release_ok_sha256)
 
         revalidate()
     else:
@@ -194,16 +195,18 @@ def dispatcher_execution_context(root, *, stage, ledger_root, admission_pin, rel
         if (set(reports) != starts
                 or any(r["final"] is not True or r["exit_code"] != 0 for r in reports.values())):
             raise ValueError("dispatcher requires final successful observations for every shard")
+        identity = dispatch._release_identity(release, plan)
+        spent = dispatch._settled_spend(directory, plan, observed, **identity)
         if expected_spent_sec is None:
-            expected_spent_sec = dispatch._settled_spend(directory, plan, observed)
-        if type(expected_spent_sec) is not int:
+            expected_spent_sec = spent
+        if type(expected_spent_sec) is not int or expected_spent_sec != spent:
             raise ValueError("invalid dispatcher expenditure")
 
         def revalidate():
             if (admission.is_symlink() or admission.read_bytes() != raw
                     or dispatch._release_bytes(directory, plan, admission_pin) != release
                     or observations() != observed
-                    or dispatch._settled_spend(directory, plan, observed) != expected_spent_sec):
+                    or dispatch._settled_spend(directory, plan, observed, **identity) != expected_spent_sec):
                 raise ValueError("dispatcher expenditure or settlement evidence changed")
 
     operation = (resolved, stage, action, family, item_idx)

@@ -400,7 +400,7 @@ def _stage_inputs_locked(stage, pin, *, allow_legacy_v2_chain=False):
         released = _release_bytes(root, plan, digest(admitted))
         if record.get("release_ok_sha256") != digest(released):
             raise ValueError(f"changed predecessor release at {name}")
-        spent = _settled_spend(root, plan, observed_bytes)
+        spent = _settled_spend(root, plan, observed_bytes, **_release_identity(released, plan))
         logical = STAGES[1] if name == RECOVERY_STAGE else name
         sealed = (OUT / f"{logical}.json").read_bytes()
         manifest = _parse_observations(sealed)
@@ -540,7 +540,12 @@ def _submission_geometry(output, total, slots, task_ids):
             or not receipts.rstrip().endswith(
                 f"submitted {len(rows)} CPU batch shard(s) via one state-lock transaction")):
         raise ValueError("incomplete scheduler submission")
-    return scheduler_geometry(total, slots, [[r["start"], r["end"], r["workers"]] for r in rows])
+    # Commit receipts follow the submitted plan, which need not be in slot order.
+    pairs = [([r["start"], r["end"], r["workers"]], tid)
+             for r, tid in zip(rows, task_ids, strict=True)]
+    pairs.sort(key=lambda pair: pair[0][0])
+    geometry = scheduler_geometry(total, slots, [part for part, _ in pairs])
+    return geometry, [tid for _, tid in pairs]
 
 
 def _validate_release(record, plan, admission_pin):
@@ -551,6 +556,18 @@ def _validate_release(record, plan, admission_pin):
             or any(not isinstance(i, str) or not re.fullmatch(r"t[0-9]+", i) for i in ids)
             or len(set(ids)) != len(ids)):
         raise ValueError("invalid batch release")
+
+
+def _release_task_map(release_record, plan):
+    _validate_release(release_record, plan, digest(encode(plan)))
+    return {start: tid for (start, _, _), tid in
+            zip(plan["geometry"], release_record["task_ids"], strict=True)}
+
+
+def _release_identity(released, plan):
+    """Derive both settlement checks from the same validated release bytes."""
+    return dict(expected_release_sha=digest(released),
+                expected_task_ids=_release_task_map(json.loads(released), plan))
 
 
 def _record_submission(args):
@@ -621,7 +638,7 @@ def _submit(stage, pin):
         subprocess.run(transport(command), check=True)
 
     try:
-        record["geometry"] = _submission_geometry(output, total, slots, ids)
+        record["geometry"], record["task_ids"] = _submission_geometry(output, total, slots, ids)
         _validate_release(record, plan, pin_plan)
         result.check_returncode()
     except (ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
@@ -755,7 +772,8 @@ def completed(stage, plan):
     root = LEDGER / stage
     try:
         with _ledger_lock(exclusive=False, blocking=False):
-            return _charges(root, plan, _observation_snapshot(root, plan))
+            released = _release_bytes(root, plan, digest(encode(plan)))
+            return _charges(root, plan, _observation_snapshot(root, plan), **_release_identity(released, plan))
     except BlockingIOError:
         return []
 
@@ -784,14 +802,32 @@ def _validated_wall(initial, done, settled):
     return wall
 
 
-def _charges(root, plan, observed_bytes):
-    allocations = plan["allocations"]
+def _check_shard_identity(initial, release_sha, task_id):
+    if initial.get("release_ok_sha256") != release_sha:
+        raise ValueError("changed settlement release since shard startup")
+    if initial.get("task_id") != task_id:
+        raise ValueError("shard task identity mismatch")
+
+
+def _chargeable_observations(plan, observed_bytes):
     observed = _observations(plan, _parse_observations(observed_bytes), stored=True)
     rejected = [k[2] * math.ceil(v["observed_wall_sec"]) for k, v in observed.items()
                 if isinstance(k, tuple)]
-    check_budget_invariant(plan["spent_sec"], reservation_upper(allocations), sum(rejected))
+    check_budget_invariant(plan["spent_sec"], reservation_upper(plan["allocations"]), sum(rejected))
     if rejected:
         raise ValueError("unadmitted startup failure blocks settlement")
+    return observed
+
+
+def _charges(root, plan, observed_bytes, *, expected_release_sha=None, expected_task_ids=None):
+    allocations = plan["allocations"]
+    observed = _chargeable_observations(plan, observed_bytes)
+    if (expected_release_sha is None) != (expected_task_ids is None):
+        raise ValueError("incomplete release identity")
+    if expected_release_sha is None and plan.get("stage") in RECOVERY_SEQUENCE:
+        released = _release_bytes(root, plan, digest(encode(plan)))
+        expected_release_sha = digest(released)
+        expected_task_ids = _release_task_map(json.loads(released), plan)
     files = _ledger_entries(root)
     if files is None:
         return []
@@ -815,6 +851,8 @@ def _charges(root, plan, observed_bytes):
         done = json.loads((root / names[1]).read_bytes())
         settled = json.loads((root / names[2]).read_bytes())
         _validate_start(initial, plan, [start, end, workers, base_cap])
+        if expected_task_ids is not None:
+            _check_shard_identity(initial, expected_release_sha, expected_task_ids[start])
         wall = _validated_wall(initial, done, settled)
         report = observed.get(str(start))
         if (not report or not report["final"] or report["exit_code"] != 0
@@ -1196,17 +1234,23 @@ def finish(args):
             suite._settlement_snapshot.reset(token)
 
 
-def _settled_spend(stage, plan, observed_bytes):
-    charges = _charges(stage, plan, observed_bytes)
+def _settled_spend(stage, plan, observed_bytes, *, expected_release_sha=None, expected_task_ids=None):
+    charges = _charges(stage, plan, observed_bytes, expected_release_sha=expected_release_sha,
+                       expected_task_ids=expected_task_ids)
     if sum(k for k, _ in charges) != plan["total"]:
         raise ValueError("incomplete, unconfirmed or over-budget batch")
     return check_budget_invariant(plan["spent_sec"] + sum(c for _, c in charges), 0, 0)
 
 
 def _settle(stage, args, plan, observed_bytes):
-    spent = _settled_spend(stage, plan, observed_bytes)
     admission_pin = digest(encode(plan))
-    released = _release_bytes(stage, plan, admission_pin)
+    try:
+        released = _release_bytes(stage, plan, admission_pin)
+    except ValueError:
+        # An aborted submission can incur startup charges without a release.
+        _chargeable_observations(plan, observed_bytes)
+        raise
+    spent = _settled_spend(stage, plan, observed_bytes, **_release_identity(released, plan))
     path = stage / "settlement.json"
     logical = STAGES[1] if args.stage == RECOVERY_STAGE else args.stage
     seal_path = OUT / f"{logical}.json"
@@ -1242,6 +1286,8 @@ def _settle(stage, args, plan, observed_bytes):
         raise ValueError("unexpected stage decision")
     if _ledger_entries(stage) is None:
         raise ValueError("pending settlement update")
+    if _release_bytes(stage, plan, admission_pin) != released:
+        raise ValueError("changed settlement release")
     if existing is None:
         save(path, record)
         if path.read_bytes() != encode(record) or _ledger_entries(stage) is None:
@@ -1249,7 +1295,7 @@ def _settle(stage, args, plan, observed_bytes):
     print(encode(record).decode())
 
 
-def _check_item_allocation(directory, plan, shard, family, index):
+def _check_item_allocation(directory, plan, shard, family, index, *, release_ok_sha256=None):
     """Only the supervisor holding this shard's start lock can fund the item."""
     items = design.stage_items(plan["stage"], plan["n_target"])
     geometry = plan["geometry"]
@@ -1265,7 +1311,14 @@ def _check_item_allocation(directory, plan, shard, family, index):
         allocation = plan["allocations"][geometry.index(list(shard))]
         if allocation[:3] != list(shard):
             raise ValueError("mismatched dispatcher allocation")
-        _validate_start(json.load(f), plan, allocation)
+        initial = json.load(f)
+        _validate_start(initial, plan, allocation)
+        released = _release_bytes(directory, plan, initial["admission"])
+        current_release_sha = digest(released)
+        if release_ok_sha256 is not None and current_release_sha != release_ok_sha256:
+            raise ValueError("changed dispatcher release")
+        task_id = _release_task_map(json.loads(released), plan)[shard[0]]
+        _check_shard_identity(initial, current_release_sha, task_id)
         try:
             fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -1480,6 +1533,13 @@ def _check_allocation(args):
     if (not args.admission or coords not in plan["geometry"] or
             args.allocation_plan != plan["allocations"]):
         raise ValueError("shard differs from approved allocation")
+    released = (LEDGER / args.stage / "release.ok").read_bytes()
+    if digest(released) != args.release_ok_sha256:
+        raise ValueError("changed dispatcher release")
+    expected_task_id = _release_task_map(json.loads(released), plan)[args.start]
+    if os.environ.get("SCHEDULEURM_TASK_ID") != expected_task_id:
+        raise ValueError("task identity mismatch")
+    args.task_id = expected_task_id
     return plan, node
 
 
@@ -1491,6 +1551,8 @@ def shard(args, began):
         if not 0 < args.child_deadline_sec <= cap - SUPERVISOR_SLACK_SEC:
             raise ValueError("invalid pool deadline")
         plan, _ = _check_allocation(args)
+        initial = json.loads((LEDGER / args.stage / f"start-{args.start}.json").read_bytes())
+        _check_shard_identity(initial, args.release_ok_sha256, args.task_id)
         run_pool(args, plan)
         return
 
@@ -1523,6 +1585,7 @@ def shard(args, began):
         _arm_parent_deadline(began, hard_wall)
         signal.signal(signal.SIGTERM, terminate)
         _, row["node"] = _check_allocation(args)
+        row.update(release_ok_sha256=args.release_ok_sha256, task_id=args.task_id)
         start = stage / f"start-{args.start}.json"
         save(start, row)
         _hold_until_exit(start)
