@@ -556,12 +556,16 @@ class GateTests(unittest.TestCase):
             context = dict.fromkeys(_CONTEXT, -1)
             context['constraints/and/linearize'] = False
             config = dict(pyscipopt='6.2.1', scip=[10, 0, 3], context=context,
-                          flower=dict(freq=1, scanand=True, scanproduct=False, maxstandard=0,
-                                      maxoneflower=1000, maxtwoflower=1000, minnoverlaps=1))
+                          flower=dict(delay=False, delaystandard=False, expbackoff=4, freq=1,
+                                      maxbounddist=1.0, maxoneflower=1000, maxstandard=0,
+                                      maxtwoflower=1000, maxuselessoneflower=1,
+                                      maxuselesstwoflower=1, minnoverlaps=1, priority=100000,
+                                      scanand=True, scanproduct=False))
             counts = dict.fromkeys(_FIELDS, 0)
             counts.update(calls=1, root_calls=1, cuts_applied=2, cuts_applied_direct=2)
             info['flower'] = dict(status='timelimit', stage=9, config=config, counts=counts,
-                                  frequency_enabled=True, unavailable=None, statistics_sha256='d'*64)
+                                  frequency_enabled=True, actual_scan_count=None,
+                                  unavailable=None, statistics_sha256='d'*64)
         out = dict(arm=arm, best_bits=[1] + [0]*79, best_score=score,
                    certified_upper=upper, certified_closed=score == upper,
                    numerical_upper=None, numerical_closed=False, telemetry=info,
@@ -577,8 +581,11 @@ class GateTests(unittest.TestCase):
             if arm == 'S':
                 rules = {'nonspec_topsum': 2} if i else {'dual_group_spectral': 2}
                 info['final_rule_counts'] = rules.copy()
+                sample = (dict(U_comb=120, U_spec=150, U_cond=None, u_len=10, qm=2, qp=2, extra=5)
+                          if i else dict(U_comb=150, U_spec=120, U_cond=None, u_len=10, qm=2, qp=2, extra=5))
                 info['same_node_summary'] = dict(count=1, comb_wins=int(i != 0),
-                                                 spec_wins=int(i == 0), cond_wins=0, ties=0)
+                                                 spec_wins=int(i == 0), cond_wins=0, ties=0,
+                                                 samples=[sample])
             self.proofs[name] = dict(
                 _verified(out, rules), manifest=self.expected, slot=name, arm=arm, case_key=key,
                 npz_sha256=sha, receipt_sha256=harness.digest(harness.encode(row)),
@@ -614,7 +621,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(c['certificate_families'], ['dual_group_spectral', 'nonspec_topsum'])
         self.assertEqual(c['comb_proof_cases'], list(harness.KEYS[1:]))
         self.assertEqual(c['spec_proof_cases'], ['25_80_1'])
-        self.assertEqual(c['same_node_totals'], dict(count=8, comb_wins=7, spec_wins=1, cond_wins=0))
+        self.assertEqual(c['same_node_totals'], dict(count=8, comb_wins=7, spec_wins=1, cond_wins=0, ties=0))
+        self.assertTrue(c['same_node_valid'])
 
     def test_all_eight_bindings_and_full_proof_values(self):
         name = self.slots[1, 'S']
@@ -679,9 +687,11 @@ class GateTests(unittest.TestCase):
                 (config, [dict(pyscipopt=''), dict(pyscipopt=6), dict(scip=[10, 0]),
                           dict(scip=[10, 0, -1]), dict(scip=[10, 0, True])]),
                 (flower, [dict(freq=True), dict(freq=2), dict(scanand=1), dict(scanproduct=0),
-                          dict(maxstandard=False), dict(minnoverlaps=1.0)]),
+                          dict(maxstandard=False), dict(minnoverlaps=1.0), dict(maxbounddist=1),
+                          dict(maxbounddist=float('nan')), dict(delay=0), dict(priority=True)]),
                 (context, [{'constraints/and/linearize': 0}, {'separating/maxruns': False}]),
-                (report, [dict(frequency_enabled=1), dict(frequency_enabled=False)]),
+                (report, [dict(frequency_enabled=1), dict(frequency_enabled=False),
+                          dict(actual_scan_count=999), dict(extra_key=1)]),
                 (counts, [dict(calls=0, root_calls=0), dict(root_calls=2), dict(cutoffs=2),
                           dict(cuts_applied=1), dict(cuts_found=-1), dict(domreds_found=False)])):
             for change in changes:
@@ -764,7 +774,9 @@ class GateTests(unittest.TestCase):
             self.assertTrue(gate['A']['passed'])
             self.assertFalse(gate['C']['passed'])
         self.set_evidence(0, rules={'cond_dual_group': 2},
-                          summary=dict(count=1, comb_wins=0, spec_wins=0, cond_wins=1))
+                          summary=dict(count=1, comb_wins=0, spec_wins=0, cond_wins=1, ties=0,
+                                       samples=[dict(U_comb=150, U_spec=140, U_cond=120,
+                                                     u_len=10, qm=2, qp=2, extra=5)]))
         self.assertTrue(self.report()['gate']['C']['passed'])
         with patch.dict(proof, valid=False):
             c = self.report()['gate']['C']
@@ -782,11 +794,26 @@ class GateTests(unittest.TestCase):
         self.assertFalse(gate['C']['passed'])
 
     def test_gate_c_requires_same_node_wins_from_both_families(self):
-        for count, comb, spec in [(0, 0, 0), (1, 0, 1), (1, 1, 0), (1, 0, 0), (2, True, 1)]:
-            with self.subTest(count=count, comb=comb, spec=spec):
+        bad_summaries = [
+            dict(count=0, comb_wins=0, spec_wins=0, cond_wins=0, ties=0, samples=[]),
+            dict(count=1, comb_wins=0, spec_wins=1, cond_wins=0, ties=0,
+                 samples=[dict(U_comb=150, U_spec=120, U_cond=None)]),
+            dict(count=1, comb_wins=1, spec_wins=0, cond_wins=0, ties=0,
+                 samples=[dict(U_comb=120, U_spec=150, U_cond=None)]),
+            dict(count=1, comb_wins=0, spec_wins=0, cond_wins=0, ties=1,
+                 samples=[dict(U_comb=120, U_spec=120, U_cond=None)]),
+            dict(count=2, comb_wins=True, spec_wins=1, cond_wins=0, ties=0,
+                 samples=[dict(U_comb=120, U_spec=150, U_cond=None)]),
+            # Contradictory ties + wins > count, and tied sample contradicting reported win:
+            dict(count=1, comb_wins=1, spec_wins=0, cond_wins=0, ties=1,
+                 samples=[dict(U_comb=120, U_spec=120, U_cond=None)]),
+            dict(count=1, comb_wins=1, spec_wins=0, cond_wins=0, ties=0,
+                 samples=[dict(U_comb=120, U_spec=120, U_cond=None)]),
+        ]
+        for idx, summary in enumerate(bad_summaries):
+            with self.subTest(idx=idx, summary=summary):
                 for i in range(len(harness.KEYS)):
-                    self.set_evidence(i, summary=dict(count=count, comb_wins=comb,
-                                                      spec_wins=spec, cond_wins=0))
+                    self.set_evidence(i, summary=summary)
                 gate = self.report()['gate']
                 self.assertTrue(gate['A']['passed'])
                 self.assertFalse(gate['C']['passed'])

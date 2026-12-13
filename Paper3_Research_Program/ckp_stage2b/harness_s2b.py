@@ -80,16 +80,33 @@ def _validate(out, arm, n, lower):
     encode(out)  # Also reject non-finite or unserializable telemetry.
 
 
+_FLOWER_REPORT_KEYS = frozenset((
+    'config', 'status', 'statistics_sha256', 'frequency_enabled',
+    'actual_scan_count', 'stage', 'counts', 'unavailable',
+))
+_FLOWER_CONFIG_KEYS = frozenset(('pyscipopt', 'scip', 'flower', 'context'))
+_FLOWER_BOOL_KEYS = frozenset(('delay', 'delaystandard', 'scanand', 'scanproduct'))
+_FLOWER_INT_KEYS = frozenset((
+    'expbackoff', 'freq', 'maxoneflower', 'maxstandard', 'maxtwoflower',
+    'maxuselessoneflower', 'maxuselesstwoflower', 'minnoverlaps', 'priority',
+))
+_FLOWER_FLOAT_KEYS = frozenset(('maxbounddist',))
+_FLOWER_PARAM_KEYS = _FLOWER_BOOL_KEYS | _FLOWER_INT_KEYS | _FLOWER_FLOAT_KEYS
+
+
 def _flower_complete(out):
     """The receipt carries the original products.stats.flower_report snapshot."""
     if out is None or out['status'] not in ('optimal', 'timelimit'):
         return False
     report = out['telemetry'].get('flower')
-    if type(report) is not dict or not fingerprint(report.get('statistics_sha256')):
+    if (type(report) is not dict or report.keys() != _FLOWER_REPORT_KEYS
+            or report.get('actual_scan_count') is not None
+            or not fingerprint(report.get('statistics_sha256'))):
         return False
     config = report.get('config')
     if (report.get('status') != out['status'] or report.get('frequency_enabled') is not True
-            or type(config) is not dict or type(config.get('pyscipopt')) is not str
+            or type(config) is not dict or config.keys() != _FLOWER_CONFIG_KEYS
+            or type(config.get('pyscipopt')) is not str
             or not config['pyscipopt'] or type(config.get('scip')) is not list
             or len(config['scip']) != 3
             or not all(type(v) is int and v >= 0 for v in config['scip'])):
@@ -97,11 +114,14 @@ def _flower_complete(out):
     # Defer the SCIP import until after guard120 installs the worker limits.
     from products.stats import _CONTEXT, _FIELDS
     flower, context = config.get('flower'), config.get('context')
-    if (type(flower) is not dict or type(flower.get('freq')) is not int or flower['freq'] != 1
-            or flower.get('scanand') is not True or type(flower.get('scanproduct')) is not bool
-            or not all(type(flower.get(k)) is int for k in
-                       ('maxstandard', 'maxoneflower', 'maxtwoflower', 'minnoverlaps'))
-            or type(context) is not dict or context.get('constraints/and/linearize') is not False
+    if (type(flower) is not dict or flower.keys() != _FLOWER_PARAM_KEYS
+            or flower.get('freq') != 1 or flower.get('scanand') is not True
+            or not all(type(flower.get(k)) is bool for k in _FLOWER_BOOL_KEYS)
+            or not all(type(flower.get(k)) is int for k in _FLOWER_INT_KEYS)
+            or not all(type(flower.get(k)) is float and math.isfinite(flower[k])
+                       for k in _FLOWER_FLOAT_KEYS)
+            or type(context) is not dict or context.keys() != set(_CONTEXT)
+            or context.get('constraints/and/linearize') is not False
             or not all(type(context.get(k)) is int for k in _CONTEXT
                        if k != 'constraints/and/linearize')):
         return False
@@ -510,32 +530,67 @@ def _gates(cases, verified, candidate_proofs):
 
     # Only independently verified S slots contribute either kind of evidence.
     comb_cases, spec_cases = [], []
-    totals = dict(count=0, comb_wins=0, spec_wins=0, cond_wins=0)
+    totals = dict(count=0, comb_wins=0, spec_wins=0, cond_wins=0, ties=0)
+    summary_ok = bool(candidate_proofs)
     for key in sorted(candidate_proofs, key=_case):
         rules = candidate_proofs[key]['rule_counts']
         if rules.get('nonspec_topsum'):
             comb_cases.append(key)
         if rules.get('dual_group_spectral') or rules.get('cond_dual_group'):
             spec_cases.append(key)
-        summary = cases[key]['arms'][PRIMARY_CANDIDATE]['telemetry'].get('same_node_summary', {})
-        if type(summary) is dict and all(type(summary.get(k)) is int and summary[k] >= 0
-                                         for k in totals):
-            if summary['comb_wins'] + summary['spec_wins'] + summary['cond_wins'] <= summary['count']:
-                for k in totals:
-                    totals[k] += summary[k]
+        summary = cases[key]['arms'][PRIMARY_CANDIDATE]['telemetry'].get('same_node_summary')
+        if (type(summary) is not dict
+                or summary.keys() != {'count', 'comb_wins', 'spec_wins', 'cond_wins', 'ties', 'samples'}
+                or not all(type(summary[k]) is int and summary[k] >= 0 for k in totals)
+                or summary['comb_wins'] + summary['spec_wins'] + summary['cond_wins'] + summary['ties'] != summary['count']
+                or type(summary['samples']) is not list
+                or len(summary['samples']) > summary['count']
+                or (summary['count'] > 0 and not summary['samples'])):
+            summary_ok = False
+            continue
+        sample_counts = dict(comb_wins=0, spec_wins=0, cond_wins=0, ties=0)
+        valid_samples = True
+        for sample in summary['samples']:
+            if type(sample) is not dict:
+                valid_samples = False
+                break
+            observed = {}
+            for name, field in (('comb', 'U_comb'), ('spec', 'U_spec'), ('cond', 'U_cond')):
+                val = sample.get(field)
+                if val is not None:
+                    if type(val) is not int:
+                        valid_samples = False
+                        break
+                    observed[name] = val
+            if not valid_samples or len(observed) < 2:
+                valid_samples = False
+                break
+            low = min(observed.values())
+            winners = [name for name, val in observed.items() if val == low]
+            bucket = winners[0] + '_wins' if len(winners) == 1 else 'ties'
+            sample_counts[bucket] += 1
+        if (not valid_samples
+                or any(sample_counts[k] > summary[k] for k in sample_counts)
+                or (len(summary['samples']) == summary['count']
+                    and any(sample_counts[k] != summary[k] for k in sample_counts))):
+            summary_ok = False
+            continue
+        for k in totals:
+            totals[k] += summary[k]
     families = []
     if spec_cases:
         families.append('dual_group_spectral')
     if comb_cases:
         families.append('nonspec_topsum')
-    mechanism = (len(families) == 2 and len(set(comb_cases) | set(spec_cases)) >= 2
+    mechanism = (summary_ok and len(families) == 2 and len(set(comb_cases) | set(spec_cases)) >= 2
                  and totals['count'] > 0 and totals['comb_wins'] > 0
                  and totals['spec_wins'] + totals['cond_wins'] > 0)
     gate_c = dict(passed=roster_ok and adds_c7 and reduction_ok and not c11['missing']
                   and not c11['lost_cases'] and bool(c11['added_cases']) and mechanism,
                   vs_c7=c7, vs_c11=c11, hard_gap_reduction=reduction,
                   hard_reduction_met=reduction_ok, certificate_families=families,
-                  comb_proof_cases=comb_cases, spec_proof_cases=spec_cases, same_node_totals=totals)
+                  comb_proof_cases=comb_cases, spec_proof_cases=spec_cases,
+                  same_node_totals=totals, same_node_valid=summary_ok)
     if not gate_a['passed']:
         decision = 'INCOMPLETE'
     elif gate_b['passed'] and gate_c['passed']:
