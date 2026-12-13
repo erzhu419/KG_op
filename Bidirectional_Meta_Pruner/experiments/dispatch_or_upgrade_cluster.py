@@ -136,10 +136,11 @@ def batch_command(stage, n_target, release, admission, allocations=None, *, slot
     clock = ("import sys; from experiments.dispatch_or_upgrade_cluster import _hard_timeout; "
              "_hard_timeout(int(sys.argv[1]))")
     supervisor = (
-        f"test -x /usr/bin/timeout && test -x {shlex.quote(clock_py)} || exit 127; "
+        f"clock_py={shlex.quote(clock_py)}; "
+        'test -x /usr/bin/timeout && test -x "$clock_py" || exit 127; '
         f"start=$(($1 * {total} / {slots})); end=$(($2 * {total} / {slots})); "
         f'case "$start:$end:$3" in {cases} *) exit 125 ;; esac; '
-        f'hard_timeout=$({shlex.quote(clock_py)} -B -S -c {shlex.quote(clock)} "$cap") || exit 124; '
+        f'hard_timeout=$("$clock_py" -B -S -c {shlex.quote(clock)} "$cap") || exit 124; '
         'workers=$3; shift 3; export OR_TIMEOUT_PID=$$; '
         'exec /usr/bin/timeout --kill-after=1 -s TERM "$hard_timeout" "$@" '
         '--start "$start" --end "$end" --workers "$workers"')

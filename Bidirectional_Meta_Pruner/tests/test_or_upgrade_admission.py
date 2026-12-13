@@ -715,14 +715,34 @@ d._arm_child(-1, os.getpid(), time.monotonic(), 10)"""
                 [sys.executable, "-B", dispatch.__file__, "--dry-run", "--n-target", str(n)]))
             for stage_name, batch in plan["commands"].items():
                 template = batch[batch.index("--cmd-template") + 1]
+                tokens = shlex.split(template)
+                supervisor_body = tokens[2]
+                shard_args = tokens[7:]
+                env_name = "p3-scip-py310" if stage_name == "stage4-target-scip" else "bmp-py310-20261129"
+                expected_py = f"/home/zhengliang01/scheduleurm_work/conda_envs/{env_name}/bin/python"
                 self.assertIn("/usr/bin/timeout --kill-after=1 -s TERM", template)
                 self.assertNotIn("/usr/bin/python3", template)
-                env_name = "p3-scip-py310" if stage_name == "stage4-target-scip" else "bmp-py310-20261129"
-                self.assertIn(f"conda_envs/{env_name}/bin/python", template)
+                self.assertIn(f"clock_py={expected_py};", supervisor_body)
+                self.assertIn('test -x /usr/bin/timeout && test -x "$clock_py" || exit 127;', supervisor_body)
+                self.assertIn(expected_py, shard_args)
                 self.assertNotIn("--foreground", template)
                 self.assertIn("--wait-for-file-template", batch)
-                for cmd in (template, shlex.split(template)[2]):
+                for cmd in (template, supervisor_body):
                     subprocess.run(["/bin/sh", "-n", "-c", cmd], check=True)
+                # Verify installed scheduleurm inject_python_u does not corrupt supervisor tests.
+                if dispatch.SKILL.is_dir():
+                    sys.path.insert(0, str(dispatch.SKILL))
+                    try:
+                        from scheduler_launch.command import inject_python_u
+                    finally:
+                        sys.path.remove(str(dispatch.SKILL))
+                    rewritten = inject_python_u(template)
+                    rewritten_tokens = shlex.split(rewritten)
+                    self.assertEqual(rewritten_tokens[2], supervisor_body)
+                    self.assertIn("-u", rewritten_tokens[7:])
+                    for shell_cmd in (["/bin/sh", "-n", "-c"], ["/bin/bash", "--posix", "-n", "-c"]):
+                        subprocess.run([*shell_cmd, rewritten], check=True)
+                        subprocess.run([*shell_cmd, rewritten_tokens[2]], check=True)
 
     def test_stopped_shard_cannot_exceed_last_16_seconds_including_scheduler_delay(self):
         spent = 96000 + 2 * 4 * 598
@@ -775,19 +795,29 @@ print(json.dumps([argv(os.getpgrp()), argv(os.getppid()), sys.argv[-6:]]))"""
         self.assertIn(shlex.quote(sys.executable), template)
         for cmd in (template, shlex.split(template)[2]):
             subprocess.run(["/bin/sh", "-n", "-c", cmd], check=True)
-        for a, b, workers, cap in [(0, 2, 2, 16), (2, 8, 6, 17), (0, 2, 3, None)]:
-            command = template.replace("{start}", str(a)).replace("{end}", str(b))
-            command = command.replace("{workers}", str(workers))
-            p = subprocess.run(["/bin/sh", "-c", command], cwd=dispatch.ROOT, capture_output=True,
-                               start_new_session=True, timeout=3)
-            if cap is None:
-                self.assertEqual(p.returncode, 125)
-                continue
-            self.assertEqual(p.returncode, 0, p.stderr)
-            supervisor, early, args = json.loads(p.stdout)
-            self.assertEqual(early, supervisor)
-            self.assertEqual(supervisor[:4], ["/usr/bin/timeout", "--kill-after=1", "-s", "TERM"])
-            self.assertTrue(cap - 6 < float(supervisor[4]) <= cap - 5)
-            self.assertEqual(supervisor[5], sys.executable)
-            self.assertEqual(args, ["--start", str(60 * a), "--end", str(60 * b),
-                                    "--workers", str(workers)])
+        commands_to_test = [(template, False)]
+        if dispatch.SKILL.is_dir():
+            sys.path.insert(0, str(dispatch.SKILL))
+            try:
+                from scheduler_launch.command import inject_python_u
+            finally:
+                sys.path.remove(str(dispatch.SKILL))
+            commands_to_test.append((inject_python_u(template), True))
+        for tpl, rewritten in commands_to_test:
+            for shell_bin in (["/bin/sh", "-c"], ["/bin/bash", "--posix", "-c"]):
+                for a, b, workers, cap in [(0, 2, 2, 16), (2, 8, 6, 17), (0, 2, 3, None)]:
+                    command = tpl.replace("{start}", str(a)).replace("{end}", str(b))
+                    command = command.replace("{workers}", str(workers))
+                    p = subprocess.run([*shell_bin, command], cwd=dispatch.ROOT, capture_output=True,
+                                       start_new_session=True, timeout=3)
+                    if cap is None:
+                        self.assertEqual(p.returncode, 125)
+                        continue
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    supervisor, early, args = json.loads(p.stdout)
+                    self.assertEqual(early, supervisor)
+                    self.assertEqual(supervisor[:4], ["/usr/bin/timeout", "--kill-after=1", "-s", "TERM"])
+                    self.assertTrue(cap - 6 < float(supervisor[4]) <= cap - 5)
+                    self.assertEqual(supervisor[5], sys.executable)
+                    self.assertEqual(args, ["--start", str(60 * a), "--end", str(60 * b),
+                                            "--workers", str(workers)])
