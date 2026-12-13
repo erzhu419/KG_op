@@ -1,12 +1,12 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 14,
+  "state_version": 16,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
-  "status": "active",
-  "current_round": 2,
+  "status": "running",
+  "current_round": 3,
   "rounds_since_human_ack": 1,
   "open_issues": [],
   "rounds": [
@@ -338,8 +338,8 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-13T17:05:16+0800",
-  "active_batch": "03_diagnosis/batch_002_phase0_variance_transfer_build",
+  "updated_at": "2026-12-13T17:15:47+0800",
+  "active_batch": "03_diagnosis/batch_003_phase0_32block_empirical_results",
   "codex_routing_last": {
     "selected": {
       "alias": "zl701465",
@@ -347,9 +347,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/zl701465",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 35.0,
-      "reserved_pct": 45.0,
-      "remaining_pct": 20.0,
+      "used_pct": 36.0,
+      "reserved_pct": 15.0,
+      "remaining_pct": 49.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1797735752.0,
@@ -357,22 +357,22 @@
       "resets_at": 1797735752,
       "resets_at_str": "12-20 11:02",
       "wave_index": 1,
-      "rho_natural_per_day": 0.0296,
-      "rho_voucher_chain_per_day": 0.0155,
-      "score": 80.2963,
+      "rho_natural_per_day": 0.0727,
+      "rho_voucher_chain_per_day": 0.0381,
+      "score": 80.7269,
       "available_vouchers": 1,
       "credits_balance": 9967.271457,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 11:02), burn_rate=3.0%/d (rem 20%) [reserved=45%]",
+      "reason": "[MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 11:02), burn_rate=7.3%/d (rem 49%) [reserved=15%]",
       "error": null
     },
     "ranked_summary": [
       {
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
-        "used_pct": 35.0,
-        "reserved_pct": 45.0,
-        "remaining_pct": 20.0,
+        "used_pct": 36.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 49.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-20 11:02"
@@ -380,9 +380,9 @@
       {
         "alias": "erzhu419-me",
         "email": "erzhu419@me.com",
-        "used_pct": 29.0,
+        "used_pct": 30.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 71.0,
+        "remaining_pct": 70.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-19 12:19"
@@ -390,16 +390,16 @@
       {
         "alias": "erzhu419-gmail",
         "email": "erzhu419@gmail.com",
-        "used_pct": 18.0,
+        "used_pct": 19.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 82.0,
+        "remaining_pct": 81.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "12-20 07:17"
       }
     ],
-    "expected_demand_windows": 1.575,
-    "auth_epoch": 1118,
+    "expected_demand_windows": 1.35,
+    "auth_epoch": 1121,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -414,7 +414,7 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-13T17:03:44+0800"
+    "resolved_at": "2026-12-13T17:15:47+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {
