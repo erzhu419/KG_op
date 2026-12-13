@@ -12,8 +12,8 @@ import time
 PROCESS_BEGAN = time.monotonic()
 
 import argparse
-from concurrent.futures import Future, TimeoutError as ReadTimeout
 from contextlib import ExitStack, contextmanager
+import ctypes
 import fcntl
 from fractions import Fraction
 from hashlib import sha256
@@ -28,9 +28,14 @@ import socket
 import subprocess
 import sys
 import tarfile
-import threading
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from experiments.or_upgrade_design import (
+    BUDGET_SEC, SHUTDOWN_MARGIN_SEC, STAGES, WORKER_CAP_LADDER,
+    downstream_reserve_sec, stage_counts, target_workers, worker_cap_sec,
+)
+
 SKILL = Path("/home/erzhu419/mine_code/scheduleurm/skill")
 WORK = Path("/home/zhengliang01/scheduleurm_work")
 REMOTE = WORK / "BMP_paper2_cluster/or_upgrade_v2"
@@ -42,38 +47,38 @@ RELEASE = ["src", "data/public_or_raw", "experiments/sioux_topology.json",
 NODES = tuple(f"node00{i}" for i in range(1, 7))
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
            "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
-BUDGET_SEC = 28 * 3600
-SHUTDOWN_MARGIN_SEC = 10
 PARENT_EXIT_SLACK_SEC = 1
 
 
-def stage_counts(n_target=48):
-    if n_target not in (32, 48):
-        raise ValueError("target gate closed")
-    return {"stage1-train": 600, "stage1-fit": 10,
-            "stage2-cal": 750, "stage2-seal": 10,
-            "stage3-target-highs": 10 * n_target,
-            "stage4-target-scip": 4 * n_target, "aggregate": 1}
+def check_budget_invariant(c_final, c_pending_upper, c_new_upper):
+    """All terms are conservative allocated core-seconds, including idle cores."""
+    terms = (c_final, c_pending_upper, c_new_upper)
+    if any(type(v) not in (int, float) or not 0 <= v <= BUDGET_SEC for v in terms):
+        raise ValueError("invalid or over-budget accounting")
+    total = sum(math.ceil(v) for v in terms)
+    if total > BUDGET_SEC:
+        raise ValueError("over-budget reservations")
+    return total
 
 
-def worker_cap_sec(spent_sec, total, size, workers, completed=()):
-    """Remaining allocation divided by uncompleted items, then by reserved cores.
+def reservation_upper(allocations):
+    return sum(workers * cap for _, _, workers, cap in allocations)
 
-    A sibling can release only unused time, never future projected savings.
-    Price the entire allocation through shutdown, including idle workers.
-    """
-    if not (0 <= spent_sec < BUDGET_SEC and 1 <= workers <= size <= total):
-        raise ValueError("budget or shard outside protocol")
-    remaining = BUDGET_SEC - math.ceil(spent_sec)
-    for width, charge in completed:
-        if not (1 <= width <= total - size and 0 < charge <= remaining):
-            raise ValueError("invalid settlement")
-        remaining -= math.ceil(charge)
-        total -= width
-    cap = remaining * size // (total * workers)
-    if cap <= SHUTDOWN_MARGIN_SEC:
-        raise ValueError("insufficient worker-seconds for safe admission")
-    return cap
+
+def scheduler_slots(stage, n_target, max_workers):
+    """Limit actual scheduler reservations, including when fewer slots than nodes exist."""
+    if stage in STAGES[4:]:
+        downstream_reserve_sec(stage, n_target, max_workers)  # validate the complete seal
+        return max_workers[stage]
+    return stage_counts(n_target)[stage]
+
+
+def scheduler_geometry(total, slots, geometry):
+    """Expand consecutive scheduler slots to disjoint registered item ranges."""
+    if not 1 <= slots <= total:
+        raise ValueError("invalid slot count")
+    return [[a * total // slots, b * total // slots, w] for a, b, w in
+            _partition(slots, geometry)]
 
 
 def environment(stage):
@@ -91,14 +96,28 @@ def cpu_plan_command(total):
             "--items", str(total), "--nodes", ",".join(NODES), "--json"]
 
 
-def batch_command(stage, n_target, release, admission, allocations=None):
+def batch_command(stage, n_target, release, admission, allocations=None, *, slots=None):
     # submit-cpu-batch sets vram=0 internally. Its CLI has no --vram option.
-    command = environment(stage) + [
+    total = stage_counts(n_target)[stage]
+    slots = total if slots is None else slots
+    # Match the full admitted triple before Python or any ledger I/O. A
+    # scheduler replan must never reuse a longer cap for a different shard.
+    cases = " ".join(f"{a}:{b}:{w}) cap={cap} ;;" for a, b, w, cap in allocations or ())
+    supervisor = (
+        "test -x /usr/bin/timeout || exit 127; "
+        f"start=$(($1 * {total} / {slots})); end=$(($2 * {total} / {slots})); "
+        f'case "$start:$end:$3" in {cases} *) exit 125 ;; esac; '
+        'workers=$3; shift 3; exec /usr/bin/timeout --kill-after=1 -s KILL "$cap" '
+        # Keep exit slack even if SIGSTOP prevents the parent's own alarm.
+        # --foreground keeps this early cutoff in the outer supervisor's group.
+        f'/usr/bin/timeout --foreground -s KILL "$((cap - {PARENT_EXIT_SLACK_SEC}))" "$@" '
+        '--start "$start" --end "$end" --workers "$workers"')
+    command = [
+        "/bin/sh", "-c", supervisor, "shard", "{start}", "{end}", "{workers}", *environment(stage),
         "--shard", "--stage", stage, "--release", release, "--admission", admission,
-        "--allocation-plan", encode(allocations).decode() if allocations else "ALLOCATION_PLAN_JSON",
-        "--start", "{start}", "--end", "{end}", "--workers", "{workers}"]
+        "--allocation-plan", encode(allocations).decode() if allocations else "ALLOCATION_PLAN_JSON"]
     return [sys.executable, "-B", str(SKILL / "scheduler.py"), "submit-cpu-batch",
-            "--items", str(stage_counts(n_target)[stage]), "--cmd-template", shlex.join(command),
+            "--items", str(slots), "--cmd-template", shlex.join(command),
             "--cwd", str(CODE), "--nodes", ",".join(NODES),
             "--signature", f"KG_op/BMP/or_upgrade_v2/{stage}/{{start}}-{{end}}",
             "--description", f"Paper 2 OR v2 {stage} {{start}}-{{end}}",
@@ -195,6 +214,8 @@ def _ledger_lock(exclusive: bool, blocking: bool = True):
 
 def _ledger_entries(root):
     names = {p.name for p in root.iterdir()}
+    if "contradiction.failure" in names:
+        raise ValueError("unconfirmed scheduler observations: contradiction after final")
     if any(f.endswith((".overrun", ".settled", ".failed", ".failure"))
            or f.startswith("failed-") for f in names):
         raise ValueError("failed or obsolete shard record")
@@ -210,7 +231,7 @@ def _stage_inputs(stage, pin):
 
 def _stage_inputs_locked(stage, pin):
     """Check each predecessor against its recorded bytes before opening a new stage."""
-    spent, targets, prior = 0, 48, None
+    spent, targets, prior, max_workers = 0, 48, None, None
     for name in stage_counts():
         if name == stage:
             break
@@ -221,45 +242,75 @@ def _stage_inputs_locked(stage, pin):
         if (_ledger_entries(root) is None
                 or record.get("observed_wall_sha256") != digest(observed_bytes)):
             raise ValueError(f"unconfirmed scheduler observations at {name}")
+        reports = _parse_observations(observed_bytes)
+        if not reports or any(not isinstance(r, dict) or r.get("final") is not True
+                              or r.get("exit_code") != 0 for r in reports.values()):
+            raise ValueError(f"unconfirmed scheduler observations at {name}")
         sealed = (OUT / f"{name}.json").read_bytes()
         manifest = json.loads(sealed)
         if (record["release"] != pin or record["prior"] != prior
                 or record["seal"] != digest(sealed) or record["stage"] != name
                 or manifest["stage"] != name or manifest["micro"]
+                or (name != "stage2-seal" and record["n_target"] != targets)
                 or manifest["n_target"] != record["n_target"]
                 or manifest["spent_sec"] != record["spent_sec"]
                 or not spent < record["spent_sec"] <= BUDGET_SEC):
             raise ValueError(f"broken stage chain at {name}")
         prior = digest(raw)
         spent, targets = record["spent_sec"], record["n_target"]
+        if name == "stage2-seal":
+            if not targets:
+                raise ValueError("target gate closed")
+            max_workers = manifest.get("max_workers")
+            downstream_reserve_sec(STAGES[4], targets, max_workers)
     total = stage_counts(targets)[stage]
     return dict(stage=stage, release=pin, prior=prior, spent_sec=spent,
-                n_target=targets, total=total)
+                n_target=targets, total=total, max_workers=max_workers)
 
 
-def allocation_plan(spent_sec, total, geometry):
-    """Price the whole partition before creating any irrevocable stage record."""
+def _partition(total, geometry):
     if not isinstance(geometry, (list, tuple)) or any(
             not isinstance(part, (list, tuple)) or len(part) != 3
             or any(type(x) is not int for x in part) for part in geometry):
         raise ValueError("expected a list of integer (start, end, workers) triples")
-    allocations = []
+    parts = sorted(geometry, key=lambda part: part[0])
     cursor = 0
-    for start, end, workers in sorted(geometry, key=lambda part: part[0]):
-        if start != cursor or not start < end <= total:
+    for start, end, workers in parts:
+        if start != cursor or not start < end <= total or not 1 <= workers <= end - start:
             raise ValueError("shards must partition the stage without gaps or overlap")
-        cap = worker_cap_sec(spent_sec, total, end - start, workers)
-        allocations.append([start, end, workers, cap])
         cursor = end
     if cursor != total:
         raise ValueError("incomplete shard coverage")
+    return parts
+
+
+def allocation_plan(spent_sec, total, geometry, *, stage=None, n_target=48, max_workers=None):
+    """Freeze every cap together. No later sibling refund changes an admitted deadline."""
+    parts = _partition(total, geometry)
+    reserve = downstream_reserve_sec(stage, n_target, max_workers)
+    pool = None
+    if stage in STAGES[4:]:
+        pool = sum(w for _, _, w in parts)
+        if pool > max_workers[stage] or total != stage_counts(n_target)[stage]:
+            raise ValueError("partition exceeds sealed worker cap or differs from stage size")
+    allocations = []
+    for start, end, workers in parts:
+        cap = worker_cap_sec(spent_sec, total, end - start, workers,
+                             reserve_sec=reserve, pool_workers=pool)
+        allocations.append([start, end, workers, cap])
+    check_budget_invariant(spent_sec, reserve, reservation_upper(allocations))
     return allocations
 
 
+def _plan(inputs, geometry):
+    allocations = allocation_plan(inputs["spent_sec"], inputs["total"], geometry,
+                                  stage=inputs["stage"], n_target=inputs["n_target"],
+                                  max_workers=inputs["max_workers"])
+    return dict(inputs, geometry=[part[:3] for part in allocations], allocations=allocations)
+
+
 def _admission_locked(stage, pin, geometry):
-    plan = _stage_inputs_locked(stage, pin)
-    allocations = allocation_plan(plan["spent_sec"], plan["total"], geometry)
-    return dict(plan, geometry=[part[:3] for part in allocations])
+    return _plan(_stage_inputs_locked(stage, pin), geometry)
 
 
 def admission(stage, pin, geometry):
@@ -283,12 +334,12 @@ def _submit(stage, pin):
     # admitting anything, then plan on the same live pool as submit-cpu-batch.
     inputs = json.loads(subprocess.check_output(transport(remote_command("--stage-inputs", pin, stage))))
     total = stage_counts(inputs["n_target"])[stage]
-    proposal = json.loads(subprocess.check_output(cpu_plan_command(total)))
-    if inputs["total"] != total or proposal["total_items"] != total:
+    slots = scheduler_slots(stage, inputs["n_target"], inputs["max_workers"])
+    proposal = json.loads(subprocess.check_output(cpu_plan_command(slots)))
+    if inputs["total"] != total or proposal["total_items"] != slots:
         raise ValueError("scheduler and stage totals differ")
     geometry = [[p["start"], p["end"], p["workers"]] for p in proposal["plan"]]
-    allocations = allocation_plan(inputs["spent_sec"], total, geometry)
-    plan = dict(inputs, geometry=[part[:3] for part in allocations])
+    plan = _plan(inputs, scheduler_geometry(total, slots, geometry))
     pin_plan = digest(encode(plan))
     cmd = remote_command("--admit", pin, stage, "--geometry", encode(plan["geometry"]).decode(),
                          "--admission", pin_plan)
@@ -296,7 +347,8 @@ def _submit(stage, pin):
         raise ValueError("batch admission mismatch")
     # The scheduler rechecks live capacity at submission. Shards must match
     # the admitted triples even when the second plan differs from the first.
-    subprocess.run(batch_command(stage, plan["n_target"], pin, pin_plan, allocations), check=True)
+    subprocess.run(batch_command(stage, plan["n_target"], pin, pin_plan, plan["allocations"], slots=slots),
+                   check=True)
 
 
 @contextmanager
@@ -326,17 +378,15 @@ def _observations(plan, observed):
     values = {}
     for key, report in observed.items():
         key = str(key)
-        # Legacy wall-only observations count towards cost but cannot confirm exit.
-        wall, code = report, None
-        if isinstance(report, dict):
-            if set(report) != {"observed_wall_sec", "exit_code"}:
-                raise ValueError("expected scheduler wall time and exit code")
-            wall, code = report["observed_wall_sec"], report["exit_code"]
+        if not isinstance(report, dict) or set(report) - {"final"} != {"observed_wall_sec", "exit_code"}:
+            raise ValueError("expected scheduler wall time, exit code and final flag")
+        wall, code = report["observed_wall_sec"], report["exit_code"]
+        final = report.get("final", False)
         if (key not in starts or key in values or type(wall) not in (int, float)
-                or (code is not None and type(code) is not int)
+                or type(code) is not int or type(final) is not bool
                 or not 0 <= wall < math.inf):
             raise ValueError("invalid scheduler observation")
-        values[key] = dict(observed_wall_sec=wall, exit_code=code)
+        values[key] = dict(observed_wall_sec=wall, exit_code=code, final=final)
     return values
 
 
@@ -350,35 +400,45 @@ def _observation_snapshot(root, plan, updates=None):
     if updates is None:
         return raw
     merged = _observations(plan, _parse_observations(raw))
+    conflicts = {}
     for key, report in _observations(plan, updates).items():
         if key in merged:
             prev = merged[key]
+            if prev["final"] and (not report["final"] or report["exit_code"] != 0
+                                  or report["observed_wall_sec"] > prev["observed_wall_sec"]):
+                conflicts[key] = dict(previous=prev, incoming=report.copy())
             report["observed_wall_sec"] = max(prev["observed_wall_sec"], report["observed_wall_sec"])
-            if prev["exit_code"] or report["exit_code"] is None:
-                report["exit_code"] = prev["exit_code"]
+            report["exit_code"] = prev["exit_code"] or report["exit_code"]
+            report["final"] |= prev["final"]
         merged[key] = report
+    # Record the contradiction before changing any sealed bytes. Even a crash
+    # between the two writes permanently forbids a successor.
+    marker = root / "contradiction.failure"
+    if conflicts and not marker.exists():
+        save(marker, conflicts)
     snapshot = encode(merged)
     if snapshot != raw:
         os.replace(_write_partial(path, snapshot), path)
     return snapshot
 
 
-def completed(stage, plan, active_start=None):
-    """Release only verified reservations. A pending transaction grants no credit."""
+def completed(stage, plan):
+    """Audit an entire batch. No partial result can be recycled into a live cap."""
     root = LEDGER / stage
     try:
         with _ledger_lock(exclusive=False, blocking=False):
-            return _charges(root, plan, _observation_snapshot(root, plan), active_start)
+            return _charges(root, plan, _observation_snapshot(root, plan))
     except BlockingIOError:
         return []
 
 
-def _charges(root, plan, observed_bytes, active_start=None):
+def _charges(root, plan, observed_bytes):
+    allocations = plan["allocations"]
+    check_budget_invariant(plan["spent_sec"], reservation_upper(allocations), 0)
     files = _ledger_entries(root)
     if files is None:
         return []
     observed = _observations(plan, _parse_observations(observed_bytes))
-    allocations = allocation_plan(plan["spent_sec"], plan["total"], plan["geometry"])
     expected = {f"{kind}-{start}.json" for start, *_ in allocations
                 for kind in ("start", "done", "settled")}
     if any(f.startswith(("start-", "done-", "settled-")) and f not in expected for f in files):
@@ -386,10 +446,6 @@ def _charges(root, plan, observed_bytes, active_start=None):
     charges = []
     for start, end, workers, base_cap in allocations:
         names = [f"{kind}-{start}.json" for kind in ("start", "done", "settled")]
-        if files.isdisjoint(names):
-            continue
-        if start == active_start and files.intersection(names) == {names[0]}:
-            continue  # The caller's own reservation remains in the denominator.
         if not files.issuperset(names):
             return []
         # The process holds this lock until kernel teardown, including after
@@ -409,16 +465,16 @@ def _charges(root, plan, observed_bytes, active_start=None):
                 != [start, end, workers, base_cap]
                 or done != dict(initial, cap_sec=cap, success=True, reaped_sec=done["reaped_sec"],
                                 reaped_wall_sec=done["reaped_wall_sec"])
-                or done["success"] is not True or type(cap) is not int or cap < base_cap
+                or done["success"] is not True or type(cap) is not int or cap != base_cap
                 or not 0 < done["reaped_sec"] <= elapsed <= cap
                 or done["reaped_wall_sec"] != done["reaped_sec"] + SHUTDOWN_MARGIN_SEC
                 or settled != dict(done, settled_wall_sec=elapsed, wall_sec=wall)
                 or wall != max(done["reaped_wall_sec"], elapsed) or not wall <= cap):
             raise ValueError(f"invalid shard settlement at {start}")
         report = observed.get(str(start))
-        if not report or report["exit_code"] != 0 or report["observed_wall_sec"] > cap:
+        if not report or not report["final"] or report["exit_code"] != 0 or report["observed_wall_sec"] > cap:
             return []
-        charges.append((end - start, workers * Fraction(max(wall, report["observed_wall_sec"]))))
+        charges.append((end - start, workers * math.ceil(max(wall, report["observed_wall_sec"]))))
     # Discard a scan that raced another publication or an interrupted write.
     return charges if files == _ledger_entries(root) else []
 
@@ -435,12 +491,9 @@ def finish(args):
 
 def _settle(stage, args, plan, observed_bytes):
     charges = _charges(stage, plan, observed_bytes)
-    exact = Fraction(plan["spent_sec"]) + sum(c for _, c in charges)
-    if sum(k for k, _ in charges) != plan["total"] or exact > BUDGET_SEC:
+    if sum(k for k, _ in charges) != plan["total"]:
         raise ValueError("incomplete, unconfirmed or over-budget batch")
-    spent = float(exact)
-    if spent < exact:
-        spent = math.nextafter(spent, math.inf)
+    spent = check_budget_invariant(plan["spent_sec"] + sum(c for _, c in charges), 0, 0)
     path = stage / "settlement.json"
     seal_path = OUT / f"{args.stage}.json"
     if path.exists():
@@ -483,6 +536,38 @@ def _run_item(stage, family, index):
     suite.run_item(OUT, stage, family, index)
 
 
+def _expire_pool(signum, frame):
+    try:
+        os.killpg(0, signal.SIGKILL)
+    finally:
+        os._exit(124)
+
+
+def _arm_child(expected_ppid, pool_pid, began, child_deadline_sec):
+    """Linux parent death cascades shard → pool → workers, even in native code."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    PR_SET_PDEATHSIG = 1
+    if libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
+    # If the parent died before prctl, there will be no signal to deliver.
+    if os.getppid() != expected_ppid:
+        os._exit(124)
+    # Never send a group-wide signal outside the pool's private session.
+    if os.getpgrp() != pool_pid or os.getsid(0) != pool_pid:
+        raise ValueError("pool requires its own session")
+    signal.signal(signal.SIGALRM, _expire_pool)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    # Count all startup, including spawn and imports, against one clock.
+    left = began + child_deadline_sec - time.monotonic()
+    if not 0 < left <= child_deadline_sec:
+        _expire_pool(None, None)
+    signal.setitimer(signal.ITIMER_REAL, left)
+
+
+def _init_worker(pool_pid, began, child_deadline_sec):
+    _arm_child(pool_pid, pool_pid, began, child_deadline_sec)
+
+
 def run_pool(args, plan):
     import multiprocessing
     from experiments.or_upgrade_design import stage_items
@@ -490,7 +575,9 @@ def run_pool(args, plan):
     if len(items) != plan["total"] or len(set(items)) != len(items):
         raise ValueError("invalid item schedule")
     jobs = [(args.stage, *item) for item in items[args.start:args.end]]
-    with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
+    initargs = (os.getpid(), args.shard_began, args.child_deadline_sec)
+    with multiprocessing.get_context("spawn").Pool(
+            args.workers, initializer=_init_worker, initargs=initargs) as pool:
         pool.starmap(_run_item, jobs, chunksize=1)
 
 
@@ -504,7 +591,7 @@ def _kill_group(proc):
 def _arm_parent_deadline(began, wall):
     """Kernel timer, left armed through publication and process exit."""
     # Default disposition terminates even when Python cannot run a handler.
-    # No timer is inherited by the exec'd pool in its own process group.
+    # The exec'd pool and its spawned workers install their own timers.
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
     left = began + wall - min(PARENT_EXIT_SLACK_SEC, wall / 2) - time.monotonic()
@@ -513,83 +600,28 @@ def _arm_parent_deadline(began, wall):
     signal.setitimer(signal.ITIMER_REAL, left)
 
 
-def _bounded_budget(budget, deadline):
-    # A pending NFS read must never be joined during interpreter shutdown.
-    future = Future()
-
-    def read():
-        try:
-            future.set_result(budget())
-        except BaseException as exc:
-            future.set_exception(exc)
-
-    threading.Thread(target=read, daemon=True).start()
-    try:
-        result = future.result(timeout=max(0., deadline - time.monotonic()))
-    except ReadTimeout as exc:
-        raise TimeoutError("settlement read timed out") from exc
-    if time.monotonic() >= deadline:
-        raise TimeoutError("settlement arrived too late")
-    return result
-
-
-def _run_guarded(cmd, began, row, budget, arm=None):
-    """Guard the process group even if a settlement read stalls the caller."""
-    deadline = began + row["cap_sec"] - SHUTDOWN_MARGIN_SEC
-    lock = threading.Lock()
-    stopped = threading.Event()
-
-    def watchdog():
-        while True:
-            with lock:
-                if stopped.is_set():
-                    return
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    _kill_group(proc)
-                    stopped.set()
-                    return
-            stopped.wait(left)
-
-    guard = threading.Thread(target=watchdog, daemon=True)
+def _run_guarded(cmd, began, row):
+    """Use only the immutable admission cap. No sibling reads or refunds."""
+    child_deadline_sec = row["cap_sec"] - SHUTDOWN_MARGIN_SEC
+    deadline = began + child_deadline_sec
     if time.monotonic() >= deadline:
         raise TimeoutError("allocation exhausted before pool start")
-    proc = subprocess.Popen(cmd, start_new_session=True)
+    proc = subprocess.Popen([*cmd, "--pool", "--expected-ppid", str(os.getpid()),
+                             "--shard-began", str(began),
+                             "--child-deadline-sec", str(child_deadline_sec)],
+                            start_new_session=True)
     try:
-        guard.start()
-        while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError("worker allocation exhausted")
-            try:
-                status = proc.wait(timeout=left - 3 if left > 3 else left)
-            except subprocess.TimeoutExpired:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("worker allocation exhausted")
-                cap = _bounded_budget(budget, deadline)
-                with lock:
-                    if stopped.is_set() or time.monotonic() >= deadline:
-                        raise TimeoutError("settlement arrived too late")
-                    if cap > row["cap_sec"]:
-                        if arm is not None:
-                            arm(began, cap)
-                        row["cap_sec"] = cap
-                        deadline = began + cap - SHUTDOWN_MARGIN_SEC
-                continue
-            if time.monotonic() >= deadline:
-                raise TimeoutError("worker allocation exhausted")
-            if status:
-                raise RuntimeError("shard failed")
-            row["success"] = True
-            return
+        status = proc.wait(timeout=max(0., deadline - time.monotonic()))
+        if time.monotonic() >= deadline:
+            raise TimeoutError("worker allocation exhausted")
+        if status:
+            raise RuntimeError("shard failed")
+        row["success"] = True
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("worker allocation exhausted") from exc
     finally:
-        with lock:
-            if not row["success"] and not stopped.is_set():
-                _kill_group(proc)
-            stopped.set()
-        if guard.is_alive():
-            guard.join()
         if not row["success"]:
+            _kill_group(proc)
             proc.wait()
 
 
@@ -646,19 +678,27 @@ def _check_allocation(args):
     if node not in NODES or any(os.getenv(k) != "1" for k in THREADS):
         raise ValueError("requires a single-threaded pool node")
     coords = [args.start, args.end, args.workers]
-    if coords != [int(os.environ["SCHEDULEURM_CPU_" + key])
-                  for key in ("SHARD_START", "SHARD_END", "WORKERS")]:
-        raise ValueError("allocation mismatch")
     verify_release(args.release)
     plan = check_admission(args)
+    slots = scheduler_slots(args.stage, plan["n_target"], plan.get("max_workers"))
+    first, last, workers = [int(os.environ["SCHEDULEURM_CPU_" + key])
+                            for key in ("SHARD_START", "SHARD_END", "WORKERS")]
+    if (not 0 <= first < last <= slots or
+            coords != [first * plan["total"] // slots, last * plan["total"] // slots, workers]):
+        raise ValueError("allocation mismatch")
     if (not args.admission or coords not in plan["geometry"] or
-            args.allocation_plan != allocation_plan(plan["spent_sec"], plan["total"], plan["geometry"])):
+            args.allocation_plan != plan["allocations"]):
         raise ValueError("shard differs from approved allocation")
     return plan, node
 
 
 def shard(args, began):
     if args.pool:
+        _arm_child(args.expected_ppid, os.getpid(), args.shard_began, args.child_deadline_sec)
+        caps = {(a, b, w): cap for a, b, w, cap in args.allocation_plan}
+        cap = caps[args.start, args.end, args.workers]
+        if not 0 < args.child_deadline_sec <= cap - SHUTDOWN_MARGIN_SEC:
+            raise ValueError("invalid pool deadline")
         plan, _ = _check_allocation(args)
         run_pool(args, plan)
         return
@@ -687,7 +727,7 @@ def shard(args, began):
         _arm_parent_deadline(began, base_cap)
         signal.signal(signal.SIGTERM, terminate)
         row["cap_sec"] = base_cap
-        plan, row["node"] = _check_allocation(args)
+        _, row["node"] = _check_allocation(args)
         start = stage / f"start-{args.start}.json"
         save(start, row)
         _hold_until_exit(start)
@@ -700,19 +740,10 @@ def shard(args, began):
                   charged_sec=math.ceil(Fraction(wall) * max(1, args.workers or 1))))
         raise
 
-    def budget():
-        return worker_cap_sec(plan["spent_sec"], plan["total"], args.end - args.start,
-                              args.workers, completed(args.stage, plan, args.start))
-
     try:
-        cap = _bounded_budget(budget, began + base_cap - SHUTDOWN_MARGIN_SEC)
-        if cap > base_cap:
-            _arm_parent_deadline(began, cap)
-            row["cap_sec"] = cap
         for i in range(args.start, args.end):
             (stage / f"claim-{i}").mkdir()
-        cmd = [sys.executable, "-B", SCRIPT, *sys.argv[1:], "--pool"]
-        _run_guarded(cmd, began, row, budget, _arm_parent_deadline)
+        _run_guarded([sys.executable, "-B", SCRIPT, *sys.argv[1:]], began, row)
     finally:
         _publish_shard(stage / f"done-{args.start}.json", began, row, _arm_parent_deadline)
     if not row["success"]:
@@ -743,15 +774,20 @@ def main():
     parser.add_argument("--budget-hours", "--budget-ch", type=float, default=28.0)
     parser.add_argument("--n-target", type=int, choices=(32, 48), help="dry-run only")
     parser.add_argument("--spent-sec", type=float, help="dry-run only")
+    parser.add_argument("--max-pool-workers", type=int, choices=WORKER_CAP_LADDER,
+                        help="illustrative sealed worker ceiling for offline target stages")
     parser.add_argument("--geometry", type=json.loads,
                         help="JSON [[start,end,workers], ...] for a single-stage dry run")
     parser.add_argument("--observed-wall-sec", type=_parse_observations,
                         help='scheduler results by shard start for --finish, e.g. '
-                             '{"0":{"observed_wall_sec":123.5,"exit_code":0}}')
+                             '{"0":{"observed_wall_sec":123.5,"exit_code":0,"final":true}}')
     parser.add_argument("--allocation-plan", type=json.loads, help=argparse.SUPPRESS)
     for name in ("start", "end", "workers"):
         parser.add_argument("--" + name, type=int, help=argparse.SUPPRESS)
     parser.add_argument("--pool", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--expected-ppid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--shard-began", type=float, help=argparse.SUPPRESS)
+    parser.add_argument("--child-deadline-sec", type=float, help=argparse.SUPPRESS)
     parser.add_argument("--release", help=argparse.SUPPRESS)
     parser.add_argument("--admission", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -764,21 +800,23 @@ def main():
     if args.dry_run:
         targets = args.n_target or 48
         stages = [args.stage] if args.stage else list(stage_counts(targets))
-        allocations = None
+        caps = target_workers(targets, args.max_pool_workers or WORKER_CAP_LADDER[0])
+        planners, commands = {}, {}
         for stage in stages:
             total = stage_counts(targets)[stage]
-            if args.geometry is not None:
-                allocations = allocation_plan(args.spent_sec or 0, total, args.geometry)
-            else:
-                # Only an offline template. Formal submission requires a live partition.
-                worker_cap_sec(args.spent_sec or 0, total, total, 1)
+            slots = scheduler_slots(stage, targets, caps)
+            # One illustrative worker unless a scientific partition was supplied.
+            geometry = [[0, total, 1]] if args.geometry is None else args.geometry
+            allocations = allocation_plan(args.spent_sec or 0, total, geometry, stage=stage,
+                                          n_target=targets, max_workers=caps)
+            planners[stage] = cpu_plan_command(slots)
+            commands[stage] = batch_command(stage, targets, "RELEASE_SHA256",
+                                            "ADMISSION_SHA256", allocations, slots=slots)
         print(json.dumps(dict(dry_run=True, budget_core_hours=28.0,
               nodes=NODES, vram=0, n_target=targets, sync=sync_command("RELEASE_SHA256"),
-              planners={stage: cpu_plan_command(stage_counts(targets)[stage]) for stage in stages},
-              commands={stage: batch_command(stage, targets, "RELEASE_SHA256",
-                                             "ADMISSION_SHA256", allocations) for stage in stages}), indent=2))
+              max_workers=caps, planners=planners, commands=commands), indent=2))
         return
-    if args.n_target is not None or args.spent_sec is not None:
+    if any(v is not None for v in (args.n_target, args.spent_sec, args.max_pool_workers)):
         parser.error("formal telemetry and target count are read from sealed records")
     if not (args.stage or args.sync or args.verify):
         parser.error("specify one --stage")

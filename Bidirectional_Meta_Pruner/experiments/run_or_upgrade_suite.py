@@ -32,7 +32,11 @@ for _variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
 import highspy
 import numpy as np
 
-from experiments.or_upgrade_design import GRAPHS, SCIP_GRAPHS, STAGES, stage_items
+from experiments.or_upgrade_design import (
+    BUDGET_SEC as LIMIT_SEC, GRAPHS, SCIP_GRAPHS, SHUTDOWN_MARGIN_SEC, STAGES,
+    WORKER_CAP_LADDER, downstream_reserve_sec, stage_counts, stage_items,
+    target_workers, worker_cap_sec,
+)
 from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2
 from src.benchmarks import first_delivery_runner as fd
 from src.benchmarks import solver_backends as sb
@@ -45,8 +49,8 @@ PREFIXES = (58, 59, 60, 78, 79, 80, 98, 99)
 ARMS = ("Cold", "Retrieval", "WarmFullDomain", "CS-Warm-Fixed", "Grid",
         "Screened-Whole", "UB-CRC-Grid", "UB-CRC-Probed")
 PAIRED = ("Cold", "Retrieval", "Screened-Whole", "UB-CRC-Grid")
-LIMIT_SEC = 28 * 3600
 SMOKE_PYTHON = "/home/erzhu419/anaconda3/envs/p3-scip-py310/bin/python"
+SMOKE_SITE = Path(SMOKE_PYTHON).parents[1] / "lib/python3.10/site-packages"
 SMOKE_FILE = ROOT / "experiments/or_upgrade_micro_smoke_receipt.json"
 
 
@@ -301,7 +305,7 @@ def _audit_run(inst, run):
         # Replay the solver's deterministic precedence on a statistical tie.
         cert_type = None
         if fd.certified(u, lower, restricted=restricted, bound_scope=scope):
-            cert_type = "restricted_conformal" if restricted else "deterministic_global"
+            cert_type = "deterministic_restricted" if restricted else "deterministic_global"
         elif run["arm"] == "CS-Warm-Fixed":
             cert_type = fd.cs_warm_should_stop(u, lower, prediction, run["kappa"])
         crossed = cert_type is not None and t <= 30.
@@ -488,12 +492,34 @@ def _aggregate(root, n, micro):
                 graphs=graphs, scenarios=scenarios)
 
 
-def target_gate(spent_sec, projected_round_sec):
-    """Before targets, project all 10 HiGHS and 4 SCIP graph items together."""
-    if not (0 <= spent_sec <= LIMIT_SEC and 0 < projected_round_sec < math.inf):
+def target_gate(spent_sec, round_sec, max_pool_workers=96):
+    """Choose target count first, then the largest jointly admissible pool."""
+    if not (0 <= spent_sec <= LIMIT_SEC and 0 < round_sec < math.inf
+            and type(max_pool_workers) is int and max_pool_workers > 0):
         raise ValueError("invalid resource telemetry")
-    candidates = {str(n): spent_sec + 600 + 1.2 * projected_round_sec * n for n in (48, 32)}
-    return next((int(k) for k, s in candidates.items() if s <= LIMIT_SEC), 0), candidates
+    candidates = {str(n): spent_sec + 600 + 1.2 * n * round_sec for n in (48, 32)}
+    for n in (48, 32):
+        counts = stage_counts(n)
+        for width in WORKER_CAP_LADDER:
+            if width > max_pool_workers:
+                continue
+            caps = target_workers(n, width)
+            workers = sum(caps.values())
+            if (candidates[str(n)] + SHUTDOWN_MARGIN_SEC * workers > LIMIT_SEC
+                    or spent_sec + (SHUTDOWN_MARGIN_SEC + 1) * workers > LIMIT_SEC):
+                continue
+            spent = spent_sec
+            for stage, w in caps.items():
+                reserve = downstream_reserve_sec(stage, n, caps)
+                try:
+                    worker_cap_sec(spent, counts[stage], counts[stage], w,
+                                   reserve_sec=reserve, pool_workers=w)
+                except ValueError:
+                    break
+                spent += (SHUTDOWN_MARGIN_SEC + 1) * w
+            else:
+                return n, candidates, caps
+    return 0, candidates, {}
 
 
 def _project_round(cal, paired):
@@ -599,11 +625,14 @@ def finish_stage(root: Path, stage: str, spent_sec: float, *, micro=False):
         items[_key(g, i)] = info["digest"]
         telemetry[_key(g, i)] = digest(info)
         forecast += info.get("round_sec", 0.)
-    n, projection = prev["n_target"], {}
+    n, projection, max_workers = prev["n_target"], {}, None
     if stage == STAGES[3] and not micro:
-        n, projection = target_gate(spent_sec, forecast)
+        n, projection, max_workers = target_gate(spent_sec, forecast)
     seal = dict(stage=stage, micro=micro, n_target=n, parent=prev["sha256"], code=_code_hash(),
                 spent_sec=spent_sec, items=items, telemetry=telemetry, projected_sec=projection)
+    if max_workers is not None:
+        seal["max_workers"] = max_workers
+        seal["round_sec"] = forecast
     seal["sha256"] = digest(seal)
     _save(root / f"{stage}.json", _json(seal))
     return seal
@@ -641,11 +670,58 @@ def _smoke_stage(root, stage, start):
     return finish_stage(root, stage, max(prev["spent_sec"], time.monotonic() - start), micro=True)
 
 
+def _stage1_only_replay(root, family):
+    """Rebuild forecasts before the scratch tree contains any later data."""
+    allowed = {"before_cal", *STAGES[:2], *(f"{s}.json" for s in STAGES[:2])}
+    entries = {path.name for path in root.iterdir()}
+    if entries != allowed:
+        raise ValueError("Stage 1 replay requires an isolated training tree")
+    replay = replay_training(root, family)
+    saved = json.loads((root / "before_cal" / f"{family}.json").read_bytes())
+    if replay != saved or replay["preprobe"] is not None:
+        raise ValueError("training-only decision mismatch")
+    return dict(before_cal=replay["sha256"], selector=replay["schema"],
+                scenario_count=len(replay["choices"]), root_entries=sorted(entries),
+                later_stage_files=0, matches_saved=True)
+
+
+def _expense_reconciliation(graph):
+    """Audit the published economic totals against the selected arm's mean Y."""
+    rows = {}
+    for key, contract, n, owner in _settings():
+        bill = graph["economics"][key]
+        arm = bill["action"]
+        board = CONTRACTS[1] if arm in fd.CRC_ORDERS else CONTRACTS[0]
+        service = graph[board][arm]["service_sec"]
+        increments, setup = bill["setup_increments"], bill["setup_sec"]
+        setup_residual = sum(increments) - setup
+        total_residual = bill["policy_total"] - (service + setup / n)
+        if len(increments) != 4 or setup_residual != 0. or total_residual != 0.:
+            raise ValueError(f"expense reconciliation failed for {key}")
+        rows[key] = dict(contract=contract, N=n, ownership=owner, action=arm,
+                         setup_increments=increments, setup_sec=setup, service_sec=service,
+                         policy_total=bill["policy_total"], setup_residual=setup_residual,
+                         policy_total_residual=total_residual)
+    return rows
+
+
 def _trigger_control(root, backend="highs"):
     """Positive control only. Six rows force the actual CS threshold to zero."""
     from src.stalactite.mcnf_localization import extract_mcnf_predecision_features
     from dataclasses import asdict
 
+    # The two extra LSTM controls use fresh monitors in the training process.
+    # Load just the local SCIP binding here to avoid importing Torch twice.
+    version = None
+    if backend == "scip":
+        sys.path.append(str(SMOKE_SITE))
+        try:
+            import pyscipopt
+        finally:
+            sys.path.pop()
+        version = pyscipopt.__version__
+        if version != "6.2.1":
+            raise ImportError("SCIP callback control requires PySCIPOpt 6.2.1")
     model = _load(root, STAGES[1], GRAPHS[0])["model"]["cs"]
     inst = _instance(GRAPHS[0], "target", 0, True)
     started = time.monotonic()
@@ -660,7 +736,8 @@ def _trigger_control(root, backend="highs"):
             and 0 <= r.pred_gap_at_issue < 1 and not fd.certified(r.u_verified, r.l_verified)
             and sb.verify_mcnf_primal_solution(inst, r.col_values)["cost"] == r.u_verified):
         raise RuntimeError("live CS control failed")
-    return dict(kappa=1., hint="all-open", seed=inst.seed, ticks=len(monitor.ticks),
+    return dict(formal=False, kappa=1., hint="all-open", seed=inst.seed, ticks=len(monitor.ticks),
+                highs_version=highspy.Highs().version(), pyscipopt_version=version,
                 status=result.status, receipt=_compact(asdict(r)), crossing_history=result.crossing_history)
 
 
@@ -672,6 +749,80 @@ def _compact(receipt):
                 columns_f64le_zlib_base64=base64.b64encode(zlib.compress(raw)).decode("ascii"))
 
 
+def _mask_string(lb, ub):
+    return "".join("." if l != u else str(int(l)) for l, u in zip(lb, ub))
+
+
+def _restricted_delivery(inst, run):
+    _audit_run(inst, run)
+    receipt = run["first_delivery"]
+    if not (receipt["issued"] and receipt["primal_verified"]
+            and receipt["bound_scope"] == "restricted_domain"
+            and receipt["cert_type"] == "deterministic_restricted"
+            and receipt["l_source"] == "native_restricted_dual"):
+        raise RuntimeError("missing verified restricted-domain control")
+    entry = dict(receipt=_compact(receipt), crossing_history=run["crossing_history"],
+                 highs_version=highspy.Highs().version())
+    if run["backend"] == "scip":
+        import pyscipopt
+        if run["scip_binding"] != "pyscipopt" or pyscipopt.__version__ != "6.2.1":
+            raise RuntimeError("restricted control requires PySCIPOpt 6.2.1")
+        entry["pyscipopt_version"] = pyscipopt.__version__
+    return entry
+
+
+def _restricted_control(root):
+    """Exercise h=1 by cycling the six genuine calibration rows to 19 slots.
+
+    This repeated archive tests wiring only. Keep it out of all seven stages.
+    As in training CV, charge each slot but solve identical probe requests once.
+    """
+    family = GRAPHS[0]
+    rows = [_recover(_load(root, STAGES[2], family, i), family, "cal", i, True)
+            for i in range(6)]
+    archive = [rows[i % len(rows)] for i in range(19)]
+    cache = {}
+
+    def buy(i, j):
+        row = archive[i]
+        key = row["seed"], j
+        if key not in cache:
+            cache[key] = fd.probe_row(row, j)
+        return cache[key]
+
+    plan = fd.calibrate(archive, "UB-CRC-Probed", buy)
+    cutoff = plan["cutoff_idx"]
+    if not cache or plan["contradicted"] or not 0 < cutoff < len(fd.OPTSET_GAMMA_GRID) - 1:
+        raise RuntimeError("missing positive-threshold probe control")
+    probes = []
+    for (seed, j), reply in cache.items():
+        slots = [t["i"] for t in plan["trace"] if archive[t["i"]]["seed"] == seed
+                 and t["grid_idx"] == j]
+        row = archive[slots[0]]
+        lb, ub, fixed = fd._mask(row["p_arc"], j)
+        if not (fixed and reply["primal_verified"] and 0 <= reply["elapsed_sec"] <= 1.):
+            raise RuntimeError("missing on-time restricted calibration witness")
+        probes.append(dict(seed=seed, charged_slots=slots, mask=_mask_string(lb, ub),
+                           l_ref=row["l_ref"], audit=_compact(reply["audit"]),
+                           **{k: v for k, v in reply.items() if k != "audit"}))
+
+    inst = _instance(family, "target", 0, True)
+    bundle = _load(root, STAGES[1], family)["model"]
+    run = fd.online_run(inst, plan["order"], bundle, inst.seed, cutoff)
+    highs = _restricted_delivery(inst, run)
+    shared = run["shared_input"]
+    _save(root / "restricted-input.json", _json(shared))
+    mask = _mask_string(shared["lb"], shared["ub"])
+    fields = ("seed", "instance_id", "instance_sha256", "l_ref", "u_ref", "ref_valid", "idx_wit")
+    return dict(formal=False, seed=inst.seed, arm=plan["order"], cutoff_idx=cutoff,
+                gamma=fd.OPTSET_GAMMA_GRID[cutoff], mask=mask, n_fixed=len(mask) - mask.count("."),
+                n_cal=plan["n_cal"], h=(plan["n_cal"] + 1) // 20, distinct_cal_rows=len(rows),
+                calibration_rows=[dict({k: r[k] for k in fields}, p_arc=r["p_arc"].tolist()) for r in rows],
+                cyclic_archive_seeds=[r["seed"] for r in archive], probe_limit_sec=1.,
+                charged_probe_count=plan["probe_count"], charged_probe_wall_sec=plan["probe_wall_sec"],
+                probes=probes, highs=highs)
+
+
 def _smoke_receipts(root):
     result = {}
     for stage in STAGES[4:6]:
@@ -681,7 +832,7 @@ def _smoke_receipts(root):
             info = json.loads(_path(root, stage, GRAPHS[0], i).with_suffix(".json").read_bytes())
             for a, run in item["runs"].items():
                 shared = run["shared_input"]
-                mask = "".join("." if l != u else str(int(l)) for l, u in zip(shared["lb"], shared["ub"]))
+                mask = _mask_string(shared["lb"], shared["ub"])
                 entries.append(dict(seed=item["seed"], arm=a, receipt=_compact(run["first_delivery"]),
                                     crossing_history=run["crossing_history"],
                                     mask=mask, warm_start_lp_obj=run["warm_start_lp_obj"],
@@ -705,22 +856,26 @@ def micro_smoke():
     verify_raw_manifest()
     with tempfile.TemporaryDirectory(prefix="bmp-or-micro-") as directory:
         root = Path(directory)
-        for stage in STAGES[:4]:
+        for stage in STAGES[:2]:
+            _smoke_stage(root, stage, start)
+        isolated = _stage1_only_replay(root, g)
+        for stage in STAGES[2:4]:
             _smoke_stage(root, stage, start)
         before = replay_selector(root, g)
         train = replay_training(root, g)
-        if (before["before_cal"] != train["sha256"]
+        if (before["before_cal"] != train["sha256"] or isolated["before_cal"] != train["sha256"]
                 or any((root / stage).exists() for stage in STAGES[4:])):
             raise ValueError("selector was not sealed before target creation")
         _smoke_stage(root, STAGES[4], start)
-        # Prioritize the environment's own HiGHS while retaining user-site
-        # torch for the additional SCIP LSTM control in this smoke only.
-        site = Path(SMOKE_PYTHON).parents[1] / "lib/python3.10/site-packages"
-        env = dict(os.environ, PYTHONPATH=str(site))
-        env.pop("PYTHONNOUSERSITE", None)
+        restricted = _restricted_control(root)
+        # Stage 4 and the paired restricted solve use p3's own LP and MIP bindings.
+        env = dict(os.environ, PYTHONPATH=str(SMOKE_SITE), PYTHONNOUSERSITE="1")
         subprocess.run([SMOKE_PYTHON, "-B", str(Path(__file__).resolve()), "_smoke-scip",
                         "--root", str(root), "--started", str(start)], check=True, env=env,
                        timeout=max(.01, 60 - (time.monotonic() - start)))
+        restricted["scip"] = json.loads((root / "restricted-scip.json").read_bytes())
+        if restricted["scip"]["receipt"]["mask_sha256"] != restricted["highs"]["receipt"]["mask_sha256"]:
+            raise ValueError("control mask mismatch")
         _smoke_stage(root, "aggregate", start)
         after = replay_selector(root, g)
         if before != after or replay_training(root, g) != train:
@@ -731,9 +886,12 @@ def micro_smoke():
         summary = dict(formal=False, family=g, seed_base=999000, n_trn=12, n_cal=6, n_target=4,
                        code_hash=_code_hash(), v2_selector_active=train["schema"] == "ExAntePolicySelectorV2",
                        folds=3, selector_before_targets=before, selector_after_targets=after,
+                       stage1_only_replay=isolated,
+                       expense_reconciliation_24=_expense_reconciliation(report["graphs"][g]),
                        selector_invariant=True, cv=train["train"]["cv"], cs_kappa=cal["kappa"],
                        cs_control=_trigger_control(root), backends=_smoke_receipts(root),
-                       scip_cs_control=json.loads((root / "scip-control.json").read_bytes()),
+                       restricted_domain_control=restricted,
+                       scip_cs_control=_trigger_control(root, "scip"),
                        calibration=report["graphs"][g]["calibration"],
                        stage_summaries=seals, stage_sha256={s: seal["sha256"] for s, seal in seals.items()})
     summary["wall_sec"] = time.monotonic() - start
@@ -762,7 +920,10 @@ def main():
         parser.error("--root is required")
     if args.stage == "_smoke-scip":
         _smoke_stage(args.root, STAGES[5], args.started)
-        _save(args.root / "scip-control.json", _json(_trigger_control(args.root, "scip")))
+        shared = json.loads((args.root / "restricted-input.json").read_bytes())
+        inst = _instance(GRAPHS[0], "target", 0, True)
+        run = fd.online_run(inst, shared["arm"], None, inst.seed, shared_input=shared)
+        _save(args.root / "restricted-scip.json", _json(_restricted_delivery(inst, run)))
         return
     if not args.family and args.stage != "aggregate":
         parser.error("--family is required")

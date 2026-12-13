@@ -75,7 +75,7 @@ def grade_run(run, reference):
         lower = receipt["l_verified"]
         reason = receipt["cert_type"]
         stat = reason == "conformal_early_stop"
-        deterministic = "restricted_conformal" if restricted else "deterministic_global"
+        deterministic = "deterministic_restricted" if restricted else "deterministic_global"
         if not (receipt["primal_verified"] and 0 <= receipt["issue_time_sec"] <= 30
                 and receipt["l_source"] in BOUND_SOURCES.get(scope, ()) and valid_pair(u, lower)
                 and (receipt["l_source"] != "initial_full_lp" or lower == receipt.get("initial_full_lp_bound"))
@@ -388,6 +388,9 @@ def calibrate(rows, order, probe=None):
     binary acquisition but remain useful to the separate CRC envelope.
     probe(i, j) buys a verified reply on row i at mask j. Every call is
     charged even if served from an identical frozen reply in a bootstrap.
+    Theorem B compares DeferDF costs only on collapse paths under its
+    fixed-reply search model. The second phase can cost more than Whole
+    on a non-collapse path, and live clocks need not price steps equally.
     """
     start = time.perf_counter()
     n, full = len(rows), len(OPTSET_GAMMA_GRID) - 1

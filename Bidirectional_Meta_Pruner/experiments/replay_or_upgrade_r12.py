@@ -395,10 +395,11 @@ def sioux_crc(s: dict, severity: Fraction) -> dict:
                 optimistic_risk_before_full=float(best["emp_risk_upper_curve"][-2]))
 
 
-def tail_matched_r12(b: dict) -> dict:
+def tail_matched_r12(b: dict, expected_loss_blocks: list[dict]) -> dict:
     """Witness-only stress test, with the same evidence for direct binary calibration."""
     n, margin = 60, Fraction(1, 100)
     alpha = upgrade.ub_crc_aligned_binary_alpha(n, margin_s=margin)
+    before = {r["block"]: r["idx_ub_crc_witness"] for r in expected_loss_blocks}
     records = []
     for cal, refs in calibration_blocks(b):
         indices = [upgrade.witness_grid_index_unconditional(r["p"], r["y_ref"]) for r in refs]
@@ -409,11 +410,26 @@ def tail_matched_r12(b: dict) -> dict:
         records.append(dict(block=cal["block"], idx_ub_crc_witness=matched["idx"],
                             idx_direct_binary_at_r_cut_plus_s=binary["idx"],
                             risk_at_12=float(matched["emp_risk_upper_curve"][12])))
+    changes = {f"B{r['block']}": f"{before[r['block']]} -> {r['idx_ub_crc_witness']}"
+               for r in records if before[r["block"]] != r["idx_ub_crc_witness"]}
     return dict(n_cal=n, alpha=float(alpha), alpha_exact=str(alpha), margin_s=float(margin),
-                m_sev=float(upgrade.M_SEV_EXACT), blocks=records,
+                m_sev=float(upgrade.M_SEV_EXACT),
+                witness_index_changes_from_alpha_0_05=changes, blocks=records,
                 note="At s=1%, a 2% binary delivery guarantee also requires a zero restricted "
-                     "gap. This is a calibration sensitivity analysis. The smaller B5/B6 "
-                     "witness cutoffs at alpha=5% depend on the expected-loss contract.")
+                     "gap. The changes compare UB-CRC witness indices at alpha=5% with "
+                     "the tail-matched alpha on the same archive and severity scale.")
+
+
+def sharp_tail_events(n_cal: int) -> list[dict]:
+    events = []
+    for pct in (1, 5, 10):
+        row = upgrade.ub_crc_sharp_tail_metadata(n_cal, Fraction(pct, 100))
+        events.append(dict(excess_above_rcut=float(row["excess_above_rcut"]),
+                           restricted_opt_gap_threshold=float(row["restricted_opt_gap_threshold"]),
+                           online_delivery_gap_threshold=float(row["online_delivery_gap_threshold"]),
+                           sharp_tail_bound=upgrade._round_unit_up(row["sharp_tail_bound"]),
+                           exact={key: str(value) for key, value in row.items()}))
+    return events
 
 
 def crc_audit(b: dict, s: dict) -> dict:
@@ -437,18 +453,23 @@ def crc_audit(b: dict, s: dict) -> dict:
             for gap in ("0.02", "0.06", "0.11")} for n in (59, 99)}
 
     return dict(alpha=float(upgrade.ALPHA_EXACT), r_cut=float(upgrade.R_CUT_EXACT), severity=cases,
+                sharp_tail_events={str(n): sharp_tail_events(n) for n in (59, 99)},
                 sharp_tail_bounds=tails(Fraction(0)),
                 sharp_tail_bounds_total_gap=tails(upgrade.R_CUT_EXACT),
-                tail_matched_r12=tail_matched_r12(b),
+                tail_matched_r12=tail_matched_r12(b, cases["0.10"]["blocks"]),
                 archived_delivery={a: archived_delivery(b["targets"], a) for a in ARMS},
                 n_target_invalid_brackets=sum(not r["ref_valid"] for r in b["targets"]),
                 sioux_falls=dict(n=len(gaps), n_wide=len(wide), median_gap=float(median(gaps)),
                                  wide_range=[float(min(wide)), float(max(wide))]),
                 conventions=[
-                    "sharp_tail_bounds uses strict excess tau over 1+r_cut. "
-                    "sharp_tail_bounds_total_gap uses total relative gap r_cut+tau. "
-                    "Both use alpha=1/20 and m_sev=1/10. The expected-loss contract "
-                    "alone gives no 2% binary delivery guarantee.",
+                    "sharp_tail_events pairs z*_R/z* > 1.01+s with the subset "
+                    "{issued, U/z* > 1.02+(102/101)s}. Thresholds are strict ratios. "
+                    "Exact fractions govern the events. Displayed bounds round upward. "
+                    "At n=59, s=0.01 the 1/3 bound covers delivery gaps above ~3.0099%. "
+                    "The expected-loss contract alone gives no 2% binary delivery guarantee.",
+                    "Both legacy tables describe the restricted optimum at alpha=1/20 and "
+                    "m_sev=1/10. sharp_tail_bounds uses excess s above 1+r_cut. "
+                    "sharp_tail_bounds_total_gap uses the restricted relative gap r_cut+s.",
                     "Null gamma is the unrestricted domain. Probed pools both recorded "
                     "R12 streams with audited u_best. This retrospective evidence pool "
                     "does not represent an independently purchased probing policy.",

@@ -24,7 +24,7 @@ from src.stalactite.or_upgrade import (
     TOL_EXACT, ExAnteContextV2, ExAntePolicySelectorV2, _exact_fraction, bernoulli_kl,
     collapse_cliff_kl_upper_bound, deferred_hit_df_replay, is_restricted_gap_certified,
     optimal_multilevel_calibration_size, ub_crc_aligned_binary_alpha,
-    ub_crc_online_delivery_loss, ub_crc_sharp_tail_bound,
+    ub_crc_online_delivery_loss, ub_crc_sharp_tail_bound, ub_crc_sharp_tail_metadata,
     ExAnteContext, ExAntePolicySelector, calibrate_ub_crc, classify_collapse_regime,
     collapse_cliff_probability, compute_safe_cs_warm_score, compute_ub_crc_loss_curve,
     conformal_rank, cs_warm_should_stop, is_relative_gap_certified,
@@ -101,6 +101,18 @@ class CollapseCliff(unittest.TestCase):
         for bad in ([], [.3, .9], [.8, .1, 1.], [-.1, 1.]):
             with self.assertRaises(ValueError):
                 optimal_multilevel_calibration_size(10, DELTA_EXACT, bad, [1]*len(bad), 0, 2)
+
+    def test_nonmonotone_prices_can_beat_both_jump_edges(self):
+        # With prices (1,0,1), service costs one unless the order statistic
+        # lands in the middle level. h jumps from 1 to 2 at n=39.
+        a, b = Fraction(97, 100), Fraction(99, 100)
+        costs = {n: 1 + a**n - b**n for n in range(19, 39)}
+        costs[39] = 1 + a**38 * (39 - 38*a) - b**38 * (39 - 38*b)
+        self.assertTrue(all(costs[38] < costs[n] for n in costs if n != 38))
+        result = optimal_multilevel_calibration_size(
+            1, DELTA_EXACT, (a, b, 1), (1, 0, 1), 0, 2, 19, 39)
+        self.assertEqual(result["recommended_n_cal"], 38)
+        self.assertEqual(result["min_expected_loss_sec"], float(costs[38]))
 
     def test_brute_force_every_failure_pattern(self):
         self.assertEqual(conformal_rank(60, .05), 58)
@@ -351,6 +363,22 @@ class ScreeningAndAcquisition(unittest.TestCase):
         self.assertEqual((replay["cutoff_idx"], replay["probe_count"], replay["wall_sec"]),
                          (15, 1, 1.))
         self.assertEqual(replay["lo"], [15] * 59)
+
+    def test_noncollapse_reordering_can_cost_more_than_whole_and_partial(self):
+        from src.benchmarks import first_delivery_runner as runner
+
+        rows = [dict(instance_id=i, ref_valid=True, idx_wit=15, l_ref=100, u_ref=100)
+                for i in range(59)]
+
+        def buy(i, j):
+            return dict(instance_id=i, grid_idx=j, mask_sha256="a"*64, wall_sec=1.,
+                        u_best=100 if i < 57 else None, primal_verified=i < 57, overdue=False)
+
+        for order, count in (("Whole", 228), ("Partial", 230), ("DeferDF", 236)):
+            with self.subTest(order=order):
+                result = runner.calibrate(rows, order, buy)
+                self.assertEqual((result["k"], result["cutoff_idx"]), (57, 0))
+                self.assertEqual((result["probe_count"], result["probe_wall_sec"]), (count, count))
 
     def test_exact_deferred_dominance_with_both_whole_price_models(self):
         rows = [dict(ref_valid=True, verified_1pct=False, idx_wit=7, l_ref=100, u_ref=102)] * 4
@@ -742,6 +770,22 @@ class UpperBoundCRC(unittest.TestCase):
         self.assertEqual(ub_crc_online_delivery_loss(103, 100, True, m_sev=0), 1.)
         self.assertEqual(ub_crc_online_delivery_loss(200, 100, True), 1.)
 
+    def test_sharp_tail_issued_delivery_ratio_at_strict_boundary(self):
+        for pct, denominator in ((1, 3), (5, 15), (10, 20)):
+            s = Fraction(pct, 100)
+            event = ub_crc_sharp_tail_metadata(59, s)
+            self.assertEqual(event["excess_above_rcut"], s)
+            self.assertEqual(event["sharp_tail_bound"], Fraction(1, denominator))
+            restricted = event["restricted_opt_gap_threshold"]
+            online = event["online_delivery_gap_threshold"]
+            self.assertEqual(restricted, Fraction(101, 100) + s)
+            self.assertEqual(online, Fraction(102, 100) + Fraction(102, 101) * s)
+            self.assertEqual(online, Fraction(102, 101) * restricted)
+            self.assertTrue(is_restricted_gap_certified(online, restricted))
+            self.assertFalse(is_restricted_gap_certified(online + Fraction(1, 10**30), restricted))
+        with self.assertRaises(ValueError):
+            ub_crc_sharp_tail_metadata(59, 0)
+
     def test_sharp_tail_and_binary_alignment(self):
         # The audit script uses b=.1 and .5 (1% and 5% excess), hence
         # 2% and 6% *total* gaps after adding the 1% retention allowance.
@@ -1053,10 +1097,21 @@ class FrozenSummary(unittest.TestCase):
         self.assertEqual(Fraction(matched["alpha_exact"]), Fraction(13, 610))
         for i, risk in ((5, .02195427790333582), (6, .028847568414938025)):
             row = matched["blocks"][i]
+            self.assertEqual(crc["severity"]["0.10"]["blocks"][i]["idx_ub_crc_witness"], 12)
             self.assertEqual(row["idx_ub_crc_witness"], 15)
+            self.assertEqual(matched["witness_index_changes_from_alpha_0_05"][f"B{i}"], "12 -> 15")
             self.assertAlmostEqual(row["risk_at_12"], risk)
             self.assertGreater(row["risk_at_12"], matched["alpha"])
         for n in ("59", "99"):
+            for pct, event in zip((1, 5, 10), crc["sharp_tail_events"][n], strict=True):
+                expected = ub_crc_sharp_tail_metadata(int(n), Fraction(pct, 100))
+                self.assertEqual({k: Fraction(v) for k, v in event["exact"].items()}, expected)
+                for key, ratio in expected.items():
+                    if key == "sharp_tail_bound":
+                        self.assertLessEqual(ratio, Fraction(event[key]))
+                        self.assertLess(Fraction(math.nextafter(event[key], 0.)), ratio)
+                    else:
+                        self.assertEqual(event[key], float(ratio))
             for table, offset in (("sharp_tail_bounds", 0),
                                   ("sharp_tail_bounds_total_gap", R_CUT_EXACT)):
                 for gap in ("0.02", "0.06", "0.11"):

@@ -3,6 +3,12 @@
 All indices are zero based except the conformal rank k. A pinned upper index
 is conservative even if a better primal solution exists. No search failure is
 interpreted as mathematical exclusion.
+
+Theorems C and D require conditional exchangeability of the entire true
+loss curve across calibration and test tasks given the training history.
+For a fixed sample size, predictor, nested grid and contract, every candidate
+must pathwise dominate a common benchmark by returning at least the ideal
+rank cutoff for binary risk or the ideal CRC column for expected loss.
 """
 from __future__ import annotations
 
@@ -212,6 +218,11 @@ def optimal_multilevel_calibration_size(
     On adding a row, k either stays fixed (gain successes at the boundary)
     or increases by one (lose failures there). The full domain also receives
     the forced fallback at k=n+1. Integer weights keep even cost ties exact.
+
+    Between jumps of floor((n+1)delta) the cutoff is stochastically
+    nondecreasing. With service costs nondecreasing in cutoff index, at
+    least one minimizer lies among skip, n_min and jump edges. Nonmonotone
+    costs can favor an interior point strictly. Enumeration remains exact.
     """
     _integer(horizon_N)
     _integer(n_min)
@@ -379,6 +390,13 @@ def defer_df(lo: list[int], hi: list[int], k: int, full_idx: int,
     pauses the row. Then sort once by the updated upper endpoints (descending,
     archive order on ties) and resume those intervals depth-first. Test rank
     resolution after every reply, including midway through a cached row.
+
+    Theorem B's pathwise weak dominance over Whole and Partial applies only
+    on collapse paths (f >= r failures) in its common-depth first-hit search
+    model with shared tie order, fixed common replies, equal nonnegative
+    prices for corresponding steps and free cache restoration. For f < r
+    reordering can cost extra. With n=59, k=57, F=15 and only the last two
+    rows missing every probe, f=2 < 3 and DeferDF can buy 236 vs Whole's 228.
     """
     n = len(lo)
     if len(hi) != n or not n or not 1 <= k <= n + 1:
@@ -668,7 +686,11 @@ def ub_crc_markov_tail_bound(alpha: Scalar = ALPHA_EXACT, m_sev: Scalar = M_SEV_
 def ub_crc_sharp_tail_bound(n_cal: int, alpha: Scalar = ALPHA_EXACT,
                             m_sev: Scalar = M_SEV_EXACT,
                             excess_tau: Scalar = R_TARGET_EXACT) -> Fraction:
-    """Sharp exchangeable bound for *strictly* exceeding the excess margin.
+    """Sharp bound for z*_R / z* > 1.01 + s, with s = excess_tau.
+
+    Under Theorem C, issued U <= (102/101) L_R <= (102/101) z*_R
+    implies the same bound on {issued, U / z* > 1.02 + (102/101) s}.
+    For n=59 and s=0.01 the default 1/3 bounds issued gaps above ~3.0099%.
 
     A passing column has calibration loss <= a-1. Each bad row contributes
     strictly more than b below saturation and exactly one above it. Allow
@@ -687,6 +709,15 @@ def ub_crc_sharp_tail_bound(n_cal: int, alpha: Scalar = ALPHA_EXACT,
         return Fraction(math.floor(a), total)
     b = tau / scale
     return Fraction(min(total, max(1, math.ceil((a - 1) / b))), total)
+
+
+def ub_crc_sharp_tail_metadata(n_cal: int, excess_above_rcut: Scalar) -> dict[str, Fraction]:
+    """Exact strict ratio thresholds and bound for the registered UB-CRC contract."""
+    s = _exact_fraction(excess_above_rcut)
+    return dict(excess_above_rcut=s,
+                restricted_opt_gap_threshold=1 + R_CUT_EXACT + s,
+                online_delivery_gap_threshold=1 + R_TARGET_EXACT + D_RESTRICTED_EXACT * s,
+                sharp_tail_bound=ub_crc_sharp_tail_bound(n_cal, excess_tau=s))
 
 
 def ub_crc_online_delivery_loss(u_cert: Scalar | None, z_ref_lower: Scalar | None,
@@ -1028,6 +1059,10 @@ def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: Scalar | None, u_re
                                eps: Scalar = R_TARGET_EXACT, tol: Scalar = TOL_EXACT,
                                *, time_limit_sec: float = 30.) -> float:
     """Conservative strict-crossing score for a best-so-far incumbent trace.
+
+    CS-Warm requires conditional exchangeability of the monitored paths
+    given training history, including machine load, solver randomness and
+    real clocks. Identical monitoring code alone cannot guarantee this.
 
     Deployment can cross only with ordered bounds and a finite nonnegative prediction.
     If a reference certifies the incumbent before any such dual, no unsafe

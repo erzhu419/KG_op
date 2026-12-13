@@ -426,7 +426,9 @@ class _Trace:
                      and (deterministic or statistical))
         self._log_crossing(elapsed, now, trigger, prediction, certified)
         if certified:
-            kind = "restricted_conformal" if self.restricted_domain else "deterministic_global"
+            # The solver certifies only the supplied domain. A calibration
+            # guarantee, if applicable, is a separate population statement.
+            kind = "deterministic_restricted" if self.restricted_domain else "deterministic_global"
             self.first_delivery = replace(
                 self.first_delivery, issued=True, issue_time_sec=now,
                 cert_type=kind if deterministic else "conformal_early_stop",

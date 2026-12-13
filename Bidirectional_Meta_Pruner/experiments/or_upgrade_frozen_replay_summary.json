@@ -3068,6 +3068,84 @@
         "n_rescued_probed": 2
       }
     },
+    "sharp_tail_events": {
+      "59": [
+        {
+          "excess_above_rcut": 0.01,
+          "restricted_opt_gap_threshold": 1.02,
+          "online_delivery_gap_threshold": 1.0300990099009901,
+          "sharp_tail_bound": 0.33333333333333337,
+          "exact": {
+            "excess_above_rcut": "1/100",
+            "restricted_opt_gap_threshold": "51/50",
+            "online_delivery_gap_threshold": "2601/2525",
+            "sharp_tail_bound": "1/3"
+          }
+        },
+        {
+          "excess_above_rcut": 0.05,
+          "restricted_opt_gap_threshold": 1.06,
+          "online_delivery_gap_threshold": 1.0704950495049506,
+          "sharp_tail_bound": 0.06666666666666668,
+          "exact": {
+            "excess_above_rcut": "1/20",
+            "restricted_opt_gap_threshold": "53/50",
+            "online_delivery_gap_threshold": "2703/2525",
+            "sharp_tail_bound": "1/15"
+          }
+        },
+        {
+          "excess_above_rcut": 0.1,
+          "restricted_opt_gap_threshold": 1.11,
+          "online_delivery_gap_threshold": 1.120990099009901,
+          "sharp_tail_bound": 0.05,
+          "exact": {
+            "excess_above_rcut": "1/10",
+            "restricted_opt_gap_threshold": "111/100",
+            "online_delivery_gap_threshold": "5661/5050",
+            "sharp_tail_bound": "1/20"
+          }
+        }
+      ],
+      "99": [
+        {
+          "excess_above_rcut": 0.01,
+          "restricted_opt_gap_threshold": 1.02,
+          "online_delivery_gap_threshold": 1.0300990099009901,
+          "sharp_tail_bound": 0.4,
+          "exact": {
+            "excess_above_rcut": "1/100",
+            "restricted_opt_gap_threshold": "51/50",
+            "online_delivery_gap_threshold": "2601/2525",
+            "sharp_tail_bound": "2/5"
+          }
+        },
+        {
+          "excess_above_rcut": 0.05,
+          "restricted_opt_gap_threshold": 1.06,
+          "online_delivery_gap_threshold": 1.0704950495049506,
+          "sharp_tail_bound": 0.08,
+          "exact": {
+            "excess_above_rcut": "1/20",
+            "restricted_opt_gap_threshold": "53/50",
+            "online_delivery_gap_threshold": "2703/2525",
+            "sharp_tail_bound": "2/25"
+          }
+        },
+        {
+          "excess_above_rcut": 0.1,
+          "restricted_opt_gap_threshold": 1.11,
+          "online_delivery_gap_threshold": 1.120990099009901,
+          "sharp_tail_bound": 0.05,
+          "exact": {
+            "excess_above_rcut": "1/10",
+            "restricted_opt_gap_threshold": "111/100",
+            "online_delivery_gap_threshold": "5661/5050",
+            "sharp_tail_bound": "1/20"
+          }
+        }
+      ]
+    },
     "sharp_tail_bounds": {
       "59": {
         "0.02": "1/6",
@@ -3098,6 +3176,12 @@
       "alpha_exact": "13/610",
       "margin_s": 0.01,
       "m_sev": 0.1,
+      "witness_index_changes_from_alpha_0_05": {
+        "B1": "11 -> 15",
+        "B3": "12 -> 15",
+        "B5": "12 -> 15",
+        "B6": "12 -> 15"
+      },
       "blocks": [
         {
           "block": 0,
@@ -3148,7 +3232,7 @@
           "risk_at_12": 0.01639344262295082
         }
       ],
-      "note": "At s=1%, a 2% binary delivery guarantee also requires a zero restricted gap. This is a calibration sensitivity analysis. The smaller B5/B6 witness cutoffs at alpha=5% depend on the expected-loss contract."
+      "note": "At s=1%, a 2% binary delivery guarantee also requires a zero restricted gap. The changes compare UB-CRC witness indices at alpha=5% with the tail-matched alpha on the same archive and severity scale."
     },
     "archived_delivery": {
       "grid": {
@@ -3235,7 +3319,8 @@
       ]
     },
     "conventions": [
-      "sharp_tail_bounds uses strict excess tau over 1+r_cut. sharp_tail_bounds_total_gap uses total relative gap r_cut+tau. Both use alpha=1/20 and m_sev=1/10. The expected-loss contract alone gives no 2% binary delivery guarantee.",
+      "sharp_tail_events pairs z*_R/z* > 1.01+s with the subset {issued, U/z* > 1.02+(102/101)s}. Thresholds are strict ratios. Exact fractions govern the events. Displayed bounds round upward. At n=59, s=0.01 the 1/3 bound covers delivery gaps above ~3.0099%. The expected-loss contract alone gives no 2% binary delivery guarantee.",
+      "Both legacy tables describe the restricted optimum at alpha=1/20 and m_sev=1/10. sharp_tail_bounds uses excess s above 1+r_cut. sharp_tail_bounds_total_gap uses the restricted relative gap r_cut+s.",
       "Null gamma is the unrestricted domain. Probed pools both recorded R12 streams with audited u_best. This retrospective evidence pool does not represent an independently purchased probing policy.",
       "Expected fixing uses all 60 calibration probability vectors. Actual target masks exist only at recorded cutoffs. No target p is archived.",
       "Archived delivery scores historical binary arms only. Gaps compare to u_ref. Mean first-claim loss uses m_sev=1/10, zero when unissued and one for missing or inconsistent bounds on an issued claim.",
