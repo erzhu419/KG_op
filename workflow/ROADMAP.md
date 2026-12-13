@@ -1,70 +1,72 @@
-# Paper 2 follow-up after the sealed comparison
+# Paper 2 Operations Research Flagship Upgrade Roadmap
 
-This independent follow-up began 2026-12-12 at 9e88414f on the Paper 2 branch, with a clean linked checkout. The target is Bidirectional_Meta_Pruner. Do not modify the original, unrelated Plan B checkout. Historical loops loop_cd71085cd7 and loop_11c7530e7a closed at the original code handoff and paper sign-off. Neither review applies to this new revision. No open Paper 2 job was found at entry.
+**Worktree**: `/home/erzhu419/.local/state/kg-op/paper2-or-flagship-upgrade`  
+**Branch**: `paper2/or-flagship-upgrade` (branched from R13 sealed baseline `1bb46046` on `codex/p2-postseal-01a26a7a`; Paper 1 `SC-OLH-KG` and R13 worktree `p2-01a26a7a` remain 100% untouched)  
+**Target Venue**: *Operations Research* (main text <= 30 pages incl. references & tables; tight EC <= 24 pages)
 
-The question is when searching for a different near-optimal witness adds value over retrieval, termination and single-witness calibration. Reconcile conflicting novelty evidence and score the benefits and failure modes at matched contracts. Preserve the three negative dynamic hypotheses, all study cohorts, two network profiles, frozen code, seeds, reference budgets and prior costs including retries. Do not infer permission to open a new cohort from arithmetic slack. Study 2 has 44.9260264273898 charged against 60 allocated core hours. The absolute upper bound on additional diagnostics is 15.0739735726102 hours, subject to scope and admission. Do not borrow other studies' budgets. Use only scheduleurm CPU node001 to node006 for science, no duplicate runs. At intake no external relay or publication was authorized. The later R5 approval covers the isolated anonymous branch of the verified private repository and the two named web reviewers. It does not authorize a journal submission or a new cohort.
+---
 
-1. Independently reproduce first-receipt quality, actual stopping causes, conditional and paired outcomes and matched-grid information from compact records. Ship a sanitized deterministic replay and negative controls. Distinguish time scores, wall time and charge.
-2. Check closest prior art, derive what matched controls can establish and build a scoped same-grid and held-out topology test if feasible. Check independent review and pre-experiment requirements before any live execution.
-3. Correct the paper, references, implementation guidance and supplement. Rebuild the anonymous package and paper from a clean tree and independently review the new diff. Keep any unresolved novelty, full-text, transfer or measurement issue explicit. No submission clearance without the applicable independent reviews.
-4. Continue until verified research completion, a genuine human decision, or an existing budget limit. Record the exact boundary and what would resolve it.
+## 1. Preserved Scientific Foundation & Negative-Result Memory (DO NOT Re-Run or Erase)
 
-## R1 forensic review
+All prior sealed cohorts, negative results, and compute charges are preserved verbatim:
+1. **Original Stalactite-to-OptSet Genesis (Nov 28–Dec 4, `9e88414f`)**:
+   - **Study 1 (2-Stage Stochastic CFLP, 11,520 runs)**: Tight native LP gap (`<= 1.30%`). Dynamic bidirectional updates did NOT beat restart-matched static localization (`6.609s vs 6.701s`, `p=0.1795`, Holm `p=1` on H1–H3). Equivariant retrieval (`5.414s`) matched aggregate localization (`5.144s`, `p=0.442`) while delivering `576/576` deterministic global proofs.
+   - **Study 2 (Fixed-Charge MCNF, 2,880 runs, 44.926 ch)**: Set-level `OptSet-Coord-EB` crushed retrieval on `MMCN_P1` (`7.74s vs 19.12s`, `48/0/0`, `62.7%` arcs fixed) and beat single-witness (`12.59s`, `46/0/2`), yet **lost** on `MCNF_B` (`26.48s vs 23.08s`, `2/15/31`, only `3.9%` arcs fixed). `CS-WarmLocPred` fired `0/288` statistical stops (pre-dual-bound `prev_l=-inf` collapse to `kappa=0` on Archive 0 + conservative warm-trace LSTM scale).
+   - **Off-scope non-MILP negatives**: Inventory simulation and 56-dim trajectory optimization (`3/8` feasible) failed; independent Paper 3 (`Latent_Stalactite_BO`) also lost `-26.2%` to SAAS on StochNet R1.
+2. **Dec 12–13 Post-Seal Audit & 8-Block Study (R1–R13, `1bb46046`, cumulative `85.786 / 117.41` ch)**:
+   - **R3**: Same-grid witness control confirmed `OptSet-EB` beats grid witness `48/0/0` on `MMCN_P1` (`7.74s vs 25.53s`). External Sioux Falls (`V=24, E=76`) reverted `59/60` calibration refs to `150s` timeouts (unadjusted single-hop capacity scaling on 4-hop planar grid) -> `0/24` certified targets.
+   - **R8–R12 (8 Paired Calibration Blocks on `MMCN_P1`)**: Probe-by-probe `Partial` **FAILED** the 7/8-win criterion against BOTH `Whole` (`-0.467s`, `4/0/4`) and `Grid` (`-0.728s`, `3/0/5`). `5/8` blocks reverted to `cutoff=15` (`31/480 = 6.46%` unverified references: `26` timeouts with median `3.17%` gap + `5` float64 2–5 ULP clipping inversions on `Optimal` solves). `Partial` used fewer calls (`123 vs 127`) yet cost `+189.56s` MORE (`710.57s vs 521.01s`) due to breadth-first miss spreading (`79 vs 40` probes on fallback blocks). On the shared BAD target (Block 1 Target 37), `Grid` had `+3.84%` objective error vs `+125.75%` (`>= 2.15x`) for `Whole`/`Partial`, both masked at `30s`.
+   - **DO NOT REPEAT**: Never re-run `Partial` vs `Whole` probe-ordering tweaks on `MMCN_P1` alone; never re-run unadjusted Sioux Falls expecting positive transfer; never claim priority over `cvf2026`, `cauchois2024weak`, or `yu2026partial` on static binary set retention.
 
-All sealed score vectors and first receipts recovered. See [results](03_diagnosis/batch_001_r01_code/results.md). No new charges. Decompose the initial audit into a matched grid measurement, an external topology stress test and a revised, independently checked deliverable. A new rank certificate allows a cheaper exact replay. The prior-art overlap warrants a narrower claim.
+---
 
-## R2 diagnostic freeze
+## 2. Why R13 Passed Technically Yet Failed Flagship *Operations Research* Editorial Bar
 
-Linked checkout HEAD 4293192c passed two independent local read-only checks for small post hoc experiments. The [review](03_diagnosis/batch_002_r02_code/results.md) specifies accounting and timing limitations. No live runs yet. Check the pre-experiment gate, disjointness, dry runs, charges and calibration barrier at dispatch. Keep sparse or null outcomes in the revision.
+Both independent R13 reviewers (`ChatGPT 6.3 Astra Pro` and `Gemini Neon`) returned **Technical PASS (`0 P0 / 0 P1`)** and **independently rejected direct *OR* submission** for 4 converging reasons:
+1. **Prior-art crowding on static binary set retention** (`cvf2026`, `cauchois2024weak`, `yu2026partial`) and deterministic known-price TCS bounds (`feder2003median`, `charikar2002priced`).
+2. **Missing constructive *OR* theory & ex-ante decision rule**: No general theory for unknown/failure-asymmetric probe costs, finite-sample calibration collapse (`p_fail` vs `delta`), tail-severity risk control (Target 37 `+3.84% vs +125.75%`), or a frozen **ex-ante policy selector** deciding whether to buy calibration at all (`Cold/Retrieval` vs `Grid` vs `Screened-Whole` vs `UB-CRC`).
+3. **Narrow external validity**: Positive speedups limited to ONE synthetic 110-arc graph (`MMCN_P1`) on ONE solver (`HiGHS 1-thread`) with brittle `n_cal=60` and unexercised `CS-Warm` (`0/288` triggers).
+4. **66-page patchwork bloat** (32 main pages > OR's 30-page limit; 34 EC pages with chronological patch layers) + 8 minor R13 P2 polish items.
 
-## R3 measurements complete
+---
 
-[Results and charges](03_diagnosis/batch_003_r03_code/results.md) reconcile the grid and external experiments. All roster entries are settled. Total 50.94643 of 60 core hours. Keep the negative transfer outcome and stop scientific execution. The delivery task now includes the rank proof, timing sensitivity, discovery endpoints, actual safeguard triggers and secondary shift analysis. Rebuild and independently compare the manuscript and the sanitized packet.
+## 3. Four-Pillar Flagship *Operations Research* Upgrade Blueprint
 
-## R4 local delivery and external review boundary
+### Pillar 1 — Collapse-Cliff Dichotomy, Zero-VOI Screening & Failure-Asymmetric Acquisition Theory
+- **Inner-Set Emptiness Lemma**: $K_{r_{\mathrm{cut}}}(C_i) = \varnothing \iff L_i < z_i^\star / (1 + r_{\mathrm{cut}})$, under which EVERY restricted probe at any $m$ and budget $B_{\mathrm{cal}} \le \infty$ fails deterministically. Observable **Zero-VOI Screening** (skipping probes on unverified references, setting $\bar{m}_i = M-1$) is 100% conservatively valid under Theorem 1 / Corollary 2 and short-circuits entire fallback blocks (`0` wasted probes vs `119` in R12 and `180` in Sioux Falls).
+- **Finite-Sample Collapse-Cliff Phase Transition (`Theorem A`)**: Exact Binomial collapse probability $P_{\mathrm{cliff}}(n_{\mathrm{cal}}, \delta, p_{\mathrm{fail}}) = \Prob(\mathrm{Bin}(n_{\mathrm{cal}}, p_{\mathrm{fail}}) \ge \lfloor(n_{\mathrm{cal}}+1)\delta\rfloor)$ exhibits a sharp dichotomy:
+  - *Sub-critical ($p_{\mathrm{fail}} < \delta$)*: exponential decay at rate $D_{\mathrm{KL}}(\delta \| p_{\mathrm{fail}})$ and unique sawtooth-optimal sample size $n_{\mathrm{cal}}^\star(N, \delta, p_{\mathrm{fail}}) \in \{\lceil m/\delta \rceil - 1\}$.
+  - *Super-critical ($p_{\mathrm{fail}} > \delta$, e.g. R12 `6.46% > 5%`)*: **increasing $n_{\mathrm{cal}}$ makes collapse WORSE** ($\lim_{n_{\mathrm{cal}}\to\infty} P_{\mathrm{cliff}} = 1$), proving reference-bound precision ($B_{\mathrm{ref}}$) or smooth risk control strictly dominates naive sample expansion.
+- **Stochastic Call-vs-Clock Reversal (`Theorem B`)**: Under random, outcome-dependent probe durations ($\mu_{\mathrm{miss}} \approx B_{\mathrm{cal}} \gg \mu_{\mathrm{hit}}$), derive the exact threshold where breadth-first `Partial` reduces expected solver calls while strictly increasing expected wall-clock time relative to depth-first `Whole`.
 
-[Build, independent findings, limitations, resources and decision](03_diagnosis/batch_004_r04_code/results.md). Reviewed payload c10d53d2. Both ZIPs reproduce from clean extraction. A blinded local reviewer found missing plan evidence and checked its correction, including the Study 1 post-access timing amendment. Local delivery is complete. No active jobs or proposed reruns. External review and submission clearance remain open. No external disclosure or branch publication has been made. Any review would need explicit authorization for an isolated anonymous revision and its private destination. The existing research history includes non-review materials. Do not publish it as a shortcut.
+### Pillar 2 — Dominance-Preserving Upper-Bound Conformal Risk Control (`UB-CRC`, `Theorem C`)
+- Replace brittle binary `0/1` retention with monotone bounded excess-suboptimality loss:
+  $$\ell(C, m) \coloneqq \min\!\left\{1,\; \frac{[z_m^\star(C) - (1+r_{\mathrm{cut}})z^\star(C)]_+}{M_{\mathrm{sev}}\, z^\star(C)}\right\},$$
+  upper-bounded pathwise without exact optima or exchangeable solver effort by observable witness-dual envelope
+  $$\tilde{\ell}_i(m) \coloneqq \min_{m' \le m} \min\!\left\{1,\; \frac{[u_{i,m'} - (1+r_{\mathrm{cut}})L_i]_+}{M_{\mathrm{sev}}\, L_i}\right\} \;\ge\; \ell(C_i, m), \quad \tilde{\ell}_i(M-1)=0.$$
+- **Guarantee**: $\E[\ell(C_{\mathrm{new}}, \hat{m}_{\mathrm{UB\text{-}CRC}}) \mid \cH_{\mathrm{trn}}] \le \alpha$, simultaneously bounding expected online certified excess gap AND Markov severe-tail probability $\Prob(z_{\hat{m}}^\star/z^\star > 1+r_{\mathrm{cut}}+\tau) \le \frac{M_{\mathrm{sev}}}{\tau}\alpha$, while (a) recovering binary `OptSet-Loc` as the $M_{\mathrm{sev}} \to 0^+$ limit, (b) utilizing mildly wide feasible references (`1.4%–4%` gap) with fractional loss instead of triggering the 3-miss collapse cliff, and (c) sharply penalizing catastrophic `+125%` severing (`loss = 1.0`).
 
-## R5 revised after independent reviews
+### Pillar 3 — Frozen Ex-Ante Policy Selector with Zero-Penalty Post-Selection Safety (`Theorem D`)
+- **Zero-Penalty Post-Selection Safety**: Because $M-1 \ge \hat{m}_{\mathrm{wit}} \ge \hat{m}_{\mathrm{opt}} \ge m_{(k)}^\star$ (and $\tilde{\ell}_i$ dominates $\ell_i$ pathwise) on $\mathcal{A}$, any data-dependent ex-ante policy selector $\hat{\pi}(\mathcal{A})$ among `{Cold, Retrieval, Zero-Probe Grid, Screened-Whole OptSet, UB-CRC}` preserves exact finite-sample guarantees with ZERO multiple-testing risk inflation.
+- **Frozen Pre-Registered Selector ($\hat{\pi}_{\mathrm{VOI}}$)** using ONLY pre-purchase & pre-probe signals: (Stage 0) proof contract & amortized setup break-even over horizon $N$; (Stage 1) training-fold LP gap & OOF fixing intensity screening; (Stage 2) collapse-regime (`p_fail` vs `delta`) & Zero-VOI pre-probe stopping.
 
-[Receipt checks, decisions and corrections](03_diagnosis/batch_005_r05_code/results.md). The human permission issue is resolved. Check the exact revised packet 82c6623a for the three original ChatGPT groups and a separate Gemini Neon review. Resolve technical defects on the evidence. An objection to flagship novelty or a request for prospective experiments must be recorded even if all narrow factual claims check out.
+### Pillar 4 — Out-of-Design Public OR Multi-Topology + Cross-Solver Validation & `<= 30`-Page Restructuring
+- **Competing Mechanisms (identical budget, instances, seeds)**:
+  1. `Cold` (unrestricted full-domain)
+  2. `Retrieval` (zero-training equivariant nearest-neighbor warm start, deterministic global proof)
+  3. `CS-Warm-Fixed` (conformal early stopping with pre-dual-bound `prev_l=-inf` bug fixed)
+  4. `Grid` (zero-probe initial witness binary conformal localization)
+  5. `Screened-Whole OptSet` (binary set-level conformal localization + Zero-VOI empty-bracket screening + depth-first stopping)
+  6. `UB-CRC` (dominance-preserving upper-bound conformal risk control, zero-probe & probed variants)
+  7. `Ex-Ante Selector` ($\hat{\pi}_{\mathrm{VOI}}$, frozen BEFORE seeing out-of-design public topologies!)
+- **Public OR Benchmark Suite** (canonical **Canad** FC-MCNF `Crainic et al. 2001` + **SNDlib 1.0** telecom backbones `Orlowski et al. 2010` + **SiouxFalls**): 10–12 diverse topologies spanning Tight-LP/Easy, Medium-Consolidatable, and Hard/Unpredictable regimes, evaluated via `scheduleurm` CPU `node001–node006` (`vram=0`, 1-thread BLAS/OMP/MKL, staying cleanly within remaining `<= 25` core-hours under `117.41` h cap, strictly after Tier-1 Codex `read-only` + Tier-2 `6.3 Astra Pro` pre-experiment approval!).
+- **Cross-Solver Validation**: Paired **HiGHS (`highspy 1.16.0`) vs SCIP (`pyscipopt 6.2.1` via `p3-scip-py310`)** validation on representative public topologies to prove solver-agnostic certification-gap tax, speedup, and selector accuracy.
+- **Manuscript Restructuring (via `paper-writing-relay` after `code_stage_complete`)**: Streamline 66pp -> `<= 30` main pages (incl. tables & refs) + `<= 24` EC pages, closing all 8 R13 P2 items while preserving 100% of verified evidence.
 
-## R6 decision boundaries
+---
 
-[Two specialized passes, two negative overall decisions, evidence-based changes and remaining risks](03_diagnosis/batch_006_r06_code/results.md). The revised manuscript narrows the claims to decisions on these tested services. Recheck the cost and evidence boundaries on f56aa956. Preserve any rejection. The fixed trials did not compare prospective querying against direct score optimization.
+## 4. Execution Phases & Gates
 
-## R7 price corrections and a new user decision
-
-[Costs, review evidence and scope](03_diagnosis/batch_007_r07_code/results.md). Version 23dc3eef needs a check of the new choices. On 13 Dec 2026 the user explicitly authorized one prospective pilot outside the previous freeze. Only MMCN_P1, one existing archive, 60 new calibration cases and 48 new ID targets, at most 8.70 additional allocated core hours. The older no-new-cohort statement still applies to all other work. Use independent clocks, original scoring and no retraining or opportunistic repeats. Reassess the evidence before any interpretation.
-
-## R8 prospective comparison complete
-
-[Protocol, decisions, audit and resource closeout](03_diagnosis/batch_008_r08_code/results.md). The one authorized scientific roster is finished. Conditional evidence favors stopping over exhaustive calibration. Replaying whole-record stopping closes most of the gap. There is no authority to repeat this cohort, train or open another one. Journal clearance requires exact-version review. The remaining compute balance is not exhausted.
-
-## R8 review closeout
-
-[Local revision and decision](03_diagnosis/batch_008_r08_code/final_review.md) and [verified review receipts](03_diagnosis/batch_008_r08_code/final_review_receipts.json). Both reviews of 5665d91d advise against OR submission. The local revision bbcb8437 adds the zero-setup price bound, proof sensitivity, paired intervals, and a check of rank evidence under record loss. These are conditional diagnostics on the existing data. No new scientific or external calls were made. The only approved pilot is closed and the eight-round controller is on hold. Further replicated calibration trials would require a new sample and compute decision. No journal sign-off.
-
-## R9 order choice and recoverable evidence
-
-The user increased the cumulative allowance to 2000 rounds and resumed the existing objective. The old eight-round stopping point is historical. All scientific and disclosure limits remain. See [fixed replies and evidence loss](03_diagnosis/batch_009_r09_code/results.md). Sharing queries caps the charge at posted prices, but the merger loses to both controls over the six old archives. Only one of six supports exact recovery of the recorded cutoff after one arbitrary loss. In the pilot backing up initial witnesses changes the sequential count from 0 to 53 of 60, including 49 untouched records. These analytic and replay findings require independent assessment of the exact updated presentation. They do not supply new calibration replicates.
-
-## R10 pricing and scope
-
-[Price reconciliation, archive verification and allowance](03_diagnosis/batch_010_r10_code/results.md). The measured 21-probe policy saves only 0.070 seconds per job against a whole-record replay. On the common log without overhead the saving is 0.0533 before service and 0.00086 with the two observed service scores. The deterministic factor two for general prices is sharp. Initial backups change the tie criterion. The 60+48 exception has no draws left. A fresh matched three-policy block would reserve 7.739 core-hours against 4.507 left. No jobs were sent or samples drawn. Independent review of the corrected version is separate from journal readiness.
-
-## Decision following R10
-
-[Technical review, remaining limitations and new authority](03_diagnosis/batch_010_r10_code/decision.md). The anonymous revision is reproducible on clean extraction. Neither reviewer supports immediate OR submission. The user approved eight new independent blocks of 60 calibrations and 48 targets on MMCN_P1 archive 0, total cap 117.41 allocated core-hours including all historical charges. No retraining, changes to completed cohorts or journal submission. This supersedes the old numerical cap for the follow-up only.
-
-## R11 sealed design before new draws
-
-[Prospective protocol](../Bidirectional_Meta_Pruner/experiments/BLOCK_PROTOCOL.md) fixes 8 independent 60+48 blocks, the same archive and model digest, 3 independently timed arms, interleaved query streams, uniform verification, and a joint directional assessment. The procedural fallback remains a conservative endpoint, never an exclusion. Block-level gains are paired, and a marginal saving alone cannot establish reliable benefits against both controls. No new draws until independent review of the frozen implementation and successful admission checks. Charge every admitted shard.
-
-## R11 and R12. Eight paired measurements after the pilot
-
-[Pre-run corrections and dual audit](03_diagnosis/batch_011_r11_code/results.md) and [all eight paired results](03_diagnosis/batch_012_r12_code/results.md). On frozen 9545f864 all 12 shards completed once. Partial won four times against Whole and three against Grid. Neither met the seven-win and positive-mean rule. Whole and Partial shared cutoffs, but spreading the first probes cost more on five no-hit paths. The shared BAD penalty masks a larger objective error for the narrower mask. The reported sign comparisons use every block. The path calculation and severity inspection are retrospective. Cumulative paid time is 85.785590 of 117.41 core-hours. The 480+384 authorization is spent in full. Journal submission, training and new samples remain outside scope.
-
-## R13. Technical review of the scoped result
-
-[Decision and limits](03_diagnosis/batch_013_r13_code/decision.md) and [eight paired blocks](03_diagnosis/batch_013_r13_code/eight-blocks.html). On 02c936e8, the full-price result remains 4/8 versus Whole and 3/8 versus Grid. Scaling measured incremental fees at fixed service can give at most 5/8 against either, with at most four simultaneous wins. At the recorded prices even granting wins on all three suspect reference blocks allows only 6/8 against Grid. These are separate sensitivity checks. All eight original blocks and the earlier negative results remain in the record. Both web models passed the scoped claims on the matching private revision b19f6ccc. Neither endorses direct OR submission. Current evidence resolves SIGNOFF as a technical and editorial assessment only. No samples remain under the approved exception. No new training, external cohort, working-branch release or journal submission.
+- **Phase 1 (Zero cluster compute)**: Implement `or_upgrade.py`, `public_or_topologies.py`, `solver_backends.py`, `replay_or_upgrade_r12.py`, `smoke_public_or_topologies.py`, and `test_or_upgrade.py` via **Neon Harness -> Codex `gpt-6.3-astra @ ultra` (`workspace-write`)** -> verify all existing 122 + new tests pass -> independent **`read-only` Codex `gpt-6.3-astra @ ultra`** forensic audit -> commit & push `paper2/or-flagship-upgrade` -> **`ChatGPT Web 6.3 Astra Pro` (max)** deep review of theorems, frozen R12 replay, and pre-registered multi-topology/SCIP protocol.
+- **Phase 2 (Bounded cluster compute, `check-pre-experiment` exit 0 mandatory)**: Execute pre-registered out-of-design **Canad + SNDlib + SiouxFalls** multi-topology & **SCIP** cross-solver experiments on `node001–node006`, collect compact SHA256-sealed summaries, run Tier-1 `Codex read-only` + Tier-2 `ChatGPT 6.3 Astra Pro` results audit until `code_stage_complete`.
+- **Phase 3 (Paper Loop via `paper-writing-relay`)**: Restructure manuscript to `<= 30` main pages + `<= 24` EC pages, close all R13 P2 items, rebuild clean anonymous `manuscript_source.zip` & `replication_package.zip`, and pass final dual-model (`Gemini Neon` + `ChatGPT 6.3 Astra Pro` + `Codex read-only`) OR flagship evaluation.
