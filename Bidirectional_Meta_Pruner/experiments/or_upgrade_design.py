@@ -10,6 +10,9 @@ STAGES = ("stage1-train", "stage1-fit", "stage2-cal", "stage2-seal",
           "stage3-target-highs", "stage4-target-scip", "aggregate")
 BUDGET_SEC = 28 * 3600
 SHUTDOWN_MARGIN_SEC = 10
+LAUNCH_BOOKKEEPING_SLACK_SEC = 5
+SUPERVISOR_SLACK_SEC = SHUTDOWN_MARGIN_SEC + LAUNCH_BOOKKEEPING_SLACK_SEC
+MIN_CAP_SEC = SUPERVISOR_SLACK_SEC + 1
 WORKER_CAP_LADDER = (96, 64, 48, 32, 24, 16, 12, 8, 4, 2, 1)
 
 
@@ -27,14 +30,14 @@ def target_workers(n_target, width):
 
 
 def downstream_reserve_sec(stage, n_target, max_workers):
-    """Hold the full eleven-second floor even for later pools that might shrink."""
+    """Hold the full per-worker floor even for later pools that might shrink."""
     if stage not in STAGES[4:]:
         return 0
     if (not isinstance(max_workers, dict)
             or any(type(w) is not int for w in max_workers.values())
             or max_workers != target_workers(n_target, max_workers.get(STAGES[4]))):
         raise ValueError("invalid sealed target worker caps")
-    return (SHUTDOWN_MARGIN_SEC + 1) * sum(
+    return MIN_CAP_SEC * sum(
         max_workers[s] for s in STAGES[STAGES.index(stage) + 1:])
 
 
@@ -49,7 +52,7 @@ def worker_cap_sec(spent_sec, total, size, workers, *, reserve_sec=0, pool_worke
         cap = remaining // pool_workers
     else:
         raise ValueError("invalid worker pool")
-    if cap <= SHUTDOWN_MARGIN_SEC:
+    if cap < MIN_CAP_SEC:
         raise ValueError("insufficient worker-seconds for safe admission")
     return cap
 

@@ -33,8 +33,8 @@ import highspy
 import numpy as np
 
 from experiments.or_upgrade_design import (
-    BUDGET_SEC as LIMIT_SEC, GRAPHS, SCIP_GRAPHS, SHUTDOWN_MARGIN_SEC, STAGES,
-    WORKER_CAP_LADDER, downstream_reserve_sec, stage_counts, stage_items,
+    BUDGET_SEC as LIMIT_SEC, GRAPHS, MIN_CAP_SEC, SCIP_GRAPHS, STAGES,
+    SUPERVISOR_SLACK_SEC, WORKER_CAP_LADDER, downstream_reserve_sec, stage_counts, stage_items,
     target_workers, worker_cap_sec,
 )
 from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2
@@ -505,8 +505,8 @@ def target_gate(spent_sec, round_sec, max_pool_workers=96):
                 continue
             caps = target_workers(n, width)
             workers = sum(caps.values())
-            if (candidates[str(n)] + SHUTDOWN_MARGIN_SEC * workers > LIMIT_SEC
-                    or spent_sec + (SHUTDOWN_MARGIN_SEC + 1) * workers > LIMIT_SEC):
+            if (candidates[str(n)] + SUPERVISOR_SLACK_SEC * workers > LIMIT_SEC
+                    or spent_sec + MIN_CAP_SEC * workers > LIMIT_SEC):
                 continue
             spent = spent_sec
             for stage, w in caps.items():
@@ -516,7 +516,7 @@ def target_gate(spent_sec, round_sec, max_pool_workers=96):
                                    reserve_sec=reserve, pool_workers=w)
                 except ValueError:
                     break
-                spent += (SHUTDOWN_MARGIN_SEC + 1) * w
+                spent += MIN_CAP_SEC * w
             else:
                 return n, candidates, caps
     return 0, candidates, {}

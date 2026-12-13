@@ -829,8 +829,13 @@ class ProtocolTests(unittest.TestCase):
                         crossing_history=history))
 
 
-def scheduler_result(wall, code=0):
-    return {"0": dict(observed_wall_sec=wall, exit_code=code, final=True)}
+def scheduler_result(wall, code=0, *, start=0):
+    return {str(start): dict(observed_wall_sec=wall, exit_code=code, final=True)}
+
+
+def stored_final(wall, code=0, *, attested=None):
+    return dict(observed_wall_sec=wall, exit_code=code, final=True,
+                attested_final_wall_sec=wall if attested is None else attested)
 
 
 def seal_predecessors(root, stages, spent, n=48, width=96):
@@ -870,7 +875,7 @@ def hang(path, *args, **kwargs):
     if path.name == sys.argv[2]:
         signal.pause()
 signal.setitimer, d.Path.unlink = speed_up, hang
-d._publish_shard(root / "done-0.json", time.monotonic() - 578., row, d._arm_parent_deadline)
+d._publish_shard(root / "done-0.json", time.monotonic() - 573., row, d._arm_parent_deadline)
 """
     result = subprocess.run([sys.executable, "-B", "-c", code, str(stage), marker],
                             cwd=ROOT, timeout=3, stdout=subprocess.DEVNULL)
@@ -891,7 +896,7 @@ class SettlementTests(unittest.TestCase):
                          allocations=[[0, 1, 1, 600]])
         self.row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=0, end=1,
                         workers=1, cap_sec=600, success=True)
-        self.clock = 589.
+        self.clock = 584.
         for mock in (patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
                      patch.object(dispatch, "check_admission", return_value=self.plan),
                      patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: self.clock)),
@@ -934,7 +939,7 @@ class SettlementTests(unittest.TestCase):
         with (patch.object(dispatch, "save", side_effect=slow_save),
               patch.object(Path, "open", slow_close), self.assertRaises(TimeoutError)):
             dispatch._publish_shard(self.done, 0., self.row)
-        self.assertEqual(self.clock, 601.)
+        self.assertEqual(self.clock + dispatch.LAUNCH_BOOKKEEPING_SLACK_SEC, 601.)
         self.assertFalse(self.settled.exists())
         self.assertFalse(self.row["success"])
         self.assert_blocked()
@@ -985,8 +990,8 @@ class SettlementTests(unittest.TestCase):
             dispatch.fcntl.flock(parent, dispatch.fcntl.LOCK_EX)
             self.assert_blocked()
         self.assertEqual(dispatch.completed("aggregate", self.plan), [(1, 599)])
-        for mutation in (dict(settled_wall_sec=601.), dict(wall_sec=589.), dict(workers=2),
-                         dict(admission="other"), dict(settled_wall_sec=588.)):
+        for mutation in (dict(settled_wall_sec=601.), dict(wall_sec=584.), dict(workers=2),
+                         dict(admission="other"), dict(settled_wall_sec=583.)):
             self.settled.write_bytes(dispatch.encode(dict(self.row, **mutation)))
             self.assert_blocked()
 
@@ -1020,18 +1025,20 @@ class SettlementTests(unittest.TestCase):
             dispatch.finish(self.args)
 
     def test_pool_deadline_does_not_depend_on_sibling_reads(self):
-        self.clock = 587.
+        self.clock = 582.
         row = dict(cap_sec=600, success=False)
         with (patch.object(dispatch.subprocess, "Popen") as start,
               patch.object(dispatch, "completed", side_effect=AssertionError("sibling read"))):
             start.return_value.wait.return_value = 0
             dispatch._run_guarded(["pool"], 0., row)
         start.return_value.wait.assert_called_once_with(timeout=3.)
-        self.assertTrue(start.call_args.kwargs["start_new_session"])
+        self.assertFalse(start.call_args.kwargs.get("start_new_session"))
+        self.assertTrue(callable(start.call_args.kwargs["preexec_fn"]))
         pool_cmd = start.call_args.args[0]
-        self.assertEqual(pool_cmd[pool_cmd.index("--expected-ppid") + 1], str(dispatch.os.getpid()))
+        self.assertEqual(pool_cmd[:5], ["/usr/bin/timeout", "--kill-after=1", "-s", "TERM", "3.000"])
+        self.assertIn("--pool", pool_cmd)
         self.assertEqual(pool_cmd[pool_cmd.index("--shard-began") + 1], "0.0")
-        self.assertEqual(pool_cmd[pool_cmd.index("--child-deadline-sec") + 1], "590")
+        self.assertEqual(pool_cmd[pool_cmd.index("--child-deadline-sec") + 1], "585")
         self.assertEqual(row, dict(cap_sec=600, success=True))
 
     def test_kernel_deadline_survives_hung_publication_and_cleanup(self):
@@ -1044,7 +1051,8 @@ class SettlementTests(unittest.TestCase):
     def test_replanned_workers_fail_before_io_and_leave_a_charge(self):
         args = SimpleNamespace(stage="aggregate", start=0, end=480, workers=96,
                                allocation_plan=[[0, 480, 1, 1000]], admission="pin", pool=False)
-        with (patch.object(dispatch, "_arm_parent_deadline") as arm,
+        with (patch.object(dispatch, "_allocation_began", return_value=self.clock),
+              patch.object(dispatch, "_arm_parent_deadline") as arm,
               patch.object(dispatch, "_check_allocation") as verify,
               self.assertRaisesRegex(ValueError, "unadmitted")):
             dispatch.shard(args, self.clock)
@@ -1079,14 +1087,14 @@ class SchedulerReconciliationTests(unittest.TestCase):
             if start == 0 and not publish:
                 continue
             # All stage 4 caps stay at 598 after the aggregate floor is reserved.
-            reaped = 589 if stage == "aggregate" else (588 if start else 578)
+            reaped = 584 if stage == "aggregate" else (583 if start else 573)
             with patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: reaped)):
                 dispatch._publish_shard(self.stage / f"done-{start}.json", 0., dict(row, success=True))
         if len(geometry) == 2:
-            self.previous = {"96": dict(observed_wall_sec=598, exit_code=0, final=True)}
+            self.previous = {"96": stored_final(598)}
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 dispatch.finish(SimpleNamespace(stage=stage, release="pin", admission=None,
-                                                observed_wall_sec=self.previous))
+                                                observed_wall_sec=scheduler_result(598, start=96)))
             self.assertEqual(dispatch.completed(stage, self.plan), [])
 
     def request(self, wall, code=0):
@@ -1099,10 +1107,14 @@ class SchedulerReconciliationTests(unittest.TestCase):
         dispatch.save(root / f"{stage}.json", data)
         return data
 
-    def assert_blocked(self, expected):
+    def assert_blocked(self, expected, *, contradiction=False):
         actual = json.loads((self.stage / "observed-wall.json").read_bytes())
-        self.assertEqual(actual, self.previous | expected)
-        self.assertEqual(dispatch.completed(self.stage.name, self.plan), [])
+        self.assertEqual(actual, self.previous | {"0": expected})
+        if contradiction:
+            with self.assertRaisesRegex(ValueError, "contradiction"):
+                dispatch.completed(self.stage.name, self.plan)
+        else:
+            self.assertEqual(dispatch.completed(self.stage.name, self.plan), [])
         self.assertFalse((self.stage / "settlement.json").exists())
         if self.stage.name != "aggregate":
             with self.assertRaises(FileNotFoundError):
@@ -1129,7 +1141,7 @@ class SchedulerReconciliationTests(unittest.TestCase):
                 self.retry = pool.submit(dispatch.finish, self.request(high))
                 self.assertTrue(waiting.wait(3))
                 self.assertEqual(json.loads((self.stage / "observed-wall.json").read_bytes()),
-                                 self.previous | scheduler_result(low))
+                                 self.previous | {"0": stored_final(low)})
             return self.seal(root, name, spent)
 
         with (ThreadPoolExecutor(max_workers=1) as pool,
@@ -1139,7 +1151,7 @@ class SchedulerReconciliationTests(unittest.TestCase):
                 self.retry.result(timeout=3)
             seal.assert_called_once()
         actual = json.loads((self.stage / "observed-wall.json").read_bytes())
-        self.assertEqual(actual, self.previous | scheduler_result(high))
+        self.assertEqual(actual, self.previous | {"0": stored_final(high, attested=low)})
         record = json.loads((self.stage / "settlement.json").read_bytes())
         self.assertNotEqual(record["observed_wall_sha256"],
                             dispatch.digest((self.stage / "observed-wall.json").read_bytes()))
@@ -1161,10 +1173,10 @@ class SchedulerReconciliationTests(unittest.TestCase):
     def test_lower_retry_cannot_erase_100808_and_settle_at_100744(self):
         self.prepare()
         with patch.object(suite, "finish_stage") as seal:
-            for wall in (604, 588):
-                with self.assertRaisesRegex(ValueError, "over-budget"):
+            for wall, error in ((604, "over-budget"), (588, "contradiction")):
+                with self.assertRaisesRegex(ValueError, error):
                     dispatch.finish(self.request(wall))
-                self.assert_blocked(scheduler_result(604))
+                self.assert_blocked(stored_final(604), contradiction=error == "contradiction")
             seal.assert_not_called()
 
     def test_late_failure_invalidates_previously_clean_settlement(self):
@@ -1187,17 +1199,18 @@ class SchedulerReconciliationTests(unittest.TestCase):
             self.assertTrue(json.loads((self.stage / f"{kind}-0.json").read_bytes())["success"])
         self.assertEqual(dispatch.completed(self.stage.name, self.plan), [])
         with patch.object(suite, "finish_stage") as seal:
-            for request in (self.request(579, code), self.request(578)):
-                with self.assertRaises(ValueError):
+            for request, error in ((self.request(579, code), "incomplete"),
+                                   (self.request(578), "contradiction")):
+                with self.assertRaisesRegex(ValueError, error):
                     dispatch.finish(request)
-                self.assert_blocked(scheduler_result(579, code))
+                self.assert_blocked(stored_final(579, code), contradiction=error == "contradiction")
             seal.assert_not_called()
 
 
 class AllocationTests(unittest.TestCase):
     def test_stage2_seals_joint_decision_before_target_creation(self):
         stage = suite.STAGES[3]
-        for spent, n, width in ((98800, 48, 8), (99200, 32, 8), (99500, 0, 0)):
+        for spent, n, width in ((98800, 48, 4), (99200, 32, 4), (99500, 0, 0)):
             with (self.subTest(spent=spent), tempfile.TemporaryDirectory() as d,
                   patch.object(suite, "_barrier", return_value=dict(
                       n_target=48, spent_sec=0, sha256="training-and-calibration")),
@@ -1218,39 +1231,43 @@ class AllocationTests(unittest.TestCase):
                    SCHEDULEURM_CPU_WORKERS="1")
         plan = dict(total=10, n_target=48, spent_sec=94800, geometry=[[0, 1, 1], [1, 10, 1]],
                     allocations=args.allocation_plan)
-        clock = [0.]
+        # Two seconds elapsed before Python entered the shard.
+        clock = [2.]
 
         def late(*args):
-            clock[0] = 600. - dispatch.SHUTDOWN_MARGIN_SEC
+            clock[0] = 600. - suite.SUPERVISOR_SLACK_SEC
 
         with (tempfile.TemporaryDirectory() as d, patch.object(dispatch, "LEDGER", Path(d)),
               patch.dict(dispatch.os.environ, env), patch.object(dispatch.signal, "signal"),
               patch.object(dispatch.socket, "gethostname", return_value="node001"),
+              patch.object(dispatch, "_allocation_began", return_value=0.),
               patch.object(dispatch, "_arm_parent_deadline"),
               patch.object(dispatch, "_hold_until_exit", side_effect=late),
               patch.object(dispatch, "verify_release"),
+              patch.object(dispatch, "_check_release"),
               patch.object(dispatch, "check_admission", return_value=plan),
               patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
               patch.object(dispatch.subprocess, "Popen") as start, patch("builtins.print")):
             stage = Path(d) / args.stage
             stage.mkdir()
             with self.assertRaises(TimeoutError):
-                dispatch.shard(args, 0.)
+                dispatch.shard(args, clock[0])
             start.assert_not_called()
             failed = json.loads((stage / "done-0.json").read_bytes())
             self.assertFalse(failed["success"])
-            self.assertEqual(failed["cap_sec"], 600)
+            self.assertEqual((failed["reaped_sec"], failed["reaped_wall_sec"], failed["cap_sec"]),
+                             (585, 600, 600))
 
     def test_stage_admission_uses_joint_seal_even_at_full_predecessor_spend(self):
-        for spent, expected_n, width in ((98800, 48, 8), (99018, 48, 1), (99019, 32, 16),
-                                         (99200, 32, 8), (99402, 32, 1), (99403, 0, 0)):
+        for spent, expected_n, width in ((98800, 48, 4), (99003, 48, 1), (99004, 32, 12),
+                                         (99200, 32, 4), (99387, 32, 1), (99388, 0, 0)):
             n, projection, caps = suite.target_gate(spent, 20)
             self.assertEqual(n, expected_n)
             if not n:
                 self.assertEqual(caps, {})
                 continue
             self.assertEqual(caps, dict(zip(suite.STAGES[4:], (width, width, 1))))
-            self.assertLessEqual(projection[str(n)] + 10 * sum(caps.values()), 100800)
+            self.assertLessEqual(projection[str(n)] + 15 * sum(caps.values()), 100800)
             for full in (False, True):
                 cumulative = spent
                 for index, stage in enumerate(suite.STAGES[4:], 4):
@@ -1269,14 +1286,19 @@ class AllocationTests(unittest.TestCase):
                         geometry = dispatch.scheduler_geometry(total, w, parts)
                         plan = dispatch.admission(stage, "pin", geometry)
                         self.assertEqual(plan["max_workers"], caps)
-                        self.assertTrue(all(cap >= 11 for *_, cap in plan["allocations"]))
+                        self.assertTrue(all(cap >= 16 for *_, cap in plan["allocations"]))
                         upper = dispatch.reservation_upper(plan["allocations"])
                         reserve = dispatch.downstream_reserve_sec(stage, n, caps)
+                        self.assertEqual(reserve, 16 * sum(caps[s] for s in suite.STAGES[index + 1:]))
                         self.assertLessEqual(cumulative + upper + reserve, 100800)
-                        cumulative += upper if full else 11 * w
+                        cumulative += upper if full else 16 * w
+                        if spent == 98800 and full:
+                            self.assertEqual((reserve, upper // w, cumulative), (
+                                (80, 480, 100720), (16, 16, 100784), (0, 16, 100800))[index - 4])
         self.assertEqual(suite.target_gate(100, 1, max_pool_workers=42)[2][suite.STAGES[4]], 32)
         with self.assertRaises(ValueError):
-            dispatch.worker_cap_sec(100800 - dispatch.SHUTDOWN_MARGIN_SEC, 1, 1, 1)
+            dispatch.worker_cap_sec(100800 - 15, 1, 1, 1)
+        self.assertEqual(dispatch.worker_cap_sec(100800 - 16, 1, 1, 1), 16)
 
     def test_parent_kills_and_reaps_group_at_fixed_deadline(self):
         row = dict(cap_sec=600, success=False)
@@ -1284,10 +1306,10 @@ class AllocationTests(unittest.TestCase):
               patch.object(dispatch.subprocess, "Popen") as start,
               patch.object(dispatch.os, "killpg") as kill):
             pool = start.return_value
-            pool.wait.side_effect = [subprocess.TimeoutExpired("pool", 590.), -9]
+            pool.wait.side_effect = [subprocess.TimeoutExpired("pool", 585.), -9]
             with self.assertRaises(TimeoutError):
                 dispatch._run_guarded(["pool"], 0., row)
-            self.assertEqual(pool.wait.call_args_list[0].kwargs, dict(timeout=590.))
+            self.assertEqual(pool.wait.call_args_list[0].kwargs, dict(timeout=585.))
             self.assertEqual(pool.wait.call_count, 2)
             kill.assert_called_once_with(pool.pid, dispatch.signal.SIGKILL)
         self.assertEqual(row, dict(cap_sec=600, success=False))
@@ -1320,7 +1342,7 @@ class AllocationTests(unittest.TestCase):
         plan = dict(total=1, spent_sec=100200, geometry=[[0, 1, 1]],
                          allocations=[[0, 1, 1, 600]])
         save = dispatch.save
-        for reaped, delay in ((587, 6), (597, 6), (589, 12)):
+        for reaped, delay in ((582, 6), (592, 6), (584, 12)):
             clock = [float(reaped)]
             row = dict(admission=dispatch.digest(dispatch.encode(plan)), start=0, end=1,
                        workers=1, cap_sec=600, success=True)
@@ -1339,10 +1361,11 @@ class AllocationTests(unittest.TestCase):
                 path = Path(d) / "aggregate" / "done-0.json"
                 path.parent.mkdir()
                 save(path.parent / "start-0.json", dict(row, success=False))
-                if reaped + delay <= 600:
+                if reaped + delay + dispatch.LAUNCH_BOOKKEEPING_SLACK_SEC <= 600:
                     dispatch._publish_shard(path, 0., row)
                     self.assertEqual(row["settled_wall_sec"], reaped + delay)
-                    self.assertGreaterEqual(row["wall_sec"], clock[0])
+                    self.assertEqual(row["reaped_wall_sec"], reaped + 15)
+                    self.assertGreaterEqual(row["wall_sec"], clock[0] + 5)
                     self.assertEqual(dispatch.completed("aggregate", plan), [])
                     save(path.parent / "observed-wall.json", scheduler_result(clock[0]))
                     self.assertEqual(dispatch.completed("aggregate", plan), [(1, row["wall_sec"])])
@@ -1355,7 +1378,7 @@ class AllocationTests(unittest.TestCase):
                         dispatch.completed("aggregate", plan)
 
     def test_refund_waits_for_settlement_acknowledgement(self):
-        clock = [589.]
+        clock = [584.]
         plan = dict(total=1, spent_sec=100200, geometry=[[0, 1, 1]],
                          allocations=[[0, 1, 1, 600]])
         row = dict(admission=dispatch.digest(dispatch.encode(plan)), start=0, end=1,

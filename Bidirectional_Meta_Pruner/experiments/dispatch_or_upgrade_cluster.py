@@ -22,6 +22,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import signal
 import socket
@@ -32,7 +33,8 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from experiments.or_upgrade_design import (
-    BUDGET_SEC, SHUTDOWN_MARGIN_SEC, STAGES, WORKER_CAP_LADDER,
+    BUDGET_SEC, LAUNCH_BOOKKEEPING_SLACK_SEC, MIN_CAP_SEC, SHUTDOWN_MARGIN_SEC,
+    STAGES, SUPERVISOR_SLACK_SEC, WORKER_CAP_LADDER,
     downstream_reserve_sec, stage_counts, target_workers, worker_cap_sec,
 )
 
@@ -96,21 +98,48 @@ def cpu_plan_command(total):
             "--items", str(total), "--nodes", ",".join(NODES), "--json"]
 
 
-def batch_command(stage, n_target, release, admission, allocations=None, *, slots=None):
+def _allocation_began(began):
+    """Return the earliest observed start on the local monotonic clock."""
+    now = time.monotonic()
+    # Field 22 follows the parenthesized comm, which itself can contain ')'.
+    stat = Path(f"/proc/{os.getsid(0)}/stat").read_text().rsplit(") ", 1)[1]
+    ticks = int(stat.split()[19])
+    uptime = float(Path("/proc/uptime").read_text().split()[0])
+    # /proc/uptime truncates to hundredths. Round the elapsed time up.
+    age = max(0., uptime + .01 - ticks / os.sysconf("SC_CLK_TCK"))
+    if "OR_ALLOCATION_STARTED_AT" in os.environ:
+        stamp = float(os.environ["OR_ALLOCATION_STARTED_AT"])
+        if not math.isfinite(stamp):
+            raise ValueError("invalid allocation start")
+        age = max(age, time.time() - stamp)
+    return min(began, now - age)
+
+
+def _hard_timeout(cap):
+    began = _allocation_began(PROCESS_BEGAN)
+    left = cap - LAUNCH_BOOKKEEPING_SLACK_SEC - (time.monotonic() - began)
+    if left <= 1:
+        raise SystemExit(124)
+    print("%.3f" % (math.floor(left * 1000) / 1000))
+
+
+def batch_command(stage, n_target, release, admission, allocations=None, *, slots=None,
+                  wait_file=None):
     # submit-cpu-batch sets vram=0 internally. Its CLI has no --vram option.
     total = stage_counts(n_target)[stage]
     slots = total if slots is None else slots
     # Match the full admitted triple before Python or any ledger I/O. A
     # scheduler replan must never reuse a longer cap for a different shard.
     cases = " ".join(f"{a}:{b}:{w}) cap={cap} ;;" for a, b, w, cap in allocations or ())
+    clock = ("import sys; from experiments.dispatch_or_upgrade_cluster import _hard_timeout; "
+             "_hard_timeout(int(sys.argv[1]))")
     supervisor = (
         "test -x /usr/bin/timeout || exit 127; "
         f"start=$(($1 * {total} / {slots})); end=$(($2 * {total} / {slots})); "
         f'case "$start:$end:$3" in {cases} *) exit 125 ;; esac; '
-        'workers=$3; shift 3; exec /usr/bin/timeout --kill-after=1 -s KILL "$cap" '
-        # Keep exit slack even if SIGSTOP prevents the parent's own alarm.
-        # --foreground keeps this early cutoff in the outer supervisor's group.
-        f'/usr/bin/timeout --foreground -s KILL "$((cap - {PARENT_EXIT_SLACK_SEC}))" "$@" '
+        f'hard_timeout=$(/usr/bin/python3 -B -S -c {shlex.quote(clock)} "$cap") || exit 124; '
+        'workers=$3; shift 3; export OR_TIMEOUT_PID=$$; '
+        'exec /usr/bin/timeout --kill-after=1 -s TERM "$hard_timeout" "$@" '
         '--start "$start" --end "$end" --workers "$workers"')
     command = [
         "/bin/sh", "-c", supervisor, "shard", "{start}", "{end}", "{workers}", *environment(stage),
@@ -118,6 +147,7 @@ def batch_command(stage, n_target, release, admission, allocations=None, *, slot
         "--allocation-plan", encode(allocations).decode() if allocations else "ALLOCATION_PLAN_JSON"]
     return [sys.executable, "-B", str(SKILL / "scheduler.py"), "submit-cpu-batch",
             "--items", str(slots), "--cmd-template", shlex.join(command),
+            "--wait-for-file-template", str(wait_file or LEDGER / stage / "release.ok"),
             "--cwd", str(CODE), "--nodes", ",".join(NODES),
             "--signature", f"KG_op/BMP/or_upgrade_v2/{stage}/{{start}}-{{end}}",
             "--description", f"Paper 2 OR v2 {stage} {{start}}-{{end}}",
@@ -216,6 +246,8 @@ def _ledger_entries(root):
     names = {p.name for p in root.iterdir()}
     if "contradiction.failure" in names:
         raise ValueError("unconfirmed scheduler observations: contradiction after final")
+    if "aborted-submit.json" in names:
+        raise ValueError("aborted batch submission")
     if any(f.endswith((".overrun", ".settled", ".failed", ".failure"))
            or f.startswith("failed-") for f in names):
         raise ValueError("failed or obsolete shard record")
@@ -329,6 +361,53 @@ def admit_stage(stage_name, release_pin, geometry, expected_admission=None):
         return plan
 
 
+def _submission_geometry(output, total, slots, task_ids):
+    # scheduleurm --json emits one plan, followed by *text* commit receipts.
+    proposal, offset = json.JSONDecoder().raw_decode(output)
+    receipts = output[offset:]
+    rows = proposal["plan"]
+    cpus = re.findall(r"^submitted t[0-9]+ +cpu=([0-9]+)\b", receipts, re.M)
+    if (proposal["total_items"] != slots or len(set(task_ids)) != len(rows)
+            or len(task_ids) != len(rows) or list(map(int, cpus)) != [r["workers"] for r in rows]
+            or not receipts.rstrip().endswith(
+                f"submitted {len(rows)} CPU batch shard(s) via one state-lock transaction")):
+        raise ValueError("incomplete scheduler submission")
+    return scheduler_geometry(total, slots, [[r["start"], r["end"], r["workers"]] for r in rows])
+
+
+def _validate_release(record, plan, admission_pin):
+    ids = record.get("task_ids")
+    if (admission_pin != digest(encode(plan)) or record.get("admission") != admission_pin
+            or record.get("geometry") != plan["geometry"]
+            or not isinstance(ids, list) or len(ids) != len(plan["geometry"])
+            or any(not isinstance(i, str) or not re.fullmatch(r"t[0-9]+", i) for i in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("invalid batch release")
+
+
+def _record_submission(args):
+    root = LEDGER / args.stage
+    with _ledger_lock(exclusive=True):
+        if args.abort_submit:
+            if ((root / "release.ok").exists()
+                    or digest((root / "admission.json").read_bytes()) != args.admission):
+                raise ValueError("cannot abort a released or changed admission")
+            save(root / "aborted-submit.json", args.submission)
+            return
+        with _admission_snapshot(args) as plan:
+            _validate_release(args.submission, plan, args.admission)
+        if _ledger_entries(root) != {"admission.json"}:
+            raise ValueError("batch already opened or failed")
+        save(root / "release.ok", args.submission)
+
+
+def _check_release(args, plan):
+    root = LEDGER / args.stage
+    if (root / "aborted-submit.json").exists() or not (root / "release.ok").is_file():
+        raise ValueError("batch not released")
+    _validate_release(json.loads((root / "release.ok").read_bytes()), plan, args.admission)
+
+
 def _submit(stage, pin):
     # Only the predecessor chain knows the target count. Read it without
     # admitting anything, then plan on the same live pool as submit-cpu-batch.
@@ -341,14 +420,51 @@ def _submit(stage, pin):
     geometry = [[p["start"], p["end"], p["workers"]] for p in proposal["plan"]]
     plan = _plan(inputs, scheduler_geometry(total, slots, geometry))
     pin_plan = digest(encode(plan))
+    # The scheduler stats prerequisites on the controller. Mirror the remote
+    # release there when the compute ledger is not mounted on the controller.
+    remote_file = LEDGER / stage / "release.ok"
+    wait_file = remote_file if LEDGER.is_dir() else (
+        Path.home() / ".local/state/kg-op/or_upgrade_v2" / pin_plan / "ledger" / stage / "release.ok")
+    if wait_file != remote_file:
+        wait_file.parent.mkdir(parents=True, exist_ok=False)
     cmd = remote_command("--admit", pin, stage, "--geometry", encode(plan["geometry"]).decode(),
                          "--admission", pin_plan)
     if json.loads(subprocess.check_output(transport(cmd))) != plan:
         raise ValueError("batch admission mismatch")
-    # The scheduler rechecks live capacity at submission. Shards must match
-    # the admitted triples even when the second plan differs from the first.
-    subprocess.run(batch_command(stage, plan["n_target"], pin, pin_plan, plan["allocations"], slots=slots),
-                   check=True)
+    if wait_file.exists() or (wait_file == remote_file and
+                              (wait_file.parent / "admission.json").read_bytes() != encode(plan)):
+        raise ValueError("stale scheduler release or mismatched ledger mount")
+    batch = batch_command(stage, plan["n_target"], pin, pin_plan, plan["allocations"],
+                          slots=slots, wait_file=wait_file)
+    result = subprocess.run(batch, stdout=subprocess.PIPE)
+    output = result.stdout.decode(errors="replace").lstrip()
+    ids = re.findall(r"^submitted (t[0-9]+)\b", output, re.M)
+    record = dict(admission=pin_plan, task_ids=ids, geometry=None)
+
+    def publish(action):
+        command = remote_command(action, pin, stage, "--admission", pin_plan,
+                                 "--submission", encode(record).decode())
+        subprocess.run(transport(command), check=True)
+
+    try:
+        record["geometry"] = _submission_geometry(output, total, slots, ids)
+        _validate_release(record, plan, pin_plan)
+        result.check_returncode()
+    except (ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
+        record.update(returncode=result.returncode, cancelled=False, output_sha256=digest(result.stdout))
+        try:
+            if ids:
+                # The installed scheduleurm calls its multi-ID cancel command cancel-batch.
+                subprocess.run([sys.executable, "-B", str(SKILL / "scheduler.py"), "cancel-batch",
+                                "--force-lock-wait", "--ignore-missing", *dict.fromkeys(ids)], check=True)
+                record["cancelled"] = True
+        finally:
+            publish("--abort-submit")
+        raise ValueError("submitted partition diverged from admission; batch cancelled before release") from exc
+    publish("--release-submit")
+    if wait_file != remote_file:
+        save(wait_file, record)
+    print(encode(record).decode())
 
 
 @contextmanager
@@ -371,22 +487,50 @@ def check_admission(args, *, defer_until=None):
         return plan
 
 
-def _observations(plan, observed):
+def _observations(plan, observed, *, stored=False):
+    """Index ordinary reports by start and rejected startup reports by full triple."""
     if not isinstance(observed, dict):
         raise ValueError("expected scheduler results keyed by shard start")
     starts = {str(start) for start, _, _ in plan["geometry"]}
     values = {}
-    for key, report in observed.items():
-        key = str(key)
-        if not isinstance(report, dict) or set(report) - {"final"} != {"observed_wall_sec", "exit_code"}:
-            raise ValueError("expected scheduler wall time, exit code and final flag")
-        wall, code = report["observed_wall_sec"], report["exit_code"]
-        final = report.get("final", False)
-        if (key not in starts or key in values or type(wall) not in (int, float)
-                or type(code) is not int or type(final) is not bool
-                or not 0 <= wall < math.inf):
+
+    def add(key, report):
+        if not isinstance(report, dict):
             raise ValueError("invalid scheduler observation")
-        values[key] = dict(observed_wall_sec=wall, exit_code=code, final=final)
+        report = report.copy()
+        wall = report.get("observed_wall_sec")
+        final = report.get("final", False)
+        attested = report.pop("attested_final_wall_sec", wall) if stored and final else wall
+        if set(report) - {"final"} != {"observed_wall_sec", "exit_code"}:
+            raise ValueError("expected scheduler wall time, exit code and final flag")
+        if (key in values or type(wall) not in (int, float) or not 0 <= wall < math.inf
+                or type(report["exit_code"]) is not int or type(final) is not bool
+                or type(attested) not in (int, float) or not 0 <= attested <= wall):
+            raise ValueError("invalid scheduler observation")
+        if final:
+            report["attested_final_wall_sec"] = attested
+        values[key] = dict(report, final=final)
+
+    for key, report in observed.items():
+        if key == "unadmitted_failures":
+            if not isinstance(report, list):
+                raise ValueError("expected unadmitted failure list")
+            for failure in report:
+                if not isinstance(failure, dict) or "final" not in failure:
+                    raise ValueError("invalid startup failure")
+                item = failure.copy()
+                triple = tuple(item.pop(k, None) for k in ("start", "end", "workers"))
+                a, b, w = triple
+                if (any(type(x) is not int for x in triple) or not 0 <= a < b <= plan["total"]
+                        or not 1 <= w <= b - a or list(triple) in plan["geometry"]):
+                    raise ValueError("invalid unadmitted geometry")
+                if stored:
+                    item.pop("charged_sec", None)  # always recompute from the observed wall
+                add(triple, item)
+        elif str(key) in starts:
+            add(str(key), report)
+        else:
+            raise ValueError("invalid scheduler observation")
     return values
 
 
@@ -399,14 +543,16 @@ def _observation_snapshot(root, plan, updates=None):
         raw = b"{}"
     if updates is None:
         return raw
-    merged = _observations(plan, _parse_observations(raw))
+    merged = _observations(plan, _parse_observations(raw), stored=True)
     conflicts = {}
     for key, report in _observations(plan, updates).items():
         if key in merged:
             prev = merged[key]
-            if prev["final"] and (not report["final"] or report["exit_code"] != 0
-                                  or report["observed_wall_sec"] > prev["observed_wall_sec"]):
-                conflicts[key] = dict(previous=prev, incoming=report.copy())
+            if prev["final"]:
+                if (not report["final"] or report["exit_code"] != prev["exit_code"]
+                        or report["observed_wall_sec"] != prev["attested_final_wall_sec"]):
+                    conflicts[str(key)] = dict(previous=prev, incoming=report.copy())
+                report["attested_final_wall_sec"] = prev["attested_final_wall_sec"]
             report["observed_wall_sec"] = max(prev["observed_wall_sec"], report["observed_wall_sec"])
             report["exit_code"] = prev["exit_code"] or report["exit_code"]
             report["final"] |= prev["final"]
@@ -416,7 +562,15 @@ def _observation_snapshot(root, plan, updates=None):
     marker = root / "contradiction.failure"
     if conflicts and not marker.exists():
         save(marker, conflicts)
-    snapshot = encode(merged)
+    snapshot_data = {k: v for k, v in merged.items() if isinstance(k, str)}
+    failures = []
+    for a, b, w in sorted(k for k in merged if isinstance(k, tuple)):
+        report = merged[a, b, w]
+        failures.append(dict(report, start=a, end=b, workers=w,
+                             charged_sec=w * math.ceil(report["observed_wall_sec"])))
+    if failures:
+        snapshot_data["unadmitted_failures"] = failures
+    snapshot = encode(snapshot_data)
     if snapshot != raw:
         os.replace(_write_partial(path, snapshot), path)
     return snapshot
@@ -434,11 +588,15 @@ def completed(stage, plan):
 
 def _charges(root, plan, observed_bytes):
     allocations = plan["allocations"]
-    check_budget_invariant(plan["spent_sec"], reservation_upper(allocations), 0)
+    observed = _observations(plan, _parse_observations(observed_bytes), stored=True)
+    rejected = [k[2] * math.ceil(v["observed_wall_sec"]) for k, v in observed.items()
+                if isinstance(k, tuple)]
+    check_budget_invariant(plan["spent_sec"], reservation_upper(allocations), sum(rejected))
+    if rejected:
+        raise ValueError("unadmitted startup failure blocks settlement")
     files = _ledger_entries(root)
     if files is None:
         return []
-    observed = _observations(plan, _parse_observations(observed_bytes))
     expected = {f"{kind}-{start}.json" for start, *_ in allocations
                 for kind in ("start", "done", "settled")}
     if any(f.startswith(("start-", "done-", "settled-")) and f not in expected for f in files):
@@ -467,7 +625,8 @@ def _charges(root, plan, observed_bytes):
                                 reaped_wall_sec=done["reaped_wall_sec"])
                 or done["success"] is not True or type(cap) is not int or cap != base_cap
                 or not 0 < done["reaped_sec"] <= elapsed <= cap
-                or done["reaped_wall_sec"] != done["reaped_sec"] + SHUTDOWN_MARGIN_SEC
+                or done["reaped_wall_sec"] != done["reaped_sec"] + SUPERVISOR_SLACK_SEC
+                or elapsed + LAUNCH_BOOKKEEPING_SLACK_SEC > wall
                 or settled != dict(done, settled_wall_sec=elapsed, wall_sec=wall)
                 or wall != max(done["reaped_wall_sec"], elapsed) or not wall <= cap):
             raise ValueError(f"invalid shard settlement at {start}")
@@ -543,18 +702,19 @@ def _expire_pool(signum, frame):
         os._exit(124)
 
 
-def _arm_child(expected_ppid, pool_pid, began, child_deadline_sec):
-    """Linux parent death cascades shard → pool → workers, even in native code."""
+def _parent_death(expected_ppid, signum):
     libc = ctypes.CDLL(None, use_errno=True)
     PR_SET_PDEATHSIG = 1
-    if libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+    if libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
-    # If the parent died before prctl, there will be no signal to deliver.
     if os.getppid() != expected_ppid:
         os._exit(124)
-    # Never send a group-wide signal outside the pool's private session.
-    if os.getpgrp() != pool_pid or os.getsid(0) != pool_pid:
-        raise ValueError("pool requires its own session")
+
+
+def _arm_child(expected_ppid, pgid, began, child_deadline_sec):
+    _parent_death(expected_ppid, signal.SIGKILL)
+    if os.getpgrp() != pgid or os.getpgid(expected_ppid) != pgid:
+        raise ValueError("child left the supervisor process group")
     signal.signal(signal.SIGALRM, _expire_pool)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
     # Count all startup, including spawn and imports, against one clock.
@@ -565,7 +725,7 @@ def _arm_child(expected_ppid, pool_pid, began, child_deadline_sec):
 
 
 def _init_worker(pool_pid, began, child_deadline_sec):
-    _arm_child(pool_pid, pool_pid, began, child_deadline_sec)
+    _arm_child(pool_pid, os.getpgrp(), began, child_deadline_sec)
 
 
 def run_pool(args, plan):
@@ -581,11 +741,38 @@ def run_pool(args, plan):
         pool.starmap(_run_item, jobs, chunksize=1)
 
 
-def _kill_group(proc):
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+def _guard_pool():
+    """Stand between timeout and the pool without creating another process group.
+
+    GNU timeout 8.32 stops waiting for --kill-after when its direct child
+    exits. Kill the whole owned group on TERM before that can happen.
+    """
+    outer, shard_pid, deadline = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+    pgid = os.getpgrp()
+    if pgid != (outer or os.getppid()) or not os.path.samefile(f"/proc/{pgid}/exe", "/usr/bin/timeout"):
+        raise ValueError("missing timeout group")
+    signal.signal(signal.SIGTERM, _expire_pool)
+    signal.signal(signal.SIGALRM, _expire_pool)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGALRM})
+    _parent_death(shard_pid if outer else pgid, signal.SIGTERM)
+    # Adopt ordinary grandchildren if their parent exits first, including
+    # multiprocessing's resource tracker. Do not report success with live orphans.
+    PR_SET_CHILD_SUBREAPER = 36
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER failed")
+    left = deadline - time.monotonic()
+    if left <= 0:
+        _expire_pool(None, None)
+    signal.setitimer(signal.ITIMER_REAL, left)
+    status = subprocess.call([*sys.argv[4:], "--expected-ppid", str(os.getpid()),
+                              "--expected-pgid", str(pgid)])
+    if status:
+        _expire_pool(None, None)
+    while True:
+        try:
+            os.wait()
+        except ChildProcessError:
+            return
 
 
 def _arm_parent_deadline(began, wall):
@@ -602,14 +789,24 @@ def _arm_parent_deadline(began, wall):
 
 def _run_guarded(cmd, began, row):
     """Use only the immutable admission cap. No sibling reads or refunds."""
-    child_deadline_sec = row["cap_sec"] - SHUTDOWN_MARGIN_SEC
+    child_deadline_sec = row["cap_sec"] - SUPERVISOR_SLACK_SEC
     deadline = began + child_deadline_sec
-    if time.monotonic() >= deadline:
+    left = deadline - time.monotonic()
+    if left < .001:
         raise TimeoutError("allocation exhausted before pool start")
-    proc = subprocess.Popen([*cmd, "--pool", "--expected-ppid", str(os.getpid()),
-                             "--shard-began", str(began),
-                             "--child-deadline-sec", str(child_deadline_sec)],
-                            start_new_session=True)
+    outer = int(os.environ.get("OR_TIMEOUT_PID", "0"))
+    if outer and (outer != os.getppid() or outer != os.getpgrp()
+                  or not os.path.samefile(f"/proc/{outer}/exe", "/usr/bin/timeout")):
+        raise ValueError("shard left the timeout group")
+    parent = os.getpid()
+    guard = [sys.executable, "-B", "-c",
+             "from experiments.dispatch_or_upgrade_cluster import _guard_pool; _guard_pool()",
+             str(outer), str(parent), str(deadline), *cmd, "--pool", "--shard-began", str(began),
+             "--child-deadline-sec", str(child_deadline_sec)]
+    if not outer:
+        # A second non-foreground timeout would split the cluster process group.
+        guard = ["/usr/bin/timeout", "--kill-after=1", "-s", "TERM", f"{left:.3f}", *guard]
+    proc = subprocess.Popen(guard, preexec_fn=lambda: _parent_death(parent, signal.SIGTERM))
     try:
         status = proc.wait(timeout=max(0., deadline - time.monotonic()))
         if time.monotonic() >= deadline:
@@ -621,18 +818,21 @@ def _run_guarded(cmd, began, row):
         raise TimeoutError("worker allocation exhausted") from exc
     finally:
         if not row["success"]:
-            _kill_group(proc)
+            try:
+                os.killpg(outer or proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             proc.wait()
 
 
 def _publish_shard(path, began, row, arm=None):
     """Keep the reservation through both durable closes and the final clock check."""
     row["reaped_sec"] = time.monotonic() - began
-    row["reaped_wall_sec"] = row["reaped_sec"] + SHUTDOWN_MARGIN_SEC
+    row["reaped_wall_sec"] = row["reaped_sec"] + SUPERVISOR_SLACK_SEC
     row["success"] &= row["reaped_wall_sec"] <= row["cap_sec"]
     if arm is not None:
         # Bound even interpreter teardown by the wall we are about to charge.
-        arm(began, min(row["cap_sec"], row["reaped_wall_sec"]))
+        arm(began, min(row["cap_sec"], row["reaped_wall_sec"]) - LAUNCH_BOOKKEEPING_SLACK_SEC)
     settled = path.with_name(f"settled-{row['start']}.json")
     pending = path.with_name(f"publishing-{row['start']}.partial")
     try:
@@ -641,7 +841,7 @@ def _publish_shard(path, began, row, arm=None):
             fcntl.flock(record, fcntl.LOCK_EX)
             os.fsync(record.fileno())
         elapsed = time.monotonic() - began
-        if elapsed > row["cap_sec"]:
+        if elapsed + LAUNCH_BOOKKEEPING_SLACK_SEC > row["cap_sec"]:
             raise TimeoutError("shard completion exceeded reservation")
         if not row["success"]:
             return
@@ -651,7 +851,7 @@ def _publish_shard(path, began, row, arm=None):
         os.link(path, pending)
         save(settled, row)
         print(encode(row).decode(), flush=True)
-        if time.monotonic() - began > row["wall_sec"]:
+        if time.monotonic() - began + LAUNCH_BOOKKEEPING_SLACK_SEC > row["wall_sec"]:
             raise TimeoutError("shard settlement exceeded reservation")
         # Unlink last. Only the scheduler can confirm survival through its acknowledgement.
         pending.unlink()
@@ -680,6 +880,7 @@ def _check_allocation(args):
     coords = [args.start, args.end, args.workers]
     verify_release(args.release)
     plan = check_admission(args)
+    _check_release(args, plan)
     slots = scheduler_slots(args.stage, plan["n_target"], plan.get("max_workers"))
     first, last, workers = [int(os.environ["SCHEDULEURM_CPU_" + key])
                             for key in ("SHARD_START", "SHARD_END", "WORKERS")]
@@ -694,10 +895,10 @@ def _check_allocation(args):
 
 def shard(args, began):
     if args.pool:
-        _arm_child(args.expected_ppid, os.getpid(), args.shard_began, args.child_deadline_sec)
+        _arm_child(args.expected_ppid, args.expected_pgid, args.shard_began, args.child_deadline_sec)
         caps = {(a, b, w): cap for a, b, w, cap in args.allocation_plan}
         cap = caps[args.start, args.end, args.workers]
-        if not 0 < args.child_deadline_sec <= cap - SHUTDOWN_MARGIN_SEC:
+        if not 0 < args.child_deadline_sec <= cap - SUPERVISOR_SLACK_SEC:
             raise ValueError("invalid pool deadline")
         plan, _ = _check_allocation(args)
         run_pool(args, plan)
@@ -706,6 +907,7 @@ def shard(args, began):
     def terminate(signum, frame):
         raise SystemExit(128 + signum)
 
+    began = _allocation_began(began)
     stage = LEDGER / args.stage
     row = dict(start=args.start, end=args.end, workers=args.workers,
                admission=args.admission, success=False)
@@ -724,14 +926,20 @@ def shard(args, began):
             _arm_parent_deadline(began, row["cap_sec"])
             raise ValueError("unadmitted scheduler geometry")
         base_cap = caps[coords]
-        _arm_parent_deadline(began, base_cap)
-        signal.signal(signal.SIGTERM, terminate)
         row["cap_sec"] = base_cap
+        hard_wall = base_cap - LAUNCH_BOOKKEEPING_SLACK_SEC
+        if base_cap < MIN_CAP_SEC or hard_wall - (time.monotonic() - began) <= 1:
+            raise SystemExit(124)
+        _arm_parent_deadline(began, hard_wall)
+        signal.signal(signal.SIGTERM, terminate)
         _, row["node"] = _check_allocation(args)
         start = stage / f"start-{args.start}.json"
         save(start, row)
         _hold_until_exit(start)
     except BaseException as exc:
+        if isinstance(exc, SystemExit) and exc.code == 124:
+            # A depleted allocation cannot afford even a ledger write.
+            raise
         # Even scheduler replanning or an invalid startup consumes allocation.
         reservation = row.get("cap_sec", BUDGET_SEC)
         wall = max(reservation, time.monotonic() - began)
@@ -768,7 +976,7 @@ def main():
     actions = parser.add_mutually_exclusive_group(required=True)
     for name in ("dry-run", "sync", "submit", "finish"):
         actions.add_argument("--" + name, action="store_true")
-    for name in ("verify", "stage-inputs", "admit", "settle", "shard"):
+    for name in ("verify", "stage-inputs", "admit", "release-submit", "abort-submit", "settle", "shard"):
         actions.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stage", choices=stage_counts())
     parser.add_argument("--budget-hours", "--budget-ch", type=float, default=28.0)
@@ -782,10 +990,12 @@ def main():
                         help='scheduler results by shard start for --finish, e.g. '
                              '{"0":{"observed_wall_sec":123.5,"exit_code":0,"final":true}}')
     parser.add_argument("--allocation-plan", type=json.loads, help=argparse.SUPPRESS)
+    parser.add_argument("--submission", type=json.loads, help=argparse.SUPPRESS)
     for name in ("start", "end", "workers"):
         parser.add_argument("--" + name, type=int, help=argparse.SUPPRESS)
     parser.add_argument("--pool", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--expected-ppid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--expected-pgid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--shard-began", type=float, help=argparse.SUPPRESS)
     parser.add_argument("--child-deadline-sec", type=float, help=argparse.SUPPRESS)
     parser.add_argument("--release", help=argparse.SUPPRESS)
@@ -841,6 +1051,8 @@ def main():
     elif args.admit:
         plan = admit_stage(args.stage, args.release, args.geometry, args.admission)
         print(encode(plan).decode())
+    elif args.release_submit or args.abort_submit:
+        _record_submission(args)
     elif args.settle:
         finish(args)
     else:
