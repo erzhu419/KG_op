@@ -1,0 +1,10 @@
+Round 8 (`batch_008_study3_and_code_stage_closure`) is complete. All 6 P0 release items from `Paper4_R7_Ruling.md` §15 have been executed, independently audited, and pushed cleanly to branch `paper4/four-meta-priors` (frozen science commit `fceb0cc16f372409a094aada56deffe818d939b8`; closure release commit `94e05cfcf7c688f8fc8e65fa50ec2fdb47213486`, protected diff against `fceb0cc1` verified EMPTY).
+
+Attached are:
+1. `01_handoff.md` — Concise Round-8 closure summary against all 6 P0 items of `Paper4_R7_Ruling.md` §15, exact Study 3 highlights, and transparent triage note on `02c_codex_confirm_proofs.md` (`P0-R1..P0-R9`).
+2. `code_stage_release_manifest.md` — Complete Code-Stage Release Evidence Manifest for Release ID `paper4-code-release-v1-20261214`, independently verified `PASS (P0=0)` in `02h_codex_manifest_pass.md` after full 32-shard post-run replay (`02f_codex_replay_audit.md`).
+3. `study3_report.md` — Complete verified single-run official Study 3 report (`16,384` outer draws across 29 stochastic risks, `32/32` shards, `0` failed draws, `163,053,568` calls on `node001, node002, node003, node005`), including the sharp observation-geometry reversal at the pre-registered interior point `(M=48, L=128, H=64, C=224, rho=0.9)` (`material_gain` against menu-only `0.406006` vs. `material_loss` against unrestricted hypercube `0.038574`), full 240-row advance grid, delayed-access payback, code-verification-only decoder check (`0/256` at `M=48` and `M=12`), and exact rational Lemma 4 table.
+
+Please deliver your final Round-8 adjudication:
+1. Confirm whether all 6 P0 items in `Paper4_R7_Ruling.md` §15 are satisfied and whether **`code_stage_complete = true`** is formally granted for **`paper4-code-release-v1-20261214`** (explicit verdict token).
+2. Confirm that no further code modifications or cluster runs are required, and list any concise claim-boundary, notation, or presentation rules we should enforce immediately when transitioning to `paper-writing-relay` to draft the *Operations Research* LaTeX manuscript.

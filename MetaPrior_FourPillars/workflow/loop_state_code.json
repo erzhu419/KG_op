@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_0253445ec2",
-  "state_version": 48,
+  "state_version": 49,
   "project_name": "MetaPrior_FourPillars",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/ROADMAP.md",
-  "status": "running",
+  "status": "budget_exhausted",
   "current_round": 8,
-  "rounds_since_human_ack": 6,
+  "rounds_since_human_ack": 7,
   "open_issues": [],
   "rounds": [
     {
@@ -689,6 +689,146 @@
       "review_kind": "milestone",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 8,
+      "batch": "03_diagnosis/batch_008_study3_and_code_stage_closure",
+      "verdict": "code_stage_complete",
+      "p0_count": 0,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": true,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "94e05cfcf7c688f8fc8e65fa50ec2fdb47213486",
+      "tests_verified": true,
+      "tier1_verdict": "PASS",
+      "tier2_verdict": "code_stage_complete",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/docs/code_stage_release_manifest.md",
+          "name": "code_stage_release_manifest.md",
+          "size_bytes": 38716,
+          "sha256": "9ce6e64f8448b0944a9a65c0f4f75498e79d8d49785790164383ba17b04d23f8",
+          "sha256_asserted": false,
+          "in_active_batch": false,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/01_handoff.md",
+          "name": "01_handoff.md",
+          "size_bytes": 11036,
+          "sha256": "792592c6c765f1a77f633a3ab456acee236bc1177c5ebfda68cb49776dcbbc11",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/02e_codex_pass_study3.md",
+          "name": "02e_codex_pass_study3.md",
+          "size_bytes": 2130,
+          "sha256": "70eb405befe6537c88bbe8e54f36a1079a543699036eff4969e47c10512f851d",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/02f_codex_replay_audit.md",
+          "name": "02f_codex_replay_audit.md",
+          "size_bytes": 17149,
+          "sha256": "4055a11ffcce9f49462a2de064bf3045baaa4f408f8650cb0a41c7b2f809f499",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/02h_codex_manifest_pass.md",
+          "name": "02h_codex_manifest_pass.md",
+          "size_bytes": 908,
+          "sha256": "bc6850e0715d4a7ef3ddee586c5eb5d858417a197d9c0fca6c4f1750774bb154",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 8950,
+          "sha256": "3c389d636b0ed857ec477762af72adb24f5b4b7ddde7b6486e7c0a86a8f60a9e",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/attachments/Paper4_R8_Ruling.md",
+          "name": "Paper4_R8_Ruling.md",
+          "size_bytes": 6362,
+          "sha256": "0691409b3388458dc4727716afee47841b6c4f7d47f35543600ea1ca4afb7cba",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 5976,
+          "sha256": "64725575f9e9f52a2a78739c46225b0d9f35f69b6886c12ed3c1dcad243d8ffa",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/study3_results/study3_summary.json",
+          "name": "study3_summary.json",
+          "size_bytes": 791494,
+          "sha256": "428d581df44d2998df1d4687249e06e2c250ba575a17a524d862fca11916ad53",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/study3_results/study3_report.md",
+          "name": "study3_report.md",
+          "size_bytes": 93677,
+          "sha256": "8cf99ca2a8d4a073da82e89cf9cdf9e71ea5e33f1899c097745021c2f37314c5",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/03_diagnosis/batch_008_study3_and_code_stage_closure/study3_results/code_check.json",
+          "name": "code_check.json",
+          "size_bytes": 1370,
+          "sha256": "62f67b76f51e26557fe9548dff2c80183f66cda501bbbd33a051c4c91d2c70ae",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 8 closed: ALL 6 P0 items in Paper4_R7_Ruling §15 completed & verified (fceb0cc1 frozen science pin; 489/489 tests PASS; Study 3 single official cluster run on node001/002/003/005 with 16384 draws / 29 risks / 163053568 calls; 02f/02h replay & manifest PASS P0=0; Paper4_R8_Ruling.md GRANTED code_stage_complete=true for paper4-code-release-v1-20261214; next_stage=paper-writing-relay).",
+      "recorded_at": "2026-12-14T03:08:27+0800",
+      "fixer": "codex_astra_ultra",
+      "review_kind": "milestone",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -787,7 +927,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-14T02:59:21+0800",
+  "updated_at": "2026-12-14T03:08:27+0800",
   "active_batch": "03_diagnosis/batch_008_study3_and_code_stage_closure",
   "codex_routing_last": {
     "selected": {
@@ -865,7 +1005,9 @@
     "advisory_alerts": [],
     "resolved_at": "2026-12-14T02:59:21+0800"
   },
-  "last_stop_reasons": [],
+  "last_stop_reasons": [
+    "budget_exhausted: reached max_rounds (8/8) without meeting convergence criteria"
+  ],
   "p0_escalation": {
     "triggered": false,
     "stage": "normal",
@@ -931,6 +1073,11 @@
     },
     {
       "round": 7,
+      "reason": "milestone",
+      "status": "due"
+    },
+    {
+      "round": 8,
       "reason": "milestone",
       "status": "due"
     }
