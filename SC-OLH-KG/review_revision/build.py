@@ -27,7 +27,12 @@ CONTROLLED_TRUTH_FILES = {
 }
 
 
-FIGURES = {str(PAPER / "figures" / f"fig1_prospective_eckg.{fmt}") for fmt in ("pdf", "png")}
+NEW_FIGURES = {
+    str(PAPER / "figures" / f"{stem}.{fmt}")
+    for stem in ("fig0_framework_overview", "fig_ec1_theorem_geometry")
+    for fmt in ("pdf", "png")
+}
+FIGURES = {str(PAPER / "figures" / f"fig1_prospective_eckg.{fmt}") for fmt in ("pdf", "png")} | NEW_FIGURES
 
 
 def allowed(key):
@@ -74,7 +79,7 @@ def build(out):
         for dest in sorted(FIGURES):
             shutil.copyfile(HERE / "figures" / Path(dest).name, root / dest)
         after = records(root)
-        require(set(after) == set(before) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES),
+        require(set(after) == set(before) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES) | set(NEW_FIGURES),
                 "Unexpected packaged files")
         changed = sorted(k for k in after if before.get(k) != after[k])
         for key in changed:

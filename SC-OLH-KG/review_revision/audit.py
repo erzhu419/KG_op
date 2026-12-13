@@ -11,7 +11,8 @@ import fitz
 
 import layout_env
 
-from build import BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, CONTROLLED_TRUTH_FILES, allowed, digest, require
+from build import (BASE, PIN, PAPER, REPO, MANIFEST, ROOT_FILES, CONTROLLED_TRUTH_FILES,
+                   NEW_FIGURES, allowed, digest, require)
 
 sys.path.insert(0, str(REPO / PAPER))
 from export_review_supplement import STRICT_LEAK_RE
@@ -21,10 +22,10 @@ def check_zip(path):
     require(digest(BASE) == PIN, "Original release changed")
     with ZipFile(BASE) as base, ZipFile(path) as z:
         names = z.namelist()
-        require(len(names) == len(set(names)) == 828, "Duplicate or missing files")
+        require(len(names) == len(set(names)) == 832, "Duplicate or missing files")
         meta = json.loads(z.read(MANIFEST))
         require({row["relpath"] for row in meta["files"]} == set(names) - {MANIFEST}, "Manifest keys")
-        require(set(names) == set(base.namelist()) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES),
+        require(set(names) == set(base.namelist()) | set(ROOT_FILES) | set(CONTROLLED_TRUTH_FILES) | set(NEW_FIGURES),
                 "Unexpected membership")
         for field in ("experiment_execution_sha256", "review_supplement_python_sha256"):
             require(meta[field] == json.loads(base.read(MANIFEST))[field], field)
@@ -85,7 +86,7 @@ def check_assets(run):
     rebuilt = {str(p.relative_to(root)): digest(p) for p in root.rglob("*") if p.is_file()}
     require(rebuilt == asset_hashes(run / "extracted" / PAPER), "Changed table or figure bytes")
     files = Counter(Path(p).suffix for p in rebuilt)
-    require(files == {".tex": 29, ".pdf": 3, ".png": 3}, "Unexpected figure/table count")
+    require(files == {".tex": 29, ".pdf": 5, ".png": 5}, "Unexpected figure/table count")
     return files
 
 

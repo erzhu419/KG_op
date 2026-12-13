@@ -1,6 +1,6 @@
 # GP-FTA anonymous review supplement
 
-This archive accompanies *Certification-Aligned Search for Chance-Constrained Simulation Optimization*. The offline workflow checks the supplied run and slot ledgers, fitted inputs and compact records, reconstructs the comparisons specified below, and regenerates 29 tables and three figures. Some summaries are inputs to these checks. The package omits the raw historical trajectories and individual step traces. See `U3_REPLAY.md` for separate historical materials. Section 4 describes the publisher files required for typesetting and the separate Lean build.
+This archive accompanies *Certification-Aligned Search for Chance-Constrained Simulation Optimization*. The offline workflow checks the supplied run and slot ledgers, fitted inputs and compact records, reconstructs the comparisons specified below, and regenerates 29 tables and five figures. Some summaries are inputs to these checks. The package omits the raw historical trajectories and individual step traces. See `U3_REPLAY.md` for separate historical materials. Section 4 describes the publisher files required for typesetting and the separate Lean build.
 
 ## Reading the frozen records
 
@@ -85,9 +85,9 @@ The terminal replays fix the existing primary and compare full-$\delta$ single-s
 - Mechanized Lean 4.31.0 modules under `proof/SCOLHKG/V2OR/` (`DebiasedSubspace.lean`, `TemperedHVD.lean`, `FunctionalTransferRisk.lean`, `VerificationKGAmortization.lean`, `SequentialTheory.lean`) and `proof/SCOLHKG/V2ORProofInterface.lean` verifying all 24 audited declarations (algebraic identities, finite-sum inequalities, sample-path implications, and conditional ranking bounds) with zero `sorry`.
 - Third-party provenance and restoration recipes in `LICENSES.md` and `restore_review_inputs.py`, plus raw-archive audit documentation in `U3_REPLAY.md`.
 
-## 1. Verify archive contents and regenerate all 29 generated tables and 3 figures
+## 1. Verify archive contents and regenerate all 29 generated tables and 5 figures
 
-Run from the extracted supplement root on Linux x86_64 with CPython 3.10. Every generated manuscript and Electronic Companion table (`29` `.tex` tables in `tables/`) and vector figure (`3` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
+Run from the extracted supplement root on Linux x86_64 with CPython 3.10. Every generated manuscript and Electronic Companion table (`29` `.tex` tables in `tables/`) and vector figure (`5` `.pdf` figures in `figures/`) regenerates deterministically from the sealed CSV ledgers and compact JSON readouts with zero simulation calls:
 
 ```bash
 python3 verify_review_supplement.py
