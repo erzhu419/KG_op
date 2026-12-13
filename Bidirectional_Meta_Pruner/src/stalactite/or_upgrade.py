@@ -38,7 +38,8 @@ def _integer(x: int, low: int = 1) -> None:
 def _exact_fraction(value: Scalar) -> Fraction:
     """Preserve the supplied number, including the exact bits of NumPy floats."""
     if isinstance(value, Fraction):
-        return value
+        # Fraction(np.int64(...)) can retain the fixed-width scalar.
+        return Fraction(int(value.numerator), int(value.denominator))
     if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
         return Fraction(int(value))
     if isinstance(value, (float, np.floating)) and np.isfinite(value):
@@ -293,18 +294,24 @@ def _saved_reply(i: int, mid: int, probe: dict | None, lower: Scalar | None,
         raise ValueError(f"missing or mismatched probe at {(i, mid)}")
     if probe.get("probe_status") not in ("found", "proven_excluded", "unresolved"):
         raise ValueError("unknown probe status")
-    hit = probe["probe_status"] == "found"
-    if hit != probe.get("feasible", hit) or (hit and probe.get("overdue", False)):
+    found = probe["probe_status"] == "found"
+    overdue = probe.get("overdue", False)
+    if found != probe.get("feasible", found) or (found and overdue):
         raise ValueError("inconsistent probe evidence")
     _nonnegative(probe["wall_sec"], probe.get("step_sec", probe["wall_sec"]))
     upper = probe.get("u_best")
+    if (found and upper is None) or (upper is not None and lower is None):
+        raise ValueError("saved witness lacks numeric evidence for exact replay")
     inverted = (probe.get("inverted", False) or
-                (upper is not None and lower is not None
-                 and _exact_fraction(upper) < _exact_fraction(lower)))
+                (upper is not None and _exact_fraction(upper) < _exact_fraction(lower)))
+    # Preserve the historical status for audit. Its rounded 1.01 * L test
+    # can accept a binary64 incumbent strictly above the rational threshold.
+    hit = (not inverted and not overdue and upper is not None
+           and is_relative_gap_certified(upper, lower, R_CUT_EXACT))
     # Charge and retain even a contradictory witness. A void schedule must
     # never consume a subsequent reply or use the witness for certification.
-    trace.append(dict(probe, inverted=True) if inverted else probe)
-    return dict(hit=hit and not inverted, inverted=inverted)
+    trace.append(dict(probe, hit=hit, inverted=inverted))
+    return trace[-1]
 
 
 def _probe_costs(trace: list[dict]) -> dict:
@@ -396,11 +403,10 @@ def deferred_hit_df_replay(rows: Sequence[dict], saved_probe_lookup: Mapping[tup
     _integer(k)
     lo, hi, invalid = [], [], 0
     for row in rows:
-        valid = row["ref_valid"]
-        verified = row.get("verified_1pct", True)
-        if "u_ref" in row and "l_ref" in row:
-            valid = valid and _valid_bounds(row["u_ref"], row["l_ref"])
-            verified = valid and is_relative_gap_certified(row["u_ref"], row["l_ref"], R_CUT_EXACT)
+        if row["ref_valid"] and (row.get("u_ref") is None or row.get("l_ref") is None):
+            raise ValueError("saved reference lacks numeric evidence for exact replay")
+        valid = row["ref_valid"] and _valid_bounds(row["u_ref"], row["l_ref"])
+        verified = valid and is_relative_gap_certified(row["u_ref"], row["l_ref"], R_CUT_EXACT)
         idx = row["idx_wit"] if valid and verified else full_idx
         _integer(idx, 0)
         if idx > full_idx:
@@ -538,6 +544,7 @@ def witness_grid_index_unconditional(p_arc: np.ndarray, y_bin: np.ndarray | str,
 
 def _round_unit_up(exact: Fraction) -> float:
     """Smallest binary64 value at least as large as a rational in [0, 1]."""
+    exact = _exact_fraction(exact)
     if not 0 <= exact <= 1:
         raise ValueError("expected a probability or unit loss")
     val = float(exact)
@@ -603,6 +610,9 @@ def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: Scalar = ALPHA_EXACT) -> di
     """Smallest nested domain whose add-one upper risk passes the level."""
     _levels(alpha, 0)
     mat = np.asarray(loss_matrix)
+    # Fraction comparisons cross-multiply too. Normalize before checking
+    # monotonicity, even when a caller supplies its own exact loss matrix.
+    mat = np.fromiter(map(_exact_fraction, mat.flat), object, count=mat.size).reshape(mat.shape)
     if (mat.ndim != 2 or not mat.size or not np.all((mat >= 0) & (mat <= 1))
             or np.any(mat[:, 1:] > mat[:, :-1]) or np.any(mat[:, -1] != 0)):
         raise ValueError("expected bounded non-increasing rows ending in zero")
@@ -611,7 +621,7 @@ def calibrate_ub_crc(loss_matrix: np.ndarray, alpha: Scalar = ALPHA_EXACT) -> di
     threshold = _exact_fraction(alpha)
     idx = width - 1
     for j, col in enumerate(mat.T):
-        risk = sum(map(_exact_fraction, col), Fraction(1)) / (n + 1)
+        risk = sum(col, Fraction(1)) / (n + 1)
         if risk <= threshold and j < idx:
             idx = j
         curve[j] = _round_unit_up(risk)
@@ -997,7 +1007,7 @@ def cs_warm_should_stop(u_best: float, l_best: float, g_hat: float | None,
     return None
 
 
-def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float | None,
+def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: Scalar | None, u_ref: Scalar | None,
                                eps: Scalar = R_TARGET_EXACT, tol: Scalar = TOL_EXACT,
                                *, time_limit_sec: float = 30.) -> float:
     """Conservative strict-crossing score for a best-so-far incumbent trace.
@@ -1006,18 +1016,27 @@ def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float | None,
     If a reference certifies the incumbent before any such dual, no unsafe
     crossing was possible and all later incumbents are safe. The infimum
     over this empty set is +inf. Otherwise include the discovery tick as in
-    the sealed score and assign zero to unresolved traces.
+    the sealed score and assign zero to unresolved traces. Freeze the prefix
+    minimum at discovery, but validate the entire trace against the reference.
     """
     _nonnegative(eps, tol, time_limit_sec)
+    if not _valid_bounds(u_ref, l_ref):
+        return 0.
+    l_ref, u_ref = _exact_fraction(l_ref), _exact_fraction(u_ref)
     last, best, dual, running = 0., math.inf, -math.inf, math.inf
+    score = None
     for tick in ticks:
         elapsed = tick.get("elapsed")
         decision = tick.get("decision_sec", elapsed)
         u, lower = tick.get("u_best"), tick.get("l_best")
         if (elapsed is None or decision is None or not last <= elapsed <= decision <= time_limit_sec
                 or tick.get("bound_scope") != "full_domain" or not _positive_finite(u)
-                or u > best or lower is None or not dual <= lower <= u
-                or (l_ref is not None and l_ref > u)):
+                or lower is None or not -math.inf <= lower < math.inf):
+            return 0.
+        u = _exact_fraction(u)
+        if lower != -math.inf:
+            lower = _exact_fraction(lower)
+        if not (l_ref <= u <= best and dual <= lower <= min(u, u_ref)):
             return 0.
         last, best, dual = decision, u, lower
         if lower > 0:
@@ -1027,7 +1046,7 @@ def compute_safe_cs_warm_score(ticks: Sequence[dict], l_ref: float | None,
             running = min(running, prediction)
         elif tick.get("g_hat") is not None:
             return 0.
-        if (is_relative_gap_certified(u, l_ref, eps, tol)
-                or is_relative_gap_certified(u, lower, eps, tol)):
-            return running
-    return 0.
+        if score is None and (is_relative_gap_certified(u, l_ref, eps, tol)
+                              or is_relative_gap_certified(u, lower, eps, tol)):
+            score = running
+    return 0. if score is None else score

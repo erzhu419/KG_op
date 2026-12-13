@@ -215,6 +215,34 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(matching[0]["elapsed_sec"], receipt.issue_time_sec)
             json.dumps(result.crossing_history, allow_nan=False)
 
+    def test_audit_rejects_regressing_history_and_mismatched_crossing(self):
+        u = 261655.1994877344
+        inst = replace(toy(), fixed_cost=np.array([261654.]), outsource_penalty=u)
+        t = sb._Trace("highs", 0, 30., start=0., inst=inst)
+        with patch.object(sb, "monotonic", side_effect=[.1, .11, .2, .21, .3, .31, .4]):
+            t.record(150000., u, col_values=[0, 0, 1])
+            t.record(200000., u)
+            t.record(259688.73040619242, u)
+            result = t.finish()
+        history = result.crossing_history
+        receipt = asdict(result.first_delivery)
+        run = dict(backend="highs", arm="UB-CRC-Probed", crossing_history=history,
+                   first_delivery=receipt, shared_input=dict(lb=[0], ub=[1], z_lp=None))
+        suite._audit_run(inst, run)
+        for index, change in ((0, dict(u=260000.)), (0, dict(l=220000.)),
+                              (1, dict(u=None)), (1, dict(l=None, l_source=None)),
+                              (1, dict(bound_scope="restricted_domain")),
+                              (-1, dict(cert_type="restricted_conformal")),
+                              (-1, dict(trigger_source="terminal")), (-1, dict(prediction=.345))):
+            with self.subTest(index=index, change=change), patch.dict(history[index], change):
+                with self.assertRaises(ValueError):
+                    suite._audit_run(inst, run)
+        for change in (dict(cert_type="conformal_early_stop"), dict(l_verified=259688.),
+                       dict(u_verified=261655.), dict(pred_gap_at_issue=.345)):
+            with self.subTest(change=change), patch.dict(receipt, change):
+                with self.assertRaises(ValueError):
+                    suite._audit_run(inst, run)
+
     def test_separate_grades_and_expected_loss(self):
         t = trace()
         with patch.object(sb, "monotonic", return_value=.8):
@@ -245,6 +273,26 @@ class DeliveryTests(unittest.TestCase):
         score = fd.grade_run(run, ref)
         self.assertEqual((score["grade"], score["expected_delivery_loss"]), ("UNCERTIFIED", 0.))
 
+    def test_aggregate_loss_endpoints_round_outward_after_exact_averaging(self):
+        runs = []
+        for u in (103., 106.):
+            inst = replace(toy(), fixed_cost=np.array([99.]), outsource_penalty=u)
+            t = sb._Trace("highs", 1, 30., start=0., inst=inst, ub=np.array([0.]))
+            with patch.object(sb, "monotonic", return_value=.2):
+                result = t.finish("Optimal", u, u, col_values=[0, 0, 1])
+            runs.append(dict(first_delivery=asdict(result.first_delivery),
+                             warm_start_accepted=None, terminal_verified_u=u))
+        ref = dict(l_ref=100, u_ref=100, ref_valid=True)
+        exact = Fraction(101, 408)
+        self.assertGreater(Fraction(float(exact)), exact)
+        for n in (2, 32, 48):
+            summary = suite._arm_summary(runs * (n // 2), [ref] * n)
+            for field in ("loss_bracket", "terminal_loss_bracket"):
+                lo, hi = summary[field]
+                self.assertLessEqual(Fraction(lo), exact)
+                self.assertGreaterEqual(Fraction(hi), exact)
+                self.assertEqual(math.nextafter(lo, math.inf), hi)
+
     def test_missing_terminal_solver_failure_and_hint_rejection_are_distinct(self):
         ref = dict(l_ref=99, u_ref=99, ref_valid=True)
         cold = dict(first_delivery=asdict(trace().first_delivery), status="Time limit reached",
@@ -266,14 +314,14 @@ class DeliveryTests(unittest.TestCase):
 
     def test_predual_safe_only_and_strict_crossing(self):
         tick = dict(elapsed=.1, u_best=100, l_best=-math.inf, g_hat=None, bound_scope="full_domain")
-        self.assertEqual(fd.compute_safe_cs_warm_score([tick], 99), math.inf)
-        self.assertEqual(fd.compute_safe_cs_warm_score([tick], 90), 0.)
+        self.assertEqual(fd.compute_safe_cs_warm_score([tick], 99, 100), math.inf)
+        self.assertEqual(fd.compute_safe_cs_warm_score([tick], 90, 100), 0.)
         first = dict(tick, u_best=110, l_best=90, g_hat=.2)
         second = dict(tick, elapsed=.2, l_best=92, g_hat=.1)
-        self.assertEqual(fd.compute_safe_cs_warm_score([first, second], 99), .1)
+        self.assertEqual(fd.compute_safe_cs_warm_score([first, second], 99, 100), .1)
         for bad in (dict(elapsed=.05), dict(elapsed=30.001), dict(g_hat=-.1), dict(l_best=101),
                     dict(g_hat=None), dict(bound_scope="restricted_domain")):
-            self.assertEqual(fd.compute_safe_cs_warm_score([first, dict(second, **bad)], 99), 0.)
+            self.assertEqual(fd.compute_safe_cs_warm_score([first, dict(second, **bad)], 99, 100), 0.)
         for gap in (-.1, .2, None, math.nan, math.inf):
             self.assertIsNone(fd.cs_warm_should_stop(110, 100, gap, .2))
         self.assertEqual(fd.cs_warm_should_stop(110, 100, .19, .2), "conformal_early_stop")
@@ -674,16 +722,239 @@ class ProtocolTests(unittest.TestCase):
                     a = sb.verify_mcnf_primal_solution(inst, np.frombuffer(raw, "<f8"), lb, ub)
                     self.assertEqual(a["cost"], r["u_verified"])
                     self.assertEqual(a["y_vec"], r["y_vec"])
+                    suite._audit_run(inst, dict(
+                        first_delivery=dict(r, col_values=np.frombuffer(raw, "<f8")),
+                        shared_input=dict(lb=lb, ub=ub, z_lp=r["initial_full_lp_bound"]),
+                        arm=entry["arm"], backend=r["solver_backend"], kappa=data["cs_kappa"],
+                        crossing_history=history))
+
+
+class SettlementTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.stage = root / "aggregate"
+        self.stage.mkdir()
+        self.args = SimpleNamespace(stage="aggregate", release="pin", observed_wall_sec=None)
+        self.plan = dict(total=1, spent_sec=100200, prior=None, n_target=48, geometry=[[0, 1, 1]])
+        self.row = dict(admission=dispatch.digest(dispatch.encode(self.plan)), start=0, end=1,
+                        workers=1, cap_sec=600, success=True)
+        self.clock = 589.
+        for mock in (patch.object(dispatch, "LEDGER", root), patch.object(dispatch, "OUT", root),
+                     patch.object(dispatch, "check_admission", return_value=self.plan),
+                     patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: self.clock)),
+                     patch("builtins.print")):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.done = self.stage / "done-0.json"
+        self.settled = self.stage / "settled-0.json"
+        dispatch.save(self.stage / "start-0.json", dict(self.row, success=False))
+
+    def assert_blocked(self):
+        try:
+            charges = dispatch.completed("aggregate", self.plan)
+        except ValueError:
+            pass
+        else:
+            self.assertEqual(charges, [])
+        with patch.object(suite, "finish_stage") as seal, self.assertRaises(ValueError):
+            dispatch.finish(self.args)
+        seal.assert_not_called()
+        self.assertFalse((self.stage / "settlement.json").exists())
+
+    def test_six_second_save_and_six_second_locked_close_cannot_settle(self):
+        from contextlib import contextmanager
+
+        save, open_file = dispatch.save, Path.open
+
+        def slow_save(path, row):
+            save(path, row)
+            if path == self.done:
+                self.clock += 6
+
+        @contextmanager
+        def slow_close(path, mode="r", *args, **kwargs):
+            with open_file(path, mode, *args, **kwargs) as f:
+                yield f
+            if path == self.done and mode == "r+b":
+                self.clock += 6
+
+        with (patch.object(dispatch, "save", side_effect=slow_save),
+              patch.object(Path, "open", slow_close), self.assertRaises(TimeoutError)):
+            dispatch._publish_shard(self.done, 0., self.row)
+        self.assertEqual(self.clock, 601.)
+        self.assertFalse(self.settled.exists())
+        self.assertFalse(self.row["success"])
+        self.assert_blocked()
+
+    def test_crash_during_overrun_or_incomplete_start_never_refunds(self):
+        self.assert_blocked()
+        dispatch._publish_shard(self.done, 0., self.row)
+        self.assertEqual(dispatch.completed("aggregate", self.plan), [(1, 599)])
+        for name in ("unrelated.partial", "unrelated.overrun", "failed-start-0.json"):
+            marker = self.stage / name
+            marker.touch()
+            self.assert_blocked()
+            marker.unlink()
+        # An interrupted overrun write must invalidate even a fully formed
+        # new settlement. Also reproduce the old link-only crash exactly.
+        self.done.with_suffix(".partial").write_bytes(b"{")
+        self.assert_blocked()
+        self.settled.unlink()
+        dispatch.os.link(self.done, self.done.with_suffix(".settled"))
+        self.assert_blocked()
+
+    def test_failed_settlement_close_and_interrupted_overrun_write(self):
+        from contextlib import contextmanager
+
+        open_file = Path.open
+
+        @contextmanager
+        def crash(path, *args, **kwargs):
+            with open_file(path, *args, **kwargs) as f:
+                if path == self.done.with_suffix(".partial") and self.done.exists():
+                    raise OSError("crash writing overrun marker")
+                yield f
+            if path == self.settled.with_suffix(".partial"):
+                self.clock += 12
+
+        with patch.object(Path, "open", crash), self.assertRaisesRegex(OSError, "crash"):
+            dispatch._publish_shard(self.done, 0., self.row)
+        self.assertTrue(self.done.with_suffix(".partial").exists())
+        self.assertFalse(self.settled.exists())
+        self.assert_blocked()
+
+    def test_verify_matching_settlement_and_wait_for_parent_exit(self):
+        dispatch._publish_shard(self.done, 0., self.row)
+        with (self.stage / "start-0.json").open("r+b") as parent:
+            dispatch.fcntl.flock(parent, dispatch.fcntl.LOCK_EX)
+            self.assert_blocked()
+        self.assertEqual(dispatch.completed("aggregate", self.plan), [(1, 599)])
+        for mutation in (dict(settled_wall_sec=601.), dict(wall_sec=589.), dict(workers=2),
+                         dict(admission="other"), dict(settled_wall_sec=588.)):
+            self.settled.write_bytes(dispatch.encode(dict(self.row, **mutation)))
+            self.assert_blocked()
+
+    def test_reconcile_scheduler_walls_and_retain_over_budget_observations(self):
+        dispatch._publish_shard(self.done, 0., self.row)
+        for obs in ({"1": 599}, {"0": -1}, {"0": math.nan}, {"0": True}, {"0": math.inf}):
+            self.args.observed_wall_sec = obs
+            with self.assertRaises(ValueError):
+                dispatch.finish(self.args)
+        for observed in (598., 600.):
+            self.args.observed_wall_sec = {"0": observed}
+            expected = 100200 + max(599., observed)
+            (self.stage.parent / "aggregate.json").write_bytes(b"seal")
+            with patch.object(suite, "finish_stage",
+                              return_value=dict(n_target=48, spent_sec=expected)) as finish:
+                dispatch.finish(self.args)
+                finish.assert_called_once_with(self.stage.parent, "aggregate", expected)
+            for name in ("settlement.json", "observed-wall.json"):
+                (self.stage / name).unlink()
+        self.args.observed_wall_sec = {"0": math.nextafter(600., math.inf)}
+        with self.assertRaisesRegex(ValueError, "over-budget"):
+            dispatch.finish(self.args)
+        self.args.observed_wall_sec = None
+        with self.assertRaisesRegex(ValueError, "over-budget"):
+            dispatch.finish(self.args)
+
+    def test_sixteen_second_completed_read_cannot_hold_the_shard_parent(self):
+        import threading
+        # Model an NFS read from 587 to 603. The reader cannot finish until
+        # the parent has returned, so a synchronous read fails this test.
+        release, returned = threading.Event(), threading.Event()
+        self.clock = 0.
+        signals = []
+
+        def slow_read():
+            if release.wait(5):
+                returned.set()
+            return 1100
+
+        def wait(timeout=None):
+            if timeout is None:
+                return -9
+            self.clock += timeout
+            raise subprocess.TimeoutExpired("pool", timeout)
+
+        def kill(proc):
+            signals.append(self.clock)
+
+        class TimedRead(dispatch.Future):
+            def result(inner, timeout):
+                self.assertEqual((self.clock, timeout), (587., 3.))
+                self.clock += timeout
+                return super().result(timeout=.02)
+
+        row = dict(cap_sec=600, success=False)
+        with (patch.object(dispatch.subprocess, "Popen", return_value=SimpleNamespace(wait=wait)),
+              patch.object(dispatch, "Future", TimedRead),
+              patch.object(dispatch, "_kill_group", side_effect=kill),
+              patch.object(dispatch, "completed", side_effect=slow_read)):
+            try:
+                with self.assertRaises(TimeoutError):
+                    dispatch._run_guarded(["pool"], 0., row, dispatch.completed)
+                self.assertEqual(signals, [590.])
+                self.assertLess(self.plan["spent_sec"] + self.clock, dispatch.BUDGET_SEC)
+                self.assertFalse(returned.is_set())
+            finally:
+                self.clock = 603.
+                release.set()
+                self.assertTrue(returned.wait(1))
+        self.assertEqual(row, dict(cap_sec=600, success=False))
+
+    def test_kernel_deadline_survives_hung_publication_and_cleanup(self):
+        # Exercise the real default SIGALRM disposition in an isolated process.
+        # Compress only the kernel wait. No solver is launched.
+        code = """from experiments import dispatch_or_upgrade_cluster as d
+import json, signal, sys, time
+root = d.Path(sys.argv[1])
+start = root / "start-0.json"
+d._hold_until_exit(start)
+row = dict(json.loads(start.read_bytes()), success=True)
+timer, save = signal.setitimer, d.save
+def speed_up(which, left):
+    if not 8 < left <= 9:
+        raise ValueError("lost the exit margin")
+    timer(which, .25)
+def hang(path, data):
+    save(path, data)
+    if path.name == "settled-0.json":
+        signal.pause()
+signal.setitimer, d.save = speed_up, hang
+d._publish_shard(root / "done-0.json", time.monotonic() - 589., row, d._arm_parent_deadline)
+"""
+        self.assertGreater(dispatch.PARENT_EXIT_SLACK_SEC, 0)
+        result = subprocess.run([sys.executable, "-B", "-c", code, str(self.stage)], cwd=ROOT, timeout=3)
+        self.assertEqual(result.returncode, -dispatch.signal.SIGALRM)
+        self.assertTrue(self.settled.exists())
+        self.assertTrue((self.stage / "publishing-0.partial").exists())
+        self.assert_blocked()
+
+    def test_replanned_workers_fail_before_io_and_leave_a_charge(self):
+        args = SimpleNamespace(stage="aggregate", start=0, end=480, workers=96,
+                               allocation_plan=[[0, 480, 1, 1000]], admission="pin", pool=False)
+        with (patch.object(dispatch, "_arm_parent_deadline") as arm,
+              patch.object(dispatch, "_check_allocation") as verify,
+              self.assertRaisesRegex(ValueError, "unadmitted")):
+            dispatch.shard(args, self.clock)
+        verify.assert_not_called()
+        self.assertLessEqual(arm.call_args.args[1] * 96, 1000.)
+        failure = json.loads((self.stage / "failed-start-0.json").read_bytes())
+        self.assertEqual(failure["charged_sec"], 1000.)
+        self.assert_blocked()
 
 
 class AllocationTests(unittest.TestCase):
     def test_initial_settlement_cannot_revive_expired_allocation(self):
         args = SimpleNamespace(stage="stage1-fit", start=0, end=1, workers=1,
-                               admission="pin", pool=False)
+                               admission="pin", pool=False, release="pin",
+                               allocation_plan=[[0, 1, 1, 600], [1, 2, 1, 600]])
         env = dict.fromkeys(dispatch.THREADS, "1")
         env.update(SCHEDULEURM_CPU_SHARD_START="0", SCHEDULEURM_CPU_SHARD_END="1",
                    SCHEDULEURM_CPU_WORKERS="1")
-        plan = dict(total=2, spent_sec=99600)
+        plan = dict(total=2, spent_sec=99600, geometry=[[0, 1, 1], [1, 2, 1]])
         clock = [0.]
 
         def late(*args):
@@ -693,6 +964,8 @@ class AllocationTests(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as d, patch.object(dispatch, "LEDGER", Path(d)),
               patch.dict(dispatch.os.environ, env), patch.object(dispatch.signal, "signal"),
               patch.object(dispatch.socket, "gethostname", return_value="node001"),
+              patch.object(dispatch, "_arm_parent_deadline"), patch.object(dispatch, "_hold_until_exit"),
+              patch.object(dispatch, "verify_release"),
               patch.object(dispatch, "check_admission", return_value=plan),
               patch.object(dispatch, "time", SimpleNamespace(monotonic=lambda: clock[0])),
               patch.object(dispatch, "completed", side_effect=late),
@@ -724,7 +997,9 @@ class AllocationTests(unittest.TestCase):
                                                seal=dispatch.digest(seal)))
                     (path / "settlement.json").write_bytes(raw)
                     prior = dispatch.digest(raw)
-                plan = dispatch.admission(suite.STAGES[4], "pin")
+                width = 10 * n // 4
+                plan = dispatch.admission(suite.STAGES[4], "pin",
+                                          [(i * width, (i + 1) * width, 10) for i in range(4)])
                 total = plan["total"]
                 self.assertEqual(total, 10 * n)
                 self.assertEqual(dispatch.worker_cap_sec(spent, total, total // 4, 10),
@@ -809,7 +1084,7 @@ class AllocationTests(unittest.TestCase):
                     self.assertEqual(row, dict(cap_sec=600, success=False))
 
     def test_six_second_publication_is_charged_and_overrun_fails_closed(self):
-        plan = dict(total=1, spent_sec=100200)
+        plan = dict(total=1, spent_sec=100200, geometry=[[0, 1, 1]])
         save = dispatch.save
         for reaped, delay in ((587, 6), (597, 6), (589, 12)):
             clock = [float(reaped)]
@@ -817,7 +1092,7 @@ class AllocationTests(unittest.TestCase):
                        workers=1, cap_sec=600, success=True)
             def publish(path, data):
                 save(path, data)
-                if path.suffix == ".json":
+                if path.name == "done-0.json":
                     if data["success"]:
                         self.assertEqual(dispatch.completed("aggregate", plan), [])
                     clock[0] += delay
@@ -829,8 +1104,10 @@ class AllocationTests(unittest.TestCase):
                   patch("builtins.print")):
                 path = Path(d) / "aggregate" / "done-0.json"
                 path.parent.mkdir()
+                save(path.parent / "start-0.json", dict(row, success=False))
                 if reaped + delay <= 600:
                     dispatch._publish_shard(path, 0., row)
+                    self.assertEqual(row["settled_wall_sec"], reaped + delay)
                     self.assertGreaterEqual(row["wall_sec"], clock[0])
                     self.assertEqual(dispatch.completed("aggregate", plan), [(1, row["wall_sec"])])
                 else:
@@ -843,14 +1120,14 @@ class AllocationTests(unittest.TestCase):
 
     def test_refund_waits_for_settlement_acknowledgement(self):
         clock = [589.]
-        plan = dict(total=1, spent_sec=100200)
+        plan = dict(total=1, spent_sec=100200, geometry=[[0, 1, 1]])
         row = dict(admission=dispatch.digest(dispatch.encode(plan)), start=0, end=1,
                    workers=1, cap_sec=600, success=True)
         link = dispatch.os.link
 
         def delayed_ack(source, target):
             link(source, target)
-            if target.suffix == ".settled":
+            if target.name == "settled-0.json":
                 self.assertEqual(dispatch.completed("aggregate", plan), [])
                 clock[0] += 12
 
@@ -859,6 +1136,7 @@ class AllocationTests(unittest.TestCase):
               patch.object(dispatch.os, "link", side_effect=delayed_ack), patch("builtins.print")):
             path = Path(d) / "aggregate" / "done-0.json"
             path.parent.mkdir()
+            dispatch.save(path.parent / "start-0.json", dict(row, success=False))
             with self.assertRaises(TimeoutError):
                 dispatch._publish_shard(path, 0., row)
             self.assertFalse(row["success"])

@@ -118,6 +118,8 @@ class UnifiedSolveResult:
 def _evidence_fraction(value):
     # Fraction(np.int64(...)) retains a fixed-width numerator on some Python
     # versions. Promote before doing any multiplication or subtraction.
+    if isinstance(value, Fraction):
+        return Fraction(int(value.numerator), int(value.denominator))
     if isinstance(value, np.integer):
         return Fraction(int(value))
     if isinstance(value, np.floating):

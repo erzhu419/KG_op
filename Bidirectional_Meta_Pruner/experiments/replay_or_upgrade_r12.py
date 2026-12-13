@@ -82,7 +82,7 @@ def blocks(b: dict):
 
 
 def measured(trace: list, setup: float = 0.) -> dict:
-    return dict(probes=len(trace), hits=sum(t["probe_status"] == "found" for t in trace),
+    return dict(probes=len(trace), hits=sum(t.get("hit", t["probe_status"] == "found") for t in trace),
                 probe_wall_sec=math.fsum(p["wall_sec"] for p in trace),
                 wall_sec=math.fsum([setup] + [p.get("step_sec", p["wall_sec"]) for p in trace]))
 

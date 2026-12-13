@@ -33,7 +33,7 @@ import highspy
 import numpy as np
 
 from experiments.or_upgrade_design import GRAPHS, SCIP_GRAPHS, STAGES, stage_items
-from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2, _round_unit_up
+from src.stalactite.or_upgrade import ExAnteContextV2, ExAntePolicySelectorV2
 from src.benchmarks import first_delivery_runner as fd
 from src.benchmarks import solver_backends as sb
 from src.benchmarks.public_or_topologies import generate_public_mcnf_instance, verify_raw_manifest
@@ -166,8 +166,8 @@ def _cal_row(root, g, i, micro):
     row.update(map_sec=time.monotonic() - start, load_sec=load_sec)
     if i < (6 if micro else 59):
         run = fd.online_run(inst, "CS-Warm-Fixed", bundle, inst.seed, calibrating=True)
-        score = fd.compute_safe_cs_warm_score(
-            run["ticks"], row["l_ref"] if row["ref_valid"] else None)
+        score = (fd.compute_safe_cs_warm_score(run["ticks"], row["l_ref"], row["u_ref"])
+                 if row["ref_valid"] else 0.)
         row.update(cs_run=run, cs_score=score)
     return row
 
@@ -269,31 +269,50 @@ def _audit_run(inst, run):
     receipt = run["first_delivery"]
     inp = run["shared_input"]
     restricted = any(a == b for a, b in zip(inp["lb"], inp["ub"]))
-    if (receipt["bound_scope"] != ("restricted_domain" if restricted else "full_domain")
+    scope = receipt["bound_scope"]
+    if (scope != ("restricted_domain" if restricted else "full_domain")
+            or (restricted and run["arm"] == "CS-Warm-Fixed")
             or receipt["mask_sha256"] != sb.mask_sha256(inp["lb"], inp["ub"])
             or receipt["instance_sha256"] != sb.instance_sha256(inst)
             or receipt["solver_backend"] != run["backend"]):
         raise ValueError("receipt identity mismatch")
-    # Recompute the first eligible decision from the retained effective bounds.
+    # Each run has one scope. Once observed, a best bound cannot disappear
+    # or regress, including when a native full dual supersedes the initial LP.
     last, crossed = 0., False
+    best_u = best_l = None
     for tick in run["crossing_history"]:
         t = tick["elapsed_sec"]
         u, lower = tick["u"], tick["l"]
         source = tick["l_source"]
-        if (crossed or not last <= tick["event_sec"] <= t
+        trigger, prediction = tick["trigger_source"], tick["prediction"]
+        if (crossed or not last <= tick["event_sec"] <= t < math.inf
+                or tick.get("bound_scope", scope) != scope
+                or trigger not in ("warm_start_lp", "callback", "terminal")
+                or (u is None and lower is None)
+                or (u is not None and not math.isfinite(u))
+                or (lower is not None and not math.isfinite(lower))
+                or (best_u is not None and (u is None or u > best_u))
+                or (best_l is not None and (lower is None or lower < best_l))
                 or (lower is None) != (source is None)
-                or (lower is not None and source not in fd.BOUND_SOURCES[receipt["bound_scope"]])
+                or (lower is not None and source not in fd.BOUND_SOURCES[scope])
                 or (source == "initial_full_lp" and lower != inp["z_lp"])):
             raise ValueError("inconsistent crossing history")
-        last = t
-        eligible = fd.certified(u, lower, restricted=restricted, bound_scope=receipt["bound_scope"])
-        if run["arm"] == "CS-Warm-Fixed":
-            eligible = fd.cs_warm_should_stop(u, lower, tick["prediction"], run["kappa"]) is not None
-        crossed = eligible and t <= 30.
-        if crossed != tick["certified"] or (crossed and (
-                (t, u, lower, source) != (receipt["issue_time_sec"], receipt["u_verified"],
-                                          receipt["l_verified"], receipt["l_source"]))):
+        last, best_u, best_l = t, u, lower
+        # Replay the solver's deterministic precedence on a statistical tie.
+        cert_type = None
+        if fd.certified(u, lower, restricted=restricted, bound_scope=scope):
+            cert_type = "restricted_conformal" if restricted else "deterministic_global"
+        elif run["arm"] == "CS-Warm-Fixed":
+            cert_type = fd.cs_warm_should_stop(u, lower, prediction, run["kappa"])
+        crossed = cert_type is not None and t <= 30.
+        if crossed != tick["certified"] or (
+                crossed and tick.get("cert_type", cert_type) != cert_type):
             raise ValueError("non-reproducible crossing")
+        if crossed and (t, u, lower, source, trigger, prediction, cert_type) != (
+                receipt["issue_time_sec"], receipt["u_verified"], receipt["l_verified"],
+                receipt["l_source"], receipt["trigger_source"], receipt["pred_gap_at_issue"],
+                receipt["cert_type"]):
+            raise ValueError("crossing disagrees with first-delivery receipt")
     if crossed != receipt["issued"]:
         raise ValueError("missing or spurious crossing")
     if receipt["issued"]:
@@ -347,7 +366,7 @@ def _mean_loss_bracket(scores, field):
     # Retain the rational endpoints through aggregation, including unresolved [0, 1].
     cells = [s[field].get("loss_exact", s[field]["loss"]) for s in scores]
     lo, hi = [sum(map(Fraction, endpoints)) / len(cells) for endpoints in zip(*cells)]
-    return [float(lo), _round_unit_up(hi)]
+    return [fd._fraction_to_float_down(lo), fd._fraction_to_float_up(hi)]
 
 
 def _arm_summary(runs, refs):

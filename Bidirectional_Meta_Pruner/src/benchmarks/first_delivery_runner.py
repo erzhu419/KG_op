@@ -15,7 +15,9 @@ import numpy as np
 from . import solver_backends as sb
 from .optionc_loose_lp_families import mcnf_context_vector
 from src.stalactite import or_upgrade as upgrade
-from src.stalactite.or_upgrade import OPTSET_GAMMA_GRID, witness_grid_index_unconditional
+from src.stalactite.or_upgrade import (
+    OPTSET_GAMMA_GRID, _round_unit_up as _fraction_to_float_up, witness_grid_index_unconditional,
+)
 
 BOUND_SOURCES = {
     "full_domain": ("initial_full_lp", "native_full_dual"),
@@ -32,6 +34,15 @@ def certified(u, lower, *, restricted=False, bound_scope="full_domain"):
     return bound_scope == expected and sb.delivery_gap_ok(u, lower, restricted)
 
 
+def _fraction_to_float_down(exact: Fraction) -> float:
+    """Largest binary64 value no greater than the exact unit loss."""
+    exact = upgrade._exact_fraction(exact)
+    if not 0 <= exact <= 1:
+        raise ValueError("expected a unit loss")
+    value = float(exact)
+    return math.nextafter(value, -math.inf) if Fraction(value) > exact else value
+
+
 def _severity(u, lower, upper, valid, *, issued=True):
     """Bracket excess over 2% and upper/lower clipped loss at d=102/101."""
     if not issued:
@@ -43,7 +54,7 @@ def _severity(u, lower, upper, valid, *, issued=True):
               for z in (upper, lower)]
     losses = [min(Fraction(1), e * Fraction(1010, 102)) for e in excess]
     return {"severity": list(map(float, excess)),
-            "loss": [float(losses[0]), upgrade._round_unit_up(losses[1])],
+            "loss": [_fraction_to_float_down(losses[0]), _fraction_to_float_up(losses[1])],
             "loss_exact": list(map(str, losses)), "severity_exact": list(map(str, excess))}
 
 
@@ -103,9 +114,9 @@ def cs_warm_should_stop(u, lower, g_hat, kappa, *, bound_scope="full_domain"):
     return None
 
 
-def compute_safe_cs_warm_score(ticks, l_ref, *, limit=30.):
+def compute_safe_cs_warm_score(ticks, l_ref, u_ref, *, limit=30.):
     """Include the discovery tick. A provably empty unsafe prefix scores +inf."""
-    return upgrade.compute_safe_cs_warm_score(ticks, l_ref, time_limit_sec=limit)
+    return upgrade.compute_safe_cs_warm_score(ticks, l_ref, u_ref, time_limit_sec=limit)
 
 
 def cs_threshold(scores):
@@ -396,7 +407,7 @@ def calibrate(rows, order, probe=None):
         lowers.append(lower)
         uppers.append(upper)
         indices.append(j)
-        verified.append(lower is not None and 100 * upper <= 101 * lower)
+        verified.append(upgrade.is_relative_gap_certified(upper, lower, upgrade.R_CUT_EXACT))
 
     invalid = lowers.count(None)
     out = dict(order=order, n_cal=n, k=k, invalid_ref=invalid,
@@ -434,7 +445,8 @@ def calibrate(rows, order, probe=None):
             if order != "DeferDF" and not reply.get("inverted"):
                 raise ValueError("inconsistent probe witness")
             reply = dict(reply, inverted=True)
-        hit = not reply.get("inverted") and u is not None and 100 * u <= 101 * lowers[i]
+        hit = not reply.get("inverted") and upgrade.is_relative_gap_certified(
+            u, lowers[i], upgrade.R_CUT_EXACT)
         trace.append(dict(reply, i=i, hit=hit))
         return u
 

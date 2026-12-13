@@ -9,8 +9,10 @@ import json
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import warnings
 
 import numpy as np
 
@@ -239,7 +241,7 @@ class ScreeningAndAcquisition(unittest.TestCase):
         self.assertEqual(sum(counts), 75)
 
     def test_missing_probe_is_not_a_miss(self):
-        rows = [dict(ref_valid=True, verified_1pct=True, idx_wit=3)]
+        rows = [dict(ref_valid=True, verified_1pct=True, idx_wit=3, l_ref=100, u_ref=100)]
         with self.assertRaises(ValueError):
             replay_screened_whole_on_block(rows, [], k=1, full_idx=7)
         with self.assertRaises(ValueError):
@@ -259,14 +261,14 @@ class ScreeningAndAcquisition(unittest.TestCase):
     @staticmethod
     def saved_reply(i, mid, hit):
         return dict(i=i, grid_idx=mid, feasible=hit, wall_sec=1 if hit else 6,
-                    probe_status="found" if hit else "unresolved")
+                    probe_status="found" if hit else "unresolved", u_best=100 if hit else None)
 
     def assert_deferred_parity(self, rows, lookup, full=15):
         from src.benchmarks import first_delivery_runner as runner
 
         def buy(i, j):
             saved = lookup[i, j]
-            upper = saved.get("u_best", 100 if saved["feasible"] else None)
+            upper = saved["u_best"]
             return dict(instance_id=i, grid_idx=j, u_best=upper, mask_sha256="a"*64,
                         wall_sec=saved["wall_sec"], overdue=False, primal_verified=upper is not None)
 
@@ -277,9 +279,30 @@ class ScreeningAndAcquisition(unittest.TestCase):
         for key in ("cutoff_idx", "probe_count", "phase1_probe_count", "lo", "hi",
                     "contradicted", "probe_wall_sec"):
             self.assertEqual(replay[key], formal[key], key)
-        self.assertEqual([(p["i"], p["grid_idx"]) for p in replay["trace"]],
-                         [(p["i"], p["grid_idx"]) for p in formal["trace"]])
+        self.assertEqual([(p["i"], p["grid_idx"], p["hit"]) for p in replay["trace"]],
+                         [(p["i"], p["grid_idx"], p["hit"]) for p in formal["trace"]])
         return replay
+
+    def test_saved_found_at_rounded_one_percent_boundary_is_an_exact_miss(self):
+        lower = 52.
+        upper = 1.01 * lower
+        self.assertEqual(upper, 52.52)
+        self.assertGreater(Fraction(upper), Fraction(101 * 52, 100))
+        rows = [dict(ref_valid=True, l_ref=lower, u_ref=lower, idx_wit=15 if i < 3 else 0)
+                for i in range(59)]
+        lookup = {(i, j): dict(self.saved_reply(i, j, True), u_best=upper)
+                  for i in range(3) for j in range(15)}
+        replay = self.assert_deferred_parity(rows, lookup)
+        self.assertEqual((replay["probe_count"], replay["cutoff_idx"]), (12, 15))
+        self.assertTrue(all(p["probe_status"] == "found" and not p["hit"]
+                            for p in replay["trace"]))
+
+    def test_saved_found_requires_numeric_evidence(self):
+        row = dict(ref_valid=True, idx_wit=15, l_ref=100, u_ref=100)
+        probe = self.saved_reply(0, 7, True)
+        for bad_row, bad_probe in ((dict(row, l_ref=None), probe), (row, dict(probe, u_best=None))):
+            with self.assertRaisesRegex(ValueError, "numeric evidence"):
+                deferred_hit_df_replay([bad_row], {(0, 7): bad_probe}, k=1)
 
     def test_deferred_eleven_calls_and_inverted_witness_void_both_schedules(self):
         rows = [dict(ref_valid=True, verified_1pct=True, l_ref=100, u_ref=100,
@@ -298,7 +321,7 @@ class ScreeningAndAcquisition(unittest.TestCase):
         self.assertEqual(replay["lo"], [15] * 59)
 
     def test_exact_deferred_dominance_with_both_whole_price_models(self):
-        rows = [dict(ref_valid=True, verified_1pct=False, idx_wit=7)] * 4
+        rows = [dict(ref_valid=True, verified_1pct=False, idx_wit=7, l_ref=100, u_ref=102)] * 4
         totals = [0] * 6
         mass = 0
         for path in itertools.product((0, 1), repeat=4):
@@ -315,8 +338,7 @@ class ScreeningAndAcquisition(unittest.TestCase):
             df = deferred_hit_df_replay(rows, lookup, k=3, full_idx=7)
             # Thirty-five zero rows preserve the active rank of three in
             # the formal 5% design, with the same depth-three bisection.
-            formal_rows = [dict(r, u_ref=102, l_ref=100) for r in rows]
-            formal_rows += [dict(ref_valid=True, idx_wit=0, u_ref=100, l_ref=100)] * 35
+            formal_rows = rows + [dict(ref_valid=True, idx_wit=0, u_ref=100, l_ref=100)] * 35
             paired = self.assert_deferred_parity(formal_rows, lookup, full=7)
             self.assertEqual((paired["trace"], paired["wall_sec"]), (df["trace"], df["wall_sec"]))
             self.assertEqual((df["cutoff_idx"], df["probe_count"], df["phase1_probe_count"]),
@@ -340,12 +362,12 @@ class ScreeningAndAcquisition(unittest.TestCase):
     def test_deferred_resumption_and_invalid_pins(self):
         # The first hit pauses row 0 at [0,3]. Row 1 misses then hits at 5.
         # Row 2 is invalid. For k=2, row 1 can now resolve the rank by itself.
-        rows = [dict(ref_valid=True, idx_wit=7)] * 2 + [dict(ref_valid=False)]
+        rows = [dict(ref_valid=True, idx_wit=7, l_ref=100, u_ref=100)] * 2 + [dict(ref_valid=False)]
         keys = [(0, 3), (1, 3), (1, 5), (1, 4)]
         trace = [self.saved_reply(i, j, hit) for (i, j), hit in zip(keys, (1, 0, 1, 0))]
         lookup = dict(zip(keys, trace))
         df = deferred_hit_df_replay(rows, lookup, k=2, full_idx=7)
-        self.assertEqual(df["trace"], trace)
+        self.assertEqual(df["trace"], [dict(p, hit=bool(p["feasible"]), inverted=False) for p in trace])
         self.assertEqual(df["phase1_probe_count"], 3)
         self.assertEqual((df["cutoff_idx"], df["lo"], df["hi"]), (5, [0, 5, 7], [3, 5, 7]))
         for k in (3, 4):
@@ -355,7 +377,7 @@ class ScreeningAndAcquisition(unittest.TestCase):
                 deferred_hit_df_replay(rows, {**lookup, keys[0]: dict(trace[0], **bad)}, 2, 7)
 
     def test_deferred_stops_mid_record_when_rank_is_resolved(self):
-        rows = [dict(ref_valid=True, idx_wit=j) for j in (7, 5)]
+        rows = [dict(ref_valid=True, idx_wit=j, l_ref=100, u_ref=100) for j in (7, 5)]
         steps = [(0, 3, True), (1, 2, True), (1, 0, False), (1, 1, False), (0, 1, True)]
         lookup = {(i, mid): self.saved_reply(i, mid, hit) for i, mid, hit in steps}
         result = deferred_hit_df_replay(rows, lookup, k=2, full_idx=7)
@@ -365,7 +387,7 @@ class ScreeningAndAcquisition(unittest.TestCase):
     def test_all_depth_three_reply_paths_resolve_the_exact_rank(self):
         # Every bisection bit string is represented by one threshold in 0..7.
         # Include later misses, noncollapse, and ranks other than the median.
-        rows = [dict(ref_valid=True, idx_wit=7)] * 3
+        rows = [dict(ref_valid=True, idx_wit=7, l_ref=100, u_ref=100)] * 3
         for scores in itertools.product(range(8), repeat=3):
             lookup = {(i, j): self.saved_reply(i, j, score <= j)
                       for i, score in enumerate(scores) for j in range(7)}
@@ -614,7 +636,7 @@ class UpperBoundCRC(unittest.TestCase):
         self.assertEqual((R_CUT_EXACT, R_TARGET_EXACT, M_SEV_EXACT, ALPHA_EXACT,
                           DELTA_EXACT, TOL_EXACT, D_RESTRICTED_EXACT),
                          tuple(map(Fraction, ("1/100", "1/50", "1/10", "1/20", "1/20", "0", "102/101"))))
-        self.assertIs(_exact_fraction(R_CUT_EXACT), R_CUT_EXACT)
+        self.assertEqual(_exact_fraction(R_CUT_EXACT), R_CUT_EXACT)
         for value in (np.float32(.05), np.float64(.05), np.longdouble("0.05")):
             self.assertEqual(_exact_fraction(value), Fraction(*value.as_integer_ratio()))
             self.assertEqual(conformal_rank(59, value), 60 - int(_exact_fraction(value)*60))
@@ -625,6 +647,30 @@ class UpperBoundCRC(unittest.TestCase):
             compute_ub_crc_loss_curve(100, 101, True, 1, [(0, 99)])
         with self.assertRaises(ValueError):
             witness_grid_index_unconditional([.5], "1", grid=[.4, .7])
+
+    def test_wrapped_numpy_fraction_cannot_overflow_certification_or_cutoffs(self):
+        from src.benchmarks import first_delivery_runner as fd, solver_backends as sb
+
+        upper, lower = Fraction(np.int64(10**17)), Fraction(np.int64(1))
+        rows = [dict(ref_valid=True, idx_wit=0, l_ref=lower, u_ref=upper)] * 59
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            for convert in (_exact_fraction, sb._evidence_fraction, fd._cal_number):
+                value = convert(Fraction(np.int64(10**17), np.int64(3)))
+                self.assertIs(type(value.numerator), int)
+                self.assertIs(type(value.denominator), int)
+            self.assertIs(sb.delivery_gap_ok(upper, lower), False)
+            self.assertIs(fd.certified(upper, lower), False)
+            self.assertIs(is_relative_gap_certified(upper, lower), False)
+            tiny = Fraction(np.int64(1), np.int64(10**17 + 1))
+            self.assertLessEqual(Fraction(fd._fraction_to_float_down(tiny)), Fraction(1, 10**17 + 1))
+            self.assertGreaterEqual(Fraction(fd._fraction_to_float_up(tiny)), Fraction(1, 10**17 + 1))
+            large = Fraction(np.int64(10**17), np.int64(10**17 + 3))
+            self.assertEqual(calibrate_ub_crc([[large, tiny, 0]] * 59)["idx"], 1)
+            with self.assertRaises(ValueError):
+                calibrate_ub_crc([[tiny, large, 0]] * 59)
+            for order in ("Grid", "UB-CRC-Grid"):
+                self.assertEqual(fd.calibrate(rows, order)["cutoff_idx"], 15)
 
     def test_decimal_add_one_contract_leave_one_out(self):
         lower, upper = 10**15 - 1, 101 * 10**13 - 1
@@ -1119,17 +1165,41 @@ class SafeWarmScore(unittest.TestCase):
     def tick(u_best, l_best, g_hat):
         return dict(elapsed=.1, bound_scope="full_domain", u_best=u_best, l_best=l_best, g_hat=g_hat)
 
+    def test_contradictory_full_domain_tick_disables_cs_threshold(self):
+        from experiments import run_or_upgrade_suite as suite
+        from src.benchmarks import first_delivery_runner as fd
+
+        reference = dict(ref_valid=True, l_ref=100, u_ref=100)
+        tick = dict(self.tick(104, 103, .005), elapsed=.01, decision_sec=.02)
+        with patch.object(suite, "_instance", return_value=SimpleNamespace(seed=1)), \
+             patch.object(suite, "_load", return_value={"model": {}}), \
+             patch.object(fd, "make_reference", return_value=reference), \
+             patch.object(fd, "calibration_row", side_effect=lambda row, model: row), \
+             patch.object(fd, "online_run", return_value={"ticks": [tick]}):
+            score = suite._cal_row(None, "test", 0, False)["cs_score"]
+        self.assertEqual(score, 0.)
+        others = [0., 0.] + [.02] * 56
+        self.assertEqual(fd.cs_threshold(others + [.005]), .005)
+        self.assertEqual(fd.cs_threshold(others + [score]), 0.)
+        # A later contradiction voids even a previously certified prefix.
+        for scorer in (compute_safe_cs_warm_score, fd.compute_safe_cs_warm_score):
+            self.assertEqual(scorer([tick], 100, 103), .005)
+            self.assertEqual(scorer([tick], 100, 103 - Fraction(1, 10**40)), 0.)
+            self.assertEqual(scorer([self.tick(99, 99, .005)], 100, 100), 0.)
+            self.assertEqual(scorer([self.tick(101, 100, .01), self.tick(101, 101, .005)],
+                                    100, 100), 0.)
+
     def test_scoring_rejects_late_and_restricted_ticks_in_both_paths(self):
         from src.benchmarks import first_delivery_runner as runner
 
         tick = self.tick(100, 99, .001)
-        self.assertEqual(compute_safe_cs_warm_score([tick], 99), .001)
-        self.assertEqual(compute_safe_cs_warm_score([tick], 99, time_limit_sec=.05), 0.)
+        self.assertEqual(compute_safe_cs_warm_score([tick], 99, 100), .001)
+        self.assertEqual(compute_safe_cs_warm_score([tick], 99, 100, time_limit_sec=.05), 0.)
         for change in (dict(elapsed=31.), dict(decision_sec=31.), dict(elapsed=None),
                        dict(bound_scope="restricted_domain"), dict(bound_scope=None)):
             ticks = [dict(tick, **change)]
-            self.assertEqual(compute_safe_cs_warm_score(ticks, 99), 0.)
-            self.assertEqual(runner.compute_safe_cs_warm_score(ticks, 99), 0.)
+            self.assertEqual(compute_safe_cs_warm_score(ticks, 99, 100), 0.)
+            self.assertEqual(runner.compute_safe_cs_warm_score(ticks, 99, 100), 0.)
 
     def test_strict_contracts_invalid_ticks_and_negative_predictions(self):
         for upper, lower in ((110, 111), (110, 0), (math.inf, 100), (100, math.nan)):
@@ -1139,7 +1209,7 @@ class SafeWarmScore(unittest.TestCase):
         for pred in (-1., math.nan, math.inf, None):
             self.assertIsNone(cs_warm_should_stop(110, 100, pred, .01))
             self.assertEqual(compute_safe_cs_warm_score([
-                self.tick(110, 100, pred), self.tick(101, 100, .05)], 100), 0.)
+                self.tick(110, 100, pred), self.tick(101, 100, .05)], 100, 100), 0.)
         self.assertEqual(cs_warm_should_stop(110, 100, 0., .01), "conformal_early_stop")
         self.assertIsNone(cs_warm_should_stop(110, 100, .01, .01))
         self.assertTrue(is_relative_gap_certified(102, 100))
@@ -1148,7 +1218,7 @@ class SafeWarmScore(unittest.TestCase):
             self.assertFalse(is_relative_gap_certified(u, 100))
             self.assertFalse(is_restricted_gap_certified(u, 101))
             self.assertIsNone(cs_warm_should_stop(u, 100, .05, .01))
-            self.assertEqual(compute_safe_cs_warm_score([self.tick(u, 100, .05)], 100), 0.)
+            self.assertEqual(compute_safe_cs_warm_score([self.tick(u, 100, .05)], 100, 100), 0.)
 
     def test_late_terminal_is_distinct_from_the_in_budget_incumbent(self):
         from src.benchmarks import solver_backends as backend
@@ -1168,9 +1238,9 @@ class SafeWarmScore(unittest.TestCase):
         u = 102.00000000010002
         ticks = [self.tick(u, -math.inf, None), self.tick(u, 90., .01)]
         self.assertFalse(is_relative_gap_certified(u, 100., .02, 1e-12))
-        self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), 0.)
+        self.assertEqual(compute_safe_cs_warm_score(ticks, 100., 100.), 0.)
         # A usable dual at the same boundary must also fail certification.
-        self.assertEqual(compute_safe_cs_warm_score([dict(ticks[1], l_best=100.)], 90.), 0.)
+        self.assertEqual(compute_safe_cs_warm_score([dict(ticks[1], l_best=100.)], 90., 100.), 0.)
         self.assertIsNone(cs_warm_should_stop(u, 100., .01, .01))
         self.assertIsNone(cs_warm_should_stop(u, 90., .01, 0.))
         self.assertEqual(cs_warm_should_stop(u, 90., .01, math.inf), "conformal_early_stop")
@@ -1185,15 +1255,15 @@ class SafeWarmScore(unittest.TestCase):
         # incumbent. The infimum over eligible unsafe ticks is +infinity.
         for lower in (-math.inf, 0., -1.):
             ticks = [self.tick(102., lower, None), self.tick(101., 100., .001)]
-            self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), math.inf)
+            self.assertEqual(compute_safe_cs_warm_score(ticks, 100., 100.), math.inf)
         for bad in (self.tick(102., math.nan, None), self.tick(102., -math.inf, 0.)):
-            self.assertEqual(compute_safe_cs_warm_score([bad], 100.), 0.)
+            self.assertEqual(compute_safe_cs_warm_score([bad], 100., 100.), 0.)
 
     def test_unsafe_start_then_finite_dual(self):
         ticks = [self.tick(120., -math.inf, None), self.tick(115., 80., .012),
                  self.tick(105., 90., .009), self.tick(101., 95., .02)]
-        self.assertEqual(compute_safe_cs_warm_score(ticks, 100.), .009)
-        self.assertEqual(compute_safe_cs_warm_score(ticks[:-1], 100.), 0.)
+        self.assertEqual(compute_safe_cs_warm_score(ticks, 100., 100.), .009)
+        self.assertEqual(compute_safe_cs_warm_score(ticks[:-1], 100., 100.), 0.)
 
     def test_exact_leave_one_out_strict_crossing_with_ties(self):
         # Exchangeability makes the held-out index uniform. An unsafe stop
@@ -1203,7 +1273,7 @@ class SafeWarmScore(unittest.TestCase):
         for i in range(15):
             traces.append([self.tick(113., -math.inf, None),
                            self.tick(111., 90., (i//2 + 1) / 1000), self.tick(101., 95., .02)])
-        scores = [compute_safe_cs_warm_score(t, 100.) for t in traces]
+        scores = [compute_safe_cs_warm_score(t, 100., 100.) for t in traces]
         rank = conformal_rank(len(traces)-1, .10)
         errors = 0
         for i, ticks in enumerate(traces):
