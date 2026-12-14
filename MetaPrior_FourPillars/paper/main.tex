@@ -1,0 +1,98 @@
+\pdfminorversion=7
+\documentclass[opre,dblanonrev]{informs4}
+
+\RequirePackage{newtxtext}
+\RequirePackage{newtxmath}
+\RequirePackage{bm}
+\RequirePackage{endnotes}
+
+\OneAndAHalfSpacedXI
+
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{natbib}
+\bibpunct[, ]{(}{)}{,}{a}{}{,}
+\def\bibfont{\small}
+\def\bibsep{1.8pt}
+\def\bibhang{24pt}
+\def\newblock{\ }
+\def\BIBand{and}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+\EquationsNumberedThrough
+\TheoremsNumberedThrough
+\ECRepeatTheorems
+
+\setlength{\emergencystretch}{2em}
+
+% Mathematical operators and notation macros
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\CVaR}{\operatorname{CVaR}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\Ent}{\operatorname{Ent}}
+\newcommand{\sech}{\operatorname{sech}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\cA}{\mathcal{A}}
+\newcommand{\cH}{\mathcal{H}}
+\newcommand{\cQ}{\mathcal{Q}}
+\newcommand{\cS}{\mathcal{S}}
+\newcommand{\cR}{\mathcal{R}}
+\newcommand{\cL}{\mathcal{L}}
+\newcommand{\cE}{\mathcal{E}}
+
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{12pt}
+\makeatother
+
+\MANUSCRIPTNO{}
+\RUNAUTHOR{Authors' names blinded for peer review}
+\RUNTITLE{When Is a Simulation Archive Worth Acquiring?}
+\TITLE{When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty}
+\ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
+
+\ABSTRACT{A planner can spend simulation calls testing current alternatives or building a historical archive for future decisions. We study when an archive repays its cost when deployments cannot share current simulation outputs. In our model, historical tasks share a variance interaction whose baseline scale is unknown and whose sign reverses independently across tasks. On a constructed 128-action conditional value-at-risk problem, direct simulation beats every archive policy at one deployment, whereas under full support inheritance a fixed archive beats every direct policy at 256 deployments; coarsening to two variance groups drives equal-capacity archive value to zero. At 64 deployments and 90 percent inheritance, preregistered simulations (16,384 draws per stochastic risk) favor the 48-task archive under menu-confined probes, whereas off-menu probes reverse the ranking. Subsequent analysis proves both directions across optimal direct and archive-assisted classes. We also characterize how to split historical calls between configurations and replications: under uniform random designs and weak signals, removing unknown scales via variance proportions shrinks leading pairwise-separation depth by about 42 percent, whereas fixed signals keep optimal average-error depth bounded. On 150 project scheduling development templates, a separate transfer procedure trailed direct racing and the nominal schedule.}
+
+\KEYWORDS{simulation optimization; replication design; heteroscedastic variance; offline simulation; ranking and selection; conditional value-at-risk}
+\SUBJECTCLASS{Simulation: design of experiments, efficiency and statistical analysis; Decision analysis: risk.}
+\AREAOFREVIEW{Simulation}
+
+\begin{document}
+\maketitle
+
+\input{sections/01_introduction}
+\input{sections/02_literature}
+\input{sections/03_acquisition_economics}
+\input{sections/04_replication_design}
+\input{sections/05_statistical_boundaries}
+\input{sections/06_study3_acquisition_interior}
+\input{sections/07_studies1_and_2}
+\input{sections/08_discussion_conclusion}
+
+\paragraph{Acknowledgments.}
+We used OpenAI's ChatGPT and Codex, as well as Google's Gemini, to help develop the change-of-measure, orthogonal-probe, and optimal-archive lower-bound arguments in Proposition~\ref{prop:full_class_sep}, prepare deterministic verification scripts, and edit the manuscript. The authors independently verified all analytical proofs, experimental code, and reported results and take sole responsibility for the work.
+
+\paragraph{Data and Code Availability.}
+The anonymous replication supplement accompanying this manuscript contains the study protocols, synthetic and scheduling generators, analysis code, input-data instructions, and deterministic scripts reproducing all tables, figures, and Proposition~\ref{prop:full_class_sep} interval-arithmetic bounds. Its README lists the required software environment and execution order.
+
+\FloatBarrier
+\clearpage
+\bibliographystyle{informs2014}
+\bibliography{references}
+
+\clearpage
+\ECSwitch
+\ECHead{Electronic Companion to ``When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty''}
+\input{sections/09_electronic_companion}
+
+\end{document}

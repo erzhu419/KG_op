@@ -1,0 +1,58 @@
+\section{Supporting Statistical Boundaries: Non-Gaussian Replicates, Joint-Mode Bias, and Tail Ambiguity}\label{sec:stat_boundaries}
+
+The preceding sections establish our economic crossover under Gaussian replicates and binary-variance CVaR loss (Theorem~\ref{thm:crossover}) and our replication-design laws under Gaussian sample-variance experiments (Section~\ref{sec:replication}), while Proposition~\ref{prop:breakeven} accommodates any integrable regret. Operational simulators routinely depart from these stylized assumptions. This section examines three separate statistical questions---none extending Theorem~\ref{thm:crossover} as a package---that clarify how non-Gaussian tails affect moment-based replication depth (Lemma~\ref{lem:nongaussian}), how working-Gamma joint-mode fitting behaves in an independent-site model (Proposition~\ref{prop:joint_mode}), and when log-variance bias or missing tail-shape information affects CVaR decisions (Proposition~\ref{prop:decision_boundary}). Complete proofs appear in Sections~\ref{sec:ec_lemma4}--\ref{sec:ec_boundaries}.
+
+\subsection{Non-Gaussian Centered Moment-Score Allocation}\label{sec:lemma4}
+
+Relax Gaussianity so that within each site, $r \ge 2$ iid standardized replicates $W_1,\dots,W_r$ have mean zero, variance one, finite kurtosis $\kappa = \E W^4 > 1$, and finite eighth moment, yielding sample-variance ratios $R_i = S_i^2/\nu_i$ with $\E R_i = 1$, exact variance $V = [(\kappa - 1) + 2/(r-1)]/r$, and excess kurtosis $\gamma_R$. For the true Walsh column $v$ and centering matrix $P = I - \mathbf{1}\mathbf{1}^\top / n$, consider the centered U-statistic $U_s = \sum_{i < j} v_i v_j (PY)_i (PY)_j$.
+
+\begin{lemma}[Non-Gaussian Moment-Score Allocation]\label{lem:nongaussian}
+Assume $n \ge 2$ and iid uniform Walsh designs with true column $v$. Then $\E_b U_s = \lambda_s^2 \binom{n}{2} \sinh^2(b) A_n$ and $\Var_0 U_s = \lambda_s^4 \binom{n}{2} V^2 D_n$, where $A_n = 1 - 2/n + 2/n^2$ and $D_n = 1 - 2/n + 3/n^2 + \gamma_R(2/n^2 - 3/n^3)$. Summing across $M$ independent tasks with effective scale count $M_{\mathrm{eff}} = (\sum_s \lambda_s^2)^2 / \sum_s \lambda_s^4 \in [1, M]$, the normalized squared signal-to-noise ratio for $b > 0$ equals
+\begin{equation}\label{eq:lemma4_score}
+\cS(B, r; \kappa, \gamma_R) = (1 - q)\frac{A_n^2}{D_n}\!\left(1 + \frac{2}{(\kappa - 1)(r - 1)}\right)^{-2}, \qquad q = \frac{1}{n}.
+\end{equation}
+On admissible grids admitting a competitor with $r/\sqrt{B} \to \sqrt{4/[3(\kappa - 1)]}$, every maximizer of $\cS$ satisfies
+\begin{equation}\label{eq:lemma4_opt}
+r^\star_{\mathrm{moment}} \sim \sqrt{\frac{4B}{3(\kappa - 1)}}, \qquad B \to \infty.
+\end{equation}
+\end{lemma}
+
+At Gaussian kurtosis ($\kappa = 3$), Equation~\eqref{eq:lemma4_opt} recovers the scale-invariant square-root law $\sqrt{2B/3}$ of Theorem~\ref{thm:weak_inv}. Heavier tails ($\kappa > 3$) inflate within-site sample-variance noise linearly in $(\kappa - 1)/r$, making shallower depths and broader site coverage comparatively more attractive. Table~\ref{tab:lemma4_rational} verifies this shift deterministically on $r \in \{2, 4, 8, 16, 32\}$ via exact rational degree-8 bivariate moment convolution (Section~EC.3): standard Gaussian replicates ($\kappa = 3$) achieve exact winning depths $(8, 8, 16)$ at $B \in \{64, 128, 256\}$, whereas standardized Laplace replicates ($\kappa = 6$) shift to shallower winning depths $(4, 8, 8)$. Because $\cS$ evaluates the true column's alternative mean against its null variance (excluding false-column competition and scale-weight estimation), Lemma~\ref{lem:nongaussian} serves as an analytical non-Gaussian bridge rather than a direct MAP or CVaR optimizer.
+
+\input{tables/tab1_lemma4_rational}
+
+\subsection{Persistent Joint-Mode Bias and Non-Gaussian Kurtosis Restoration}\label{sec:prop1}
+
+Downstream variance-surface transfer commonly fits latent log-variances $g_i = \alpha_0 + \sqrt{t}\,Z_i$ ($Z_i \sim N(0,1)$, known latent dispersion $t > 0$) to site sample variances $Y_i = e^{g_i} R_i$ across $m$ independent sites---where $R_1,\dots,R_m > 0$ are iid with $\E R_i = 1$ and independent of $Z_1,\dots,Z_m$---by minimizing the working Gamma joint negative log-density $\cL = \sum_{i=1}^m [a(\alpha + u_i) + a Y_i e^{-\alpha - u_i} + u_i^2/(2t)] + \frac{1}{2}\pi_m (\alpha - \alpha_p)^2$ with fixed working shape $a = (r-1)/2 > 0$, $\pi_m \ge 0$, and $\pi_m/m \to 0$. Under correctly specified Gamma variance ratios ($R_i \sim \mathrm{Gamma}(a, a)$), the joint mode suffers strictly negative limiting intercept bias even as $m \to \infty$; under non-Gaussian misspecification, its leading intercept shift equals $(\frac{1}{2} - aV)t + O(t^2)$ and can vanish or change sign.
+
+\begin{proposition}[Joint-Mode Bias, Double-Order Skew Cancellation, and Kurtosis Restoration]\label{prop:joint_mode}
+Let $c_m = \hat{\alpha}_m - \alpha_0$ be the empirical joint-mode intercept error and $\Delta_m$ be the one-step cubic Gaussian-tilt skew update evaluated at the joint mode Hessian $H_m$ for fixed working shape $a > 0$, known $t > 0$, and iid positive $R_i$ independent of $Z_i$ (Section~\ref{sec:ec_boundaries}). Taking the site limit $m \to \infty$ at fixed $t > 0$ first:
+\begin{enumerate}
+\item[(a)] \textbf{Persistent negative bias and expected convergence (Gaussian Gamma model).} When $R_i \stackrel{\mathrm{iid}}{\sim} \mathrm{Gamma}(a, a)$ independently of $Z_i$, $c_m \to c_t$ almost surely and in mean ($\E c_m \to c_t$, $\E \Delta_m \to \Delta_t$, proved via finite-sample uniform integrability), where $c_t < 0$ for every $t > 0$ is the unique root of $\E[t^{-1} W(t a R e^{\sqrt{t} Z - c + t a})] = a$ (with positive real Lambert branch $W$). As $t \downarrow 0$,
+\begin{equation}\label{eq:prop1_ct}
+c_t = -\frac{1}{2}t + \frac{a + 1}{2}t^2 - \frac{(a + 1)(3a + 11)}{6}t^3 + O(t^4), \qquad c_t + \Delta_t = \frac{a + 1}{6}t^3 + O(t^4).
+\end{equation}
+Thus the one-step skew update cancels \emph{two} asymptotic orders locally.
+\item[(b)] \textbf{Non-Gaussian kurtosis restoration.} For any positive $R_i$ independent of $Z_i$ with $\E R = 1$, $\Var R = V$, and $\E R^3 < \infty$, the same working Gamma fit and skew update satisfy $c_{\mathrm{raw}} = (\frac{1}{2} - aV)t + O(t^2)$ and $c_{\mathrm{corr}} = (1 - aV)t + O(t^2)$. For iid atomless standardized replicates with finite sixth moment and kurtosis $\kappa$,
+\begin{equation}\label{eq:kurtosis_restore}
+1 - aV = -\frac{r - 1}{2r}(\kappa - 3),
+\end{equation}
+so any departure $\kappa \neq 3$ restores a first-order linear bias after skew correction. In particular, for standardized uniform replicates ($\kappa = 9/5$), $aV = 1/2$ at $r = 6$ (where uncorrected error is $O(t^2)$ yet the Gaussian skew update \emph{introduces} a linear bias of $+t/2 + O(t^2)$), and $aV = 0.475$ at $r = 8$ (yielding a \emph{positive} leading raw intercept shift of $+0.025\,t + O(t^2)$). Even a non-Gaussian law with $\kappa = 3$ can differ at order $t^2$ through $\E R^3$ (Section~\ref{sec:ec_boundaries}), and skewed raw outputs couple sample means and sample variances via $\Cov(\bar{Y}^{\mathrm{raw}}, S^2) = \mu_3 / r$.
+\end{enumerate}
+\end{proposition}
+
+\subsection{Location-Shift Cancellation and Moment-Only CVaR Ambiguity}\label{sec:decision_boundary}
+
+Finally, Proposition~\ref{prop:joint_mode}'s intercept bias must be linked to actual tail-risk decisions under upper-tail $\CVaR_\alpha(W) = \inf_{z \in \R}\{z + (1-\alpha)^{-1}\E(W - z)_+\}$ for $0 \le \alpha < 1$ and integrable loss $W$ \citep{rockafellar2000}. When an archive transfer rule predicts action means $\hat{\mu}(x)$ and log-variances $\hat{g}(x)$ and ranks actions via a single out-of-fold recalibrated residual multiplier $\hat{q}$, constant log-variance shifts cancel identically—yet moment-only ranking hits an irreducible tail-shape floor.
+
+\begin{proposition}[Location Cancellation and Two-World Moment-Only Minimax Regret]\label{prop:decision_boundary}
+\begin{enumerate}
+\item[(a)] \textbf{Pathwise location cancellation.} Fix $0 \le \alpha < 1$, fold splits, weights, out-of-fold mean predictions $\hat{\mu}_{-i}(x_i)$, and final mean predictions $\hat{\mu}(x)$; form standardized residuals $z_{ij} = (Y^{\mathrm{raw}}_{ij} - \hat{\mu}_{-i}(x_i))e^{-\hat{g}_{-i}(x_i)/2}$, let $\hat{q}$ be their empirical $\CVaR_\alpha$, and score actions by $\hat{\mu}(x) + \hat{q} e^{\hat{g}(x)/2}$. Adding any common constant $c \in \R$ to every fold and final log-variance prediction rescales $\hat{q}' = e^{-c/2}\hat{q}$ and leaves every action score $\hat{q}' e^{(\hat{g}(x)+c)/2} = \hat{q} e^{\hat{g}(x)/2}$ pathwise identical.
+\item[(b)] \textbf{Two-world oracle-moment minimax regret.} There exist two target worlds with two actions $A, B$ having identical oracle means $(\mu_A, \mu_B) = (100, 99.9)$ and identical oracle variances $(\sigma_A^2, \sigma_B^2) = (1, 1)$ in both worlds, yet opposite $95\%$-CVaR optima ($101 < 99.9 + \sqrt{19} \approx 104.2589$ in World~1 vs.\ $101 > 100.9$ in World~2). Every randomized decision rule observing only the exact action means and variances incurs worst-case expected $95\%$-CVaR regret at least
+\begin{equation}\label{eq:minimax_cvar}
+\inf_{p \in [0,1]} \max\!\left\{(99.9 + \sqrt{19} - 101)p,\; 0.1(1 - p)\right\} = 0.0970228339\ldots \ge 0.09702283.
+\end{equation}
+\end{enumerate}
+\end{proposition}
+
+Proposition~\ref{prop:decision_boundary} sharpens the operational interpretation of Study~2 (Section~\ref{sec:study2}): when means, folds, evidence weights, and paired finalist draws are held fixed, an \emph{exact} common log-variance shift produces zero score change after residual CVaR recalibration (so nonzero differences in practice are compatible with shifts varying across sites or folds), whereas improving mean and variance predictions alone cannot distinguish competing actions whose tail shapes diverge at identical action-specific moments.

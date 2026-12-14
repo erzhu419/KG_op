@@ -1,0 +1,904 @@
+[codex-router] routed to erzhu419-gmail (erzhu419@gmail.com) | [MANUAL_OVERRIDE:priority] wave 1 NATURAL_EXPIRY (12-20 07:17), burn_rate=5.0%/d (rem 29%) [reserved=15%]
+warning: Untrusted project-local configuration is disabled. Run `codex exec --trust` to allow project configuration and MCP servers for this and future chats in the project, including MCP commands outside the sandbox. Explicitly untrusted projects must have their trust setting updated first.
+OpenAI Codex v0.177.3
+--------
+workdir: /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: ultra
+reasoning summaries: none
+session id: 01a272c7-4e57-7fb0-8caf-f35dfbd188b5
+--------
+user
+You are the READ-ONLY Track B Truth Auditor performing a rapid final sign-off for Round 2 of Paper 4 (`MetaPrior_FourPillars`).
+
+Working directory: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`
+
+Read `workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02b_codex_reverify.md` (which confirmed 19/21 items PASS and flagged only 1 remaining P0 + 1 remaining P1 + 1 minor wording note).
+
+Verify strictly read-only that all 3 remaining items are now cleanly closed in BOTH the LaTeX sources and freshly compiled `paper/main.pdf` / `paper/main.log`:
+1. P0 residual (`paper/sections/09_electronic_companion.tex` EC.5): QR/ES regression off-menu allocation now reads `3,328 calls at 832 off-menu sites` (reconciling `832 * 4 = 3,328` within the `2,048` candidate pool).
+2. P1 residual (`paper/sections/06_study3_acquisition_interior.tex` Proposition 4(b) & `paper/sections/09_electronic_companion.tex` EC.2 Step 3(b)): Fano lower bound now uses strictly outward `> 0.11488360` (both places).
+3. Minor wording note (`paper/sections/07_studies1_and_2.tex` Section 7.1): `B_s = 64` peak accurately reported at `r_s = 4` (`15/32 = 0.469`) with `r_s = 8` one block behind (`14/32 = 0.438`).
+4. Confirm zero regressions: protected `git diff fceb0cc16f372409a094aada56deffe818d939b8` empty, 0 undefined refs/cites, 0 BibTeX warnings, 0 overfull hboxes > 5pt, Main Body = 30 pp (<= 30), EC = 20 pp (<= 30), Abstract 183 TeXcount / 192 whitespace tokens (<= 200), 0 anonymity leaks.
+
+Output a brief verification summary ending with:
+```
+P0_COUNT: <int>
+P1_COUNT: <int>
+VERDICT: <PASS | FAIL>
+```
+
+warning: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.
+  user (/home/erzhu419/.codex-accounts/erzhu419-gmail/config.toml): `disable_response_storage` is ignored.
+  user (/home/erzhu419/.codex-accounts/erzhu419-gmail/config.toml): `network_access` is ignored.
+warning: Codex is ignoring 2 unrecognized configuration settings. Check for typos or deprecated settings.
+  user (/home/erzhu419/.codex-accounts/erzhu419-gmail/config.toml): `disable_response_storage` is ignored.
+  user (/home/erzhu419/.codex-accounts/erzhu419-gmail/config.toml): `network_access` is ignored.
+codex
+I’ll read the prior audit, check each correction against the TeX and PDF, then verify the build and protected files without modifying the workspace.
+exec
+/bin/bash -lc 'pwd
+cat workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02b_codex_reverify.md
+ls -la
+ls -la paper
+find . -name AGENTS.md -print' in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+# Round 2 Track B Re-verification — FAIL
+
+**19 of 21 findings fully closed.** One P0 specification error and one P1 numerical-precision issue remain. The stronger mathematical separation and materiality certificate are valid.
+
+All checks were performed read-only. No files were modified, experiments launched, or held-out templates accessed.
+
+## 1. P0 verification matrix
+
+| Finding | Status | Verification |
+|---|---|---|
+| P0-R2-01 | PASS | All 50 finite grid cells have \(C_H\ge44\). General extra-call condition correctly restricted to \(H\le A_{\rm off}\). Matched ties, optimal equivalence and zero-mean risk \(0.059943\) distinguished. |
+| P0-R2-02 | **FAIL** | Pool, menu, source regimes and total budgets corrected. EC.5 still confuses off-menu **calls** with **sites**. |
+| P0-R2-03 | **P1 residual** | False sub-materiality claim removed. Stronger mixture certificate verified. Main-text Fano lower bound remains rounded upward. |
+| P0-R2-04 | PASS | Structural preprocessing, permanent exclusion, no confirmation evaluation and no held-out cluster upload accurately disclosed. |
+| P0-R2-05 | PASS | **183 TeXcount words, 192 whitespace tokens**, 10 inline expressions, one paragraph, no displays or citations. |
+
+### Remaining P0 — Study 2 experimental specification
+
+[EC.5, line 353](paper/sections/09_electronic_companion.tex#L353), compiled PDF p. 52 (ec19), states that QR and ES regression use **3,328 off-menu sites**.
+
+The [frozen implementation](src/metaprior_mmlib/dev_gate.py#L292) establishes the following allocation.
+
+| Quantity | Verified value |
+|---|---:|
+| Feasible candidate pool | 2,048 schedules |
+| Decision menu | 64 schedules |
+| Fitting calls | 3,584 |
+| Replications per fitting site | 4 |
+| Total fitting sites | 896 |
+| Off-menu fitting sites | **832** |
+| Off-menu fitting calls | **3,328** |
+| Finalist calls | 512 |
+| Total paid calls | 4,096 |
+
+The quoted site count exceeds the entire feasible pool.
+
+**Required correction:** Replace “3,328 off-menu sites” with “3,328 calls at 832 off-menu sites.” S07, T4 and GEN otherwise agree with the frozen specification.
+
+### Remaining P1 — Proposition 4(b) precision
+
+[S06, line 44](paper/sections/06_study3_acquisition_interior.tex#L44), compiled PDF p. 21, attributes \(d^\star_{\rm cube}(80)\ge0.114884\) to the original binary-entropy inversion.
+
+Independent high-precision inversion gives
+
+\[
+\frac{p_+^{\min}}2
+=0.11488360554897605727\ldots
+\]
+
+The displayed lower bound rounds upward by \(3.94451\times10^{-7}\).
+
+**Required correction:** Use \(\ge0.11488360\) in S06. In [EC.2, line 242](paper/sections/09_electronic_companion.tex#L242), use \(p_+^{\min}/2>0.11488360\) instead of exact equality.
+
+The stronger certificate independently establishes material superiority, so this residual is P1.
+
+## 2. Independent Gaussian mixture certificate
+
+For \(Q=0.45P_++0.55P_-\), numerical quadrature and directed interval integration using 4,096 half-normal bins, 40-digit precision and a Mills-ratio tail bound give:
+
+| Quantity | Independent result | Status |
+|---|---:|---|
+| \(D_{\rm KL}(P_+\Vert Q)\) | 0.036120124706 | PASS |
+| \(D_{\rm KL}(P_-\Vert Q)\) | 0.036131176316 | PASS |
+| Certified upper bound, \(P_+\) | 0.036744265680 | PASS |
+| Certified upper bound, \(P_-\) | 0.036495560661 | PASS |
+| \(I(J';\mathcal H_{80})\) | \(<2.96\) | PASS |
+| \(\log128-2.96\) | 1.892030263920 | PASS |
+| \(h(0.27)+0.27\log127\) | 1.891189353472 | PASS |
+
+The conditional mixture decomposition, adaptive chain rule and Fano inversion are mathematically sound.
+
+\[
+\boxed{d^\star_{\rm cube}(80)>0.135}
+\]
+
+\[
+\boxed{d^\star_{\rm cube}(80)-r_A(0.9)
+>0.025761>0.02}
+\]
+
+Both specified unrestricted wins are materially certified.
+
+## 3. P1 verification matrix
+
+| Finding | Status | Verified correction |
+|---|---|---|
+| P1-01 | PASS | All 51 EC.3 upper limits ceiling-rounded correctly. All 27 corrections verified, comprising 10 class, 8 DAG and 9 bootstrap limits. |
+| P1-02 | PASS | Lattice upper endpoints \(0.10965,\ 0.14216\). |
+| P1-03 | PASS | Four \(\phi_{\rm cont}=1\) lattice vetoes and separate standalone spectral diagnostic. |
+| P1-04 | PASS | Recovery agreement qualified at \(B_s=128,r_s=8\). Fair, biased and deterministic regimes distinguished. |
+| P1-05 | PASS | Development 30/8 separated from confirmation planning 78/25. Both joint-power lower bounds zero against 80% target. |
+| P1-06 | PASS | Ordinary/conservative gaps verified for SAA \(0.07200/0.07255\), QR \(0.06584/0.06630\), ES \(0.05456/0.05505\). |
+| P1-07 | PASS | Independent fair-sign null, reconstructible menu, reused sunk draws and Figure 1 sunk-budget qualification verified. |
+| P1-08 | PASS | Probability tolerance \(10^{-14}\), greedy tolerance \(10^{-15}\), actual \(d_j\) retained. |
+| P1-09 | PASS | \([0.10894593,0.10894594]\) encloses the independently calculated risk. |
+| P1-10 | PASS | \(M=12\) upper bound correctly identified. Recomputed \(0.109238666538\). |
+| P1-11 | PASS | Outward endpoints \(0.2193,\ 0.6428,\ 0.0117\) verified. |
+| P1-12 | PASS | Exact \(0.18359375\) and conservative \(2.41\times10^{-3}\) verified. |
+| P1-13 | PASS | One-based Paley indexing correct. All 8,128 column pairs balanced and orthogonal. |
+| P1-14 | PASS | Reverse-sign KL \(0.03116612<0.03768338\) establishes exact three-deployment individual-policy payback. |
+| P1-15 | PASS | High inheritance necessity removed. Payback by \(H=89\) at \(\rho=0.1\) and corrected \(H=26\) attribution verified. |
+| P1-16 | PASS | S01 correctly scopes kurtosis, Gamma-model bias and single-replication information. |
+
+Minor editorial observation for P1-04: S07:12 describes recovery as peaking at depths 4 and 8, although its explicitly reported counts establish a unique observed maximum at 4, with depth 8 one block behind.
+
+## 4. Governance, compilation and regression checks
+
+| Check | Result | Evidence |
+|---|---|---|
+| Protected Git diff against `fceb0cc16f372409a094aada56deffe818d939b8` | PASS | Empty, exit 0 |
+| Modified/untracked protected files | PASS | 0 |
+| Frozen summary ledger hashes | PASS | All three unchanged |
+| Generated tables | PASS | 7/7 reproduced byte-for-byte in memory |
+| Study 3 advance classification | PASS | \(48/77/115\), decomposition \(90+90+60\) |
+| Study 3 stochastic evaluation | PASS | 29 risks, 163,053,568 calls, zero failed draws |
+| Anonymity leaks | PASS | 0, PDF Author empty |
+| Bibliography reconciliation | PASS | 38 cited, 38 compiled, 38 BibTeX entries |
+| Undefined references/citations | PASS | 0/0 |
+| Duplicate labels | PASS | 0 across 95 labels |
+| BibTeX warnings | PASS | 0 |
+| Overfull hboxes \(>5\) pt | PASS | 0, maximum 0.70654 pt |
+| Main body | PASS | **30 pages**, pp. 1–30 |
+| References | PASS | pp. 31–33 |
+| Electronic Companion | PASS | **20 pages**, pp. 34–53 |
+| PDF snapshot identity | PASS | Current PDF and Round 2 snapshot identical |
+| Repair-pass regression | **FAIL** | EC.5 introduces the off-menu site-count error |
+
+The central full-class separation remains independently verified at \(C=224\), including the constructive cube upper bound \(0.059594005343\), menu lower bound \(0.330899971562\), and tightened full-inheritance brackets \([2,11]\) and \([65,193]\).
+
+**Final disposition:** Submission remains blocked by the EC.5 experimental-unit error. The Fano rounding discrepancy also requires correction. Neither repair requires changing frozen science or reopening confirmation evaluation.
+
+```text
+P0_COUNT: 1
+P1_COUNT: 1
+VERDICT: FAIL
+```total 84
+drwxr-xr-x 15 erzhu419 erzhu419  4096 Dec 14 10:23 .
+drwxr-xr-x  7 erzhu419 erzhu419  4096 Dec 13 15:46 ..
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 13 22:44 .agents
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 13 22:44 .aws
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 13 22:44 .codex
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 13 22:44 .git
+-rw-r--r--  1 erzhu419 erzhu419   222 Dec 13 21:31 .gitignore
+drwxr-xr-x  3 erzhu419 erzhu419  4096 Dec 13 16:28 .pytest_cache
+-rw-r--r--  1 erzhu419 erzhu419 18877 Dec 13 18:29 README.md
+drwxr-xr-x  3 erzhu419 erzhu419  4096 Dec 13 21:29 data
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 14 02:35 docs
+drwxr-xr-x  8 erzhu419 erzhu419  4096 Dec 14 11:18 paper
+drwxr-xr-x  3 erzhu419 erzhu419  4096 Dec 13 22:17 results
+drwxr-xr-x  2 erzhu419 erzhu419  4096 Dec 14 01:41 scripts
+drwxr-xr-x  5 erzhu419 erzhu419  4096 Dec 14 01:41 src
+drwxr-xr-x  3 erzhu419 erzhu419  4096 Dec 14 02:12 tests
+drwxr-xr-x  8 erzhu419 erzhu419  4096 Dec 14 11:44 workflow
+total 1972
+drwxr-xr-x  8 erzhu419 erzhu419   4096 Dec 14 11:18 .
+drwxr-xr-x 15 erzhu419 erzhu419   4096 Dec 14 10:23 ..
+-rw-r--r--  1 erzhu419 erzhu419   9167 Dec 14 10:25 DISTRIBUTION_PROFILE.md
+-rw-r--r--  1 erzhu419 erzhu419   6495 Dec 14 10:25 ORIGIN_GENESIS.md
+-rw-r--r--  1 erzhu419 erzhu419   3885 Dec 14 10:25 PAPER_ACCEPTANCE_CONTRACT.md
+-rw-r--r--  1 erzhu419 erzhu419  17533 Dec 14 10:25 PAPER_PLAN.md
+-rw-r--r--  1 erzhu419 erzhu419   6687 Dec 14 11:02 TERMINOLOGY_AND_SYMBOLS.md
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 10:23 anchors
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 10:28 figures
+-rw-r--r--  1 erzhu419 erzhu419  30029 Dec 14 10:23 informs2014.bst
+-rw-r--r--  1 erzhu419 erzhu419 101135 Dec 14 10:23 informs4.cls
+-rw-r--r--  1 erzhu419 erzhu419  14342 Dec 14 10:23 informs_Logo.pdf
+-rw-r--r--  1 erzhu419 erzhu419  32475 Dec 14 12:19 main.aux
+-rw-r--r--  1 erzhu419 erzhu419  11891 Dec 14 12:19 main.bbl
+-rw-r--r--  1 erzhu419 erzhu419    933 Dec 14 12:19 main.blg
+-rw-r--r--  1 erzhu419 erzhu419  28678 Dec 14 11:18 main.fdb_latexmk
+-rw-r--r--  1 erzhu419 erzhu419  88012 Dec 14 11:18 main.fls
+-rw-r--r--  1 erzhu419 erzhu419  47921 Dec 14 12:19 main.log
+-rw-r--r--  1 erzhu419 erzhu419  12670 Dec 14 12:19 main.out
+-rw-r--r--  1 erzhu419 erzhu419 793598 Dec 14 12:19 main.pdf
+-rw-r--r--  1 erzhu419 erzhu419   4520 Dec 14 12:12 main.tex
+-rw-r--r--  1 erzhu419 erzhu419 722746 Dec 14 12:19 main_review_150dpi.pdf
+-rw-r--r--  1 erzhu419 erzhu419  12776 Dec 14 11:48 references.bib
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 10:28 scripts
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 10:41 sections
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 11:56 snapshots
+drwxr-xr-x  2 erzhu419 erzhu419   4096 Dec 14 10:36 tables
+
+exec
+/bin/bash -lc "cat paper/main.tex
+rg -n -i '11488|off.menu|one block behind|15/32|14/32|peak|2\\{?,\\}?048|step 3' paper/sections/{06*,07*,09*}.tex
+ls -l workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+\pdfminorversion=7
+\documentclass[opre,dblanonrev]{informs4}
+
+\RequirePackage{newtxtext}
+\RequirePackage{newtxmath}
+\RequirePackage{bm}
+\RequirePackage{endnotes}
+
+\OneAndAHalfSpacedXI
+
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{natbib}
+\bibpunct[, ]{(}{)}{,}{a}{}{,}
+\def\bibfont{\small}
+\def\bibsep{1.8pt}
+\def\bibhang{24pt}
+\def\newblock{\ }
+\def\BIBand{and}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+\EquationsNumberedThrough
+\TheoremsNumberedThrough
+\ECRepeatTheorems
+
+\setlength{\emergencystretch}{2em}
+
+% Mathematical operators and notation macros
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\CVaR}{\operatorname{CVaR}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\Ent}{\operatorname{Ent}}
+\newcommand{\sech}{\operatorname{sech}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\cA}{\mathcal{A}}
+\newcommand{\cH}{\mathcal{H}}
+\newcommand{\cQ}{\mathcal{Q}}
+\newcommand{\cS}{\mathcal{S}}
+\newcommand{\cR}{\mathcal{R}}
+\newcommand{\cL}{\mathcal{L}}
+\newcommand{\cE}{\mathcal{E}}
+
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{12pt}
+\makeatother
+
+\MANUSCRIPTNO{}
+\RUNAUTHOR{Authors' names blinded for peer review}
+\RUNTITLE{When Is a Simulation Archive Worth Acquiring?}
+\TITLE{When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty}
+\ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
+
+\ABSTRACT{A planner facing repeated stochastic decisions can buy a historical simulation archive or spend those calls on the current menu. Within a heteroscedastic model whose active variance interaction has unknown task scales and reversing signs, we derive replication-design laws and two-sided acquisition frontiers against direct online simulation without cross-deployment target sharing. Under independent uniform designs with $B$ calls per source task, weak-signal optimal depth scales as $\sqrt{2B}$ with known scales but shrinks to $\sqrt{2B/3}$ once variance proportions remove unknown scales; under fixed signals, the design-averaged error exponent peaks at bounded depth, proving noncommuting limits, whereas balanced or conditioned designs reverse depth preference. On a $128$-action conditional value-at-risk problem, direct simulation beats every archive rule at one use, whereas a fixed archive beats every menu-confined and unrestricted direct rule at $256$ uses under full inheritance; two-group coarsening drives equal-capacity archive value to zero. At $64$ uses and $90\%$ inheritance, pre-registered simulations ($16{,}384$ draws) and post-study analytical bounds show that the archive beats every menu-confined direct rule yet loses to off-menu hypercube probes. Conversely, on $150$ project scheduling templates, archive transfer passes none of $17$ criteria and trails direct racing and the nominal schedule.}
+
+\KEYWORDS{simulation optimization; replication design; heteroscedastic variance; offline simulation; ranking and selection; conditional value-at-risk}
+\SUBJECTCLASS{Simulation: design of experiments, efficiency and statistical analysis; Decision analysis: risk.}
+\AREAOFREVIEW{Simulation}
+
+\begin{document}
+\maketitle
+
+\input{sections/01_introduction}
+\input{sections/02_literature}
+\input{sections/03_acquisition_economics}
+\input{sections/04_replication_design}
+\input{sections/05_statistical_boundaries}
+\input{sections/06_study3_acquisition_interior}
+\input{sections/07_studies1_and_2}
+\input{sections/08_discussion_conclusion}
+
+\paragraph{Acknowledgments.}
+Generative AI tools assisted with numerical verification scripts and manuscript editing. The authors independently verified all analytical proofs, experimental code, and reported figures and bear sole responsibility for the work.
+
+\paragraph{Data and Code Availability.}
+Verification scripts, synthetic and scheduling generators, pre-registered protocols, and deterministic figure and table scripts will accompany this manuscript in the online replication supplement.
+
+\FloatBarrier
+\clearpage
+\bibliographystyle{informs2014}
+\bibliography{references}
+
+\clearpage
+\ECSwitch
+\ECHead{Electronic Companion to ``When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty''}
+\input{sections/09_electronic_companion}
+
+\end{document}
+paper/sections/09_electronic_companion.tex:58:\emph{Step 3: Exact Dirichlet moments for $F_{\mathrm{inv}}$.}
+paper/sections/09_electronic_companion.tex:239:\emph{Step 3: Consequences (a)--(c).}
+paper/sections/09_electronic_companion.tex:242:\item[(b)] Retaining the exact binary entropy $h(p) = -p\log p - (1-p)\log(1-p)$ in Fano's inequality for $\sigma = +1$ gives $h(p_+) + p_+\log(L - 1) \ge \log L - C b^2/4$. Inverting the strictly increasing left-hand side on $[0, 1 - 1/L]$ at $L = 128$, $C = 80$, $b = 0.4$ yields $d^\star_{\mathrm{cube}}(80) \ge \frac{1}{2} p_+^{\min} > 0.11488360$, strictly exceeding both $r_A(0.9) \le 0.108946$ ($M = 48, H = 256$) and $r_A(0.9) \le 0.109239$ ($M = 12, H = 64$). Moreover, setting $P_+ = N(0, e^{0.4})$, $P_- = N(0, e^{-0.4})$, and mixture reference $Q = 0.45 P_+ + 0.55 P_-$, the relative-entropy decomposition of any binary mixture $M_\theta = \theta P_+ + (1 - \theta) P_-$ yields
+paper/sections/09_electronic_companion.tex:269:\emph{Step 3: Normalization and global localization.}
+paper/sections/09_electronic_companion.tex:300:\emph{Step 3: Globally controlled remainder expansion to $O(t^4)$.}
+paper/sections/09_electronic_companion.tex:353:Pre-outcome structural DAG preprocessing parsed the $540$ \textsc{MMLIB100} v2.1 templates and partitioned them into $30$ development classes ($150$ templates, $8$ DAG components) and $78$ confirmation classes ($390$ templates, $25$ DAG components) with zero structural overlap. Each template's candidate pool contains $2{,}048$ feasible schedules, with its $64$ shortest nominal schedules forming the decision menu and its minimum nominal makespan normalizing all CVaR outcomes; its historical archive consists of $12$ within-template synthetic source regimes with deterministic drift $0.04(s - 6.5)$ ($s = 1,\dots,12$) and spike probability $0.02$. Out of $4{,}096$ total paid calls per decision, Primary Archive Transfer allocates $12 B_s$ archive calls, $3{,}584 - 12 B_s$ target fitting calls, and $512$ finalist calls; Direct SAA and Direct Adaptive Race allocate all $4{,}096$ calls on-menu; and Direct Quantile Regression and Direct ES Regression allocate $3{,}584$ fitting calls (including $3{,}328$ calls at $832$ off-menu sites) plus $512$ finalist calls. Because $0/17$ development checks cleared their one-sided $95\%$ class Student margins and separate confirmation-planning calculations against an $80\%$ power target gave zero projected joint-power lower bounds under both the $78$-class and $25$-component confirmation models (without asserting zero true power), confirmation evaluation was permanently terminated; per custody records, no confirmation outcome evaluation or held-out cluster upload was performed on the $390$ excluded templates.
+paper/sections/07_studies1_and_2.tex:3:Study~3 shows that a simulation archive can win decisively under menu-confined probing yet lose once off-menu probing is available. We now examine the two ends of the workflow separately: Study~1 validates scale-invariant replication design on synthetic variance benchmarks and selects the transfer architecture, and Study~2 evaluates paid archive transfer in a realistic multi-mode project scheduling simulator (\textsc{MMLIB100}). The three studies measure fundamentally distinct outcomes---Gaussian $95\%$ VaR regret and log-variance RMSE (Study~1), normalized project makespan CVaR level (Study~2), and gap-normalized CVaR regret (Study~3)---which are never pooled across studies.
+paper/sections/07_studies1_and_2.tex:12:Table~\ref{tab:study1_scale_allocation} and Figure~\ref{fig:studies12}(a) compare three scale-information decoders across depths $r_s \in \{2, 4, 8, 16, 32\}$ at $b = 0.25$ and $M = 24$ source tasks ($d = 60$, $1{,}770$ candidate pairs, fair polarities): (i) \emph{Unit-Scale Reference}, applying the unit-scale decoder when true task scales are $\lambda_s = 1$; (ii) \emph{Assumed $\lambda_s = 1$}, applying that same unit-scale decoder to variable-scale tasks ($\log\lambda_s \sim N(0, 1)$); and (iii) \emph{Invariant MAP}, applying the within-task proportion likelihood~\eqref{eq:lr_inv} to the same variable-scale tasks. As theory predicts, knowing the true scale yields the strongest recovery ($1.000$ at $B_s = 128, r_s \ge 4$, and peaking at $0.625$ at $B_s = 64, r_s = 16$). By contrast, misspecifying unit scales under variable task scales degrades recovery severely ($0.188$ at $B_s = 128, r_s = 8$; $0.000$ at $r_s = 32$). Eliminating nuisance scales via within-task proportions restores near-reference recovery: at $B_s = 128$, Invariant MAP reaches $1.000$ at $r_s = 8$ and $0.969$ at $r_s \in \{4, 16\}$, while at $B_s = 64$ it peaks at $r_s = 4$ ($15/32 = 0.469$, with $r_s = 8$ one block behind at $14/32 = 0.438$) and falls sharply at $r_s = 2$ ($0.156$) and $r_s = 32$ ($0.094$).
+paper/sections/07_studies1_and_2.tex:33:For each development template, we construct a feasible candidate pool of $2{,}048$ schedules and take its $64$ shortest nominal schedules as the decision menu; all makespan outcomes are normalized by the minimum nominal makespan \emph{in that candidate pool} (which coincides with the menu minimum; lower is better). Target durations follow three shock regimes parameterized by exposure-dependent log-duration drift $\zeta$ and tail-spike probability $p$, $(\zeta, p) \in \{(0.0, 0.02), (0.45, 0.02), (-0.45, 0.075)\}$, with shared shock factors inducing cross-activity dependence. The historical archive for each template consists of $12$ synthetic source regimes with drift $0.04(s - 6.5)$ ($s = 1,\dots,12$) and spike probability $0.02$. At total paid budget $4{,}096$ calls per decision (compiled C99 serial schedule generator) and source budgets $B_s \in \{64, 128, 256\}$, Primary Archive Transfer applies source depths $(8, 8, 16)$ and target depth $4$: it screens $6$ main and $8$ interaction feature groups from the archive, combines a target-only Gamma fit and an archive-informed Gamma fit by approximate evidence weights, recalibrates a residual CVaR multiplier via $4$-fold site cross-validation, and allocates $8 \times 64$ fresh calls to finalist ranking (thus evaluating a structured scheduling transfer policy rather than Study~3's one-active-pair decoder). Among direct competitors at $4{,}096$ calls, Direct Sample-Average Approximation (SAA, $64 \times 64$ calls) and Direct Adaptive Race ($64 \times 32$ then $8 \times 256$ fresh calls) spend all calls on the menu, whereas Direct Quantile Regression and Direct Expected-Shortfall (ES) Regression allocate $3{,}584$ fitting calls (including off-menu sites) plus $512$ finalist calls. Separate namespaces select ridge penalties ($1{,}612{,}800$ external calls) and calibrate a locked $95$th-percentile wall-clock cap of $14.879\,\mathrm{s}$ across $1{,}350$ warmed calibration runs prior to $1{,}350$ randomized evaluation pairings comparing Wall-Clock Transfer against Wall-Clock Direct Race.
+paper/sections/07_studies1_and_2.tex:52:Four empirical diagnostics clarify this negative boundary without overstating causality: (i) \emph{Off-menu fitting dilution:} at $r_t = 4$, planned fixed-call Primary Transfer places $4{,}608 / 5{,}376 = 85.71\%$ of summed fitting calls ($4{,}608 / 6{,}912 = 66.67\%$ of summed online calls, though the smallest cell places $256 / 512$ fitting calls on-menu) off-menu, coupling depth and menu exposure; (ii) \emph{Descriptive sign disagreement:} under $12$ independent continuous fair-sign null estimates, observing opposite estimated signs has probability $1 - 2^{-11} = 0.999512$, so all-source disagreement fractions ($0.999248$--$1.0$; $0.512346$--$0.993261$ across estimable rectangles with at least two observed sources) document noisy disagreement rather than certified native reversals; (iii) \emph{Package-level and timing scope:} shared shocks, off-menu fitting, and fallback rules enter as complete policy packages (so the loss cannot be attributed solely to simulator speed, nor do these development runs prove a population frontier $D_K$ or independently test delayed menu arrival, since the nominal menu is reconstructible from the feasible pool and the delayed comparison reuses sunk draws); and (iv) \emph{Nonconstant skew shifts and finite-panel reference:} the small skew-minus-raw difference ($-0.002657$ ordinary / $-0.002623$ conservative) reflects nonconstant site/fold shifts (since Proposition~\ref{prop:decision_boundary}(a) would make an exact constant shift identically zero), and the Finite-Panel Moment Benchmark ($2.12194$, built from $64 \times 4{,}096$ out-of-budget draws) sits $0.00041$ above Wall-Clock Direct Race and is not a population oracle.
+paper/sections/06_study3_acquisition_interior.tex:1:\section{Study 3: Acquisition Interior and the Effect of Off-Menu Probes}\label{sec:study3}
+paper/sections/06_study3_acquisition_interior.tex:26:Holding $(M, L, H, C, \rho)$ and the $128$-action menu fixed, the preferred policy flips when off-menu probes are permitted:
+paper/sections/06_study3_acquisition_interior.tex:44:\item[(b)] Retaining exact binary entropy in Fano's inequality yields $d^\star_{\mathrm{cube}}(80) > 0.11488360$, establishing strict unrestricted wins for the fixed archive at both $(M = 48, H = 256, \rho = 0.9)$ and $(M = 12, H = 64, \rho = 0.9)$ ($r_A(0.9) \le 0.109239$); sharpening the per-call capacity bound from $b^2/4 = 0.04$ via a Gaussian mixture reference ($< 0.037$ nats/call) raises this lower bound to $d^\star_{\mathrm{cube}}(80) > 0.135$, certifying material ($> 0.025$) unrestricted wins at both points.
+total 1400
+-rw------- 1 erzhu419 erzhu419   9040 Dec 14 11:44 00_round_prompt_injection.md
+-rw-r--r-- 1 erzhu419 erzhu419   7202 Dec 14 11:57 01_codex_prompt.txt
+-rw-r--r-- 1 erzhu419 erzhu419 745989 Dec 14 12:10 02_codex_stdout.log
+-rw-r--r-- 1 erzhu419 erzhu419  44639 Dec 14 12:10 02_codex_verify.md
+-rw-r--r-- 1 erzhu419 erzhu419   7502 Dec 14 12:18 02b_codex_reverify.md
+-rw-r--r-- 1 erzhu419 erzhu419   3378 Dec 14 12:13 02b_codex_reverify_prompt.txt
+-rw-r--r-- 1 erzhu419 erzhu419 364992 Dec 14 12:18 02b_codex_stdout.log
+-rw-r--r-- 1 erzhu419 erzhu419      0 Dec 14 12:19 02c_codex_signoff.md
+-rw-r--r-- 1 erzhu419 erzhu419   1626 Dec 14 12:19 02c_codex_signoff_prompt.txt
+-rw-r--r-- 1 erzhu419 erzhu419  13772 Dec 14 12:20 02c_codex_stdout.log
+drwxr-xr-x 2 erzhu419 erzhu419   4096 Dec 14 11:44 attachments
+-rw-r--r-- 1 erzhu419 erzhu419 209668 Dec 14 12:19 paper4_r2_full_source_textonly.txt
+
+exec
+/bin/bash -lc "command -v pdftotext pdfinfo texcount
+pdfinfo paper/main.pdf
+stat -c \"%y %s %n\" paper/sections/{06*,07*,09*}.tex paper/main.{log,pdf,blg,bbl}
+cat paper/main.blg
+rg -n -i 'warning|overfull|undefined|multiply defined|"'^!|Error|Output written|sections/(06|07|09)'"' paper/main.log
+head -n 8 paper/main.log
+cat paper/PAPER_ACCEPTANCE_CONTRACT.md" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+/usr/bin/pdftotext
+/usr/bin/pdfinfo
+/usr/bin/texcount
+Title:           
+Subject:         
+Keywords:        
+Author:          
+Creator:         LaTeX with hyperref
+Producer:        pdfTeX-1.40.22
+CreationDate:    Mon Dec 14 12:19:30 2026 CST
+ModDate:         Mon Dec 14 12:19:30 2026 CST
+Custom Metadata: yes
+Metadata Stream: no
+Tagged:          no
+UserProperties:  no
+Suspects:        no
+Form:            none
+JavaScript:      no
+Pages:           53
+Encrypted:       no
+Page size:       612 x 792 pts (letter)
+Page rot:        0
+File size:       793598 bytes
+Optimized:       no
+PDF version:     1.7
+2026-12-14 12:19:18.120245541 +0800 13795 paper/sections/06_study3_acquisition_interior.tex
+2026-12-14 12:19:18.181572663 +0800 15158 paper/sections/07_studies1_and_2.tex
+2026-12-14 12:19:18.273563346 +0800 75833 paper/sections/09_electronic_companion.tex
+2026-12-14 12:19:31.200054580 +0800 47921 paper/main.log
+2026-12-14 12:19:31.200054580 +0800 793598 paper/main.pdf
+2026-12-14 12:19:29.500883308 +0800 933 paper/main.blg
+2026-12-14 12:19:29.500883308 +0800 11891 paper/main.bbl
+This is BibTeX, Version 0.99d (TeX Live 2022/dev/Debian)
+Capacity: max_strings=200000, hash_size=200000, hash_prime=170003
+The top-level auxiliary file: main.aux
+The style file: informs2014.bst
+Database file #1: references.bib
+You've used 38 entries,
+            2869 wiz_defined-function locations,
+            863 strings with 12237 characters,
+and the built_in function-call counts, 38560 in all, are:
+= -- 3958
+> -- 1001
+< -- 16
++ -- 372
+- -- 334
+* -- 2999
+:= -- 4756
+add.period$ -- 76
+call.type$ -- 38
+change.case$ -- 303
+chr.to.int$ -- 39
+cite$ -- 38
+duplicate$ -- 3759
+empty$ -- 2964
+format.name$ -- 463
+if$ -- 7880
+int.to.chr$ -- 2
+int.to.str$ -- 1
+missing$ -- 413
+newline$ -- 120
+num.names$ -- 152
+pop$ -- 1707
+preamble$ -- 1
+purify$ -- 263
+quote$ -- 0
+skip$ -- 665
+stack$ -- 0
+substring$ -- 4078
+swap$ -- 1067
+text.length$ -- 2
+text.prefix$ -- 0
+top$ -- 0
+type$ -- 342
+warning$ -- 0
+while$ -- 295
+width$ -- 0
+write$ -- 456
+497:Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+821:LaTeX Font Warning: Font shape `OT1/cmr/bx/n' in size <5.5> not available
+825:LaTeX Font Warning: Font shape `OML/cmm/b/it' in size <5.5> not available
+829:LaTeX Font Warning: Font shape `OMS/cmsy/b/n' in size <5.5> not available
+1001:) (./sections/06_study3_acquisition_interior.tex [18]
+1017: [20 <./figures/fig3_study3_reversal_and_phase.pdf>] [21] [22]) (./sections/07_
+1043:Overfull \hbox (0.70654pt too wide) in paragraph at lines 7--20
+1070:(./sections/09_electronic_companion.tex [1
+1078:LaTeX Font Warning: Size substitutions with differences
+1112:Output written on main.pdf (53 pages, 793598 bytes).
+This is pdfTeX, Version 3.141592653-2.6-1.40.22 (TeX Live 2022/dev/Debian) (preloaded format=pdflatex 2026.3.26)  14 DEC 2026 12:19
+entering extended mode
+ restricted \write18 enabled.
+ %&-line parsing enabled.
+**main.tex
+(./main.tex
+LaTeX2e <2021-11-15> patch level 1
+L3 programming layer <2022-01-21> (./informs4.cls
+# Paper 4 Acceptance Contract (`PAPER_ACCEPTANCE_CONTRACT.md`)
+
+All 14 binary gates must evaluate to **YES** before declaring *Operations Research* submission readiness (`status == "completed"`):
+
+1. **[ ] Abstract Compliance**: Single paragraph, `≤ 200` words, zero display equations, zero literature citations, self-contained, zero undefined acronyms.
+2. **[ ] Length & Venue Compliance**: Main text (up to end of Conclusion, excluding References & EC) `≤ 30` pages under `\documentclass[opre,dblanonrev]{informs4}`; Electronic Companion `≤` main-text length; strictly double-blind anonymous (zero author names, affiliations, GitHub usernames, local paths, or identifying URLs).
+3. **[ ] Clean Compilation**: `latexmk -pdf` exits `0` with `0` undefined references, `0` undefined citations, `0` multiply-defined labels, and `0` severe overfull hboxes (`> 5 pt`) in main text or tables.
+4. **[ ] Boundary `P0-W1` Enforced**: Theorem 3's $\rho=1$ crossing brackets (`[2, 156]` menu, `[27, 220]` cube) are never conflated with Study 3's $\rho=0.9$ interior point; Equation (32)'s values at $\rho=0.9$ (`0.069959` at $H=220$, `0.098813` at $H=256$) are never misrepresented as certifying an unrestricted transfer win.
+5. **[ ] Boundary `P0-W2` Enforced**: Notation consistently distinguishes $r_A = R_A/\Delta$ and $d^\star_{\mathcal Q}(C) \le d^{\mathrm{named}}_{\mathcal Q}(C)$; named menu superiority is never overstated as dominance over all direct rules; named-control ratios are not causally attributed to geometry alone.
+6. **[ ] Boundary `P0-W3` Enforced**: The 240-row advance grid is explicitly decomposed as `90` named + `90` analytical + `60` exact $L=2$ equivalences (`48/77/115` reported descriptively, not as 240 independent experiments); delayed payback (`[3, 3]` / `[3, 4]`) is scoped to $p A_{\mathrm{off}} = \Delta$ at `(48, 128, 0.9)`; decoder check (`0/256`) is labeled implementation verification only.
+7. **[ ] Boundary `P0-W4` Enforced**: All negative results (Study 1 lattice/spectral retirement; Study 2 `0/17` dev gate failure and permanent exclusion of 390 confirmation templates with accurate custody wording), all 4 operational errata, stream-separation disclosure, and fixed-grid decimal scope are preserved honestly without defensive audit clutter.
+8. **[ ] Boundary `P0-W5` Enforced**: Study 1 (Gaussian 95% VaR regret & log-variance error), Study 2 (normalized makespan CVaR level), and Study 3 (gap-normalized CVaR regret) are never pooled or compared numerically across studies.
+9. **[ ] Zero OOD / Code-Agent Scars**: Zero `.py` filenames, internal tags (`Round 7/8`, `batch_008`, `P0-09`, `P0-W1`, `Phase 0.5`, `Paper 4`), git SHAs, SHA-256 hash tables, or AI clichés appear anywhere in the manuscript or EC.
+10. **[ ] Exact Restatement Parity**: Every theorem, lemma, proposition, and corollary stated in the main body matches its Electronic Companion proof restatement verbatim in hypotheses, domains, quantifiers, and constants.
+11. **[ ] Track B Numeric & Proof Truth Audit (`Codex read-only`)**: Independent zero-context Codex audit verifies every number, CI, table cell, figure value, and proof step against raw JSON/proof ledgers (`PASS`, `P0 = 0`).
+12. **[ ] Track B 3-Layer Citation Audit (`Codex read-only`)**: Every BibTeX entry passes Existence, Canonical Metadata, and Context/Attribution accuracy checks (`0` fabricated, `0` uncited, `0` misattributed).
+13. **[ ] Track A Gemini Web Reviews (`Neon max`)**: Simulated *Operations Research* 3-referee panel (after `P0 = 0`), De-AI / Code-Agent-Scar magnifying glass sweep, and 150 DPI rendered PDF page-by-page visual scan all clean (`P0 = 0`, zero clipped figures/tiny fonts/overflow tables).
+14. **[ ] Optional Tier-S Kill-Argument (`ChatGPT Web 6.3 Astra Pro max`)**: Pre-submission hostile Area Chair Kill-Argument stress test triaged cleanly with zero surviving killer flaws.
+
+exec
+/bin/bash -lc "cat workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02b_codex_reverify_prompt.txt
+ls paper/tables
+sed -n '272,324p' src/metaprior_mmlib/dev_gate.py
+sed -n '1017,1082p' paper/main.log
+rg -n '0\\.469|0\\.438' paper/tables/" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+You are the READ-ONLY Scientific Truth, Mathematical Rigor, Numerical Precision, Citation, and Governance Auditor (Track B) performing a focused Round 2 RE-VERIFICATION of Paper 4 (`MetaPrior_FourPillars`).
+
+CRITICAL ROLE BOUNDARY:
+- You are strictly READ-ONLY. Do NOT edit any files.
+
+Working directory: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`
+
+Read your previous Round 2 audit at `workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02_codex_verify.md` (which identified 5 P0s: `P0-R2-01..P0-R2-05` and 16 P1s: `P1-01..P1-16`).
+
+Verify EVERY SINGLE ONE of those 21 findings (`5 P0 + 16 P1`) against the freshly updated manuscript files, regenerated tables, compiled `paper/main.pdf`, `paper/main.log`, `paper/main.aux`, and `paper/main.bbl`:
+1. Confirm `P0-R2-01` (S03:125, S06:58, S08:12): 44-call opportunity cost restricted to $H \le A_{\mathrm{off}}$ / 50 finite grid cells; matched-control vs optimal equal-capacity vs zero-mean $F_{16,16}(e^{-0.8}) = 0.059943$ distinguished.
+2. Confirm `P0-R2-02` (EC:349, T4, GEN): EC.5 Study 2 specification synchronized with S07 and frozen `dev_gate.py` (`2,048` feasible schedules, `64` shortest menu, `12` deterministic drift `0.04(s-6.5)` + spike `0.02` source regimes, `4,096` paid calls, `3,584` fitting + `512` finalist calls).
+3. Confirm `P0-R2-03` (S06 Proposition 4(b) & EC.2 Step 3(b)): `"sub-0.02"` removed; exact binary-entropy Fano bound `0.11488360` retained AND Gaussian mixture-reference capacity certificate (`Q = 0.45 P_+ + 0.55 P_-`, `max D_KL < 0.037`, `I < 2.96`, `d*_cube(80) > 0.135`, material advantage `> 0.0257 > 0.02`) mathematically verified!
+4. Confirm `P0-R2-04` (S01, S07, S08, T5, EC): all unqualified `"unopened"` / `"before opening"` phrasing replaced with accurate pre-outcome DAG structural preprocessing + no confirmation outcome evaluation / no held-out cluster upload custody phrasing.
+5. Confirm `P0-R2-05` (`paper/main.tex:64`): Abstract strictly `<= 200` words under BOTH `texcount` AND raw whitespace token count!
+6. Confirm ALL 16 P1 fixes (`P1-01` all 27 EC.3 upper limits now outward ceiling-rounded to 5 decimals; `P1-02` lattice CI endpoints `0.10965`/`0.14216`; `P1-03` `\phi_{\mathrm{cont}} = 1` on lattice vetoes & clean standalone spectral diagnostic; `P1-04` Study 1 recovery & polarity scope; `P1-05` 78-class / 25-component 80% planning model distinction; `P1-06` consistent ordinary + conservative gaps for SAA/QR/ES; `P1-07` fair-sign null + coupled delayed timing disclosure + Fig 1 Box 5; `P1-08` exact `10^{-14}`/`10^{-15}` tolerances & actual `d_j` in running sum; `P1-09` `[0.10894593, 0.10894594]`; `P1-10` `M=12` upper bound disclosure; `P1-11` outward `0.2193`/`0.6428`/`0.0117`; `P1-12` exact `0.18359375` & `2.41 x 10^{-3}`; `P1-13` 1-based Paley indexing; `P1-14` reverse-sign KL individual-policy payback proof; `P1-15` non-necessity of high `\rho` & `H=26` attribution; `P1-16` S01 exact qualifiers).
+7. Re-verify: frozen protected `git diff fceb0cc16f372409a094aada56deffe818d939b8` empty, 0 anonymity leaks, 0 undefined refs/cites, 0 BibTeX warnings, 0 overfull hboxes > 5pt, Main Body <= 30 pp, EC <= Main Body, and no regressions introduced by the Round 2 repair pass.
+
+Output a concise verification matrix + machine-readable block at the end:
+```
+P0_COUNT: <int>
+P1_COUNT: <int>
+VERDICT: <PASS | FAIL>
+```
+tab1_lemma4_rational.tex
+tab2_study3_primary.tex
+tab3_study1_summary.tex
+tab4_study2_mmlib.tex
+tab5_cross_study_synthesis.tex
+tab_ec1_study3_risks.tex
+tab_ec2_study3_delayed.tex
+tab_ec3_study2_17checks.tex
+        self._checkpoint()
+        return result
+
+    def _independent(self, stream, task, rows, r, zeta, p):
+        # Separate normal and Bernoulli streams per replication. Changing the
+        # site count cannot move either draw for a shared (site,rep) prefix.
+        panel = np.empty((len(rows), r, 104))
+        for j in range(r):
+            panel[:, j] = self.rng(stream, task, j, "G").standard_normal((len(rows), 104))
+            panel[:, j, 3] = self.rng(stream, task, j, "J").random(len(rows)) < p
+        return self._paths(rows, panel, zeta)
+
+    def source_tasks(self, bs, rs):
+        for s in range(1, 13):
+            sites = self.rng("source-order", s).permutation(len(self.pool.modes))[:bs // rs]
+            y = self._independent("source", s, sites, rs, .04 * (s - 6.5), .02)
+            if y.size != bs:
+                raise ValueError("incomplete source budget")
+            yield sites, y.var(axis=1, ddof=1), rs
+
+    def target(self, regime, bs, rt, *, balanced=False):
+        budget = 3584 - 12 * bs
+        if balanced:
+            order = self.balanced
+        else:
+            rng = self.rng("target-order", regime)
+            rest = np.setdiff1d(np.arange(len(self.pool.modes)), self.menu)
+            order = np.r_[rng.permutation(self.menu), rng.permutation(rest)]
+        sites = order[:budget // rt]
+        y = self._independent("balanced" if balanced else "target", regime, sites, rt,
+                              *REGIMES[regime])
+        if y.size != budget:
+            raise ValueError("incomplete target budget")
+        return sites, y
+
+    def validate_penalties(self):
+        tune = self._stream(TUNE_NAMESPACE)
+        tune._prepare_regression()
+        losses = []
+        for regime in self.regimes:
+            rows, y = tune.target(regime, 0, self.full_rt)
+            losses.append(controls.validation_losses(tune.X, y, tune.offset, rows))
+        return dict(losses=_average(losses), namespace=TUNE_NAMESPACE, calls=tune.path_count)
+
+    def paired(self, regime, *namespace):
+        rng = self.rng("paired", regime, *namespace)
+        zeta, p = REGIMES[regime]
+
+        def draw(actions, k):
+            return self._paths(self.menu[actions], draw_shocks(rng, (k,), p), zeta)
+        return draw
+
+    def _rank(self, regime, score, paid):
+ [20 <./figures/fig3_study3_reversal_and_phase.pdf>] [21] [22]) (./sections/07_
+studies1_and_2.tex
+(./tables/tab3_study1_summary.tex) [23] [24]
+<figures/fig4_studies1_and_2.pdf, id=710, 544.70456pt x 239.97931pt>
+File: figures/fig4_studies1_and_2.pdf Graphic file (type pdf)
+<use figures/fig4_studies1_and_2.pdf>
+Package pdftex.def Info: figures/fig4_studies1_and_2.pdf  used on input line 23
+.
+(pdftex.def)             Requested size: 460.35788pt x 202.82257pt.
+LaTeX Font Info:    Font shape `T1/ntxtlf/m/sc' will be
+(Font)              scaled to size 9.0pt on input line 24.
+Package microtype Info: Character `029' is missing
+(microtype)             in font `T1/ntxtlf/m/sc/9'.
+(microtype)             Ignoring protrusion settings for this character.
+ [25 <./figures/fig4_studies1_and_2.pdf>] (./tables/tab4_study2_mmlib.tex) [26]
+)
+(./sections/08_discussion_conclusion.tex [27]
+(./tables/tab5_cross_study_synthesis.tex
+LaTeX Font Info:    Font shape `T1/ntxtlf/b/n' will be
+(Font)              scaled to size 8.0pt on input line 11.
+LaTeX Font Info:    Font shape `T1/ntxtlf/m/sc' will be
+(Font)              scaled to size 8.0pt on input line 15.
+Package microtype Info: Character `029' is missing
+(microtype)             in font `T1/ntxtlf/m/sc/8'.
+(microtype)             Ignoring protrusion settings for this character.
+
+Overfull \hbox (0.70654pt too wide) in paragraph at lines 7--20
+ [][] 
+ []
+
+) [28]) [29] [30] (./main.bbl
+LaTeX Font Info:    Font shape `T1/ntxtlf/m/it' will be
+(Font)              scaled to size 10.0pt on input line 9.
+LaTeX Font Info:    Trying to load font information for T1+ntxtt on input line 
+21.
+
+(/usr/share/texlive/texmf-dist/tex/latex/newtx/t1ntxtt.fd
+File: t1ntxtt.fd 2012/04/20 v3.1
+)
+LaTeX Font Info:    Font shape `T1/ntxtt/m/n' will be
+(Font)              scaled to size 10.0pt on input line 21.
+Package microtype Info: Loading generic protrusion settings for font family
+(microtype)             `ntxtt' (encoding: T1).
+(microtype)             For optimal results, create family-specific settings.
+(microtype)             See the microtype manual for details.
+ [31
+
+] [32]) [33]
+LaTeX Font Info:    Font shape `T1/ntxtlf/m/n' will be
+(Font)              scaled to size 15.0pt on input line 95.
+LaTeX Font Info:    Font shape `T1/ntxtlf/b/n' will be
+(Font)              scaled to size 15.0pt on input line 95.
+
+(./sections/09_electronic_companion.tex [1
+
+
+] [2] [3] [4] [5] [6] [7] [8]
+[9] [10] [11] [12] [13] [14] [15] (./tables/tab_ec1_study3_risks.tex)
+(./tables/tab_ec2_study3_delayed.tex) (./tables/tab_ec3_study2_17checks.tex)
+[16] [17] [18]) [19] [20] (./main.aux)
+
+LaTeX Font Warning: Size substitutions with differences
+(Font)              up to 0.5pt have occurred.
+
+Package rerunfilecheck Info: File `main.out' has not changed.
+(rerunfilecheck)             Checksum: 890D6116168A3976A2AEADE654348B9D;12670.
+paper/tables/tab2_study3_primary.tex:12:Menu (primary) & Two-Stage Menu Race & 0.469971 & [0.455296, 0.484646] & --- \\
+paper/tables/tab3_study1_summary.tex:12: & 4 & 540.0 & 413.5 & 0.438 & 0.094 & 0.469 & 0.438 & 0.3974 \\
+paper/tables/tab3_study1_summary.tex:13: & 8 & 686.0 & 479.9 & 0.594 & 0.031 & 0.438 & 0.594 & 0.4021 \\
+paper/tables/tab_ec1_study3_risks.tex:34:128 & 224 & Two-Stage Menu Race & 7,700 & 3,670,016 & 0.469971 & [0.455296, 0.484646] \\
+
+exec
+/bin/bash -lc "python3 -B - <<'PY'
+from pathlib import Path
+import subprocess, re, unicodedata
+a=re.search(r'\\\\ABSTRACT\\{(.*)\\}\\s*"'$'"',Path('paper/main.tex').read_text(),re.M).group(1)
+print(\"whitespace tokens\",len(a.split()))
+print(subprocess.run(['texcount','-'],input=a+'\\n',text=True,capture_output=True,check=True).stdout)
+t=unicodedata.normalize(\"NFKC\",subprocess.check_output(['pdftotext','-layout','paper/main.pdf','-']).decode())
+pages=[p for p in t.split('\\f') if p.strip()]
+print('Pages:',len(pages))
+for i,p in enumerate(pages,1):
+    s=' '.join(p.split())
+    if i in [1,30,31,33,34,53]:
+        print(i,s[:300],' ... ',s[-225:])
+    for m in re.finditer(r'0\\.11488\\d+|3,\\s*328|one block behind|15/32|14/32|\\?\\?',s):
+        print(i,s[max(0,m.start()-245):m.end()+170])
+PY" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 184ms:
+whitespace tokens 192
+File: <STDIN>
+Encoding: ascii
+Words in text: 183
+Words in headers: 0
+Words outside text (captions, etc.): 0
+Number of headers: 0
+Number of floats/tables/figures: 0
+Number of math inlines: 10
+Number of math displayed: 0
+
+
+Pages: 53
+1 OPERATIONS RESEARCH Vol. 00, No. 0, Xxxxx 0000, pp. 000–000 https://pubsonline.informs.org/journal/opre ISSN 0030-364X, EISSN 1526-5463 Submitted to Operations Research When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty (Authors’ names are not included   ...   or tail risk. Yet statistical recoverability and economic profitability are distinct criteria. Cross-task simulation archives confront two recurring hazards that do not arise in single-task metamodeling: scale uncertainty, 1
+21 , tightening exact analytical payback to H = 3 deployments ( [3, 3] ) both against the optimal menu frontier and against every admissible menu-confined direct policy. (b) Retaining exact binary entropy in Fano’s inequality yields d★ cube (80) > 0.11488360, establishing strict unrestricted wins for the fixed archive at both (M = 48, H = 256, ρ = 0.9) and (M = 12, H = 64, ρ = 0.9) (r A (0.9) ≤ 0.109239); sharpening the per-
+24 all is top-eight recall of the invariant screener; Invariant RMSE is the square root of pooled log-variance MSE for a skew-corrected Gamma fit on a separate 16 × 2 target design. and 0.969 at r s ∈ {4, 16}, while at Bs = 64 it peaks at r s = 4 (15/32 = 0.469, with r s = 8 one block behind at 14/32 = 0.438) and falls sharply at r s = 2 (0.156) and r s = 32 (0.094). Downstream metrics do not move identically with exact
+24 he invariant screener; Invariant RMSE is the square root of pooled log-variance MSE for a skew-corrected Gamma fit on a separate 16 × 2 target design. and 0.969 at r s ∈ {4, 16}, while at Bs = 64 it peaks at r s = 4 (15/32 = 0.469, with r s = 8 one block behind at 14/32 = 0.438) and falls sharply at r s = 2 (0.156) and r s = 32 (0.094). Downstream metrics do not move identically with exact recovery. On the separate 16 × 2 targe
+24 r; Invariant RMSE is the square root of pooled log-variance MSE for a skew-corrected Gamma fit on a separate 16 × 2 target design. and 0.969 at r s ∈ {4, 16}, while at Bs = 64 it peaks at r s = 4 (15/32 = 0.469, with r s = 8 one block behind at 14/32 = 0.438) and falls sharply at r s = 2 (0.156) and r s = 32 (0.094). Downstream metrics do not move identically with exact recovery. On the separate 16 × 2 target design 
+27 ainst Wall-Clock Transfer at mean CVaR 2.19617) favors the comparator; ordinary ( δord ) and conservative ( δcons ) paired two-panel statistics are defined in Section 7.2. ‡ Sunk-archive direct racing averages the three leftover online budgets (3,328, 2,560, and 1,024 calls). Wall-Clock Direct Race averages 750,909 C99 calls in 14.868 s (≈ 50,505 calls/s) under the 14.879 s cap with 0/1,350 fallbacks (vs. 235/1,350 =
+27 edule) by ordinary gap +0.07464 (conservative +0.07514). • No advance crossing even for sunk archives, and development closure. Treating offline archive calls as wholly sunk (H = ∞), Direct Adaptive Race spending only the leftover online calls (3,328, 2,560, or 1,024, averaging 2,304) still beats Primary Archive Transfer by ordinary gaps of +0.069719, +0.073121, and +0.079406. Across the 17 pre-specified development 
+30 Authors’ names not included for peer review 30 Article submitted to Operations Research held-out MMLIB100 templates (permanently excluded with no cluster upload, per custody records), and an important next step is testing archive acquisition on genuinely slow discrete-event simulators where individu  ...   Data and Code Availability. Verification scripts, synthetic and scheduling generators, pre-registered protocols, and deterministic figure and table scripts will accompany this manuscript in the online replication supplement.
+31 Authors’ names not included for peer review Article submitted to Operations Research 31 References Agrawal R, Broderick T (2023) The SKIM-FA Kernel: High-Dimensional Variable Selection and Nonlinear Interaction Discovery in Linear Time. Journal of Machine Learning Research 24(27):1–60. Agrawal S, Ju  ...  URL http://dx.doi.org/10.1093/jrsssb/qkad063. Hong LJ, Fan W, Luo J (2021) Review on ranking and selection: A new perspective. Frontiers of Engineering Management 8(3):321–343, URL http://dx.doi.org/10.1007/s42524-021-0152-6.
+33 Authors’ names not included for peer review Article submitted to Operations Research 33 Rothery C, Strong M, Koffijberg HE, Basu A, Ghabri S, Knies S, Murray JF, Sanders Schmidler GD, Steuten L, Fenwick E (2020) Value of Information Analytical Methods: Report 2 of the ISPOR Value of Information Anal  ...  heung WC (2025) Best Arm Identification with Possibly Biased Offline Data. Proceedings of the 41st Conference on Uncertainty in Artificial Intelligence (UAI), volume 286 of Proceedings of Machine Learning Research, 4715–4730.
+34 e-companion to Authors’ names blinded for peer review: When Is a Simulation Archive Worth Acquiring? ec1 Electronic Companion to “When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty” EC.1. Proofs of Replication-Design Results (Section 4) Throughout the E  ...  ) law p ∼ Dirichlet(a, . . . , a) (Chow 2022, eqs. (2.4)–(2.6)). Dividing the marginal density of p by its null density cancels (a/λ s ) T and gives Equation (16): n ! −T Ín ∑︁ −a ε b L inv v, ε = e i=1 vi p i e − ε bvi . i=1
+45 ) = −p log p − (1 − p) log(1 − p) in Fano’s inequality for σ = +1 gives h( p + ) + p + log(L − 1) ≥ log L − Cb 2 /4. Inverting the strictly increasing left-hand side on [0, 1 − 1/L] at L = 128, C = 80, b = 0.4 yields d★ cube (80) ≥ 21 p min + > 0.11488360, strictly exceeding both r A (0.9) ≤ 0.108946 ( M = 48, H = 256) and r A (0.9) ≤ 0.109239 ( M = 12, H = 64). Moreover, setting P+ = N (0, e 0.4 ) , P − = N (0, e −0.4 ) 
+52 12Bs archive calls, 3,584 − 12Bs target fitting calls, and 512 finalist calls; Direct SAA and Direct Adaptive Race allocate all 4,096 calls on-menu; and Direct Quantile Regression and Direct ES Regression allocate 3,584 fitting calls (including 3,328 calls at 832 off-menu sites) plus 512 finalist calls. Because 0/17 development checks cleared their one-sided 95% class Student margins and separate confirmation-plannin
+53 ec20 e-companion to Authors’ names blinded for peer review: When Is a Simulation Archive Worth Acquiring? Table EC.4 Prior-Art Differentiation Matrix Across 15 Reference Families (Experiment, Estimand, and Decision Boundary) Reference Family Established Object or Method Specific Result Here and Its   ...  nd Zhao identification, active anomaly detection, and ENBS. ment horizon; a fixed transfer policy’s gain can be (2015); Rothery et al. (2020) negative, whereas optimal use has nonnegative gross value at equal online capacity.
+
+exec
+/bin/bash -lc "rg -n 'protected|fceb0cc' workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/{01_codex_prompt.txt,02_codex_verify.md} README.md
+rg -n 'self\\.full_rt|self\\.menu =|self\\.target\\(regime, 0|2048|full_rt =' src/metaprior_mmlib/dev_gate.py
+cat paper/tables/tab3_study1_summary.tex
+pdftotext -f 52 -l 52 -layout paper/main.pdf - | grep -A 11 'candidate pool'
+pdftotext -f 24 -l 24 -layout paper/main.pdf - | head -n 28
+pdftotext -f 45 -l 45 -layout paper/main.pdf - | grep -B 4 -A 2 '0.11488'
+rg -n '0\\.11488|3\\{?,\\}?328\\"'$? off-menu sites|one block behind'"' paper/sections/ paper/tables/ -o" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+README.md:63:2b, 2.4, 1.2 and 1.9 respectively. The original protected forecasts retain
+README.md:284:With zero observations the protected forecast is the exact prior mixture.
+README.md:306:The three-state calibrated and protected four-state results are diagnostic.
+workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02_codex_verify.md:326:git diff fceb0cc16f372409a094aada56deffe818d939b8 -- MetaPrior_FourPillars/src MetaPrior_FourPillars/scripts MetaPrior_FourPillars/tests MetaPrior_FourPillars/data MetaPrior_FourPillars/docs/theory_proofs_v1.md MetaPrior_FourPillars/docs/study3_preregistration.md
+workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02_codex_verify.md:331:A supplementary protected-path status check also returned no modified or untracked protected files.
+workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/01_codex_prompt.txt:12:   - Run `git diff fceb0cc16f372409a094aada56deffe818d939b8 -- MetaPrior_FourPillars/src MetaPrior_FourPillars/scripts MetaPrior_FourPillars/tests MetaPrior_FourPillars/data MetaPrior_FourPillars/docs/theory_proofs_v1.md MetaPrior_FourPillars/docs/study3_preregistration.md` (from repo root) and verify it is 100% EMPTY.
+236:        self.pool = p = build_pool(self.instance, 64 if smoke else 2048, 64, cache_dir=cache_dir)
+237:        self.menu = p.menu[np.lexsort(p.modes[p.menu].T[::-1])]
+248:        self.full_rt = 56 if smoke else 4
+312:            rows, y = tune.target(regime, 0, self.full_rt)
+356:        rows, y = self.target(regime, 0, self.full_rt)
+\begin{table}[t]
+\centering
+\caption{Study 1: Exact MAP Support Recovery by Scale Information ($b=0.25$, $M=24$ Tasks, 32 Confirmation Blocks)}
+\label{tab:study1_scale_allocation}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}ccrrrrrrr@{}}
+\toprule
+$B_s$ & $r_s$ & $F_{\mathrm{known}}$ & $F_{\mathrm{inv}}$ & Unit-Scale Ref. & Assumed $\lambda_s=1$ & Invariant (Var.\ Scale) & Screen Recall & Invariant RMSE \\
+\midrule
+64 & 2 & 248.0 & 187.3 & 0.156 & 0.031 & 0.156 & 0.156 & 0.3924 \\
+ & 4 & 540.0 & 413.5 & 0.438 & 0.094 & 0.469 & 0.438 & 0.3974 \\
+ & 8 & 686.0 & 479.9 & 0.594 & 0.031 & 0.438 & 0.594 & 0.4021 \\
+ & 16 & 675.0 & 388.0 & 0.625 & 0.000 & 0.344 & 0.312 & 0.3932 \\
+ & 32 & 480.5 & 219.1 & 0.344 & 0.000 & 0.094 & 0.000 & 0.4162 \\
+\midrule
+128 & 2 & 1008.0 & 869.4 & 0.781 & 0.219 & 0.719 & 0.812 & 0.3915 \\
+ & 4 & 2232.0 & 1941.4 & 1.000 & 0.250 & 0.969 & 0.969 & 0.3514 \\
+ & 8 & 2940.0 & 2437.0 & 1.000 & 0.188 & 1.000 & 1.000 & 0.3479 \\
+ & 16 & 3150.0 & 2334.4 & 1.000 & 0.062 & 0.969 & 0.969 & 0.3536 \\
+ & 32 & 2883.0 & 1729.1 & 1.000 & 0.000 & 0.906 & 0.594 & 0.3417 \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Each cell averages across 32 confirmation blocks ($M=24$ tasks, $d=60$, $1{,}770$ candidate pairs, fair polarities). \emph{Unit-Scale Ref.}\ applies the unit-scale decoder when true scales are $\lambda_s=1$; \emph{Assumed $\lambda_s=1$} applies that same unit-scale decoder to variable-scale tasks ($\log\lambda_s \sim N(0,1)$); \emph{Invariant (Var.\ Scale)} applies the scale-invariant proportion decoder~\eqref{eq:lr_inv} on variable-scale tasks. \emph{Screen Recall} is top-eight recall of the invariant screener; \emph{Invariant RMSE} is the square root of pooled log-variance MSE for a skew-corrected Gamma fit on a separate $16\times 2$ target design.\end{minipage}
+\end{table}
+structural overlap. Each template’s candidate pool contains 2,048 feasible schedules, with its 64 shortest
+nominal schedules forming the decision menu and its minimum nominal makespan normalizing all CVaR
+outcomes; its historical archive consists of 12 within-template synthetic source regimes with deterministic
+drift 0.04(𝑠 − 6.5) (𝑠 = 1, . . . , 12) and spike probability 0.02. Out of 4,096 total paid calls per decision,
+Primary Archive Transfer allocates 12𝐵𝑠 archive calls, 3,584 − 12𝐵𝑠 target fitting calls, and 512 finalist calls;
+Direct SAA and Direct Adaptive Race allocate all 4,096 calls on-menu; and Direct Quantile Regression
+and Direct ES Regression allocate 3,584 fitting calls (including 3,328 calls at 832 off-menu sites) plus 512
+finalist calls. Because 0/17 development checks cleared their one-sided 95% class Student margins and
+separate confirmation-planning calculations against an 80% power target gave zero projected joint-power
+lower bounds under both the 78-class and 25-component confirmation models (without asserting zero true
+power), confirmation evaluation was permanently terminated; per custody records, no confirmation outcome
+evaluation or held-out cluster upload was performed on the 390 excluded templates.
+                                                                                                              Authors’ names not included for peer review
+24                                                                                                                Article submitted to Operations Research
+
+
+     Table 3         Study 1: Exact MAP Support Recovery by Scale Information (𝑏 = 0.25, 𝑀 = 24 Tasks, 32 Confirmation Blocks)
+               𝐵𝑠     𝑟𝑠   𝐹known    𝐹inv Unit-Scale Ref. Assumed 𝜆𝑠 = 1 Invariant (Var. Scale) Screen Recall Invariant RMSE
+               64    2      248.0   187.3            0.156               0.031                    0.156            0.156              0.3924
+                     4      540.0   413.5            0.438               0.094                    0.469            0.438              0.3974
+                     8      686.0   479.9            0.594               0.031                    0.438            0.594              0.4021
+                     16     675.0   388.0            0.625               0.000                    0.344            0.312              0.3932
+                     32     480.5   219.1            0.344               0.000                    0.094            0.000              0.4162
+               128 2 1008.0 869.4                     0.781              0.219                    0.719          0.812               0.3915
+                   4 2232.0 1941.4                    1.000              0.250                    0.969          0.969               0.3514
+                   8 2940.0 2437.0                    1.000              0.188                    1.000          1.000               0.3479
+                   16 3150.0 2334.4                   1.000              0.062                    0.969          0.969               0.3536
+                   32 2883.0 1729.1                   1.000              0.000                    0.906          0.594               0.3417
+  Notes. Each cell averages across 32 confirmation blocks (𝑀 = 24 tasks, 𝑑 = 60, 1,770 candidate pairs, fair polarities). Unit-Scale Ref. applies the
+  unit-scale decoder when true scales are 𝜆𝑠 = 1; Assumed 𝜆𝑠 = 1 applies that same unit-scale decoder to variable-scale tasks (log 𝜆𝑠 ∼ 𝑁 (0, 1));
+  Invariant (Var. Scale) applies the scale-invariant proportion decoder (16) on variable-scale tasks. Screen Recall is top-eight recall of the invariant
+  screener; Invariant RMSE is the square root of pooled log-variance MSE for a skew-corrected Gamma fit on a separate 16 × 2 target design.
+
+
+
+and 0.969 at 𝑟 𝑠 ∈ {4, 16}, while at 𝐵𝑠 = 64 it peaks at 𝑟 𝑠 = 4 (15/32 = 0.469, with 𝑟 𝑠 = 8 one block behind at
+14/32 = 0.438) and falls sharply at 𝑟 𝑠 = 2 (0.156) and 𝑟 𝑠 = 32 (0.094).
+     Downstream metrics do not move identically with exact recovery. On the separate 16 × 2 target design
+in Table 3, pooled log-variance RMSE reaches its lowest value (0.3417) at 𝐵𝑠 = 128, 𝑟 𝑠 = 32 even as exact
+recovery (0.906) and top-eight screen recall (0.594, dropping to 0.000 at 𝐵𝑠 = 64) decline. By contrast, on the
+gives ℎ( 𝑝 + ) + 𝑝 + log(𝐿 − 1) ≥ log 𝐿 − 𝐶𝑏 2 /4. Inverting the strictly increasing left-hand side on [0, 1 − 1/𝐿]
+at 𝐿 = 128, 𝐶 = 80, 𝑏 = 0.4 yields 𝑑★
+                                    cube
+                                         (80) ≥ 21 𝑝 min
+                                                     + > 0.11488360, strictly exceeding both 𝑟 𝐴 (0.9) ≤
+
+0.108946 ( 𝑀 = 48, 𝐻 = 256) and 𝑟 𝐴 (0.9) ≤ 0.109239 ( 𝑀 = 12, 𝐻 = 64). Moreover, setting 𝑃+ = 𝑁 (0, 𝑒 0.4 ) ,
+paper/sections/07_studies1_and_2.tex:12:one block behind
+paper/sections/09_electronic_companion.tex:242:0.11488
+paper/sections/06_study3_acquisition_interior.tex:44:0.11488
+
+exec
+/bin/bash -lc "git --no-optional-locks rev-parse --show-toplevel --show-prefix
+git --no-optional-locks diff --no-ext-diff --exit-code fceb0cc16f372409a094aada56deffe818d939b8 -- src scripts tests data docs/theory_proofs_v1.md docs/study3_preregistration.md && echo 'Protected diff exit 0'
+git --no-optional-locks ls-files -- src scripts tests data docs/theory_proofs_v1.md docs/study3_preregistration.md | wc -l
+git --no-optional-locks status --short --untracked-files=all -- src scripts tests data docs/theory_proofs_v1.md docs/study3_preregistration.md" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors
+MetaPrior_FourPillars/
+Protected diff exit 0
+59
+
+exec
+/bin/bash -lc "python3 -B - <<'PY'
+from decimal import Decimal as D, getcontext
+from pathlib import Path
+import re
+getcontext().prec=50
+lo=D('0')
+hi=1-D(1)/128
+target=D(128).ln()-80*D('0.4')**2/4
+for i in range(150):
+    p=(lo+hi)/2
+    if -p*p.ln()-(1-p)*(1-p).ln()+p*D(127).ln() < target:
+        lo=p
+    else:
+        hi=p
+print('Fano p_min/2',lo/2,hi/2,'strictly above threshold',lo/2>D('0.11488360'))
+f=Path('paper')
+aux=(f/'main.aux').read_text()
+cite={k for s in re.findall(r'\\\\citation\\{(["'^}]+)'"\\}',aux) for k in s.split(',')}
+bib=set(re.findall(r'\\\\bibcite\\{(["'^}]+)'"\\}',aux))
+labs=re.findall(r'\\\\newlabel\\{(["'^}]+)'"\\}',aux)
+src='\\n'.join(file.read_text() for file in [f/'main.tex',*f.glob('sections/*.tex'),*f.glob('tables/*.tex')])
+refs=set(re.findall(r'\\\\(?:eqref|ref|pageref|autoref)\\{(["'^}]+)'"\\}',src))
+print('Cited, compiled, mismatches',len(cite),len(bib),cite"'^bib)
+print('"'Labels, duplicates, unresolved refs',len(labs),len(labs)-len(set(labs)),refs-set(labs))
+log=(f/'main.log').read_text()
+over=list(map(float,re.findall(r'Overfull \\\\hbox \\(([\\d.]+)pt too wide\\)',log)))
+print('Overfulls pt',over,'over 5pt',sum(x>5 for x in over))
+print('log output',re.findall(r'Output written on .+\\.',log),'PDF bytes',(f/'main.pdf').stat().st_size)
+print('Inputs newer than PDF', [str(x) for x in [f/'main.tex',*f.glob('sections/*.tex'),*f.glob('tables/*.tex'),*f.glob('figures/*.pdf'),f/'references.bib',f/'main.bbl'] if x.stat().st_mtime_ns>(f/'main.pdf').stat().st_mtime_ns])
+PY" in /home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars
+ succeeded in 0ms:
+Fano p_min/2 0.11488360554897605727312873969143962599170155181960 0.11488360554897605727312873969143962599170155216718 strictly above threshold True
+Cited, compiled, mismatches 38 38 set()
+Labels, duplicates, unresolved refs 95 0 set()
+Overfulls pt [0.70654] over 5pt 0
+log output ['Output written on main.pdf (53 pages, 793598 bytes).'] PDF bytes 793598
+Inputs newer than PDF []
+
+codex
+## Round 2 Track B — Final Sign-off
+
+All three residual findings are **closed** in both LaTeX sources and the freshly compiled PDF.
+
+| Finding | Verification | Status |
+|---|---|---|
+| P0 — EC.5 allocation | 3,328 calls at 832 off-menu sites, \(832\times4=3,328\). PDF p. 52. | PASS |
+| P1 — Fano precision | Both occurrences use \(>0.11488360\). Independently verified \(0.114883605548976\ldots\). PDF pp. 21, 45. | PASS |
+| Minor — Section 7.1 | Unique peak at \(r_s=4\) (15/32), with \(r_s=8\) one block behind (14/32). PDF p. 24. | PASS |
+
+### Regression checks
+
+| Check | Result |
+|---|---|
+| Protected Git diff | Empty, exit 0 |
+| Undefined references / citations | 0 / 0 |
+| BibTeX warnings | 0 |
+| Overfull hboxes > 5 pt | 0 (maximum 0.70654 pt) |
+| Main body | 30/30 pages |
+| Electronic Companion | 20/30 pages |
+| Abstract | 183 TeXcount / 192 whitespace tokens |
+| Anonymity leaks | 0 |
+
+PDF and compilation log agree on 53 pages and 793,598 bytes. All checks were strictly read-only. No regressions detected.
+
+```text
+P0_COUNT: 0
+P1_COUNT: 0
+VERDICT: PASS
+```
+tokens used
+25,266
+## Round 2 Track B — Final Sign-off
+
+All three residual findings are **closed** in both LaTeX sources and the freshly compiled PDF.
+
+| Finding | Verification | Status |
+|---|---|---|
+| P0 — EC.5 allocation | 3,328 calls at 832 off-menu sites, \(832\times4=3,328\). PDF p. 52. | PASS |
+| P1 — Fano precision | Both occurrences use \(>0.11488360\). Independently verified \(0.114883605548976\ldots\). PDF pp. 21, 45. | PASS |
+| Minor — Section 7.1 | Unique peak at \(r_s=4\) (15/32), with \(r_s=8\) one block behind (14/32). PDF p. 24. | PASS |
+
+### Regression checks
+
+| Check | Result |
+|---|---|
+| Protected Git diff | Empty, exit 0 |
+| Undefined references / citations | 0 / 0 |
+| BibTeX warnings | 0 |
+| Overfull hboxes > 5 pt | 0 (maximum 0.70654 pt) |
+| Main body | 30/30 pages |
+| Electronic Companion | 20/30 pages |
+| Abstract | 183 TeXcount / 192 whitespace tokens |
+| Anonymity leaks | 0 |
+
+PDF and compilation log agree on 53 pages and 793,598 bytes. All checks were strictly read-only. No regressions detected.
+
+```text
+P0_COUNT: 0
+P1_COUNT: 0
+VERDICT: PASS
+```

@@ -1,0 +1,92 @@
+\section{Replication Design for Scale-Invariant Variance Support Recovery}\label{sec:replication}
+
+Having established when a recovered support earns its archive cost in Theorem~\ref{thm:crossover}, we now analyze the upstream experimental design problem: \emph{given a fixed call budget $B$ per historical source task, how should the buyer split $B = n r$ between design breadth $n$ and replication depth $r$?} Under positive signal ($b > 0$; at $b = 0$ all supports tie) and fair random task polarities ($\tau = 0$), single-site designs ($n = 1$) lose all support information because an unknown sign hides whether the lone site is elevated or depressed, while single-replicate designs ($r = 1$) produce no sample variance. Whenever an interior divisor $2 \le r \le B/2$ is feasible, optimal depth therefore lies strictly in the interior---and depends dramatically on both whether unknown task scales are eliminated and which asymptotic limit is taken first.
+
+\subsection{Known-Scale and Scale-Invariant Likelihoods}\label{sec:likelihoods}
+
+Consider a single historical task with $n$ sites, equal replication depth $r \ge 2$, Gamma shape $a = (r-1)/2$, total shape $T = n a$, candidate Walsh column $v \in \{-1,1\}^n$, and observed sample variances $Y_i = S_i^2$. In the known-scale experiment ($x_i = Y_i / \lambda_s$), dividing the Gaussian-replicate Gamma density by its null ($b = 0$) counterpart yields the fixed-polarity likelihood ratio
+\begin{equation}\label{eq:lr_known}
+L^{\mathrm{known}}_{v,\epsilon} = \exp\!\left[-a \epsilon b \sum_{i=1}^n v_i - a \sum_{i=1}^n x_i\left(e^{-\epsilon b v_i} - 1\right)\right].
+\end{equation}
+When task scales $\lambda_s > 0$ are unknown and arbitrary, multiplying all variances in a task by a common positive constant leaves the simplex proportions $p_i = Y_i / S_{\mathrm{tot}}$ ($S_{\mathrm{tot}} = \sum_{m=1}^n Y_m$) invariant; indeed, $p$ is a maximal invariant separating the scaling orbits. Integrating out the task total $S_{\mathrm{tot}} \mid (p, X, \epsilon) \sim \mathrm{Gamma}(T, a\lambda_s^{-1}\sum_i p_i e^{-\epsilon b v_i})$ against the null $\mathrm{Dirichlet}(a,\dots,a)$ marginal \citep{chow2022} yields the scaled Dirichlet likelihood ratio
+\begin{equation}\label{eq:lr_inv}
+L^{\mathrm{inv}}_{v,\epsilon} = e^{-a \epsilon b \sum_{i=1}^n v_i} \left(\sum_{i=1}^n p_i e^{-\epsilon b v_i}\right)^{-T}.
+\end{equation}
+Notice that for any fixed polarity $\epsilon$, profiling the full sample-variance likelihood over $\lambda_s > 0$ attains its maximum at $\hat{\lambda}_{\epsilon} = n^{-1}\sum_i Y_i e^{-\epsilon b v_i}$ and coincides with~\eqref{eq:lr_inv} up to a common hypothesis- and polarity-independent factor. Under that common normalization, however, because no single scale simultaneously maximizes both polarity components when $\hat{\lambda}_+ \neq \hat{\lambda}_-$, profiling the fair polarity mixture yields a strictly smaller value than averaging the two componentwise maximized likelihoods (Section~\ref{sec:ec_prior_art}). Under fair task polarities ($\tau = 0$), the observable likelihood ratio is the mixture $L_v = (L_{v,+} + L_{v,-})/2$, and removing each task total restricts the experiment to $(X, p)$ without requiring any prior on the nuisance scales $\lambda_s$.
+
+\subsection{Weak-Signal-First Allocation and the Balanced-Column Aliasing Reversal}\label{sec:weak_signal}
+
+Let $\cA(f, g) = \int \sqrt{fg}$ denote the Hellinger affinity between two distinct support hypotheses $v, w$ averaged over iid uniform Walsh designs, fair polarities, and Gaussian sample variances (averaging over each task's fair sign \emph{before} taking the square root). Because averaging over the fair polarity makes the mixture likelihood $L_v = (L_{v,+} + L_{v,-})/2$ even in $b$ (and identical for $v$ and $-v$), the first-order score vanishes at $b = 0$; distinct supports therefore separate only at order $b^2$ in mixture density and order $b^4$ in leading pairwise Hellinger affinity deficit. Define dimensionless allocation coordinates $h = 1/r$, $q = r/B = 1/n$, and $u = 1/T = 2/[B(1 - h)]$.
+
+\begin{theorem}[Weak-Signal Known-Scale Allocation]\label{thm:weak_known}
+Use equal depth $r \ge 2$ at $n = B/r$ sites per task with observed iid uniform Walsh design rows, fixed arbitrary positive task scales common to the hypotheses, uniform support prior, and fair task polarities ($\tau = 0$). For any two distinct supports in the known-scale experiment~\eqref{eq:lr_known}, the one-task Hellinger affinity deficit at fixed budget $B$ satisfies
+\begin{equation}\label{eq:affinity_expand}
+1 - \cA = \frac{b^4}{8} F + O_B(b^6), \qquad b \downarrow 0,
+\end{equation}
+with $F_{\mathrm{known}} = n(n - 1)a^2 = \frac{B^2}{4}(1 - h)^2(1 - q)$. Taking weak signal first ($b \downarrow 0$ at fixed $B$) and budget second ($B \to \infty$), every maximizer of $F_{\mathrm{known}}$ on the real relaxation $2 \le r \le B/2$ equals $(\sqrt{1 + 8B} - 1)/2$ clipped to $[2, B/2]$ and is asymptotic to $\sqrt{2B}$.
+\end{theorem}
+
+\begin{theorem}[Weak-Signal Scale-Invariant Allocation]\label{thm:weak_inv}
+Under the design and polarity assumptions of Theorem~\ref{thm:weak_known}, restricting the experiment to within-task proportions~\eqref{eq:lr_inv} preserves the $b^4/8$ expansion~\eqref{eq:affinity_expand} with exact leading coefficient
+\begin{equation}\label{eq:F_inv}
+\frac{4 F_{\mathrm{inv}}}{B^2} = (1 - h)^2 (1 - q)\,\frac{1 - 2q + 2q^2 + u(2 + 2q - 6q^2) + u^2}{(1 + u)(1 + 2u)(1 + 3u)}.
+\end{equation}
+In the weak-signal-first limit ($b \downarrow 0$ before $B \to \infty$), every maximizer of $F_{\mathrm{inv}}$ on $2 \le r \le B/2$ satisfies $r^\star_{\mathrm{inv}} \sim \sqrt{2B/3}$. On any admissible integer divisor grid $\cR_B \subseteq \{r \in \N : r \mid B,\, 2 \le r \le B/2\}$ admitting a competitor sequence $\tilde{r}_B / \sqrt{B} \to \sqrt{2/j}$ ($j = 1$ known scale, $j = 3$ invariant), every grid maximizer satisfies $r^\star / \sqrt{B} \to \sqrt{2/j}$.
+\end{theorem}
+
+The $\sqrt{3}$ compression from $\sqrt{2B}$ to $\sqrt{2B/3}$ has a direct statistical interpretation (Figure~\ref{fig:regimes}(a); full Dirichlet-moment proof in Section~\ref{sec:ec_replication}). Expanding the leading normalized deficit on $r = c\sqrt{B}$ gives
+\[
+\frac{4 F}{B^2} = 1 - \frac{1}{\sqrt{B}}\!\left(\frac{2}{c} + j c\right) + O(B^{-1}), \qquad j = \begin{cases} 1 & \text{known scale},\\ 3 & \text{scale-invariant}. \end{cases}
+\]
+The first term $2/c$ prices within-site sample-variance noise ($h = 1/r$), which is identical in both experiments. The second term $j c$ prices loss of design breadth ($q = 1/n$): eliminating the unknown task scale via $S_{\mathrm{tot}}$ triples the breadth penalty from $q$ to $3q$, forcing the buyer to allocate $\sqrt{3}$ times as many iid design rows and $\sqrt{3}$ times shallower depth per row to maximize leading pairwise Hellinger discrimination. This compares two specific observation experiments and does not claim minimax optimality of discarding $S_{\mathrm{tot}}$ among all treatments of nuisance scales. For $M$ fixed tasks, independent affinities multiply the leading deficit by $M$; conversely, biased polarities ($\tau \neq 0$) introduce a dominant $O(b^2\tau^2)$ quadratic term to which this fair-sign quartic scaling does not apply. Without the integer-grid competitor condition (e.g., $B = 2p$ for odd prime $p$), exact grid maximization of~\eqref{eq:F_inv} is required.
+
+\begin{remark}[Design-Aliasing Reversal on Fixed Balanced Orthogonal Columns]\label{rem:aliasing}
+The square-root recommendation of Theorem~\ref{thm:weak_inv} is specific to iid random Walsh designs. Hold fixed two balanced binary columns $v, w \in \{-1,1\}^n$ ($\sum_i v_i = \sum_i w_i = 0$) with normalized inner product $\gamma_{\mathrm{col}} = v^\top w / n$. Exact fourth-moment algebra for the scale-invariant experiment~\eqref{eq:lr_inv} yields (Section~\ref{sec:ec_replication})
+\begin{equation}\label{eq:F_balanced}
+F_{\mathrm{balanced}} = \frac{T^3(T + 1)(1 - \gamma_{\mathrm{col}}^2)}{(T + 2)(T + 3)}.
+\end{equation}
+When $|\gamma_{\mathrm{col}}| = 1$, the two columns agree up to sign and the mixtures coincide; when $\gamma_{\mathrm{col}} = 0$ (requiring $4 \mid n$), $\log F_{\mathrm{balanced}}$ is strictly increasing in $T = B(1 - 1/r)/2$, hence strictly increasing in depth $r$. Because all balanced columns lie in an $(n - 1)$-dimensional subspace, joint orthogonality across $D = 128$ columns at $n = 32$ is infeasible; thus~\eqref{eq:F_balanced} guides pairwise design control rather than full-dictionary orthogonalization.
+\end{remark}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{figures/fig2_replication_regimes.pdf}
+\caption{Two-regime replication design. (a)~Weak-signal-first normalized affinity deficit $4F/B^2$ at $B = 256$ under known scale (Theorem~\ref{thm:weak_known}, $r^\star \approx 22.1 \sim \sqrt{2B}$) vs.\ scale-invariant observations (Theorem~\ref{thm:weak_inv}, $r^\star \approx 13.7 \sim \sqrt{2B/3}$). (b)~Fixed-signal-first design-averaged error exponent $g_b(r)$ (Theorem~\ref{thm:fixed_signal}, solid, bounded interior peaks at $r^\star = 16.17$ for $b = 0.25$ and $r^\star = 10.26$ for $b = 0.40$) vs.\ almost-sure conditional-design rate $\frac{r-1}{4r}\log\cosh b$ (Corollary~\ref{cor:cond_design}, dashed, strictly increasing in fixed $r$).}
+\label{fig:regimes}
+\end{figure}
+
+\subsection{Fixed-Signal-First Allocation, Noncommuting Limits, and Design Conditioning}\label{sec:fixed_signal}
+
+When signal amplitude $b > 0$ is fixed and the per-task budget $B = n r$ grows large, the square-root scaling breaks down completely. Define the single-row affinity $A_0 = (1 + \cosh(b)^{-a})/2$ and scale-elimination prefactor $K_T = 2 e^{1/8}(1 + 2b\sqrt{T})$.
+
+\begin{theorem}[Fixed-Signal MAP Support Error and Noncommuting Limits]\label{thm:fixed_signal}
+Fix $b > 0$, $M \ge 1$, $D \ge 2$, fair polarities, a uniform support prior, and iid uniform Walsh designs. Let $P_e$ be the MAP support error averaged over random designs as well as support, polarities, and responses. For either known-scale~\eqref{eq:lr_known} or scale-invariant~\eqref{eq:lr_inv} observations:
+\begin{enumerate}
+\item[(a)] For every integer allocation $(n, r)$ with $r \ge 2$,
+\begin{equation}\label{eq:Pe_sandwich}
+\frac{D - 1}{D}\,A_0^{nM}\exp\!\left\{-\sqrt{2 n M(A_0^{-1} - 1)}\right\} \le P_e \le \min\!\left\{1,\,(D - 1)\left[K_T A_0^n\right]^M\right\}.
+\end{equation}
+The averaging multiplier $(D-1)/D$ is sharp given only a common pairwise overlap lower bound.
+\item[(b)] At every fixed integer $r \ge 2$ as $n \to \infty$,
+\begin{equation}\label{eq:gb_exponent}
+-\frac{\log P_e}{M B} \longrightarrow g_b(r) = \frac{1}{r}\log\frac{2}{1 + \cosh(b)^{-(r-1)/2}},
+\end{equation}
+with uniform $O(\log B / B)$ lower and $O(B^{-1/2})$ upper error terms over all admissible depths. The function $g_b(r)$ is strictly unimodal on $r \ge 2$ (including boundary peak $r = 2$) and achieves a bounded global maximum (continuous optima $r^\star = 16.1667$, integer $16$ at $b = 0.25$ with $g_{0.25}(r^\star) = 0.006830$; continuous $r^\star = 10.2566$, integer $10$ at $b = 0.40$ with $g_{0.40}(r^\star) = 0.016010$).
+\item[(c)] \textbf{Noncommuting limits on a common objective.} Let $r_{\cA}(B, b)$ minimize pairwise Hellinger affinity over the full admissible divisor grid $\{r \in \N : r \mid B,\, 2 \le r \le B/2\}$. Along $B = 2m^2$ (known scale, $j = 1$) or $B = 6m^2$ (scale-invariant, $j = 3$) as $m \to \infty$,
+\begin{equation}\label{eq:noncommuting}
+\lim_{b \downarrow 0}\lim_{m \to \infty}\frac{r_{\cA}(B, b)}{\sqrt{B}} = 0, \qquad
+\lim_{m \to \infty}\limsup_{b \downarrow 0}\frac{r_{\cA}(B, b)}{\sqrt{B}} = \lim_{m \to \infty}\liminf_{b \downarrow 0}\frac{r_{\cA}(B, b)}{\sqrt{B}} = \sqrt{\frac{2}{j}} > 0.
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:fixed_signal} resolves an apparent tension in heteroscedastic replication design (Figure~\ref{fig:regimes}(b); proof in Section~\ref{sec:ec_replication}). Why does $g_b(r)$ peak at a finite depth when $b > 0$ is fixed, whereas weak-signal allocation grows as $\sqrt{B}$? Under iid random designs, each row has probability $1/2$ that two competing Walsh columns agree ($\chi_J = \chi_{J'}$), contributing zero row log-likelihood ratio under matched fixed polarities regardless of how deeply that row is replicated (in the polarity mixture an agreeing row can still help identify the shared sign, whereas full-task agreement up to sign is exact aliasing, occurring with probability $2^{1-n}$ alongside $2^{-n}$ for exact agreement on a single task). Spending excessive replications on too few random rows therefore leaves an exponentially costly tail of poorly separating designs. Conditioning on a realized design isolates this mechanism:
+
+\begin{corollary}[Conditional-Design Fixed-Signal Rate]\label{cor:cond_design}
+In the setting of Theorem~\ref{thm:fixed_signal}, fix $b > 0$, integer $r \ge 2$, $M \ge 1$, and $D \ge 2$, and take nested prefixes of one infinite iid sequence of uniform design rows per task. Let $P_e(X)$ denote the minimum support error conditional on the realized design $X$ (averaging over uniform support, fair polarities, and responses). For either known-scale or scale-invariant observations, almost surely,
+\begin{equation}\label{eq:cond_rate}
+\lim_{n \to \infty}\frac{-\log P_e(X)}{M n r} = \frac{r - 1}{4r}\log\cosh b.
+\end{equation}
+\end{corollary}
+
+By the strict arithmetic--geometric mean inequality, $(1 + \sech^a b)/2 > \sech^{a/2} b$, so the design-averaged exponent~\eqref{eq:gb_exponent} is strictly smaller than the almost-sure conditional rate~\eqref{eq:cond_rate}, and unlike $g_b(r)$, the conditional rate~\eqref{eq:cond_rate} increases strictly with fixed integer depth $r$ (Figure~\ref{fig:regimes}(b); proof in Section~\ref{sec:ec_replication}). Rare poor designs dominate $\E_X P_e(X)$ even though they occur with vanishing probability. Note that Corollary~\ref{cor:cond_design} compares fixed integer depths along growing nested prefixes rather than recommending maximal depth on a fixed finite realized design, and neither the weak-signal affinity expansion nor the fixed-signal exponent alone determines finite-budget MAP or economic CVaR optimality.

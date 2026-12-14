@@ -1,0 +1,24 @@
+\begin{table}[t]
+\centering
+\caption{Study 3 Pre-Registered Primary Menu Comparison and Unrestricted Sensitivity at $(M, L, H, C, \rho) = (48, 128, 64, 224, 0.9)$}
+\label{tab:study3_primary}
+\footnotesize
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Probing Class $\mathcal{Q}$ & Tested Direct Policy & Point Estimate & Simultaneous 95\% CI & Min.\ Gap vs.\ Archive \\
+\midrule
+Menu (primary) & Adaptive-Likelihood Menu Rule & \textbf{0.406006} & \textbf{[0.391331, 0.420681]} & \textbf{+0.282385 (Gain)} \\
+Menu (primary) & Two-Stage Menu Race & 0.469971 & [0.455296, 0.484646] & --- \\
+Menu (primary) & Matched Two-Group Direct Test & 0.493223 & [0.493222, 0.493223] & --- \\
+Menu (primary) & Balanced-Likelihood Menu Rule & 0.497070 & [0.482395, 0.511745] & --- \\
+\midrule
+Cube (sensitivity) & Sign-Balanced Hypercube Probe & \textbf{0.038574} & \textbf{[0.023899, 0.053249]} & \textbf{$-$0.055697 (Loss)} \\
+Cube (sensitivity) & IID Hypercube MAP Probe & 0.041870 & [0.027195, 0.056545] & --- \\
+\midrule
+\multicolumn{5}{@{}p{0.96\linewidth}@{}}{\emph{Fixed archive policy:} $r_A(0.9) = 0.108946$ (analytical enclosure width $6.17 \times 10^{-20}$). Upward-rounded crossing cutoffs: $\rho^\star_{\mathrm{menu}} = 0.2043$ [0.1698, 0.2387]; $\rho^\star_{\mathrm{cube}} = 1.0649$ [1.0304, 1.0992].} \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Risks are normalized by $\Delta = 0.830597$. Stochastic policies use $16{,}384$ paired outer draws with simultaneous two-sided Hoeffding half-width $0.014674$ across all $29$ stochastic risks ($\alpha=0.05$) and materiality margin $0.02$. Displayed interval bounds are outward-rounded (lower down, upper up) and minimum gaps are rounded down. The Matched Two-Group Direct Test is exact analytically ($a_0(128) \approx 0.49322263$, outward-bracketed as $[0.493222, 0.493223]$). The pre-specified unrestricted sensitivity also admits all menu-confined rules.\end{minipage}
+\end{table}

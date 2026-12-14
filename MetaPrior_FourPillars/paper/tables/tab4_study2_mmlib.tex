@@ -1,0 +1,29 @@
+\begin{table}[t]
+\centering
+\caption{Study 2: MMLIB100 Development Evaluation Across 150 Project Templates (30 Classes, 8 Graph Components)}
+\label{tab:study2_mmlib}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Policy & Calls / Decision & Mean CVaR & Class $\Delta$ (Cons.) & Class $\Delta$ (Ord.) & DAG $\Delta$ (Cons.) \\
+\midrule
+Primary Archive Transfer & 4,096 & 2.20140 & 0.00000 & 0.00000 & 0.00000 \\
+\midrule
+Calibrated Global Transfer & 4,096 & 2.19261 & +0.00884 & +0.00879 & +0.00610 \\
+Raw-Mode Archive Transfer & 4,096 & 2.20406 & -0.00262 & -0.00266 & +0.00002 \\
+Full-Budget Cold OAK & 4,096 & 2.20061 & +0.00109 & +0.00079 & +0.01053 \\
+Zero-Call Nominal Schedule & 0 & 2.16517 & +0.03680 & +0.03623 & +0.05136 \\
+Direct ES Regression & 4,096 & 2.14684 & +0.05505 & +0.05456 & +0.06170 \\
+Direct Quantile Regression & 4,096 & 2.13556 & +0.06630 & +0.06584 & +0.06331 \\
+Direct SAA & 4,096 & 2.12940 & +0.07255 & +0.07200 & +0.07839 \\
+Direct Adaptive Race ($H=1$) & 4,096 & 2.12432 & +0.07764 & +0.07708 & +0.08084 \\
+Direct Race (Sunk $H=\infty$)${}^\ddagger$ & 2,304 & 2.12732 & +0.07466 & +0.07408 & +0.07910 \\
+Wall-Clock Direct Race${}^\dagger$ & 750,909 & 2.12153 & +0.07514 & +0.07464 & +0.08201 \\
+\midrule
+Finite-Panel Moment Benchmark & 0* & 2.12194 & +0.08003 & +0.07946 & +0.08447 \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} CVaR is normalized by each template's minimum nominal makespan over the $2{,}048$-schedule feasible candidate pool (matching the $64$-schedule menu minimum; lower is better). Positive $\Delta$ (Primary Archive Transfer minus comparator, except ${}^\dagger$Wall-Clock Direct Race, which compares against Wall-Clock Transfer at mean CVaR $2.19617$) favors the comparator; ordinary ($\delta_{\mathrm{ord}}$) and conservative ($\delta_{\mathrm{cons}}$) paired two-panel statistics are defined in Section~\ref{sec:study2}. ${}^\ddagger$Sunk-archive direct racing averages the three leftover online budgets ($3{,}328$, $2{,}560$, and $1{,}024$ calls). Wall-Clock Direct Race averages $750{,}909$ C99 calls in $14.868\,\mathrm{s}$ ($\approx 50{,}505$ calls/s) under the $14.879\,\mathrm{s}$ cap with $0/1{,}350$ fallbacks (vs.\ $235/1{,}350 = 17.41\%$ timeout fallbacks for Wall-Clock Transfer). *The finite-panel moment benchmark uses $64 \times 4{,}096$ out-of-budget draws and is not a population oracle.\end{minipage}
+\end{table}

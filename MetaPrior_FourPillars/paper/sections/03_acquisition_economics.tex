@@ -1,0 +1,131 @@
+\section{Problem Formulation and Acquisition Economics}\label{sec:acquisition}
+
+A planner buys an archive before observing the signs of future target interactions. Rather than assuming that statistical support recovery automatically justifies offline simulation expenditure, we formalize the sign- and scale-uncertain simulation environment, establish the irreducible cost of protecting against sign reversals, derive exact advance- and delayed-access break-even frontiers, and prove our constructive two-sided acquisition crossover theorem.
+
+\subsection{The Sign- and Scale-Uncertain Archive and Target Model}\label{sec:model_setup}
+
+Consider a decision maker operating over a $d$-dimensional binary design space $\{-1,1\}^d$ ($d \ge 3$). For any subset $A \subseteq \{1,\dots,d\}$, define the Walsh character $\chi_A(x) = \prod_{j \in A} x_j$ (with $\chi_\emptyset \equiv 1$), and fix a prespecified dictionary of $D \le \binom{d}{2}$ distinct pairwise interactions $J = \{j, k\}$ ($D \ge 2$). A historical \emph{simulation archive} consists of $M \ge 1$ source tasks indexed by $s \in \{1,\dots,M\}$ that are mutually independent conditional on the shared active interaction $J$. Each source task uses $B_s = n r$ simulator calls divided equally across $n \ge 1$ design sites $X_{s1},\dots,X_{sn} \in \{-1,1\}^d$ with $r \ge 2$ independent replications per site; total archive cost is $A_{\mathrm{off}} = M B_s$ calls.
+
+All source tasks share an unknown active interaction pair $J$ drawn uniformly from the $D$-element dictionary, independently of the design rows. Each source task $s$ has a fixed arbitrary positive baseline variance scale $\lambda_s > 0$ common to all support hypotheses and an independent task polarity $\sigma_s \in \{-1,1\}$ with $\Prob(\sigma_s = \epsilon) = (1 + \epsilon \tau)/2$ for $\epsilon \in \{-1,1\}$ and $|\tau| \le 1$; a single polarity draw applies across all sites of task $s$. Our main design and acquisition theorems focus on \emph{fair} polarities ($\tau = 0$), capturing the hardest regime in which past effect directions convey zero marginal sign bias. At site $i$ of task $s$, the population variance is
+\begin{equation}\label{eq:var_model}
+\nu_{si} = \lambda_s \exp\{\sigma_s b \chi_J(X_{si})\},
+\end{equation}
+where $b \ge 0$ is the log-variance amplitude. Replicate $\ell \in \{1,\dots,r\}$ at site $i$ of task $s$ yields $\mu_{si} + \sqrt{\nu_{si}}\,\varepsilon_{si\ell}$ for arbitrary site location $\mu_{si}$, where standardized innovations $\varepsilon_{si\ell}$ are iid with mean zero and variance one, mutually independent across sites, tasks, and replicates, and independent of $(X, J, \sigma)$. Under Gaussian innovations (Sections~\ref{sec:acquisition}--\ref{sec:replication}; Section~\ref{sec:stat_boundaries} treats non-Gaussian replicates), the unbiased sample variance $S_{si}^2 = (r-1)^{-1}\sum_{\ell=1}^r (Y_{si\ell} - \bar{Y}_{si})^2$ eliminates $\mu_{si}$ and satisfies $S_{si}^2 = \nu_{si} R_{si}$ with $R_{si} \sim \mathrm{Gamma}(a, a)$ in shape-rate parameterization, where $a = (r-1)/2$.
+
+Because $\lambda_s > 0$ varies arbitrarily across source tasks, we distinguish two archive observation experiments (in both of which the decoder observes the design rows $X_{si}$): the \emph{known-scale} experiment observes $(X_{si}, S_{si}^2 / \lambda_s)$, whereas the \emph{scale-invariant} experiment observes the design rows and within-task sample-variance proportions $p_{si} = S_{si}^2 / \sum_{m=1}^n S_{sm}^2$. When rows $X_{si}$ are iid uniform on $\{-1,1\}^d$, any two distinct Walsh columns $v = (\chi_J(X_{si}))_i$ and $w = (\chi_{J'}(X_{si}))_i$ form independent Rademacher vectors (even when $J$ and $J'$ share a coordinate, since $\chi_J \chi_{J'} = \chi_{J \triangle J'}$ has mean zero; see Lemma~\ref{lem:row_indep}).
+
+After constructing the archive once, the buyer faces $H \ge 1$ future target deployments. Each deployment presents a menu of $K \ge 2$ candidate actions with population losses $W_1,\dots,W_K$ (e.g., action $95\%$-CVaR), a fresh online simulation budget of $B_t$ calls, and a target interaction pair $J'$ that copies $J' = J$ with inheritance probability $\rho \in [0,1]$ and otherwise draws $J'$ independently and uniformly from the dictionary (allowing coincidence, so $\Prob(J' = J) = \rho + (1 - \rho)/D$ while $J'$ remains marginally uniform at every $\rho$). Crucially, each target deployment draws a \emph{fresh fair polarity} $\sigma \in \{-1,1\}$ independent of the archive and past tasks. Thus an archive that accurately recovers $J$ still cannot determine whether $\chi_J(x) = +1$ or $\chi_J(x) = -1$ lowers target risk without spending online target calls.
+
+\subsection{Sign-Reversal Uncertainty and Finite-Budget Lower Bounds}\label{sec:reversal_floor}
+
+Before comparing archive transfer against direct online screening, we quantify how much target information any adaptive policy needs to resolve a fresh sign on a \emph{known} support. Because each single observation has the same Hellinger affinity between opposite-polarity worlds regardless of which site is probed, adaptive site selection cannot eliminate sign error at any finite target budget. We also record a multi-pair projection floor showing why transferring a single frozen signed vector degrades when several active interactions reverse signs independently.
+
+\begin{theorem}[Adaptive Sign-Reversal Floor and Rank-One Projection Floor]\label{thm:reversal}
+Consider two target worlds sharing the same archive distribution, known binary support $\chi$ ($|\chi(x)| = 1$), baseline log-variance $g_0$, and conditional means, with $g_{\pm}(x) = g_0(x) \pm b \chi(x)$ ($b \ge 0$). Over $N$ sequential steps, let any adaptive policy choose sites using the observed history and independent randomization, with a common conditional action kernel across the two worlds, observing fresh Gaussian batches at each step. Write $q_{\mathrm{obs}} = r$ for raw observations with common known mean ($r \ge 1$) or $q_{\mathrm{obs}} = r - 1$ for contrast-only histories that observe only within-batch sample variances ($r \ge 2$). For any common predictor $\hat{g}$ and test probability measure $\pi$, let $R_{\pm} = (\E_{\pm}\|\hat{g} - g_{\pm}\|_{L^2(\pi)}^2)^{1/2}$. Then:
+\begin{enumerate}
+\item[(a)] The sum of estimation risks satisfies
+\begin{equation}\label{eq:reversal_floor}
+R_+ + R_- \ge 2b\,(\cosh b)^{-N q_{\mathrm{obs}}/2}.
+\end{equation}
+\item[(b)] Under equal prior weights on the two worlds, writing $c = (\cosh b)^{-N q_{\mathrm{obs}}/2}$, any sign-classification rule has error probability at least
+\begin{equation}\label{eq:sign_err_lb}
+P_{\mathrm{err}} \ge \frac{1 - \sqrt{1 - c^2}}{2}.
+\end{equation}
+For a balanced two-site variance comparison with common baseline, opposite characters, and $k$ residual degrees of freedom per side, selecting the smaller sample variance achieves exact error $F_{k,k}(e^{-2b})$, where $F_{k,k}$ is the $F$-distribution CDF.
+\item[(c)] Suppose an active set $S$ of size $q_{\mathrm{pair}}$ in an orthonormal Walsh dictionary carries target coefficients $\theta_j = b e_j$ ($j \in S$) with independent fair signs $e_j \in \{\pm 1\}$ and $\theta_j = 0$ outside $S$. For any nonzero frozen source direction $v$ independent of the signs, even an oracle choosing the scalar multiplier $\beta$ after observing $\theta$ incurs expected squared loss
+\begin{equation}\label{eq:rank_one_floor}
+\E_e \min_{\beta \in \R} \|\theta - \beta v\|^2 = b^2\!\left(q_{\mathrm{pair}} - \frac{\|v_S\|^2}{\|v\|^2}\right) \ge (q_{\mathrm{pair}} - 1) b^2.
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:reversal} (proved in Section~\ref{sec:ec_acquisition}) has two direct implications. First, Equations~\eqref{eq:reversal_floor}--\eqref{eq:sign_err_lb} impose a strictly positive lower bound on sign error at any finite target budget: even if an archive reveals the active pair without error, every adaptive rule limited to $N q_{\mathrm{obs}}$ target degrees of freedom incurs strictly positive sign-classification error. (At equal target capacity, an optimal policy can always ignore its archive, so nonzero sign error does not itself imply negative transfer; its role is to cap how low any archive-assisted policy's risk can fall at $B_t$ calls.) Second, extending the model from one active pair to $q_{\mathrm{pair}}$ independently flipping pairs, Equation~\eqref{eq:rank_one_floor} shows that any single frozen source vector leaves at least $(q_{\mathrm{pair}} - 1)b^2$ expected residual variance energy, motivating unsigned support transfer rather than a fixed signed direction.
+
+\subsection{Advance vs.\ Delayed Acquisition Break-Even Frontiers}\label{sec:breakeven}
+
+We now price the archive in units of target simulator calls. Fix a stationary deployment marginal distribution with integrable regret $W_{\hat{k}} - \min_k W_k$ and a fixed archive-assisted policy with no cross-deployment adaptation, yielding expected per-deployment regret $R_A = \E[W_{\hat{k}} - \min_k W_k]$ and total regret $H R_A$ across $H$ deployments (even when the shared archive correlates decisions across deployments, by linearity of expectation). Let $D_K(C)$ denote the infimum expected regret achievable by an admissible target-only direct policy class $\mathcal{Q}$ using at most $C$ target calls per deployment, with the same runtime information apart from archive data (when the infimum is unattained, equality compares frontier values rather than identifying an attaining policy). Crucially, \emph{deployments operate under an information-isolation contract}: each deployment may consult the common historical archive and its own simulator history, but until its choice is irrevocable it cannot receive another deployment's probe responses, estimates, or decisions---including through a central planner. Separate clients permitted to access a common historical data product while barred from exchanging current simulation outputs illustrate this setting; simultaneous field commitments alone do not impose it. If direct policies could instead pool online simulation summaries across deployments before committing, direct selection could amortize support learning dynamically and $H D_K(C)$ would no longer represent its frontier (Section~\ref{sec:ec_acquisition} gives an explicit pooling counterexample at $H = 256$). We also price a specified archive offer with a fixed per-client online allowance $B_t$, noting that the archive seller can generate historical off-menu designs even when clients may evaluate only their revealed menu.
+
+A basic one-sided asymmetry governs every empirical comparison against a concrete direct policy with regret $R_{\mathrm{race}}(C)$:
+\begin{equation}\label{eq:frontier_asymmetry}
+D_K(C) \le R_{\mathrm{race}}(C).
+\end{equation}
+Consequently, if a fixed archive policy loses to a single feasible direct policy at the online budget ($R_A > R_{\mathrm{race}}(B_t)$), then $D_K(C) \le D_K(B_t) < R_A$ for every $C \ge B_t$, immediately ruling out strict archive advantage at \emph{any} horizon $H$. Conversely, beating a named direct policy establishes superiority only over that named control, never over the unrestricted infimum $D_K(C)$ unless paired with an analytical lower bound on $D_K(C)$.
+
+Two operational timing regimes separate how offline calls are priced:
+
+\begin{proposition}[Advance and Delayed Acquisition Break-Even Frontiers]\label{prop:breakeven}
+Under stationary deployment marginals with integrable regret, nested direct classes ($D_K$ nonincreasing), and no cross-deployment sharing of online target histories:
+\begin{enumerate}
+\item[(a)] \textbf{Advance menu access.} Suppose offline calls are freely transferable to revealed target menus and direct policies receive the largest common integer budget per deployment satisfying $H C \le H B_t + A_{\mathrm{off}}$:
+\begin{equation}\label{eq:advance_budget}
+C_H = B_t + \lfloor A_{\mathrm{off}} / H \rfloor.
+\end{equation}
+Then the archive strictly earns its call cost in expected regret if and only if
+\begin{equation}\label{eq:advance_condition}
+R_A < D_K(C_H) \quad \Longleftrightarrow \quad \underbrace{D_K(B_t) - R_A}_{\text{gain over online only}} > \underbrace{D_K(B_t) - D_K(C_H)}_{\text{opportunity cost of offline calls}}.
+\end{equation}
+Define the additional direct calls required to match or strictly beat transfer by $m_{\le} = \min\{m \in \Z_{\ge 0} : D_K(B_t + m) \le R_A\}$ and $m_{<} = \min\{m \in \Z_{\ge 0} : D_K(B_t + m) < R_A\}$ (with $\min \emptyset = +\infty$), and define
+\begin{equation}\label{eq:critical_H}
+H^\star(m) = \begin{cases}
++\infty, & m = 0,\\
+1 + \lfloor A_{\mathrm{off}} / m \rfloor, & 0 < m < \infty,\\
+1, & m = \infty.
+\end{cases}
+\end{equation}
+Then for finite horizons $H \ge 1$: direct screening strictly dominates whenever $H < H^\star(m_{<})$; the two frontiers tie whenever $H^\star(m_{<}) \le H < H^\star(m_{\le})$; and archive transfer strictly dominates whenever $H \ge H^\star(m_{\le})$. If the remainder $j = A_{\mathrm{off}} \bmod H$ is assigned ex ante to $j$ distinct deployments independently of revealed menu difficulty and all task information, the direct risk in~\eqref{eq:advance_condition} becomes $[(H - j)D_K(C_H) + j D_K(C_H + 1)]/H$.
+\item[(b)] \textbf{Delayed menu access.} Suppose offline capacity expires before menus arrive and cannot finance target simulations, capping direct screening at $B_t$ calls per deployment. Let $G = D_K(B_t) - R_A$ be the per-deployment decision gain and let $p_{\mathrm{off}} \ge 0$ be the incremental price per offline call in loss units. Total net benefit is $H G - p_{\mathrm{off}} A_{\mathrm{off}}$; weak payback holds iff $H G \ge p_{\mathrm{off}} A_{\mathrm{off}}$, and strict payback begins at $H = 1 + \lfloor p_{\mathrm{off}} A_{\mathrm{off}} / G \rfloor$ when $G > 0$ (and is impossible when $G \le 0$).
+\end{enumerate}
+\end{proposition}
+
+Proposition~\ref{prop:breakeven} (proved in Section~\ref{sec:ec_acquisition} alongside an explicit two-action Gaussian screening frontier) shows why budgets and menu size alone never determine whether an archive is worth buying: one must compare the transfer risk $R_A$ against the direct frontier $D_K(\cdot)$ under the actual observation geometry and timing constraint.
+
+\subsection{Constructive Two-Sided Acquisition Crossover and Two-Group Equivalence}\label{sec:theorem3}
+
+To prove that the economic tradeoff in Proposition~\ref{prop:breakeven} is genuinely two-sided---neither trivially favoring direct screening nor trivially favoring archives---we construct an explicit CVaR decision environment coupling scale-invariant archive decoding to two distinct direct observation geometries.
+
+Take $K = D = 128$ and fix $128$ disjoint Walsh pairs $\{2j-1, 2j\}$ in dimension $d = 256$, writing $\chi_j(x) = x_{2j-1} x_{2j}$. The buyer acquires an archive of $M = 48$ source tasks from~\eqref{eq:var_model} with $B_s = 256$ calls per task ($r_s = 8$, $n = 32$), amplitude $b = 0.4$, arbitrary positive scales $\lambda_s$, independent fair polarities $\sigma_s$, and iid uniform design rows observed via within-task variance proportions, costing $A_{\mathrm{off}} = 12{,}288$ calls.
+
+Partition both the $128$ pairs and the $128$ menu actions publicly and independently of the hidden state into $L \ge 2$ equal groups ($L \mid 128$) via maps $g$ and $h$, and construct menu rows $x_k \in \{-1,1\}^{256}$ satisfying
+\begin{equation}\label{eq:grouped_menu}
+\chi_j(x_k) = 1 - 2\,\mathbf{1}\{g(j) = h(k)\}.
+\end{equation}
+Disjointness of the pairs ensures~\eqref{eq:grouped_menu} can be satisfied simultaneously by choosing distinct first bits for each action and multiplying by the prescribed product. Actions in the same group share identical response laws. In each target deployment, $J'$ inherits $J$ with probability $\rho \in [0,1]$ (otherwise drawn uniformly), a fresh fair polarity $\sigma \in \{-1,1\}$ is drawn independently, and any permitted probe $x$ returns an independent observation
+\begin{equation}\label{eq:target_obs}
+Y \sim N\!\left(0,\, \exp[\sigma b \chi_{J'}(x)]\right).
+\end{equation}
+Let $g^\star = g(J')$ denote the special variance group: under $\sigma = +1$ it alone has low variance $e^{-b}$, and under $\sigma = -1$ it alone has high variance $e^{+b}$. For $95\%$-CVaR loss, the gap between a high-variance and low-variance action is
+\begin{equation}\label{eq:cvar_gap}
+\Delta = \frac{\phi(\Phi^{-1}(0.95))}{0.05}\left(e^{b/2} - e^{-b/2}\right) \approx 0.8305967021 \quad (b = 0.4),
+\end{equation}
+so gap-normalized CVaR regret $r_A = R_A / \Delta$ equals the exact probability of deploying a high-variance action. For each direct probing class $\mathcal{Q} \in \{\mathrm{menu}, \mathrm{cube}\}$, let $d^\star_{\mathcal{Q}}(C) = D_K^{\mathcal{Q}}(C)/\Delta$ denote the infimum gap-normalized expected regret over all admissible direct rules in $\mathcal{Q}$, let $d^{\mathrm{named}}_{\mathcal{Q}}(C) = \min_{\pi \in \mathcal{Q}_{\mathrm{named}}} R_\pi(C)/\Delta$ denote the minimum expected gap-normalized regret among a specified finite collection $\mathcal{Q}_{\mathrm{named}} \subseteq \mathcal{Q}$ of named direct controls (so $d^\star_{\mathcal{Q}}(C) \le d^{\mathrm{named}}_{\mathcal{Q}}(C)$ identically), and let $\widehat{d}^{\mathrm{named}}_{\mathcal{Q}}(C)$ denote its Monte Carlo estimate in Study~3. Transfer receives $B_t = 32$ raw target calls per deployment; advance-access direct policies receive $C_H = 32 + \lfloor 12{,}288 / H \rfloor$ calls. We distinguish two direct probing classes $\mathcal{Q}$: \emph{menu-confined} probing ($\mathcal{Q} = \mathrm{menu}$), where probes must belong to the $K$-action menu, and \emph{unrestricted hypercube} probing ($\mathcal{Q} = \mathrm{cube}$), where direct policies may probe arbitrary points $x \in \{-1,1\}^{256}$ before returning an action from the menu.
+
+Consider the simple fixed archive policy that decodes $\hat{J}$ by scale-invariant maximum a posteriori (MAP) estimation from the archive with a fixed tie rule, selects one representative from group $g(\hat{J})$ and one representative uniformly from the remaining $L - 1$ groups, spends $16$ independent target calls on each, and deploys the representative with smaller unbiased sample variance. Letting $P_g = \Prob\{g(\hat{J}) \neq g(J)\}$ and $e = F_{15,15}(e^{-0.8}) \approx 0.066248523$, conditioning on inheritance and group misses gives the exact gap-normalized transfer risk (proved in Section~\ref{sec:ec_acquisition}):
+\begin{equation}\label{eq:transfer_exact}
+r_A(\rho) = \frac{R_A(\rho)}{\Delta} = e + \left(\frac{1}{2} - e\right)\frac{L - 2}{L - 1}\left[\rho P_g + (1 - \rho)\left(1 - \frac{1}{L}\right)\right].
+\end{equation}
+
+\begin{theorem}[Constructive Two-Sided Acquisition Crossover and Two-Group Equivalence]\label{thm:crossover}
+In the $K = D = 128$, $d = 256$, $b = 0.4$, $M = 48$, $B_s = 256$, $r_s = 8$, $B_t = 32$ environment defined by~\eqref{eq:grouped_menu}--\eqref{eq:target_obs}:
+\begin{enumerate}
+\item[(a)] \textbf{One-use direct dominance over every archive rule ($L = 128$, $\rho = 1$, $H = 1$).} Direct menu selection strictly beats \emph{every} archive-assisted rule (even one given $J'$ by an oracle): spending $96$ calls on each of the $128$ actions achieves normalized direct regret at most $64 F_{95,95}(e^{-0.8}) \approx 0.003961$, whereas every archive-assisted rule with $B_t = 32$ incurs normalized regret at least $(1 - \sqrt{1 - \sech(0.4)^{32}})/2 \approx 0.021078$.
+\item[(b)] \textbf{Multi-use dominance of the fixed archive across both probing classes ($L = 128$, $\rho = 1$).} The fixed archive policy~\eqref{eq:transfer_exact} satisfies $r_A(1) \le 0.066249$ (since Theorem~\ref{thm:fixed_signal} bounds $P_g \le P_e < 1.60 \times 10^{-19}$). At $H = 256$ ($C_{256} = 80$), every admissible direct policy incurs normalized regret at least
+\begin{equation}\label{eq:direct_lbs}
+d^\star_{\mathrm{menu}}(C) \ge \frac{1}{2}\!\left[1 - \frac{C + 1}{L}\right]_+ = 0.18359375, \qquad
+d^\star_{\mathrm{cube}}(C) \ge \frac{1}{2}\!\left[1 - \frac{C b^2 / 4 + \log 2}{\log L}\right]_+ \approx 0.098813.
+\end{equation}
+Combining~\eqref{eq:direct_lbs} with a constructive iid hypercube MAP upper bound at $H = 26$ ($C_{26} = 504$, regret $\le 0.015160 < 0.021078$), the first strict advance-access win thresholds for the fixed archive policy under~\eqref{eq:critical_H} satisfy
+\begin{equation}\label{eq:crossing_brackets}
+2 \le H^\star_{\mathrm{menu}}(m_{\le}) \le 156, \qquad 27 \le H^\star_{\mathrm{cube}}(m_{\le}) \le 220.
+\end{equation}
+At $H = 256$, strict dominance extends to partial inheritance $\rho \ge 0.726$ for menu-confined probing and $\rho \ge 0.924$ for unrestricted hypercube probing.
+\item[(c)] \textbf{Matched two-group equal-capacity equivalence ($L = 2$).} Holding $K, D, B_t, M, B_s, r_s, b$ identical while setting $L = 2$ (holding the number of actions at $128$ while changing their feature vectors~\eqref{eq:grouped_menu} so each row carries $64$ negative products instead of $1$), optimal incremental archive information value at equal online capacity ($C = B_t$) is identically zero for \emph{every} $\rho \in [0,1]$ and \emph{every} horizon $H \ge 1$---against both menu-confined and unrestricted hypercube archive rules. Strict advance-access advantage is impossible at any horizon, including sunk archives ($H = \infty$).
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:crossover} (proved in Section~\ref{sec:ec_acquisition}) separates two distinct quantifiers: at $H = 1$, direct selection defeats \emph{every} archive-assisted rule limited to $B_t = 32$ calls, whereas at $H = 256$, our single \emph{fixed} archive policy defeats every admissible direct rule (and the sufficient brackets~\eqref{eq:crossing_brackets} pertain to that fixed policy at $\rho = 1$; Section~\ref{sec:study3_primary} derives tighter post-study bounds for both $\rho = 1$ and $\rho = 0.9$). A fourfold cheaper archive ($M = 12$, $A_{\mathrm{off}} = 3{,}072$) already drives $P_g < 7.56 \times 10^{-4}$ and $r_A(1) \le 0.066574$, beating both bounds in~\eqref{eq:direct_lbs} at $H = 64$ ($C_{64} = 80$). Notice also that Part~(c) equates optimal risk at \emph{equal online capacity} ($C = B_t$); under advance menu access whenever $H \le A_{\mathrm{off}}$ (so $C_H > B_t$), extra direct calls further lower direct risk below the fixed archive (including all $50$ finite-horizon two-group cells in Section~\ref{sec:study3_grid}).
+
+The archive adds value only when it improves which groups enter the final comparison. Defining $q_L = (\frac{1}{2} - e)\frac{L - 2}{L - 1}$, Equation~\eqref{eq:transfer_exact} implies that for $L > 2$, $\rho > 0$, and $b > 0$, the fixed archive policy beats a direct risk benchmark $d$ if and only if its group-decoding error satisfies the exact purchase threshold
+\begin{equation}\label{eq:pg_threshold}
+P_g < \frac{d - e}{\rho q_L} - \frac{1 - \rho}{\rho}\!\left(1 - \frac{1}{L}\right).
+\end{equation}
+Condition~\eqref{eq:pg_threshold} converts upstream support-error bounds into an operational buy screen. At $(M, L, H, C, \rho) = (48, 128, 64, 224, 0.9)$, substituting Proposition~\ref{prop:full_class_sep}'s menu lower bound ($d > 0.330899$) yields a generous support-error tolerance of roughly $0.573$, whereas substituting the unrestricted hypercube witness ($d < 0.054589 < e$) yields a negative tolerance---so even perfect support recovery ($P_g = 0$) cannot rescue this fixed rule there. Conversely, a single-row archive ($r_s = 256, n = 1$) carries zero support information ($P_g = 127/128$, fixed risk $0.493223$) and loses to a simple $224$-call menu probe (risk $< 0.473545$; Section~\ref{sec:ec_acquisition}) at the exact same price where the $32$-row archive wins. Across informative divisors of $B_s = 256$ at $b = 0.4$, $D = 128$ (tabulated in Section~\ref{sec:ec_acquisition}), Theorem~\ref{thm:fixed_signal}'s error bound is sharpest at $r_s = 8$ ($P_e < 1.60 \times 10^{-19}$ at $M = 48$ and $7.56 \times 10^{-4}$ at $M = 12$), while $r_s \in \{4, 8, 16\}$ are economically indistinguishable at $M = 48$ (changing fixed-policy risk by at most $q_{128}\rho \cdot 7.29 \times 10^{-12} < 3.14 \times 10^{-12}$). We next analyze how this breadth-versus-depth tradeoff behaves across signal strengths and scale-information regimes.

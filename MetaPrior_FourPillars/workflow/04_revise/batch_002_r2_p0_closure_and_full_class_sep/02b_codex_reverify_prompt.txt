@@ -1,0 +1,24 @@
+You are the READ-ONLY Scientific Truth, Mathematical Rigor, Numerical Precision, Citation, and Governance Auditor (Track B) performing a focused Round 2 RE-VERIFICATION of Paper 4 (`MetaPrior_FourPillars`).
+
+CRITICAL ROLE BOUNDARY:
+- You are strictly READ-ONLY. Do NOT edit any files.
+
+Working directory: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`
+
+Read your previous Round 2 audit at `workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02_codex_verify.md` (which identified 5 P0s: `P0-R2-01..P0-R2-05` and 16 P1s: `P1-01..P1-16`).
+
+Verify EVERY SINGLE ONE of those 21 findings (`5 P0 + 16 P1`) against the freshly updated manuscript files, regenerated tables, compiled `paper/main.pdf`, `paper/main.log`, `paper/main.aux`, and `paper/main.bbl`:
+1. Confirm `P0-R2-01` (S03:125, S06:58, S08:12): 44-call opportunity cost restricted to $H \le A_{\mathrm{off}}$ / 50 finite grid cells; matched-control vs optimal equal-capacity vs zero-mean $F_{16,16}(e^{-0.8}) = 0.059943$ distinguished.
+2. Confirm `P0-R2-02` (EC:349, T4, GEN): EC.5 Study 2 specification synchronized with S07 and frozen `dev_gate.py` (`2,048` feasible schedules, `64` shortest menu, `12` deterministic drift `0.04(s-6.5)` + spike `0.02` source regimes, `4,096` paid calls, `3,584` fitting + `512` finalist calls).
+3. Confirm `P0-R2-03` (S06 Proposition 4(b) & EC.2 Step 3(b)): `"sub-0.02"` removed; exact binary-entropy Fano bound `0.11488360` retained AND Gaussian mixture-reference capacity certificate (`Q = 0.45 P_+ + 0.55 P_-`, `max D_KL < 0.037`, `I < 2.96`, `d*_cube(80) > 0.135`, material advantage `> 0.0257 > 0.02`) mathematically verified!
+4. Confirm `P0-R2-04` (S01, S07, S08, T5, EC): all unqualified `"unopened"` / `"before opening"` phrasing replaced with accurate pre-outcome DAG structural preprocessing + no confirmation outcome evaluation / no held-out cluster upload custody phrasing.
+5. Confirm `P0-R2-05` (`paper/main.tex:64`): Abstract strictly `<= 200` words under BOTH `texcount` AND raw whitespace token count!
+6. Confirm ALL 16 P1 fixes (`P1-01` all 27 EC.3 upper limits now outward ceiling-rounded to 5 decimals; `P1-02` lattice CI endpoints `0.10965`/`0.14216`; `P1-03` `\phi_{\mathrm{cont}} = 1` on lattice vetoes & clean standalone spectral diagnostic; `P1-04` Study 1 recovery & polarity scope; `P1-05` 78-class / 25-component 80% planning model distinction; `P1-06` consistent ordinary + conservative gaps for SAA/QR/ES; `P1-07` fair-sign null + coupled delayed timing disclosure + Fig 1 Box 5; `P1-08` exact `10^{-14}`/`10^{-15}` tolerances & actual `d_j` in running sum; `P1-09` `[0.10894593, 0.10894594]`; `P1-10` `M=12` upper bound disclosure; `P1-11` outward `0.2193`/`0.6428`/`0.0117`; `P1-12` exact `0.18359375` & `2.41 x 10^{-3}`; `P1-13` 1-based Paley indexing; `P1-14` reverse-sign KL individual-policy payback proof; `P1-15` non-necessity of high `\rho` & `H=26` attribution; `P1-16` S01 exact qualifiers).
+7. Re-verify: frozen protected `git diff fceb0cc16f372409a094aada56deffe818d939b8` empty, 0 anonymity leaks, 0 undefined refs/cites, 0 BibTeX warnings, 0 overfull hboxes > 5pt, Main Body <= 30 pp, EC <= Main Body, and no regressions introduced by the Round 2 repair pass.
+
+Output a concise verification matrix + machine-readable block at the end:
+```
+P0_COUNT: <int>
+P1_COUNT: <int>
+VERDICT: <PASS | FAIL>
+```

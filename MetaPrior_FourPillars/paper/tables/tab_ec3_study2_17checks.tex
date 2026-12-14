@@ -1,0 +1,32 @@
+\begin{table}[t]
+\centering
+\caption{Study 2: Complete 17-Check Development Screen on MMLIB100 (30 Classes and 8 Graph Components)}
+\label{tab:ec_study2_17checks}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}rlrrrrrrrr@{}}
+\toprule
+ID & Comparator & Margin & Class $\Delta$ & Class SD & Student $U$ & DAG $\Delta$ & DAG $U$ & Boot $U$ & Pass \\
+\midrule
+1 & Depth $(2,4)$ & 0 & +0.00170 & 0.01018 & +0.00486 & +0.00196 & +0.00506 & +0.00487 & No \\
+2 & Depth $(4,4)$ & 0 & +0.00044 & 0.01012 & +0.00359 & +0.00080 & +0.00829 & +0.00344 & No \\
+3 & Depth $(8,4)$ & 0 & -0.00062 & 0.00853 & +0.00203 & -0.00115 & +0.00061 & +0.00207 & No \\
+4 & Depth $(16,4)$ & 0 & +0.00015 & 0.00567 & +0.00192 & -0.00025 & +0.00098 & +0.00184 & No \\
+5 & Depth $(32,4)$ & 0 & -0.00168 & 0.00881 & +0.00106 & -0.00073 & +0.00066 & +0.00078 & No \\
+6 & Depth Schedule $(8,16,16)$ & 0 & +0.00017 & 0.00630 & +0.00213 & +0.00014 & +0.00093 & +0.00195 & No \\
+7 & Data-Selected Depth $(2,8)$ & 0 & +0.01479 & 0.03276 & +0.02496 & +0.02088 & +0.04319 & +0.02461 & No \\
+8 & Full-Budget Cold OAK & -0.01 & +0.00109 & 0.03331 & +0.01143 & +0.01053 & +0.02694 & +0.01106 & No \\
+9 & Direct SAA & -0.01 & +0.07255 & 0.03703 & +0.08405 & +0.07839 & +0.11179 & +0.08399 & No \\
+10 & Direct Adaptive Race & -0.01 & +0.07764 & 0.03863 & +0.08963 & +0.08084 & +0.11527 & +0.08944 & No \\
+11 & Direct Quantile Regression & -0.01 & +0.06630 & 0.04016 & +0.07876 & +0.06331 & +0.10061 & +0.07846 & No \\
+12 & Direct ES Regression & -0.01 & +0.05505 & 0.04208 & +0.06811 & +0.06170 & +0.10229 & +0.06786 & No \\
+13 & Zero-Call Nominal Schedule & -0.01 & +0.03680 & 0.06143 & +0.05586 & +0.05136 & +0.09752 & +0.05478 & No \\
+14 & Wall-Clock Direct Race${}^\dagger$ & -0.01 & +0.07514 & 0.03677 & +0.08655 & +0.08201 & +0.11044 & +0.08616 & No \\
+15 & Direct Race ($\zeta=0.45, p=0.02$) & 0.005 & +0.09937 & 0.09583 & +0.12910 & +0.11141 & +0.20648 & +0.12983 & No \\
+16 & Direct Race ($\zeta=-0.45, p=0.075$) & 0.005 & +0.06194 & 0.06424 & +0.08188 & +0.05745 & +0.09842 & +0.08120 & No \\
+17 & Incremental Cold OAK & 0 & -0.00293 & 0.00971 & +0.00009 & -0.00356 & +0.00119 & -0.00017 & No \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Differences equal Primary Archive Transfer minus comparator (except ${}^\dagger$Check 14, which compares Wall-Clock Transfer minus Wall-Clock Direct Race under the $14.879\,\mathrm{s}$ cap) in units of pool minimum nominal makespan (negative favors transfer). Check 6 alters only the middle source depth from $8$ to $16$ without supplying true scales; Check 7 uses the best constant depth pair selected on the development sample. $U$ denotes the one-sided 95\% Student upper limit on conservative class differences, outward-rounded upward to five decimals ($n=30$ classes; DAG $U$ uses $8$ connected components; Boot $U$ uses $10{,}000$ paired class bootstrap resamples). Only 3/17 conservative class point differences are negative (IDs 3, 5, 17; four component point differences are negative) and 0/17 class Student upper limits clear their margins (Check 17's bootstrap upper limit $-0.00017$ does not alter the Student-margin screen).\end{minipage}
+\end{table}

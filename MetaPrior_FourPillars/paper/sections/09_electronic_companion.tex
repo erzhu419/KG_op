@@ -1,0 +1,435 @@
+\section{Proofs of Replication-Design Results (Section~\ref{sec:replication})}\label{sec:ec_replication}
+
+Throughout the Electronic Companion, all logarithms are natural, Gamma distributions are parameterized by shape and rate, and symbols follow the main text. We begin with the elementary pairwise independence property of random Walsh rows used throughout Sections~\ref{sec:acquisition}--\ref{sec:stat_boundaries}.
+
+\begin{lemma}[Row Independence of Distinct Walsh Columns]\label{lem:row_indep}
+Let $X \sim \mathrm{Unif}(\{-1,1\}^d)$ ($d \ge 3$). For any nonempty subset $J \subseteq \{1,\dots,d\}$, $\E[\chi_J(X)] = 0$. For any two distinct nonempty subsets $J \neq J'$, $\chi_J(X)$ and $\chi_{J'}(X)$ are independent Rademacher random variables, even when $J$ and $J'$ share coordinates.
+\end{lemma}
+
+\begin{proof}{Proof of Lemma~\ref{lem:row_indep}.}
+Flipping any single coordinate $j \in J$ negates $\chi_J(X)$ while preserving the uniform law on $\{-1,1\}^d$, so $\E[\chi_J(X)] = 0$. Because $J \neq J'$, the symmetric difference $J \triangle J'$ is nonempty and $\chi_J(X)\chi_{J'}(X) = \chi_{J \triangle J'}(X)$ likewise has mean zero. For any $(e, f) \in \{-1,1\}^2$,
+\[
+\Prob(\chi_J(X) = e,\; \chi_{J'}(X) = f) = \frac{1}{4}\E\bigl[(1 + e\chi_J(X))(1 + f\chi_{J'}(X))\bigr] = \frac{1}{4}.
+\]
+Applying this independently across rows $X_{s1},\dots,X_{sn}$ establishes that any two distinct candidate columns $v, w \in \{-1,1\}^n$ are independent Rademacher vectors. Joint independence across the entire dictionary is neither required nor assumed.
+\Halmos
+\end{proof}
+
+\subsection{Derivation of the Scale-Invariant Likelihood Ratio}
+
+For a single Gaussian source task with $n$ sites, equal depth $r \ge 2$, shape $a = (r-1)/2$, total shape $T = na$, and sample variances $Y_i = S_i^2 = \nu_i R_i$ ($R_i \sim \mathrm{Gamma}(a, a)$, obtained by an orthogonal rotation with first row $\mathbf{1}^\top / \sqrt{r}$ that eliminates $\mu_{si}$), write $Y_i = l p_i$ on the positive orthant where $l = S_{\mathrm{tot}} = \sum_{i=1}^n Y_i$ and $p_n = 1 - \sum_{i<n} p_i$. Common rescaling leaves $p$ invariant, and equal $p$ implies $Y' = (l'/l)Y$, so $p$ is a maximal invariant separating the scaling orbits.
+
+Given a polarity $\epsilon \in \{-1,1\}$ and candidate column $v \in \{-1,1\}^n$, the site Gamma rates are $\beta_i = (a/\lambda_s)e^{-\epsilon b v_i}$. Factoring $l$ from each proportion column in the Jacobian leaves columns $e_i - e_n$ ($i < n$) and $p$, whose determinant has modulus $\sum_i p_i = 1$; hence the Jacobian modulus is $l^{n-1}$. Writing $m = \sum_{i=1}^n \beta_i p_i$, the joint density of $(l, p_1,\dots,p_{n-1})$ is
+\[
+\frac{\prod_{i=1}^n \beta_i^a p_i^{a-1}}{\Gamma(a)^n}\, l^{T-1} e^{-ml}.
+\]
+Integrating $l > 0$ yields $\Gamma(T) m^{-T}$, showing $S_{\mathrm{tot}} \mid (p, X, \epsilon) \sim \mathrm{Gamma}(T, m)$ and marginal null ($b = 0$) law $p \sim \mathrm{Dirichlet}(a,\dots,a)$ \citep[eqs.~(2.4)--(2.6)]{chow2022}. Dividing the marginal density of $p$ by its null density cancels $(a/\lambda_s)^T$ and gives Equation~\eqref{eq:lr_inv}:
+\[
+L^{\mathrm{inv}}_{v,\epsilon} = e^{-a\epsilon b\sum_{i=1}^n v_i}\left(\sum_{i=1}^n p_i e^{-\epsilon b v_i}\right)^{-T}.
+\]
+At $n = 1$, the simplex is a point and $L^{\mathrm{inv}}_{v,\epsilon} \equiv 1$. In the known-scale experiment ($x_i = Y_i / \lambda_s$), direct division of Gamma densities gives Equation~\eqref{eq:lr_known}, and at $n = 1$ the fair mixture $(L^{\mathrm{known}}_{v,+} + L^{\mathrm{known}}_{v,-})/2$ is likewise invariant to $v$ and loses all support information.
+
+\subsection{Proofs of Theorems~\ref{thm:weak_known} and~\ref{thm:weak_inv} (Weak-Signal Allocation)}
+
+\begin{proof}{Proof of Theorems~\ref{thm:weak_known} and~\ref{thm:weak_inv}.}
+In either experiment, let $L_v = (L_{v,+} + L_{v,-})/2$ and $G_v = \sqrt{L_v}$ (taking the square root after mixing the fair polarities). Under the null expectation $\E_0$ over design and null observations, $\E_0 L_v = 1$ and the Hellinger affinity deficit between distinct columns $v, w$ equals
+\begin{equation}\label{eq:ec_affinity_l2}
+1 - \cA = \frac{1}{2}\E_0(G_v - G_w)^2.
+\end{equation}
+
+\emph{Step 1: Uniform $L^2$ expansion through order $b^4$.}
+We show $G_v = 1 + \frac{1}{2} b^2 C_v + O_{L^2}(b^4)$ as $b \downarrow 0$ at fixed $B$, where $C_v = L_v''(0)/2$. In the scale-invariant experiment~\eqref{eq:lr_inv}, on $|b| \le b_0$ the weighted sum $\sum_i p_i e^{-\epsilon b v_i}$ lies in $[e^{-b_0}, e^{b_0}]$; continuity on the compact simplex and finite sign space bounds $L_v$ away from zero and uniformly bounds all derivatives of $L_v$ and $G_v$ through order four. In the known-scale experiment~\eqref{eq:lr_known}, write $L_\epsilon = \exp(\ell_\epsilon)$ and $X_+ = \sum_{i=1}^n x_i$. For $1 \le k \le 4$, $|\ell_\epsilon^{(k)}| \le a(n + e^{b_0} X_+)$, so repeated differentiation yields $|L_\epsilon^{(k)}| \le C_B L_\epsilon (1 + X_+)^k$, and positivity preserves the same bound for $L_v$. Differentiating $G_v = L_v^{1/2}$ produces sums of constants times $G_v$ times products of $L_v^{(j)} / L_v$ of total order $k$, giving squared fourth-derivative envelope
+\[
+C_B (1 + X_+)^8 \exp\bigl\{a n b_0 + a(1 - e^{-b_0}) X_+\bigr\}.
+\]
+Because $X_+ \sim \mathrm{Gamma}(T, a)$ and $a(1 - e^{-b_0}) < a$ (fixing, e.g., $b_0 = 1$), this envelope is integrable. Evenness of $L_v$ in $b$ (by fair-sign symmetry), $L_v(0) = 1$, and Taylor's theorem through order three with fourth-derivative envelope establish the $L^2$ expansion in both experiments. Maximizing constants over finitely many allocations at fixed $B$ and applying Cauchy--Schwarz in~\eqref{eq:ec_affinity_l2} bounds the cross term by $O_B(b^6)$ and squared remainder by $O_B(b^8)$, proving $1 - \cA = \frac{b^4}{8} F + O_B(b^6)$ with $F = \E_0(C_v - C_w)^2$.
+
+\emph{Step 2: Exact quadratic coefficients.}
+For a component $L_\epsilon = \exp(\ell_\epsilon)$, $L_\epsilon''(0) = \ell_\epsilon''(0) + \ell_\epsilon'(0)^2$. In~\eqref{eq:lr_known}, $\ell_\epsilon'(0) = \epsilon a \sum_i (x_i - 1) v_i$ and $\ell_\epsilon''(0) = -a \sum_i x_i$. In~\eqref{eq:lr_inv}, writing $d_v = p^\top v$, $\ell_\epsilon'(0) = \epsilon \sum_i (T p_i - a) v_i$ and $\ell_\epsilon''(0) = -T(1 - d_v^2)$. Both signs agree at $b = 0$, and $v_i^2 = 1$ yields
+\[
+C_v = C_0 + \sum_{i < j} c_{ij} v_i v_j, \qquad
+c_{ij} = \begin{cases}
+a^2(x_i - 1)(x_j - 1), & \text{known scale},\\
+T(T+1) p_i p_j - aT(p_i + p_j) + a^2, & \text{scale-invariant},
+\end{cases}
+\]
+where $C_0$ is independent of $v$. Conditional on null observations, $v$ and $w$ are independent Rademacher vectors (Lemma~\ref{lem:row_indep}): every pair product $v_i v_j$ has mean zero and distinct pairs have zero covariance. Hence $F = \E_0(C_v - C_w)^2 = 2\binom{n}{2} \E_0 c_{12}^2$ for $n \ge 2$. In the known-scale experiment, independence and $\Var_0(x_i) = 1/a$ give $\E_0 c_{12}^2 = a^2$ and $F_{\mathrm{known}} = n(n - 1)a^2 = \frac{B^2}{4}(1 - h)^2(1 - q)$.
+
+\emph{Step 3: Exact Dirichlet moments for $F_{\mathrm{inv}}$.}
+Writing rising factorials $(x)_k = x(x+1)\cdots(x+k-1)$, the null $\mathrm{Dirichlet}(a,\dots,a)$ law satisfies $\E_0 \prod_i p_i^{k_i} = \prod_i (a)_{k_i} / (T)_{\sum k_i}$. For $(x, y) = (p_1, p_2)$, the expectations of $x+y$, $xy$, $(x+y)^2$, $(x+y)xy$, and $x^2 y^2$ equal
+\[
+\frac{2a}{T},\quad \frac{a^2}{(T)_2},\quad \frac{2a(2a+1)}{(T)_2},\quad \frac{2a^2(a+1)}{(T)_3},\quad \frac{a^2(a+1)^2}{(T)_4}.
+\]
+Expanding $\E_0[a^2 - aT(x+y) + T(T+1)xy]^2$ and simplifying yields
+\[
+\frac{\E_0 c_{12}^2}{a^2} = \frac{T^3 + (2 - 2a)T^2 + (2a^2 + 2a + 1)T - 6a^2}{(T+1)(T+2)(T+3)}.
+\]
+Dividing numerator and denominator by $T^3$, substituting $a/T = q$, $1/T = u$, and multiplying by $4n(n-1)a^2/B^2 = (1-h)^2(1-q)$ yields Equation~\eqref{eq:F_inv}.
+
+\emph{Step 4: Global localization and unique limiting depth ratio.}
+Let $\Psi(q, u)$ denote the rational factor in~\eqref{eq:F_inv}. On $0 \le q \le 1/2$, its numerator is strictly positive ($1 - 2q + 2q^2 \ge 1/2$ and $2 + 2q - 6q^2 \ge 3/2$), while denominator minus numerator equals $2q(1-q) + (4 - 2q + 6q^2)u + 10u^2 + 6u^3 \ge 0$, so $\Psi \le 1$. By compactness, both continuous objectives attain maxima on $[2, B/2]$ ($B \ge 4$). Evaluating at the feasible competitor $r_0 = \sqrt{2B/3}$ (large $B$) gives $h, q = O(B^{-1/2})$, $u = O(B^{-1})$, and $1 - \Psi = O(B^{-1/2})$, so every maximizer satisfies $4F/B^2 \ge 1 - C/\sqrt{B}$ for a fixed constant $C$ (likewise for $\Psi = 1$). Because $4F/B^2 \le (1-h)^2(1-q) \le \min(1-h, 1-q)$, every maximizer has $h, q \le C/\sqrt{B}$, localizing $c = r/\sqrt{B}$ to $[1/C, C]$ before asymptotic expansion.
+
+On any such compact interval, set $\varepsilon = B^{-1/2}$, so $h = \varepsilon/c$, $q = c\varepsilon$, $u \le 4\varepsilon^2$. Subtracting $(1 - 2q)$ times the denominator from the numerator of $\Psi$ leaves $2q^2$ plus $O(u)$ terms, yielding uniformly
+\[
+\frac{4F}{B^2} = 1 - \varepsilon\!\left(\frac{2}{c} + j c\right) + O(\varepsilon^2), \qquad j = 1\ \text{(known scale)},\quad j = 3\ \text{(invariant)}.
+\]
+The convex loss $2/c + jc$ has unique minimizer $c_j = \sqrt{2/j}$. Comparing any maximizer to $c_j$ shows its loss gap is $O(\varepsilon)$, while outside every neighborhood of $c_j$ the gap is bounded away from zero; hence every maximizer satisfies $r^\star / \sqrt{B} \to \sqrt{2/j}$. For known scale, $\frac{d}{dr}\log[(1-1/r)^2(1-r/B)] = 2/[r(r-1)] - 1/(B-r) = 0$ gives the exact continuous optimum $(\sqrt{1+8B}-1)/2$ clipped to $[2, B/2]$.
+
+On an admissible integer divisor grid $\cR_B \subseteq \{r \in \N : r \mid B,\, 2 \le r \le B/2\}$ admitting a competitor $\tilde{r}_B/\sqrt{B} \to c_j$, substituting $\tilde{r}_B$ into the localization bound and expansion forces every grid maximizer to satisfy $r^\star/\sqrt{B} \to c_j$; at fixed $B$ on a finite grid, a positive gap in $F$ dominates $O_B(b^6)$ as $b \downarrow 0$. Finally, for biased polarities $\tau \neq 0$, replacing the mixing weights by $(1 \pm \tau)/2$ gives $G_v'(0) = \frac{\tau}{2}\sum_i d_i v_i$ ($d_i = a(x_i - 1)$ or $Tp_i - a$); evenness of averaged affinity (via joint negation of $(v, w)$) and cubic Taylor expansion yield a leading quadratic deficit $\frac{b^2 \tau^2}{4}\sum_i \E_0 d_i^2 + O_B(b^4)$ equal to $\frac{b^2 \tau^2}{4}na$ (known) or $\frac{b^2 \tau^2}{4}na(T-a)/(T+1)$ (invariant), to which the quartic allocation does not apply.
+\Halmos
+\end{proof}
+
+\subsection{Proof of Remark~\ref{rem:aliasing} (Balanced-Column Design Aliasing)}
+
+\begin{proof}{Proof of Remark~\ref{rem:aliasing}.}
+Hold fixed two balanced binary columns $v, w \in \{-1,1\}^n$ ($\sum_i v_i = \sum_i w_i = 0$) with normalized inner product $\gamma_{\mathrm{col}} = v^\top w / n$. Under the scale-invariant experiment~\eqref{eq:lr_inv}, balance removes the linear term in $C_v$, leaving $C_v - C_w = \frac{1}{2} T(T+1)(d_v^2 - d_w^2)$ where $d_v = p^\top v$. Represent $p_i = G_i / L$ with independent $G_i \sim \mathrm{Gamma}(a, 1)$ and $L = \sum_i G_i$, independent of $p$, with $\E L^4 = (T)_4$. Setting $U = \sum_i v_i G_i$ and $W = \sum_i w_i G_i$, the joint cumulant generating function for $|x| + |y| < 1$ is
+\[
+-a \sum_{i=1}^n \log(1 - x v_i - y w_i) = a \sum_{k \ge 1} \frac{1}{k}\sum_{i=1}^n (x v_i + y w_i)^k.
+\]
+Balance annihilates $k = 1$; $v_i^2 = w_i^2 = 1$ makes the quadratic term $\frac{T}{2}(x^2 + 2\gamma_{\mathrm{col}} xy + y^2)$ and the quartic term $\frac{T}{4}(x^4 + 4\gamma_{\mathrm{col}} x^3 y + 6 x^2 y^2 + 4\gamma_{\mathrm{col}} x y^3 + y^4)$. Expanding the exponential to degree four and extracting $4!$ times the $x^4$ coefficient and $2!2!$ times the $x^2 y^2$ coefficient gives $\E U^4 = \E W^4 = 3T^2 + 6T$ and $\E U^2 W^2 = T^2(1 + 2\gamma_{\mathrm{col}}^2) + 6T$. Dividing by $(T)_4$ yields
+\[
+F_{\mathrm{balanced}} = \E_0(C_v - C_w)^2 = \frac{T^2(T+1)^2}{4}\cdot\frac{2(\E U^4 - \E U^2 W^2)}{(T)_4} = \frac{T^3(T+1)(1 - \gamma_{\mathrm{col}}^2)}{(T+2)(T+3)}.
+\]
+At $|\gamma_{\mathrm{col}}| = 1$, the mixtures coincide identically. At $\gamma_{\mathrm{col}} = 0$, $\frac{d}{dT}\log F_{\mathrm{balanced}} = \frac{3}{T} + \frac{1}{T+1} - \frac{1}{T+2} - \frac{1}{T+3} > 0$, so $F_{\mathrm{balanced}}$ increases strictly with $T = B(1 - 1/r)/2$, hence with depth $r$.
+\Halmos
+\end{proof}
+
+\subsection{Proofs of Theorem~\ref{thm:fixed_signal} and Corollary~\ref{cor:cond_design} (Fixed-Signal Bounds and Conditioning)}
+
+\begin{proof}{Proof of Theorem~\ref{thm:fixed_signal}.}
+Let $f_g$ denote the $\mathrm{Gamma}(a, a e^{-g})$ density. For equal shape $k$ and positive rates $d_1, d_2$, direct integration gives the Gamma affinity identity
+\begin{equation}\label{eq:ec_gamma_aff}
+\frac{(d_1 d_2)^{k/2}}{\Gamma(k)}\int_0^\infty x^{k-1} e^{-(d_1 + d_2)x/2}\,dx = \left(\frac{2\sqrt{d_1 d_2}}{d_1 + d_2}\right)^k = \sech^k\!\left(\frac{1}{2}\log\frac{d_1}{d_2}\right).
+\end{equation}
+
+\emph{Part (a), Upper bound.}
+Fix two distinct supports and fixed polarities $\epsilon, \epsilon' \in \{-1,1\}$. Rescale the first baseline to $1$ and shift the second to $e^z$. Set $\tilde{h}(x) = (\sqrt{f_b(x)} + \sqrt{f_{-b}(x)})/2$ and define the unitary dilation $(U_z \tilde{h})(x) = e^{-z/2}\tilde{h}(e^{-z}x)$ on $L^2(\R_+, dx)$, which satisfies $\sqrt{f_{g+z}} = U_z\sqrt{f_g}$. By Lemma~\ref{lem:row_indep}, $\epsilon v_i$ and $\epsilon' w_i$ are independent fair signs, so averaging the product of square-root densities over the observed row factors pointwise and gives shifted row affinity
+\[
+\eta(z) = \langle \tilde{h}, U_z \tilde{h}\rangle \le \|\tilde{h}\|_2^2 = \eta(0) = \frac{1 + \sech^a b}{2} = A_0
+\]
+by Cauchy--Schwarz and~\eqref{eq:ec_gamma_aff}. Independence across $n$ rows gives full-task shifted affinity $\eta(z)^n \le A_0^n$.
+
+Let $m_0, m_1$ denote the joint densities of $(X, p)$ under the two hypotheses (independent of $z$). Writing $d_v = \sum_i p_i e^{-\epsilon b v_i}$, $d_w = \sum_i p_i e^{-\epsilon' b w_i}$, and $\delta = \log(d_w / d_v)$, both sums lie in $[e^{-b}, e^b]$, so $|\delta| \le 2b$. Factoring the conditional Gamma totals (rates $a d_v$ and $a e^{-z} d_w$, shape $T$) and applying~\eqref{eq:ec_gamma_aff} conditionally yields
+\[
+\eta(z)^n = \int \sqrt{m_0 m_1}\,\sech^T\!\left(\frac{z - \delta}{2}\right) d(X, p).
+\]
+Integrate over $I = [-2b - T^{-1/2}, 2b + T^{-1/2}]$, which contains $[\delta - T^{-1/2}, \delta + T^{-1/2}]$ for every $(X, p)$. Because $(\log\cosh x)'' = \sech^2 x \le 1$ with value and derivative zero at $0$, $\log\cosh x \le x^2 / 2$, so $\sech^T((z-\delta)/2) \ge e^{-1/8}$ on the subinterval. Tonelli's theorem yields
+\[
+\frac{2 e^{-1/8}}{\sqrt{T}}\,\cA(m_0, m_1) \le \int_I \eta(z)^n\,dz \le \left(4b + \frac{2}{\sqrt{T}}\right) A_0^n,
+\]
+giving $\cA(m_0, m_1) \le e^{1/8}(1 + 2b\sqrt{T}) A_0^n$ for each fixed sign pair (which also bounds the known-scale affinity $A_0^n$ at $z = 0$). For the fair polarity mixtures, $\sqrt{(\sum f_\epsilon)(\sum g_{\epsilon'})}/2 \le \frac{1}{2}\sum_{\epsilon,\epsilon'}\sqrt{f_\epsilon g_{\epsilon'}}$ costs at most a factor of $2$, producing per-task pairwise affinity at most $K_T A_0^n$. Independence across $M$ tasks raises this to $(K_T A_0^n)^M$. Under uniform prior, MAP error given hypothesis $i$ satisfies $p_i \mathbf{1}\{p_j \ge p_i\} \le \sqrt{p_i p_j}$; summing over the $D - 1$ rivals gives $P_e \le \min\{1, (D - 1)[K_T A_0^n]^M\}$.
+
+\emph{Part (a), Lower bound.}
+Reveal scales and realized polarities (which cannot increase minimum Bayes error). Condition on these revealed variables and rescale to unit baseline; every pair of supports has independent rows with row affinity $A_0$. For two row densities $f, g$, define the tilted law $Q_1$ with density $\sqrt{fg}/A_0$ and row log-likelihood ratio $\ell = \log(f/g)$. By uniform sign-pair symmetry, $\ell$ is symmetric under $Q_1$; writing $u = \ell / 2$, $u^2 \le 2(\cosh u - 1)$ gives $\ell^2 \le 4(\sqrt{f/g} + \sqrt{g/f} - 2)$, so $\E_{Q_1}\ell^2 \le 8(A_0^{-1} - 1)$ and $\E_{Q_1}\ell = 0$. Across $nM$ independent rows under the product law $Q$, the total log-ratio $L$ satisfies $\E_Q L^2 \le 8nM(A_0^{-1} - 1)$. Using $\min(p_0, p_1) = \sqrt{p_0 p_1}\,e^{-|L|/2}$, Jensen's inequality, and Cauchy--Schwarz gives
+\[
+\int \min(p_0, p_1) = A_0^{nM} \E_Q e^{-|L|/2} \ge A_0^{nM} e^{-\E_Q |L|/2} \ge A_0^{nM} \exp\bigl\{-\sqrt{2nM(A_0^{-1} - 1)}\bigr\} =: C.
+\]
+At any observation, sort the $D$ densities $p_{(1)} \ge \cdots \ge p_{(D)}$. Pairing indices $k$ and $D + 2 - k$ in $\sum_{i < j} \min(p_i, p_j) = \sum_{k=2}^D (k - 1) p_{(k)}$ shows that weights minus $D/2$ are opposite with the nonpositive weight on the larger density, proving $\sum_{i<j}\min(p_i, p_j) \le \frac{D}{2}\sum_{k=2}^D p_{(k)}$. Integrating gives $P_e^{\mathrm{revealed}} \ge \frac{2}{D^2}\binom{D}{2}C = \frac{D-1}{D}C$ (sharp when each law places mass $C$ on a shared atom and $1 - C$ on a private atom). Averaging over revealed signs completes~\eqref{eq:Pe_sandwich}.
+
+\emph{Part (b), Uniform exponent and unimodality.}
+Taking $-\log(\cdot)/(MB)$ in~\eqref{eq:Pe_sandwich} yields
+\begin{equation}\label{eq:ec_unif_exp}
+g_b(r) - \frac{\log(D-1) + M\log K_T}{MB} \le \frac{-\log P_e}{MB} \le g_b(r) + \frac{\log\frac{D}{D-1} + \sqrt{2nM(A_0^{-1}-1)}}{MB}.
+\end{equation}
+Because $T \le B/2$, $n \le B/2$, and $A_0 \in [1/2, 1]$, the lower and upper remainders are uniformly $O(\log B / B)$ and $O(B^{-1/2})$, establishing~\eqref{eq:gb_exponent}. Setting $k = \frac{1}{2}\log\cosh b > 0$, $x = k(r-1)$, and $f(x) = \log 2 - \log(1 + e^{-x})$ gives $f''(x) < 0$ and $r^2 g_b'(r) = N(x) := (x+k)f'(x) - f(x)$ with $N'(x) = (x+k)f''(x) < 0$ and $\lim_{x\to\infty} N(x) = -\log 2 < 0$. Hence $g_b$ is strictly unimodal on $r \ge 2$ (attaining its unique maximum at $r = 2$ if $N(k) \le 0$ and at the unique interior root $1 + x^\star/k$ otherwise). Certified endpoint bracketing of $N(k(r-1))$ via degree-20 Taylor bounds yields $r^\star \in (16.166654, 16.166656)$ (integer $16$, $g_{0.25}(r^\star) = 0.0068297591$) at $b = 0.25$ and $r^\star \in (10.256600, 10.256602)$ (integer $10$, $g_{0.40}(r^\star) = 0.0160103917$) at $b = 0.40$. Since $g_b(2) > 0$ and $g_b(r) \le (\log 2)/r \to 0$, uniform convergence in~\eqref{eq:ec_unif_exp} bounds any optimal depth $r^\star(B; b)$ whenever depth $2$ (or any fixed benchmark) is eventually feasible (including when $n = \lfloor B/r \rfloor$ with unused calls, costing at most $(\log 2)/B$).
+
+\emph{Part (c), Noncommuting limits on pairwise affinity.}
+Marginalization only increases Hellinger affinity ($\int \sqrt{fg}\,dy \le (\int f\,dy \int g\,dy)^{1/2}$), sandwiching the pairwise affinity between $A_0^{nM}$ and $(K_T A_0^n)^M$, so its negative log divided by $MB$ converges uniformly to $g_b(r)$. Over the full admissible divisor grid $\{r \in \N : r \mid B,\, 2 \le r \le B/2\}$, $r_{\cA}(B, b)$ remains bounded as $B \to \infty$ for every fixed $b > 0$ along even budgets, yielding $\lim_{b \downarrow 0}\lim_{m\to\infty} r_{\cA}(B, b)/\sqrt{B} = 0$. Conversely, along $B = 2m^2$ ($j = 1$, known) or $B = 6m^2$ ($j = 3$, invariant), both $2$ and $2m = \sqrt{2/j}\sqrt{B}$ divide $B$; Theorems~\ref{thm:weak_known}--\ref{thm:weak_inv} imply that for each fixed $B$, all sufficiently small $b > 0$ select among maximizers of $F$, giving $\lim_{m\to\infty}\liminf_{b\downarrow 0} r_{\cA}(B, b)/\sqrt{B} = \lim_{m\to\infty}\limsup_{b\downarrow 0} r_{\cA}(B, b)/\sqrt{B} = \sqrt{2/j} > 0$.
+\Halmos
+\end{proof}
+
+\begin{proof}{Proof of Corollary~\ref{cor:cond_design}.}
+By Lemma~\ref{lem:row_indep} and the strong law of large numbers, on a single probability-one design event $X$, for every task, distinct pair $(v, w)$, and fixed $(\epsilon, \epsilon') \in \{-1,1\}^2$, all four joint sign configurations $(\epsilon v_i, \epsilon' w_i)$ have empirical frequency $1/4 + o(1)$ (giving $n/2 + o(n)$ mismatches per task, $n/4 + o(n)$ of each orientation). Condition on this design $X$.
+
+\emph{Lower bound.} Reveal scales and realized task polarities (taking the same sign under both supports). Matching rows contribute affinity $1$ and mismatch rows contribute $\sech^a b$ by~\eqref{eq:ec_gamma_aff}, so $\cA_X = \int\sqrt{p_0 p_1} = \exp\{-Mna\log\cosh(b)/2 + o(n)\}$. Under the geometric-mean product law $Q$, matching rows have zero log-ratio; on each mismatch, the rescaled variance has tilted law $\mathrm{Gamma}(a, a\cosh b)$ with log-ratios $\pm 2a(Y\sinh b - b)$, opposite means $\pm 2a(\tanh b - b)$, and common finite variance $4a\tanh^2 b$. Because the two mismatch orientations differ in count by $o(n)$ per task and $M$ is fixed, $\E_Q L = o(n)$ and $\Var_Q L = O(n)$, whence $\E_Q |L| \le |\E_Q L| + \sqrt{\Var_Q L} = o(n)$. Applying the geometric-mean overlap inequality and ordering lemma from Theorem~\ref{thm:fixed_signal} across finitely many hypotheses and signs gives $P_e(X) \ge \frac{D-1}{D}\exp\{-Mna\log\cosh(b)/2 - o(n)\}$.
+
+\emph{Upper bound.} For one task and any fixed signs $(\epsilon, \epsilon')$, let $A_{n,X}(z)$ be the fixed-sign product affinity with second log-scale shifted by $z$. By~\eqref{eq:ec_gamma_aff},
+\[
+\frac{1}{n}\log A_{n,X}(z) = -\frac{a}{n}\sum_{i=1}^n \log\cosh\!\left(\frac{z + b(\epsilon' w_i - \epsilon v_i)}{2}\right),
+\]
+which converges uniformly on $[-2b-1, 2b+1]$ to the even, strictly concave limit $f(z) = -\frac{a}{2}\log\cosh(z/2) - \frac{a}{4}\log\cosh(z/2 + b) - \frac{a}{4}\log\cosh(z/2 - b)$, uniquely maximized at $f(0) = -(a/2)\log\cosh b$. For known scale ($z = 0$) or scale-invariant integration over $I = [-2b - T^{-1/2}, 2b + T^{-1/2}]$ (noting $|\delta| \le 2b$ pointwise on the simplex),
+\[
+\cA_X^{\mathrm{inv}} \le \frac{e^{1/8}\sqrt{T}}{2}\int_I A_{n,X}(z)\,dz \le e^{1/8}(1 + 2b\sqrt{T})\exp\{n f(0) + o(n)\}.
+\]
+Because $O(\log n) = o(n)$, mixing the two signs (factor $2$), raising to power $M$, and applying the MAP union bound ($D-1$) give $P_e(X) \le \exp\{-Mna\log\cosh(b)/2 + o(n)\}$. Taking $-\log(\cdot)/(Mnr)$ and using $a/(2r) = (r-1)/(4r)$ proves~\eqref{eq:cond_rate}. Finally, by strict AM--GM, $(1 + \sech^a b)/2 > \sech^{a/2} b$, so $g_b(r) < g_{\mathrm{cond}}(r) := \frac{r-1}{4r}\log\cosh b$. Choosing any rate $c \in (g_b(r), g_{\mathrm{cond}}(r))$ and setting $E_n = \{P_e(X) > e^{-Mnrc}\}$, the almost-sure convergence~\eqref{eq:cond_rate} implies $\Prob_X(E_n) \to 0$, whereas Theorem~\ref{thm:fixed_signal}(b) gives $\E_X P_e(X) = \exp\{-Mnr g_b(r) + o(n)\} \gg e^{-Mnrc}$. Splitting $\E_X P_e(X) = \E_X[P_e(X)\mathbf{1}_{E_n}] + \E_X[P_e(X)\mathbf{1}_{E_n^c}]$ shows that $\E_X[P_e(X)\mathbf{1}_{E_n^c}] \le e^{-Mnrc} = o(\E_X P_e(X))$, so the vanishing event $E_n$ of rare poor designs accounts for $1 - o(1)$ of the unconditional Bayes error.
+\Halmos
+\end{proof}
+
+\section{Proofs of Acquisition Economics and Crossover Theorems (Section~\ref{sec:acquisition})}\label{sec:ec_acquisition}
+
+\begin{proof}{Proof of Theorem~\ref{thm:reversal}.}
+\emph{Part (a).} For a single raw Gaussian observation with common mean and variances $v_+, v_-$, completing the square gives Hellinger affinity $(2\sqrt{v_+ v_-}/(v_+ + v_-))^{1/2} = (\cosh b)^{-1/2}$ regardless of site (since $v_+/v_- = e^{\pm 2b}$); for $r$ independent raw draws the batch affinity is $(\cosh b)^{-r/2}$. For sample-variance contrasts ($r \ge 2$),~\eqref{eq:ec_gamma_aff} with shape $(r-1)/2$ and rate ratio $e^{\pm 2b}$ gives batch affinity $(\cosh b)^{-(r-1)/2}$. In either case, let $d_b = (\cosh b)^{-q_{\mathrm{obs}}/2}$. Because the archive distribution and conditional policy action kernel coincide across the two worlds, factoring the path densities sequentially and integrating out the final observation and action multiplies the preceding path affinity by $d_b$ at each of the $N$ steps (and extra independent estimator randomization preserves affinity). Thus the full path affinity equals $c = d_b^N = (\cosh b)^{-N q_{\mathrm{obs}}/2}$. At every history, the triangle inequality gives $\|\hat{g} - g_+\|_{L^2(\pi)} + \|\hat{g} - g_-\|_{L^2(\pi)} \ge \|g_+ - g_-\|_{L^2(\pi)} = 2b$. Multiplying by $\sqrt{p_+ p_-}$, integrating, and applying Cauchy--Schwarz yields $2b c \le R_+ + R_-$, proving~\eqref{eq:reversal_floor}.
+
+\emph{Part (b).} By Cauchy--Schwarz, $\TV(p_+, p_-) = \frac{1}{2}\int |\sqrt{p_+} - \sqrt{p_-}|(\sqrt{p_+} + \sqrt{p_-}) \le \frac{1}{2}\sqrt{(2 - 2c)(2 + 2c)} = \sqrt{1 - c^2}$, whence any equal-prior sign classifier incurs error $P_{\mathrm{err}} \ge \frac{1}{2}(1 - \TV) \ge \frac{1}{2}(1 - \sqrt{1 - c^2})$. For a balanced two-site sample-variance comparison with $k$ residual degrees of freedom per side and opposite characters, the high-to-low variance ratio equals $e^{2b}$ times an $F_{k,k}$ random variable, so choosing the smaller sample variance errs with exact probability $F_{k,k}(e^{-2b})$.
+
+\emph{Part (c).} Under uniform design, distinct Walsh characters are orthonormal, so coefficient squared error equals prediction $L^2$ error. For any nonzero frozen vector $v$ independent of the fair signs $e_j$ on $S$, completing the square yields $\min_\beta \|\theta - \beta v\|^2 = \|\theta\|^2 - (v^\top \theta)^2 / \|v\|^2$. Independence and $\E[e_j e_k] = \mathbf{1}\{j = k\}$ give $\E_e[(v^\top \theta)^2] = b^2 \|v_S\|^2 \le b^2 \|v\|^2$, proving~\eqref{eq:rank_one_floor}.
+\Halmos
+\end{proof}
+
+\begin{proof}{Proof of Proposition~\ref{prop:breakeven}.}
+Under stationary deployment marginals, linearity of expectation yields total transfer regret $H R_A$ even when the shared archive correlates deployments. For nested direct policy classes (ignoring extra calls), $D_K(C)$ is nonincreasing in $C$, and~\eqref{eq:frontier_asymmetry} holds by definition of the infimum.
+
+\emph{Part (a).} The largest common integer budget $C$ satisfying $H C \le H B_t + A_{\mathrm{off}}$ is $C_H = B_t + \lfloor A_{\mathrm{off}}/H \rfloor$. Subtracting both sides of $R_A < D_K(C_H)$ from $D_K(B_t)$ yields~\eqref{eq:advance_condition}. For finite positive $m$, $\lfloor A_{\mathrm{off}}/H \rfloor \ge m \iff H m \le A_{\mathrm{off}} \iff H < 1 + \lfloor A_{\mathrm{off}}/m \rfloor = H^\star(m)$; the boundary cases $m = 0$ (always holds) and $m = \infty$ (never holds) match~\eqref{eq:critical_H}. Because $D_K$ is nonincreasing, $\{m : D_K(B_t + m) \le R_A\}$ and $\{m : D_K(B_t + m) < R_A\}$ are upper intervals with $m_{\le} \le m_{<}$, giving the exact three-regime partition in $H$. When the remainder $j = A_{\mathrm{off}} \bmod H$ is assigned ex ante to $j$ distinct deployments independently of revealed menu difficulty and all task information, each deployment preserves its stationary marginal and average direct risk becomes $[(H-j)D_K(C_H) + j D_K(C_H + 1)]/H$.
+
+\emph{Part (b).} When offline capacity expires before menus arrive, direct screening is capped at $B_t$, yielding per-deployment decision gain $G = D_K(B_t) - R_A$. Charging $p_{\mathrm{off}} \ge 0$ per offline call in loss units (identical online costs cancel) yields net benefit $H G - p_{\mathrm{off}} A_{\mathrm{off}}$, giving weak payback iff $H G \ge p_{\mathrm{off}} A_{\mathrm{off}}$ and strict payback starting at $1 + \lfloor p_{\mathrm{off}} A_{\mathrm{off}}/G \rfloor$ when $G > 0$.
+
+\emph{Explicit two-action Gaussian screening frontier.} Suppose two actions have means $\pm \theta\Delta/2$ ($\theta \in \{\pm 1\}$ fair, $\Delta > 0$) and independent $N(0, s_0^2)$ noise. Negating observations from Action~2 renders every call conditionally $N(\theta\Delta/2, s_0^2)$ even under adaptive sampling, so optimal sign classification achieves error $\Phi(-\sqrt{C}\Delta/(2s_0))$ and $D_2(C) = \Delta\Phi(-\sqrt{C}\Delta/(2s_0))$ (exact for CVaR by translation equivariance). For $0 < R_A < \Delta/2$, setting $x = [2 s_0 \Phi^{-1}(1 - R_A/\Delta)/\Delta]^2$ yields closed-form thresholds $m_{\le} = \max(0, \lceil x \rceil - B_t)$ and $m_{<} = \max(0, \lfloor x \rfloor + 1 - B_t)$ for substitution into~\eqref{eq:critical_H}.
+\Halmos
+\end{proof}
+
+\begin{proof}{Proof of Theorem~\ref{thm:crossover}.}
+With $K = D = 128$ disjoint Walsh pairs in $d = 256$, $b = 0.4$, $M = 48$, $B_s = 256$, $r_s = 8$, $n = 32$, $a = 7/2$, $T = 112$, $A_{\mathrm{off}} = 12{,}288$, and $B_t = 32$, note that for $Y \sim N(0, \nu)$, $\CVaR_{0.95}(Y) = \sqrt{\nu}\,\phi(\Phi^{-1}(0.95))/0.05$, giving the exact gap $\Delta$ in~\eqref{eq:cvar_gap} and making gap-normalized regret equal to the probability of deploying a high-variance action.
+
+\emph{Exact transfer risk~\eqref{eq:transfer_exact} and error bound.}
+Under the fixed archive policy, let $g^\star = g(J')$ be the special group and $P_g = \Prob\{g(\hat{J}) \neq g(J)\}$. Conditioning on inheritance, the first selected group $g(\hat{J})$ misses $g^\star$ with probability $\rho P_g + (1 - \rho)(1 - 1/L)$. If exactly one of the two chosen groups equals $g^\star$, the two representatives have opposite variances $e^{\pm b}$ and $15$ residual degrees of freedom each, giving exact comparison error $e = F_{15,15}(e^{-0.8}) \approx 0.066248523$ by Theorem~\ref{thm:reversal}(b). If both groups miss $g^\star$ (probability $\frac{L-2}{L-1}$ given a first miss), both representatives share the common variance $e^{\sigma b}$ (high under $\sigma = +1$, low under $\sigma = -1$), and because the double-miss event is independent of $\sigma$, the conditional error equals $1/2$. Summing gives~\eqref{eq:transfer_exact}. By Theorem~\ref{thm:fixed_signal}(a), $K_T A_0^n = 2e^{1/8}(1 + 0.8\sqrt{112})[(1 + \cosh(0.4)^{-7/2})/2]^{32} < 0.366903166$, so $P_g \le P_e \le 127(K_T A_0^n)^{48} < 1.60 \times 10^{-19}$ and $r_A(1) \le 0.066249$. (For the fourfold cheaper witness $M = 12$, $A_{\mathrm{off}} = 3{,}072$, $C_{64} = 80$, $P_g \le 127(K_T A_0^n)^{12} < 7.56 \times 10^{-4}$, giving $r_A(1) \le 0.066574$.)
+
+\emph{Part (a): One-use direct dominance ($H = 1$, $L = 128$, $\rho = 1$).}
+Reveal $J'$ to transfer. Knowing $g^\star$, returning $g^\star$ declares $\sigma = +1$ and returning any other group declares $\sigma = -1$, so error equals positive regret. Even with adaptive raw probes, Theorem~\ref{thm:reversal}(b) with $N = 32$, $q_{\mathrm{obs}} = 1$ (padding fewer calls with ignored draws) bounds every archive-assisted rule from below by
+\[
+r_{\mathrm{any}} \ge \frac{1 - \sqrt{1 - \sech(0.4)^{32}}}{2} = 0.02107849235\ldots > 0.021078.
+\]
+Direct receives $C_1 = 12{,}320$ calls: spending $96$ calls per action (leaving $32$ unused) and choosing the smallest sample variance incurs error at most $127 F_{95,95}(e^{-0.8})$ when $\sigma = +1$ (union bound over $127$ rivals) and at most $F_{95,95}(e^{-0.8})$ when $\sigma = -1$ (the unique bad action beating a fixed good action), averaging to at most $64 F_{95,95}(e^{-0.8}) \approx 0.00396050 < 0.021078$. For odd $k$, both $F_{k,k}(e^{-2b})$ values are verified deterministically via the $\mathrm{Beta}(k/2, k/2)$ substitution $x = (1 - \sin\theta)/2$: $F_{k,k}(e^{-2b}) = I_{k-1}(\arcsin\tanh b) / [2 I_{k-1}(0)]$ with $I_m(z) = \int_z^{\pi/2}\cos^m\theta\,d\theta = [(m-1)I_{m-2}(z) - \sin z \cos^{m-1}z]/m$ and $I_0(z) = \pi/2 - z$, certifying $e \in (0.06624852, 0.06624853)$ and $64 F_{95,95}(e^{-0.8}) \in (0.00396049, 0.00396050)$.
+
+\emph{Part (b): Multi-use archive dominance and brackets ($L = 128$, $\rho = 1$).}
+\emph{Menu-confined lower bound:} Condition on $\sigma = +1$ (revealed to direct), so $g^\star \sim \mathrm{Unif}(\{1,\dots,L\})$. Couple the direct policy's calls to an auxiliary simulator returning iid $N(0, e^b)$ draws everywhere until the first query to $g^\star$. The entire auxiliary path and final choice are independent of $g^\star$ and cover at most $C + 1$ groups; whenever $g^\star$ lies outside this set, the real and auxiliary paths coincide and the policy fails. Dropping the nonnegative $\sigma = -1$ error gives $d^\star_{\mathrm{menu}}(C) \ge \frac{1}{2}[1 - (C + 1)/L]_+$. At $L = 128$, this yields $0.18359375$ at $H = 256$ ($C = 80$) and $0.06640625$ at $H = 156$ ($C = 110$), both exceeding $0.066249$, establishing $2 \le H^\star_{\mathrm{menu}}(m_{\le}) \le 156$.
+
+\emph{Unrestricted hypercube lower bound:} Reveal $\sigma = +1$, and let $p_+$ denote the policy's conditional error probability given $\sigma = +1$. At history $\cH_{t-1}$ and probe $x$, let $Z = b\chi_{J'}(x)$ under its posterior law. Conditional on $(\cH_{t-1}, x)$, $Y_t$ has mean zero and variance $\E e^Z$, so Gaussian maximum entropy gives $I(J'; Y_t \mid \cH_{t-1}, X_t = x) \le \frac{1}{2}(\log \E e^Z - \E Z) \le b^2/4$ by Hoeffding's lemma (since $Z^2 = b^2$ bounds the exponentially tilted variance by $b^2$). Since $I(J'; X_t \mid \cH_{t-1}) = 0$, the chain rule gives $I(J'; \cH_C) \le C b^2 / 4$. Fano's inequality for $g^\star$ (entropy $\log L$, noting $I(g^\star; \cH_C) \le I(J'; \cH_C)$) yields $\log L - C b^2 / 4 \le \log 2 + p_+ \log L$, and restoring the $1/2$ sign weight gives $d^\star_{\mathrm{cube}}(C) \ge \frac{1}{2}[1 - (Cb^2/4 + \log 2)/\log L]_+$. At $L = 128$, this equals $0.09881256$ at $H = 256$ ($C = 80$) and $0.06995866$ at $H = 220$ ($C = 87$), both exceeding $0.066249$.
+
+\emph{Constructive cube upper bound at $H = 26$ ($C = 504$):} Issue $C$ iid uniform cube probes, decode $(J', \sigma)$ by MAP over $2D = 256$ signed hypotheses, and deploy any optimal action for the decoded pair. Set $u = \sech(0.4)^{1/2}$. The opposite-sign hypothesis on the true support has row affinity $u$; each of the $2(D - 1) = 254$ signed rival hypotheses on the $127$ other supports agrees with probability $1/2$ (affinity $1$) and disagrees with probability $1/2$ (affinity $u$) by Lemma~\ref{lem:row_indep}, averaging to $(1 + u)/2$. The MAP union bound gives $d^\star_{\mathrm{cube}}(C) \le u^C + 254[(1+u)/2]^C$, which at $C = 504$ equals $0.01515989\ldots < 0.021078$, proving $27 \le H^\star_{\mathrm{cube}}(m_{\le}) \le 220$.
+
+\emph{Partial-inheritance cutoffs and delayed payback:} Defining $a_0(L) = e + (\frac{1}{2} - e)\frac{L - 2}{L}$ and rewriting~\eqref{eq:transfer_exact} as $r_A(\rho) = a_0(L) - s\rho$ with $a_0(128) \approx 0.4932226332$ and $s = (\frac{1}{2} - e)\frac{126}{127}(\frac{127}{128} - P_g) > 0$, transfer beats direct risk $d$ iff $\rho > (a_0 - d)/s$ (optimistic point crossing cutoffs evaluate at $P_g = 0$). Substituting $P_g < 1.60 \times 10^{-19}$ and the $H = 256$ lower bounds yields sufficient strict cutoffs $\rho \ge 0.726$ (menu) and $\rho \ge 0.924$ (cube). Under delayed access ($C = B_t = 32$, $p_{\mathrm{off}} A_{\mathrm{off}} = \Delta$, $\rho = 1$), the menu lower bound $d^\star_{\mathrm{menu}}(32) \ge 0.37109375$ yields four-use normalized net value at least $4[0.37109375 - r_A(1)] - 1 \ge 0.21938$ (i.e., at least $0.21938\,\Delta$ in raw CVaR units).
+
+\emph{Part (c): Matched two-group falsifier ($L = 2$).}
+Fix a representative $x_1$ of Group~1. At $L = 2$, every pair has opposite characters across the two groups. Let $U = \sigma\chi_{J'}(x_1)$. Because $\sigma$ is fresh and fair, $U$ is fair and independent of the joint archive and $J'$, and the two menu groups have log-variances $(bU, -bU)$. A direct menu rule can simulate an independent scale-invariant archive internally and run any archive-assisted menu rule, matching conditional action and response kernels inductively. Even an archive rule issuing unrestricted cube probes can be matched: simulate the archive and a synthetic support $\widetilde{J}'$ jointly from their marginal law (independently of $U$), and for each requested cube probe $x$, make one real call to Group~1 if $\chi_{\widetilde{J}'}(x)\chi_{\widetilde{J}'}(x_1) = 1$ and to Group~2 otherwise. The returned log-variance $b U \chi_{\widetilde{J}'}(x)\chi_{\widetilde{J}'}(x_1)$ reproduces the exact cube law with synthetic fair sign $U\chi_{\widetilde{J}'}(x_1)$, while the optimal menu group still depends solely on $U$. Because transfer can also ignore the archive, optimal incremental information value at equal online capacity is identically zero for every $\rho \in [0, 1]$ and $H \ge 1$.
+\Halmos
+\end{proof}
+
+\begin{proof}{Proof of Proposition~\ref{prop:full_class_sep}.}
+Throughout, fix $L = D = 128$, $d = 256$, $b = 0.4$, $B_t = 32$, and $r_A(\rho)$ as in~\eqref{eq:transfer_exact} (with $r_A(0.9) \in [0.10894593, 0.10894594]$ at $M = 48$ and $r_A(0.9) \le 0.109239$ at $M = 12$).
+
+\emph{Step 1: Adaptive KL change-of-measure lower bound for menu-confined probing.}
+Reveal $\sigma = +1$ to the direct policy; marginally $g^\star \sim \mathrm{Unif}(\{1,\dots,L\})$ for every $\rho \in [0, 1]$. Under hypothesis $\Prob_j$ ($g^\star = j$), probes to group $j$ follow $N(0, e^{-b})$ while probes to every other group follow $N(0, e^b)$. Let $\Prob_0$ denote the null law under which all $L$ groups follow $N(0, e^b)$. For any admissible (possibly adaptive and randomized) menu-confined policy issuing at most $C$ probes with pull counts $N_1(C),\dots,N_L(C)$ ($\sum_{j=1}^L N_j(C) \le C$) and terminal group choice $\hat{g}$, the Gaussian divergence on group $j$ equals
+\[
+k_{\mathrm{KL}}(b) := \mathrm{KL}\bigl(N(0, e^b) \,\Vert\, N(0, e^{-b})\bigr) = \frac{1}{2}\bigl(e^{2b} - 1 - 2b\bigr).
+\]
+Applying the sequential KL change-of-measure inequality \citep[Lemma~1]{kaufmann2016} to the event $\{\hat{g} = j\}$ between $\Prob_0$ and $\Prob_j$ yields $\mathrm{kl}(q_j \,\Vert\, s_j) \le k_{\mathrm{KL}}(b)\,\E_{\Prob_0}[N_j(C)]$, where $q_j = \Prob_0(\hat{g} = j)$, $s_j = \Prob_j(\hat{g} = j)$, and $\mathrm{kl}(p \,\Vert\, q) = p\log(p/q) + (1-p)\log[(1-p)/(1-q)]$ is binary relative entropy. Averaging over $j = 1,\dots,L$ and applying joint convexity of $\mathrm{kl}(\cdot \,\Vert\, \cdot)$ together with $\sum_j q_j = 1$ and $\sum_j N_j(C) \le C$ gives
+\begin{equation}\label{eq:ec_kl_menu}
+\mathrm{kl}\!\left(\frac{1}{L} \,\Big\Vert\, \bar{s}\right) \le \frac{C}{L}\,k_{\mathrm{KL}}(b), \qquad \bar{s} := \frac{1}{L}\sum_{j=1}^L s_j.
+\end{equation}
+Since $q \mapsto \mathrm{kl}(1/L \,\Vert\, q)$ increases strictly on $[1/L, 1)$, $\bar{s}$ cannot exceed the unique root $\bar{s}_{\max} \in [1/L, 1)$ equating~\eqref{eq:ec_kl_menu}, and dropping the nonnegative $\sigma = -1$ error gives $d^\star_{\mathrm{menu}}(C) \ge \frac{1}{2}(1 - \bar{s}_{\max})$. At $L = 128$, $C = 224$, $b = 0.4$, the right-hand side equals $0.372348312431\dots$, giving $\bar{s}_{\max} \le 0.338200057$ and $d^\star_{\mathrm{menu}}(224) \ge 0.33089997 > 0.330899$. (Without numerical inversion, $\mathrm{kl}(1/128 \,\Vert\, 0.34) = 0.37500904 > 0.37234831$ directly certifies $\bar{s} < 0.34$ and $d^\star_{\mathrm{menu}}(224) > 0.33$.)
+
+\emph{Step 2: Explicit Paley-$224$ hypercube probe design and exact Gamma-difference upper bound.}
+Let $p = 223$, which is prime with $p \equiv 3 \pmod 4$. Construct the $224 \times 128$ sign matrix $Z = (Z_{r,j})_{r=1,\dots,224;\; j=1,\dots,128} \in \{-1, 1\}^{224 \times 128}$ by taking Row~$1$ to be all $+1$ ($Z_{1,j} = +1$) and, for $t \in \{0,\dots,222\}$ and $j \in \{1,\dots,128\}$, setting $Z_{t+2,j} = +1$ if $(t - (j - 1))^{(p-1)/2} \equiv 1 \pmod p$ (nonzero quadratic residue modulo $223$) and $Z_{t+2,j} = -1$ otherwise (quadratic nonresidue or $t = j - 1$). These are $128$ distinct nonconstant columns of the normalized Paley Hadamard matrix of order $224$: each column has $1 + 111 = 112$ entries equal to $+1$ and $111 + 1 = 112$ entries equal to $-1$ (sum zero), and any two distinct columns $i \neq j$ are orthogonal (the bijection $u = (t - (i-1))/(t - (j-1)) \in \mathbb{F}_{223} \setminus \{1\}$ makes the character cross-sum $-1$, the two diagonal entries cancel by antisymmetry since $-1$ is a nonresidue mod $223$, and Row~$1$ adds $+1$). Solving the four linear equations for the ordered sign counts $(n_{++}, n_{+-}, n_{-+}, n_{--})$ of any pair of balanced orthogonal columns of length $224$ gives $n_{++} = n_{+-} = n_{-+} = n_{--} = 56$ for all $\binom{128}{2} = 8{,}128$ distinct pairs.
+
+Because the $128$ Walsh pairs $\{2j-1, 2j\}$ are disjoint, setting probe $r \in \{1,\dots,224\}$ to have coordinates $(x_{r,2j-1}, x_{r,2j}) = (1, Z_{r,j})$ realizes $\chi_j(x_r) = Z_{r,j}$ simultaneously for every $j$. Issue all $224$ probes, compute the signed contrast scores $T_j = \sum_{r=1}^{224} Z_{r,j} Y_r^2$ without knowing $(J', \sigma)$, and deploy menu group $g(\hat{j})$ for $\hat{j} = \arg\max_{j} T_j$ (ties occur with probability zero). For even $k = 2m$, let $W_k = e^b X_k - e^{-b} Y'_k$ with independent $X_k, Y'_k \sim \chi^2_k$, and let $S_k(\theta) = \Prob(W_k \ge \theta)$. Because $e^b X_k \sim \mathrm{Gamma}(m, \alpha)$ and $e^{-b} Y'_k \sim \mathrm{Gamma}(m, \gamma)$ with $\alpha = e^{-b}/2$ and $\gamma = e^b/2$, conditioning on $e^{-b} Y'_k$ and using the integer-shape Gamma survival sum gives, for $\theta \ge 0$,
+\begin{equation}\label{eq:ec_gamma_diff}
+S_{2m}(\theta) = e^{-\alpha\theta}\!\left(\frac{\gamma}{\alpha + \gamma}\right)^{\!m} \sum_{j=0}^{m-1}\sum_{h=0}^{j} \frac{(\alpha\theta)^{j-h}}{(j-h)!}\binom{m + h - 1}{h}\!\left(\frac{\alpha}{\alpha + \gamma}\right)^{\!h}.
+\end{equation}
+Suppose $J' = i$. For any fixed rival $j \neq i$, partition the $224$ rows into the $112$ agreement rows ($Z_{r,j} = Z_{r,i}$, $56$ of each sign) and the $112$ disagreement rows ($Z_{r,j} = -Z_{r,i}$, $56$ of each sign), writing $U_j$ and $D_j$ for the sums of $Z_{r,i} Y_r^2$ over these two disjoint subsets, so $T_i = U_j + D_j$ and $T_j = U_j - D_j$.
+\begin{itemize}
+\item Under $\sigma = +1$, $g(i)$ is the unique optimal group, $T_i \stackrel{d}{=} W_{112}$, and for each fixed rival $j \neq i$, $U_j$ and $D_j$ are independent with law $W_{56}$. Rival $j$ beats or ties $i$ iff $D_j \le 0$, which has exact probability $f = \Prob(X_{56}/Y'_{56} \le e^{-2b}) = F_{56,56}(e^{-0.8})$. Moreover, $\{T_i \ge \theta\} \cap \{D_j \le 0\} \subseteq \{U_j \ge \theta\} \cap \{D_j \le 0\}$, which has probability $f S_{56}(\theta)$ by independence of $U_j$ and $D_j$. A union bound over the $127$ rivals gives $\Prob(\text{error} \mid \sigma = +1) \le 1 - S_{112}(\theta) + 127 f S_{56}(\theta)$.
+\item Under $\sigma = -1$, $g(i)$ is the unique high-variance group; error occurs only if $i$ beats every rival, hence in particular beats a single fixed rival $j_0 \neq i$. Under $\sigma = -1$, $-D_{j_0}$ has the reflected distribution $W_{56}$, so $\Prob(\text{error} \mid \sigma = -1) \le \Prob(T_i \ge T_{j_0}) = \Prob(-D_{j_0} \le 0) = f$.
+\end{itemize}
+Averaging over $\sigma \in \{-1, 1\}$ and evaluating~\eqref{eq:ec_gamma_diff} at $\theta = 52$ gives $1 - S_{112}(52) = 0.045153575$, $S_{56}(52) = 0.349425115$, and $f = 0.001631541$, already yielding the single-bin upper bound
+\[
+d^\star_{\mathrm{cube}}(224) \le \frac{1}{2}\bigl[1 - S_{112}(52) + 127 f S_{56}(52) + f\bigr] = 0.05959401 < 0.059595.
+\]
+To sharpen this bound for the exact same decision rule, let $R(x) = \Prob(-W_{56} \ge x)$ (obtained from~\eqref{eq:ec_gamma_diff} by swapping $\alpha$ and $\gamma$) and partition $\{D_j \le 0\}$ by $-D_j \in [t_k, t_{k+1})$ with cuts $t = (0, 2, 4, 6, \infty)$. On $\{T_i \ge 52\} \cap \{-D_j \in [t_k, t_{k+1})\}$, we must have $U_j = T_i - D_j \ge 52 + t_k$; by independence of $U_j$ and $D_j$, replacing $f S_{56}(52)$ with $B = \sum_{k=0}^3 [R(t_k) - R(t_{k+1})] S_{56}(52 + t_k)$ (with $R(\infty) = 0$) gives
+\[
+d^\star_{\mathrm{cube}}(224) \le \frac{1}{2}\bigl[1 - S_{112}(52) + 127 B + f\bigr] = 0.05458838\ldots < 0.054589.
+\]
+
+\emph{Step 3: Lower bound on optimal archive-assisted risk $r^\star_{A,\mathrm{cube}}$.}
+Consider \emph{any} archive-assisted policy purchasing the $48$-task archive and issuing at most $32$ arbitrary hypercube probes per deployment (padding fewer calls with ignored draws). Granting extra information can only weakly decrease optimal risk: reveal the independent Bernoulli($0.9$) inheritance indicator and, upon inheritance, reveal $J'$ exactly; upon independent redraw (probability $0.1$, including accidental coincidences), the archive is independent private randomization and $J'$ remains uniform on $\{1,\dots,128\}$, while $\sigma$ remains fresh and fair in either branch.
+\begin{itemize}
+\item \emph{Independent-redraw branch:} Reveal $\sigma = +1$ (dropping $\sigma = -1$ error). Let $p_\pm$ be the $N(0, e^{\pm b})$ densities, let $m = (p_+ + p_-)/2$ be their equal mixture, and set $z = \sqrt{p_+ p_-}/m$. For either sign $s$, $\int (p_s^2 / m) = 2 - \E_m[z^2] \le 2 - (\E_m z)^2 = 2 - \sech b =: j_b$. Under a common null $\Prob_0$ generating independent draws from $m$ with the same adaptive query kernels, the transcript likelihood ratio $L_i$ for support $i$ satisfies $\E_{\Prob_0}[L_i^2] \le j_b^{32}$ by iterated conditioning. Since terminal choices $E_i$ partition the sample space at $L = D = 128$, Cauchy--Schwarz yields $\frac{1}{128}\sum_{i=1}^{128}\E_{\Prob_0}[L_i\mathbf{1}_{E_i}] \le j_b^{16}/\sqrt{128}$, giving sign-averaged redraw risk $r_{\mathrm{redraw}} \ge \frac{1}{2}(1 - j_b^{16}/\sqrt{128}) > 0.35944306$.
+\item \emph{Inherited-support branch:} Knowing $J'$ reduces the decision to testing $\sigma \in \{+1, -1\}$ over $32$ adaptive probes. Let $V_n(p)$ denote minimum sign-testing error with $n$ probes remaining and prior $p = \Prob(\sigma = +1)$; $V_n$ is concave as an infimum of affine policy risks, with $V_0(p) = \min(p, 1-p)$. Discretizing $[0, 1]$ at $p_i = i/G$ ($G = 64$) with $w_{0,i} = V_0(p_i)$ and lower-bounding $V_n$ between grid points by its linear chords preserves validity by concavity. Under a $+1$-character probe, a squared draw $y^2$ adds $y^2\sinh b - b$ to the log-odds $\ell(p) = \log[p/(1-p)]$, inducing posterior bin thresholds $t_{ij} = [(\ell(p_j) - \ell(p_i) + b)/\sinh b]_+$ ($0 < i, j < G$; $t_{i0} = 0$, $t_{iG} = \infty$). Letting $A_\pm = \Prob(e^{\pm b}\chi^2_1 \in [t_{ij}, t_{i,j+1}))$ and $P = p_i A_+ + (1 - p_i) A_-$, integrating the linear chord across each bin yields $U_i = \sum_{j=0}^{G-1}\{[(j+1)P - i A_+]w_{n,j} + [i A_+ - j P]w_{n,j+1}\}$ (since the predictive integral of the posterior over bin $j$ equals $p_i A_+$); taking the opposite character yields $U_{G-i}$ by symmetry, so $w_{n+1,i} = \min(U_i, U_{G-i})$ satisfies $w_{n,i} \le V_n(p_i)$ by induction. Evaluating in $85$-digit interval arithmetic (via the accompanying interval-arithmetic verification script in the replication supplement) yields $r_{\mathrm{copy}} \ge w_{32,32} > 0.04385090$.
+\end{itemize}
+Combining both branches gives $r^\star_{A,\mathrm{cube}} \ge 0.9 r_{\mathrm{copy}} + 0.1 r_{\mathrm{redraw}} > 0.07541011$, certifying $r^\star_{A,\mathrm{cube}} - d^\star_{\mathrm{cube}}(224) > 0.020821 > 0.02$. Together with Step~1 and $r^\star_{A,\mathrm{cube}} \le r_A(0.9)$, this establishes~\eqref{eq:full_class_sep}.
+
+\emph{Step 4: Consequences (a)--(c).}
+\begin{enumerate}
+\item[(a)] Setting $C = 32$ in~\eqref{eq:ec_kl_menu} gives $(32/128)k_{\mathrm{KL}}(0.4) = 0.05319262$, $\bar{s}_{\max} \le 0.07633183$, and $d^\star_{\mathrm{menu}}(32) \ge 0.46183408$. Combined with $d^\star_{\mathrm{menu}}(32) \le a_0(128) \approx 0.49322263$ and $r_A(0.9) \simeq 0.108946$, the optimal-frontier gain satisfies $G/\Delta \in (0.35288, 0.38428)$, so $1 + \lfloor 1 / (G/\Delta) \rfloor = 3$ identically at $p_{\mathrm{off}} A_{\mathrm{off}} = \Delta$. To extend exact payback $H = 3$ to \emph{every} individual admissible menu policy, apply the same change-of-measure argument under $\sigma = -1$ between the all-low null $N(0, e^{-b})$ and the one-high alternative $N(0, e^b)$: here $k_- = \mathrm{KL}(N(0, e^{-b}) \,\Vert\, N(0, e^b)) = (e^{-0.8} - 1 + 0.8)/2 \approx 0.12466448$, and $(32/128)k_- = 0.03116612 < \mathrm{kl}(1/128 \,\Vert\, 0.06) = 0.03768338$, bounding every menu policy's uniform-support-averaged conditional $\sigma = -1$ error below $0.06$ and unconditional risk below $\frac{1}{2}(1 + 0.06) = 0.53$. Because $2(0.53 - 0.10894593) < 1$, two deployments cannot repay unit price against any admissible menu policy, while $d^\star_{\mathrm{menu}}(32) \ge 0.46183408$ guarantees payback by $H = 3$.
+\item[(b)] Retaining the exact binary entropy $h(p) = -p\log p - (1-p)\log(1-p)$ in Fano's inequality for $\sigma = +1$ gives $h(p_+) + p_+\log(L - 1) \ge \log L - C b^2/4$. Inverting the strictly increasing left-hand side on $[0, 1 - 1/L]$ at $L = 128$, $C = 80$, $b = 0.4$ yields $d^\star_{\mathrm{cube}}(80) \ge \frac{1}{2} p_+^{\min} > 0.11488360$, strictly exceeding both $r_A(0.9) \le 0.108946$ ($M = 48, H = 256$) and $r_A(0.9) \le 0.109239$ ($M = 12, H = 64$). Moreover, setting $P_+ = N(0, e^{0.4})$, $P_- = N(0, e^{-0.4})$, and mixture reference $Q = 0.45 P_+ + 0.55 P_-$, write $\theta = \Prob(\chi_{J'}(x) = +1 \mid \mathcal{H}_{t-1}, X_t = x, \sigma = +1)$ and $M_\theta = \theta P_+ + (1 - \theta) P_-$. The relative-entropy decomposition yields
+\[
+I(J'; Y_t \mid \mathcal{H}_{t-1}, X_t = x) = \theta D_{\mathrm{KL}}(P_+ \,\Vert\, Q) + (1 - \theta) D_{\mathrm{KL}}(P_- \,\Vert\, Q) - D_{\mathrm{KL}}(M_\theta \,\Vert\, Q) \le \max_{s \in \{+,-\}} D_{\mathrm{KL}}(P_s \,\Vert\, Q).
+\]
+For $s \in \{+1, -1\}$, $w_+ = 0.45$, $w_- = 0.55$, and $Z \sim N(0, 1)$, write $Y = e^{sb/2} Z$ under $P_s$, so $D_{\mathrm{KL}}(P_s \,\Vert\, Q) = \E[g_s(Z^2)]$ where $g_s(t) = -\log[w_s + (1 - w_s)\exp\{sb - (e^{2sb} - 1)t/2\}]$ is concave as the negative log-sum-exp of affine functions of $t$. Partitioning $|Z|$ into $17$ bins at $0, 0.25, 0.50, \dots, 4, \infty$ with bin mass $p_k = 2[\Phi(c_k) - \Phi(a_k)]$ and conditional mean $m_k = 1 + 2[a_k\phi(a_k) - c_k\phi(c_k)]/p_k$ (taking $\infty\phi(\infty) = 0$), conditional Jensen yields rigorous upper sums $\sum_k p_k g_s(m_k) < 0.036796$ ($s = +1$) and $< 0.036311$ ($s = -1$)---both strictly below $0.037$ (verified in $85$-digit interval arithmetic with explicit degree-$100$ Taylor remainder for $\mathrm{erf}$). Hence $I(J'; \mathcal{H}_{80}) < 80(0.037) = 2.96$; since $\log 128 - 2.96 = 1.892030 > 1.891189 = h(0.27) + 0.27\log 127$ (slack $+0.00084091$ nats), Fano's inequality forces $p_+ > 0.27$ and $d^\star_{\mathrm{cube}}(80) > 0.135$, certifying material unrestricted advantage exceeding $0.135 - 0.109239 = 0.025761 > 0.02$ at both points.
+\item[(c)] At $\rho = 1$ ($r_A(1) \le 0.066249$ for $M = 48$): at $H = 11$ ($C_{11} = 1{,}149$),~\eqref{eq:ec_kl_menu} gives $d^\star_{\mathrm{menu}}(1{,}149) \ge 0.06973877 > 0.066249$, tightening the menu bracket to $[2, 11]$. At $H = 193$ ($C_{193} = 95$), exact binary-entropy Fano gives $d^\star_{\mathrm{cube}}(95) \ge 0.06767035 > 0.066249$, while Step~2 shows $d^\star_{\mathrm{cube}}(224) < 0.054589 < e \le r_A(1)$ at $H = 64$, ruling out a fixed-archive cube win through $H = 64$ and tightening the cube bracket to $[65, 193]$.
+\end{enumerate}
+\Halmos
+\end{proof}
+
+\paragraph{Supplementary acquisition notes: Theorem~\ref{thm:fixed_signal} depth table, single-row archive contrast, and pooled-simulation counterexample.}
+Three concise analytical calculations accompany Sections~\ref{sec:acquisition} and~\ref{sec:study3}:
+\begin{enumerate}
+\item \emph{Finite-budget depth factors ($B_s = 256, b = 0.4, D = 128$).} Evaluating $K_T A_0^n$ across feasible divisors $r_s \in \{2, 4, 8, 16, 32, 64, 128\}$ gives $(1.418, 0.530, 0.367, 0.404, 0.710, 1.965, 5.755)$, yielding Theorem~\ref{thm:fixed_signal}(a) upper bounds $\min\{1, 127(K_T A_0^n)^M\}$ equal to $(1, 0.0622, 7.56\times 10^{-4}, 2.41\times 10^{-3}, 1, 1, 1)$ at $M = 12$ and $(1, 7.29\times 10^{-12}, 1.60\times 10^{-19}, 1.63\times 10^{-17}, 9.14\times 10^{-6}, 1, 1)$ at $M = 48$.
+\item \emph{Single-row archive vs.\ $224$-call menu probe.} At $r_s = 256, n = 1$, an archive carries zero support information ($P_g = 127/128$, fixed-policy risk $0.493223$). A simple feasible menu rule sampling $8$ distinct groups $28$ times each and selecting the smallest raw sum of squares errs with probability at most $1/2$ if the special group is missed (probability $120/128$); conditional on sampling the special group, the two sign-specific error probabilities are bounded by $7 F_{28,28}(e^{-0.8})$ under $\sigma = +1$ and $F_{28,28}(e^{-0.8})$ under $\sigma = -1$, averaging to at most $4 F_{28,28}(e^{-0.8})$, which gives overall risk at most $\frac{120}{128}\cdot\frac{1}{2} + \frac{8}{128}\cdot 4 F_{28,28}(e^{-0.8}) < 0.473545 < 0.493223$.
+\item \emph{Role of information isolation (pooled direct counterexample at $H = 256, \rho = 1, C = 80$).} Relaxing the isolation contract so that $256$ unrestricted direct clients may exchange first-stage simulator summaries before committing reverses the purchase recommendation: label the $128$ supports by $7$ bits, assign $36$ distinct clients to each bit ($252$ voters), and have each voter take $24$ all-positive probes and $24$ probes with character $j$ equal to $(-1)^{\mathrm{bit}(j)}$, voting $1$ iff the absolute log ratio of raw sums of squares exceeds $0.5$. Each voter's bit error is at most $\max\{2 F_{24,24}(e^{-0.5}),\, F_{24,24}(e^{-0.3}) - F_{24,24}(e^{-1.3})\} < 0.233$, bounding majority-vote support error by $7\Prob(\mathrm{Bin}(36, 0.233) \ge 18) < 0.003039$. Using the remaining $32$ calls per voter to complete $32$ positive- and $32$ negative-character probes on the estimated support (coupled to the true-bit schedule to avoid selection bias) gives pooled direct risk at most $0.003039 + F_{32,32}(e^{-0.8}) < 0.016369$, strictly beating the universal $32$-call sign-reversal floor $0.021078$ faced by every archive-assisted client.
+\end{enumerate}
+
+\section{Proof of Lemma~\ref{lem:nongaussian} and Rational Moment Verification (Section~\ref{sec:lemma4})}\label{sec:ec_lemma4}
+
+\begin{proof}{Proof of Lemma~\ref{lem:nongaussian}.}
+\emph{Step 1: Exact replicate variance and uniform excess-kurtosis bound.}
+For iid standardized replicates $W_1,\dots,W_r$ ($\E W = 0$, $\E W^2 = 1$, $\E W^4 = \kappa > 1$, $\E W^8 < \infty$), expanding $S^2 / \nu = (r-1)^{-1}\sum_{j=1}^r (W_j - \bar{W})^2$ yields
+\begin{equation}\label{eq:ec_R_expand}
+R - 1 = \frac{1}{r}\sum_{j=1}^r (W_j^2 - 1) - \frac{2}{r(r-1)}\sum_{j < k} W_j W_k.
+\end{equation}
+Both sums are centered and orthogonal (every cross term or distinct pair product leaves an unpaired centered factor), so variances add to give $V = \Var(R) = (\kappa - 1)/r + 4\binom{r}{2}/[r^2(r-1)^2] = [(\kappa - 1) + 2/(r-1)]/r$. Multiplying~\eqref{eq:ec_R_expand} by $r - 1$ gives $\sum_j (W_j^2 - 1) - (\sum_j W_j)^2 / r + 1$. The fourth moment of the first sum retains only fourfold coincidences and index pairs, giving $O(r^2)$. In $\E(\sum_j W_j)^8$, centering leaves at most four distinct indices, so at most $\sum_{m=1}^4 r^m m^8$ surviving monomials bounded by $\E|W|^8$ via H\"older, making the fourth moment of $(\sum_j W_j)^2/r$ equal to $O(1)$. Applying $|x + y + z|^4 \le 27(|x|^4 + |y|^4 + |z|^4)$ gives $\E(R - 1)^4 = O(r^{-2})$; because $V \ge (\kappa - 1)/r$, the excess kurtosis $\gamma_R = \E(R-1)^4 / V^2 - 3$ is uniformly bounded across all $r \ge 2$.
+
+\emph{Step 2: Exact U-statistic moments.}
+For $i < j$, expand $\E_b[v_i v_j (PY)_i (PY)_j] = \sum_{k,l} P_{ik} P_{jl} \E_b[v_i v_j Y_k Y_l]$. Conditional on $\sigma_s$, $e^{\sigma_s b v_k} = \cosh b + \sigma_s v_k \sinh b$. Only index pairs $\{k, l\} = \{i, j\}$ with both linear terms survive because any missing sign has mean zero; independence gives $\E[R_i R_j] = 1$ and $\sigma_s^2 = 1$, leaving coefficient $P_{ii} P_{jj} + P_{ij} P_{ji} = (1 - 1/n)^2 + 1/n^2 = A_n$ and proving $\E_b U_s = \lambda_s^2 \binom{n}{2}\sinh^2(b) A_n$ independently of $\tau$. At $b = 0$, $PY = \lambda_s P \xi$ ($\xi_i = R_i - 1$, independent of $v$), so $\E_0 U_s = 0$ and only identical sign pairs survive in $\E_0 U_s^2$. For distinct rows $x, y$ of $P$,
+\[
+\E[(x^\top \xi)^2 (y^\top \xi)^2] = V^2\left[\|x\|^2 \|y\|^2 + 2(x^\top y)^2 + \gamma_R \sum_{k=1}^n x_k^2 y_k^2\right].
+\]
+Since $P = P^\top = P^2$, $\|x\|^2 = \|y\|^2 = 1 - 1/n$, $x^\top y = -1/n$, and $\sum_k x_k^2 y_k^2 = 2(1 - 1/n)^2/n^2 + (n - 2)/n^4 = 2/n^2 - 3/n^3$, giving $D_n$ and $\Var_0 U_s = \lambda_s^4 \binom{n}{2} V^2 D_n$.
+
+\emph{Step 3: Normalization and global localization.}
+Summing across $M$ independent tasks gives squared signal-to-noise ratio $M_{\mathrm{eff}}\binom{n}{2}(\sinh^4 b / V^2)(A_n^2 / D_n)$ with $M_{\mathrm{eff}} = (\sum_s \lambda_s^2)^2 / \sum_s \lambda_s^4 \in [1, M]$ by Cauchy--Schwarz. Normalizing by $M_{\mathrm{eff}} B^2 \sinh^4(b) / [2(\kappa - 1)^2]$ produces~\eqref{eq:lemma4_score}. On $0 < q \le 1/2$, $\gamma_R \ge -2$ (Jensen on $\xi^2$) and $2q^2 - 3q^3 \ge 0$ yield $D_n - A_n^2 \ge q(2 - 9q + 12q^2) > 0$, so $A_n^2/D_n \le 1$. On any compact interval $r = c\sqrt{B}$, uniform boundedness of $\gamma_R$ gives $A_n^2 / D_n = 1 - 2q + O(q^2)$ and $(1 + x)^{-2} = 1 - 2x + O(x^2)$ for $x = 2/[(\kappa - 1)(r - 1)]$, whence
+\[
+\cS = 1 - \frac{3r}{B} - \frac{4}{(\kappa - 1)r} + O(B^{-1}).
+\]
+Using a feasible competitor approaching $c_0 = \sqrt{4/[3(\kappa - 1)]}$ shows $\cS \ge 1 - C/\sqrt{B}$ at any maximizer, while~\eqref{eq:lemma4_score} bounds $\cS \le \min(1 - q, (1+x)^{-2})$, localizing every maximizer to a compact positive interval in $r/\sqrt{B}$. Minimizing the strictly convex loss $3c + 4/[(\kappa - 1)c]$ yields $r^\star_{\mathrm{moment}} / \sqrt{B} \to \sqrt{4/[3(\kappa - 1)]}$.
+\Halmos
+\end{proof}
+
+\paragraph{Exact rational degree-8 bivariate moment convolution (Table~\ref{tab:lemma4_rational}).}
+Writing $S_2 = \sum_{j=1}^r W_j^2$, $S_1 = \sum_{j=1}^r W_j$, and $m_k = \E W^k$, raising the truncated bivariate exponential generating polynomial $\sum_{2i + j \le 8} \frac{m_{2i+j}}{i!\,j!} x^i y^j$ to power $r$ by repeated squaring in exact rational arithmetic (discarding monomials of weighted degree $2i + j > 8$) recovers every exact joint moment $\E[S_2^i S_1^j]$ needed to expand $R = (S_2 - S_1^2/r)/(r - 1)$ through its fourth central moment. Inputting exact even moments $(1, 1, 3, 15, 105)$ (Gaussian) and $(1, 1, 6, 90, 2520)$ (standardized Laplace) with zero odd moments verifies $\E R = 1$, exact $V = \Var(R)$, exact $\gamma_R$, and all rational scores in Table~\ref{tab:lemma4_rational} deterministically.
+
+\section{Proofs of Joint-Mode Bias and Tail-Ambiguity Boundaries (Sections~\ref{sec:prop1}--\ref{sec:decision_boundary})}\label{sec:ec_boundaries}
+
+\begin{proof}{Proof of Proposition~\ref{prop:joint_mode}.}
+Throughout, fix working shape $a = (r-1)/2 > 0$, known latent variance $t > 0$, and iid positive $R_1,\dots,R_m$ with $\E R_i = 1$ independent of $Z_1,\dots,Z_m \stackrel{\mathrm{iid}}{\sim} N(0,1)$.
+
+\emph{Step 1: Strict convexity, Lambert-$W$ equation, and almost-sure limit.}
+For $w_i = a Y_i e^{-\alpha - u_i}$, the Hessian quadratic form of $\cL$ in direction $(d_0, d_1, \dots, d_m)$ equals $\sum_{i=1}^m w_i (d_0 + d_i)^2 + t^{-1}\sum_{i=1}^m d_i^2 + \pi_m d_0^2 > 0$, ensuring strict convexity. Eliminating $u_i = t(w_i - a)$ and substituting $\alpha = \alpha_0 + c$ gives
+\begin{equation}\label{eq:ec_lambert}
+w = a R \exp\{\sqrt{t} Z - c + t(a - w)\} \;\Longleftrightarrow\; w = \frac{1}{t} W\!\left(t a R e^{\sqrt{t} Z - c + ta}\right) = \frac{1}{t}\Omega\bigl(\log(taR) + \sqrt{t} Z - c + ta\bigr),
+\end{equation}
+where $W$ is the unique positive real Lambert branch and $\Omega(x) = W(e^x)$. Implicit differentiation gives $w_c = -w / (1 + t w) < 0$, so $m^{-1}\sum_{i=1}^m (w_i - a) - (\pi_m / m)(\alpha_0 + c - \alpha_p) = 0$ has a unique root $c_m$. On $|c| \le C$, $0 \le t \le t_0$, the bound $W(x) \le x$ yields the integrable envelope $w \le a R \exp(\sqrt{t_0}|Z| + C + t_0 a)$ (with $w(0, c) = a R e^{-c}$), justifying continuity and differentiation of $\E w(t, c)$ in $c$ via dominated convergence, with limits $0$ as $c \to +\infty$ and $+\infty$ as $c \to -\infty$ (monotone convergence). Thus $\E w(t, c_t) = a$ defines a unique population root $c_t$. For every rational $\varepsilon > 0$, the strong law at $c_t \pm \varepsilon$ and $\pi_m/m \to 0$ give opposite empirical score signs eventually almost surely; intersecting countably many events proves $c_m \to c_t$ almost surely.
+
+\emph{Step 2: Strict negative shift ($c_t < 0$ for every $t > 0$ in the Gamma model).}
+Condition on $Y = y > 0$ at the true intercept $\alpha_0$. The posterior density of $u$ is proportional to $\exp[-a u - a y e^{-\alpha_0 - u} - u^2/(2t)]$, whose integrable derivative vanishes at $\pm\infty$. Integrating its derivative and writing $W_y(u) = a y e^{-\alpha_0 - u}$ and $\bar{w}_y = \E[W_y(u) \mid y]$ yields $\E[u \mid y] = t(\bar{w}_y - a)$. Strict convexity of $e^{-u}$ gives
+\[
+\bar{w}_y > a y e^{-\alpha_0 - \E[u \mid y]} = a y e^{-\alpha_0 + t(a - \bar{w}_y)}.
+\]
+Because the right-hand side decreases strictly in $\bar{w}_y$ and intersects the identity at $w(t, 0)$, $\bar{w}_y > w(t, 0)$. Under the true joint law, $\E[\bar{w}_Y] = \E[a R] = a$, so $\E w(t, 0) < a$, and strict decrease in $c$ forces $c_t < 0$.
+
+\emph{Step 3: Globally controlled remainder expansion to $O(t^4)$.}
+Set $X = a R e^{\sqrt{t} Z - c + ta}$. Differentiating $W'(x) = e^{-W}/(1+W)$ inductively yields $W^{(j)}(x) = e^{-jW} P_j(W) / (1 + W)^{2j-1}$, which is uniformly bounded on $[0, \infty)$ because $y^k e^{-jy}$ is bounded on $y \ge 0$. Letting $C_j = \sup_{x \ge 0} |W^{(j)}(x)|/j!$, matching power-series coefficients of $W e^W = x$ gives the global Taylor expansion
+\begin{equation}\label{eq:ec_W_taylor}
+w = X - t X^2 + \frac{3}{2} t^2 X^3 - \frac{8}{3} t^3 X^4 + \cE, \qquad |\cE| \le C_5 t^4 X^5.
+\end{equation}
+Completing the Gaussian square yields $\E X^k = a^k \E R^k \exp[(ka + k^2/2)t - k c]$ (with $a^k \E R^k = (a)_k$ for Gamma $R$), controlling $\E|\cE| = O(t^4)$ without interchanging an infinite series with expectation. Because $\E w(0, c) - a = a(e^{-c} - 1)$ has derivative $-a$ at $c = 0$ and $\partial_c \E w(t, c) \to -a$ jointly as $(t, c) \to (0, 0)$, the mean value theorem gives $|c_t - p(t)| \le (2/a)|\E w(t, p(t)) - a|$ for any trial polynomial $p(t) \to 0$ and small $t > 0$. Setting $A = a + 1$ and $p(t) = -\frac{1}{2}t + d t^2 + f t^3$, substituting~\eqref{eq:ec_W_taylor} into the normalized score $\E w / a$ and collecting powers of $t$ yields quadratic coefficient $A/2 - d$ (fixing $d = A/2$) and cubic coefficient $-A(3A + 8)/6 - f$ (fixing $f = -(a+1)(3a+11)/6$), proving the $c_t$ expansion in~\eqref{eq:prop1_ct}.
+
+\emph{Step 4: One-step cubic skew update and finite-sample expected convergence.}
+Let $H_m$ be the joint-mode Hessian, $s_i = e_0 + e_i$, and $h \sim N(0, H_m^{-1})$. Multiplying the Gaussian density by the signed cubic polynomial $1 + \frac{1}{6}\sum_i w_i (s_i^\top h)^3$ (which integrates to $1$ by oddness) yields additive mean update $\frac{1}{2}\sum_i w_i H_m^{-1} s_i (s_i^\top H_m^{-1} s_i)$ (obtained by third differentiation of $\E[h e^{z s_i^\top h}]$ at $z = 0$). Completing squares in $H_m$ writes its quadratic form as $J_m d_0^2 + \sum_i (w_i + 1/t)(d_i + \frac{t w_i}{1+t w_i} d_0)^2$ with $J_m = \pi_m + \sum_i \frac{w_i}{1 + t w_i}$, yielding $e_0^\top H_m^{-1} s_i = [J_m(1 + t w_i)]^{-1}$, $s_i^\top H_m^{-1} s_i = t/(1 + t w_i) + [J_m(1 + t w_i)^2]^{-1}$, and intercept update
+\[
+\Delta_m = \frac{t}{2 J_m}\sum_{i=1}^m \frac{w_i}{(1 + t w_i)^2} + \frac{1}{2 J_m^2}\sum_{i=1}^m \frac{w_i}{(1 + t w_i)^3}.
+\]
+Because $w/(1+tw)^k$ is bounded with bounded derivative for fixed $t > 0$, $c_m \to c_t$ and the strong law give $\Delta_m \to \Delta_t = \frac{t}{2}\E[w/(1+tw)^2]/\E[w/(1+tw)]$ almost surely.
+
+To establish expected convergence ($\E c_m \to c_t$, $\E \Delta_m \to \Delta_t$) in the Gamma model, let $Q_i = R_i e^{\sqrt{t} Z_i}$, $c_p = \alpha_p - \alpha_0$, and let $c_m^0$ be the flat empirical root ($\bar{w} = a$). Averaging the log of~\eqref{eq:ec_lambert} and applying Jensen gives $\overline{\log Q} \le c_m^0$, while $w_i \le a Q_i e^{-c_m^0 + ta}$ gives $c_m^0 \le ta + \log\bar{Q}$. Finite second moments of $Q$ and $\log Q$ give a uniform $L^2$ bound (hence uniform integrability) for $c_m^0$, which $c_m$ inherits since it lies between $c_m^0$ and $c_p$. Writing $S = \sum_i w_i(c_m) \ge \min\{ma, S_m(c_p)\}$, we have $J_m^{-1} \le t + 1/S$. Fixing integer $\ell > 1/a$, AM--GM for $m \ge \ell$ gives $S_m(c_p)^{-1} \le \ell^{-1}\prod_{i=1}^\ell w_i(c_p)^{-1/\ell}$. Since $W(x) \ge \min(x/e, 1)$, each factor is bounded by a constant times $1 + R_i^{-1/\ell} e^{-\sqrt{t} Z_i/\ell}$, which is integrable because $a - 1/\ell > 0$. Because $\Delta_m \le t/2 + 1/(2 J_m)$, $\Delta_m$ is dominated by an integrable variable for $m \ge \ell$, proving $\E c_m \to c_t$ and $\E \Delta_m \to \Delta_t$. Expanding $\E w^2/a = A(1 - t) + O(t^2)$, $\E w^3/a = A(A+1) + O(t)$, and $(1 + tw)^{-k}$ through quadratic terms yields $\Delta_t = \frac{1}{2}t - \frac{A}{2}t^2 + \frac{A(A+3)}{2}t^3 + O(t^4)$ and double-order cancellation $c_t + \Delta_t = \frac{a+1}{6}t^3 + O(t^4)$.
+
+\emph{Part (b): Non-Gaussian kurtosis restoration and sixth-moment boundary.}
+For any positive $R$ independent of $Z$ with $\E R = 1$, $\Var R = V$, and $\E R^3 < \infty$, truncating~\eqref{eq:ec_W_taylor} after $-t X^2$ gives, uniformly for $c = O(t)$, $\E w / a = 1 - c + (\frac{1}{2} - a V)t + O(t^2)$, forcing $c_{\mathrm{raw}} = (\frac{1}{2} - aV)t + O(t^2)$; because $\E[w/(1+tw)^k] = a + O(t)$, $\Delta_t = \frac{1}{2}t + O(t^2)$, giving $c_{\mathrm{corr}} = (1 - aV)t + O(t^2)$. For iid atomless standardized replicates with finite sixth moment and kurtosis $\kappa$ (guaranteeing $R > 0$ almost surely and $\E R^3 < \infty$), substituting $V = [(\kappa - 1) + 2/(r-1)]/r$ and $a = (r-1)/2$ yields $1 - aV = -\frac{r-1}{2r}(\kappa - 3)$ (positive for $\mathrm{Unif}[-\sqrt{3},\sqrt{3}]$ with $\kappa = 9/5$; negative for standardized Laplace with $\kappa = 6$). Even at $\kappa = 3$, multiplying standardized uniform replicates by an independent factor whose square is $1 \pm \sqrt{2/3}$ equally gives $(\E W^2, \E W^4, \E W^6) = (1, 3, 81/7)$; at $r = 2$, $\E R^3 = (2\E W^6 + 30\kappa)/8$ differs from the Gaussian value ($\E W^6 = 15$), altering the $t^2$ coefficient of $c_t$ through $\frac{3}{2}a^2 \E R^3$ while leaving the $O(t^2)$ skew update unchanged. Finally, for centered $X_j = Y_j^{\mathrm{raw}} - \mu$ with third central moment $\mu_3$, $\Cov(\bar{Y}^{\mathrm{raw}}, S^2) = \E[\bar{X}(\sum X_j^2 - r\bar{X}^2)]/(r-1) = (\mu_3 - \mu_3/r)/(r-1) = \mu_3/r$.
+\Halmos
+\end{proof}
+
+\begin{proof}{Proof of Proposition~\ref{prop:decision_boundary}.}
+\emph{Part (a).} Under the Rockafellar--Uryasev representation $\CVaR_\alpha(W) = \inf_{z \in \R}\{z + (1-\alpha)^{-1}\E(W - z)_+\}$ \citep{rockafellar2000} (for discrete laws, left/right derivatives $1 - \Prob(W \ge z)/(1-\alpha)$ and $1 - \Prob(W > z)/(1-\alpha)$ fill the upper $1 - \alpha$ tail mass exactly, including ties), shifting every fold and final log-variance prediction by a common constant $c \in \R$ multiplies every residual by $d = e^{-c/2} > 0$. Substituting $z = d u$ gives $(d W - d u)_+ = d(W - u)_+$, proving positive homogeneity $\hat{q}' = e^{-c/2}\hat{q}$ and hence $\hat{q}' e^{(\hat{g}(x)+c)/2} = \hat{q} e^{\hat{g}(x)/2}$ pathwise for every action.
+
+\emph{Part (b).} Let $T_A$ take values $99$ and $101$ with probability $1/2$ each ($\mu_A = 100$, $\sigma_A^2 = 1$, $\CVaR_{0.95}(T_A) = 101$). In World~1, let $T_B$ take $99.9 - 1/\sqrt{19}$ with probability $19/20$ and $99.9 + \sqrt{19}$ with probability $1/20$ ($\mu_B = 99.9$, $\sigma_B^2 = 1$, $\CVaR_{0.95}(T_B) = 99.9 + \sqrt{19} \approx 104.2589 > 101$, so $A$ is uniquely optimal with gap $d_B = 99.9 + \sqrt{19} - 101 \approx 3.2588989435$). In World~2, keep $T_A$ identical and let $T_B$ take $98.9$ and $100.9$ with probability $1/2$ each ($\mu_B = 99.9$, $\sigma_B^2 = 1$, $\CVaR_{0.95}(T_B) = 100.9 < 101$, so $B$ is uniquely optimal with gap $0.1$). Any randomized rule observing only the two oracle mean--variance pairs must choose $B$ with the same probability $p \in [0, 1]$ in both worlds, incurring worst-case expected regret $\max\{d_B p,\, 0.1(1 - p)\}$. Equalizing the increasing and decreasing branches at $p^\star = 0.1/(d_B + 0.1) \approx 0.02977166$ yields the exact minimax floor $0.1(1 - p^\star) = 0.0970228339\ldots \ge 0.09702283$.
+\Halmos
+\end{proof}
+
+\section{Study Designs and Supplementary Results (Studies 1--3)}\label{sec:ec_empirical}
+
+Tables~\ref{tab:ec_study3_risks}--\ref{tab:ec_study2_17checks} supply the empirical ledgers underlying Sections~\ref{sec:study3}--\ref{sec:studies12}: the complete ledger of all $29$ stochastic direct risks in Study~3 (totalling $163{,}053{,}568$ simulator calls across $16{,}384$ paired outer draws each), nine selected $H = 4$ rows from Study~3's $240$-row delayed-access ledger ($40$ distinct $(M, L, \rho)$ combinations across $6$ horizons) at $p_{\mathrm{off}} A_{\mathrm{off}} = \Delta$, and the complete $17$-check development gate in Study~2 on \textsc{MMLIB100}.
+
+\input{tables/tab_ec1_study3_risks}
+\input{tables/tab_ec2_study3_delayed}
+\input{tables/tab_ec3_study2_17checks}
+
+\paragraph{Algorithmic specifications, simulator laws, and study protocols.}
+\begin{enumerate}
+\item \emph{Study 3. Posterior scoring, pairing, and software scope.}
+In Study~3, each stochastic direct rule maintains exact log-posterior weights $\ell_{m,\sigma}$ over signed group hypotheses $(m, \sigma) \in \{1,\dots,L\} \times \{+1, -1\}$ (identifying each support $j$ with its public group $g(j)$ at $L = D = 128$):
+\begin{itemize}
+\item Under menu-confined probing with group sample counts $n_m$ and sums of squares $S_m = \sum_{t: m_t = m} Y_t^2$ (totals $N = \sum_m n_m$, $S_{\mathrm{tot}} = \sum_m S_m$), relative to an all-high-variance baseline each low-variance draw contributes $b - Y^2 \sinh b$, giving $\ell_{m,+} = n_m b - S_m \sinh b$ and $\ell_{m,-} = (N - n_m)b - (S_{\mathrm{tot}} - S_m)\sinh b$.
+\item Under unrestricted hypercube probing at $L = D = 128$, each draw $y$ at character vector $\chi \in \{-1,1\}^{128}$ adds $\frac{b}{2} - \frac{1}{2}y^2 e^b$ to $\ell_{j,+}$ when $\chi_j = -1$ and $-\frac{b}{2} - \frac{1}{2}y^2 e^{-b}$ when $\chi_j = +1$ (swapped for $\ell_{j,-}$).
+\end{itemize}
+Normalizing via log-sum-exp yields posterior probabilities $p_{m,\sigma}$, and the posterior probability that group $m$ has low variance is $q_m = p_{m,+} + \sum_{k \neq m} p_{k,-} = \sum_{k=1}^L p_{k,-} + (p_{m,+} - p_{m,-})$. Every rule selects $\arg\max_m q_m$ (breaking ties within $10^{-14}$ by a fixed random group permutation independent of the target state). Allocation proceeds cyclically over the permutation (\emph{Balanced-Likelihood Menu}), by picking $\arg\min_m |q_m - 1/2|$ with ties within $10^{-14}$ broken by minimum $n_m$ then permutation (\emph{Adaptive-Likelihood Menu}), cyclically for the first $\lfloor C/2 \rfloor$ calls and then cyclically over the top $\min(8, L)$ groups by $q_m$ (\emph{Two-Stage Menu Race}), by iid uniform hypercube draws (\emph{IID Hypercube MAP Probe}), or by sorting pairs in decreasing order of $|d_j|$ ($d_j = p_{j,+} - p_{j,-}$, treating magnitudes $\le 10^{-15}$ as zero in the sort key with the frozen permutation as secondary key while retaining actual $d_j$ in the running sum over the sorted prefix), greedily choosing $\chi_j \in \{-1, 1\}$ to minimize the running absolute partial sum with sign-difference tolerance $10^{-15}$ and independent fair tie-bits, and realizing $(x_{2j-1}, x_{2j}) = (1, \chi_j)$ (\emph{Sign-Balanced Hypercube Probe}). Within each $(L, C)$ cell, policies shared the hidden state, menu, and tie permutation per draw; menu policies shared the observation sequence for each group indexed by visit number, whereas cube policies shared the standardized innovation at each step with independent probe randomness. For the $90$ analytical menu-frontier comparisons at $C \ge 32$, the analytical menu upper bound takes the better of the $32$-call matched test $a_0(L)$ and, whenever $C \ge 2L$ ($\nu = \lfloor C/L \rfloor - 1 \ge 1$), the balanced sample-variance bound $\frac{L}{2} F_{\nu,\nu}(e^{-2b})$.
+
+All registered primary intervals, crossing cutoffs, and $240$-row advance / $240$-row delayed decisions were computed in $80$-digit decimal arithmetic with strict outward rounding on fixed parameter grids using mode-separated five-field Philox streams. Preliminary development runs exposed $32$ outcomes per risk and $256$ decoder outcomes per archive size on an earlier four-field stream namespace; the evaluation schedule remained unchanged, and zero draws from the replacement five-field production streams were inspected before the single production run. The auxiliary $256$-draw archive decoder check ($0/256$ errors at both $M = 48$ and $M = 12$ under zero-indexed alternating scales $\lambda_s = \exp[0.5(-1)^s]$) verifies execution fidelity only and supports no tightness claim for Theorem~\ref{thm:fixed_signal}. Separately, an auxiliary general-purpose analytical utility module in the software supplement carries unresolved numerical precision limitations at extreme parameter combinations (such as complement loss for inheritance probabilities close to one under high budgets) and carries no general-purpose numerical certification; the registered numerical calculations in the Study~3 software are confined strictly to the fixed-grid routines, while Proposition~\ref{prop:full_class_sep} is independently certified in $85$-digit interval arithmetic by the accompanying verification script in the replication supplement.
+
+\item \emph{Study 1. Model selection.}
+All $106$ design cells across $32$ confirmation blocks were evaluated on fresh seeds disjoint from exploratory screening. The preregistered joint materiality gate covered $21$ primary contrasts ($3$ lattice challengers $\times$ $7$ controls: Global Calibrated Skew, Global Warm/Cold Skew, Bayesian Two-Slope Gamma Skew, Regularized Signed Two-Slope Gamma, Screened Per-Pair Gamma Ridge Skew, Diagonal Random-Effect Gamma Skew, and Cold-Start OAK Skew). Only the $16$-Mask Lattice determined the formal decision (requiring one-sided $95\%$ upper bounds below $-0.025$ with a $10^{-12}$ guard and Holm $p \le 0.05$, plus five grouped adverse checks and four individual full-contamination $\phi_{\mathrm{cont}} = 1$ vetoes against Cold-Start OAK at adverse tolerance $+0.025$). We also evaluated truncated cosine (DCT8) and empirical principal-component (FPCA8) bases in a standalone single-task experiment without an archive outside the materiality gate. All outcome quantities in Study~1 (exact recovery, pooled log-variance RMSE, and Gaussian $95\%$ VaR regret) remain strictly separated from Studies~2 and~3.
+
+\item \emph{Study 2. Sampling, simulator law, and stopping rule.}
+Pre-outcome structural graph preprocessing covered all $540$ \textsc{MMLIB100} v2.1 templates and partitioned them into $30$ development classes ($150$ templates, $8$ DAG components) and $78$ reserved confirmation classes ($390$ templates, $25$ DAG components) with zero structural overlap; the $390$ reserved templates were neither uploaded to the evaluation cluster nor evaluated for outcomes. Each template's candidate pool contains $2{,}048$ feasible schedules, with its $64$ shortest nominal schedules forming the decision menu and its minimum nominal makespan normalizing all CVaR outcomes. Decisions specify activity modes executed by a single-threaded event-driven parallel schedule generation scheme in C99: at each event, release simultaneous completions, scan ready jobs in descending order of nominal remaining path length (breaking ties by increasing job ID), start each resource-feasible job, and advance to the earliest completion. Given nominal duration $d_i$ and renewable resource share $w_i = u_i/(u_i + v_i)$ (where $u_i, v_i$ are the two renewable requests divided by their respective capacities, with $w_i = 1/2$ if both vanish), we impose the synthetic correlated shock law
+\[
+\begin{aligned}
+G_i &= 0.11 Z_0 + 0.18\bigl[w_i Z_1 + (1 - w_i) Z_2\bigr] + 0.12 \epsilon_i,\\
+D_i &= d_i \exp\!\left\{\zeta(2 w_i - 1) + G_i - \tfrac{1}{2}\Var(G_i)\right\}(1 + 1.5 w_i J_{\mathrm{shock}}),
+\end{aligned}
+\]
+where independent standard normals $Z_0, Z_1, Z_2$ and independent $\mathrm{Bernoulli}(p)$ spike $J_{\mathrm{shock}}$ are shared across activities within a scenario, while $\epsilon_i \stackrel{\mathrm{iid}}{\sim} N(0,1)$ are activity-specific. Target evaluation uses $(\zeta, p) \in \{(0.0, 0.02), (0.45, 0.02), (-0.45, 0.075)\}$; each template's archive uses $12$ within-template regimes with drift $\zeta_s = 0.04(s - 6.5)$ ($s = 1,\dots,12$) and $p = 0.02$. Fitting draws independent scenarios per site, whereas menu races and finalist comparisons pair actions on common scenarios while charging every action--scenario evaluation. Out of $4{,}096$ paid calls per decision, Primary Archive Transfer allocates $12 B_s$ archive calls, $3{,}584 - 12 B_s$ fitting calls, and $512$ finalist calls; Direct SAA and Direct Adaptive Race allocate all $4{,}096$ calls on-menu; and each direct regression uses $4$ replications at $64$ menu and $832$ off-menu sites ($256$ and $3{,}328$ fitting calls) plus $512$ finalist calls. Separate calibration runs spent $1{,}612{,}800$ ridge-tuning calls, $5{,}529{,}600$ timing-calibration calls, and $614{,}400$ warmup calls outside the per-decision budget. Confirmation power planning evaluated one-sided noncentral-$t$ power at an alternative $0.010$ below each margin with a union bound across checks under the $78$-class primary plan and $25$-component dependence sensitivity (against an $80\%$ planning target), yielding zero projected joint-power lower bounds alongside $0/17$ development upper-limit passes and permanently terminating the study prior to confirmation.
+\end{enumerate}
+
+\section{Componentwise Profiling Identity and Related Results}\label{sec:ec_prior_art}
+
+\paragraph{Componentwise profiling vs.\ mixture invariance.}
+For a single source task with fixed polarity $\epsilon \in \{-1,1\}$, the full Gaussian sample-variance likelihood in the unknown task scale $\lambda > 0$ is proportional to
+\[
+\lambda^{-T}\exp\!\left(-a\epsilon b\sum_{i=1}^n v_i - \frac{a}{\lambda}\sum_{i=1}^n Y_i e^{-\epsilon b v_i}\right).
+\]
+Maximizing over $\lambda > 0$ yields $\hat{\lambda}_\epsilon = n^{-1}\sum_{i=1}^n Y_i e^{-\epsilon b v_i}$, and substituting $\hat{\lambda}_\epsilon$ back coincides with the scaled Dirichlet likelihood ratio~\eqref{eq:lr_inv} up to a common factor independent of both $(v, \epsilon)$. Thus the scale-invariant likelihood coincides with profile likelihood \emph{componentwise} at fixed polarity up to that common normalization. Under that normalization, however, a sum of profile likelihoods does not generally equal the profile of the fair polarity mixture: whenever $\hat{\lambda}_+ \neq \hat{\lambda}_-$, no single $\lambda$ simultaneously maximizes both terms, so profiling the mixture yields a strictly smaller value than averaging the two componentwise maximized likelihoods.
+
+\paragraph{Related results and scope.}
+Table~\ref{tab:ec_prior_art} maps our contributions across $15$ reference families by statistical experiment, estimand, and economic decision constraint.
+
+\begin{table}[p]
+\centering
+\caption{Related Results and Scope Across 15 Reference Families (Experiment, Estimand, and Decision Boundary)}
+\label{tab:ec_prior_art}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{0.26\linewidth}p{0.34\linewidth}p{0.36\linewidth}@{}}
+\toprule
+Reference Family & Established Object or Method & Specific Result Here and Its Boundary \\
+\midrule
+\citet{breslow1995}; \citet{lee1996}; \citet{ning2025} & Small-dispersion PQL bias under canonical links, hierarchical likelihood, and growing-cluster asymptotics. & Proposition~\ref{prop:joint_mode} fixes one variance observation per site and known latent variance $t$, proving strictly negative limiting shift $c_t < 0$ (and convergence in mean) for the noncanonical fixed-shape Gamma log link. \\
+\addlinespace[2pt]
+\citet{katsevich2023} & High-dimensional Laplace approximation error analysis and general cubic-tilt skew correction. & Proposition~\ref{prop:joint_mode} derives the explicit joint-Hessian intercept update yielding $(a+1)t^3/6 + O(t^4)$ after the site limit and proves linear bias restoration when $\kappa \neq 3$. \\
+\addlinespace[2pt]
+\citet{chow2022} & Scaled Dirichlet family, common-scaling invariance, and normalized Gamma construction on the simplex. & Theorem~\ref{thm:weak_inv} derives the exact fair-sign mixture deficit and $\sqrt{2B/3}$ scaling; Theorem~\ref{thm:fixed_signal} bounds the finite-budget cost of discarding $S_{\mathrm{tot}}$; Section~\ref{sec:ec_prior_art} isolates componentwise vs.\ mixture profiling. \\
+\addlinespace[2pt]
+\citet{wang2016wsc}; \citet{goos2001} & Smoothed variance estimation/allocation in stochastic kriging and optimal designs for parametric variance functions. & Theorems~\ref{thm:weak_known}--\ref{thm:weak_inv} discriminate a shared Walsh support across multi-task archives under random task polarities and quantify the exact $\sqrt{3}$ scale-elimination penalty. \\
+\addlinespace[2pt]
+\citet{binois2018}; \citet{binois2019}; \citet{sun2011} & Likelihood-based replicated heteroscedastic GP inference (\citeyear{binois2018}); sequential lookahead choice between new sites and replicates (\citeyear{binois2019}); bounded inner replication for nested conditional-expectation variance (\citeyear{sun2011}). & Theorems~\ref{thm:weak_inv} and~\ref{thm:fixed_signal} prove noncommuting limit orders on a common pair-affinity objective; Remark~\ref{rem:aliasing} and Corollary~\ref{cor:cond_design} delimit fixed-column and conditional-design reversals. \\
+\addlinespace[2pt]
+\citet{lanteri2023}; \citet{li2018} & Local-power discrimination designs for detecting heteroscedasticity and composite Chernoff indices for separate parametric families. & Both competing hypotheses carry active variance supports; Theorem~\ref{thm:fixed_signal} explicitly controls the fair polarity mixture and scale elimination with uniform finite-budget bounds. \\
+\addlinespace[2pt]
+\citet{hong2021}; \citet{hong2019} & Fixed-precision/fixed-budget ranking and selection and the offline-simulation-online-application (OSOA) framework. & Proposition~\ref{prop:breakeven} prices reusable archives against competitive direct selection as opportunity cost and distinguishes advance from delayed menu timing. \\
+\addlinespace[2pt]
+\citet{hu2025}; \citet{liu2022}; \citet{keslin2025} & GP-based OCBA, unified offline--online simulation, and ranking and contextual selection (R\&CS) from offline designs. & Proposition~\ref{prop:breakeven} fixes the admissible direct class; Theorem~\ref{thm:crossover} bounds $d^\star_{\mathcal{Q}}(C)$ across both menu-confined and unrestricted cube probing under no cross-deployment target sharing. \\
+\addlinespace[2pt]
+\citet{goh2013} & Robust satisficing for project cost control and crashing under partial duration information and tail-risk criteria. & Our economic comparison prices buying historical simulation information for a future menu under a specified loss and direct competitor class. \\
+\addlinespace[2pt]
+\citet{bertsimas2006order,bertsimas2006persist} & Tight moment bounds on expected order statistics and marginal-moment persistence models in discrete optimization. & Proposition~\ref{prop:decision_boundary}(b) constructs two explicit worlds with identical oracle moments and opposite $95\%$-CVaR optima, pricing missing tail information via minimax regret ($0.097023$). \\
+\addlinespace[2pt]
+\citet{peng2026} & Deep prediction and evolutionary search for risk-aware makespan-CVaR project scheduling. & Study~2 establishes an empirical negative boundary on \textsc{MMLIB100} where fast C99 direct racing beats paid archive transfer; allocation theory alone gives no scheduling guarantee. \\
+\addlinespace[2pt]
+\citet{khayyer2026} & Stochastic kriging for global CVaR estimation via extreme value tail estimates and estimation variance. & Proposition~\ref{prop:decision_boundary} proves that action means and variances alone need not identify the action with the lowest CVaR. \\
+\addlinespace[2pt]
+\citet{troop2022} & Fixed-budget CVaR best-arm identification using extreme value estimates with automated threshold selection. & Proposition~\ref{prop:breakeven} separates advance from delayed menu access, governing how many calls direct CVaR selection can spend relative to an upfront archive. \\
+\addlinespace[2pt]
+\citet{barendse2020}; \citet{he2023}; \citet{patton2019}; \citet{dimitriadis2019} & Two-step orthogonal-score expected shortfall (ES) regression and joint quantile--ES semiparametric models. & Proposition~\ref{prop:decision_boundary}(a) proves pathwise location cancellation for a single recalibrated residual multiplier; Study~2 benchmarks direct quantile and ES regression directly against paid transfer. \\
+\addlinespace[2pt]
+\citet{kaufmann2016}; \citet{nitinawarat2013}; \citet{offlinebai2023}; \citet{yang2025}; \citet{cohen2015}; \citet{rothery2020} & Sequential KL change-of-measure lower bounds (\citeyear{kaufmann2016}), controlled sensing (\citeyear{nitinawarat2013}), offline best-arm identification, active anomaly detection, and ENBS. & Theorem~\ref{thm:crossover} and Proposition~\ref{prop:full_class_sep} couple common-support recovery to a fresh target polarity and priced deployment horizon; a fixed transfer policy's gain can be negative, whereas optimal use has nonnegative gross value at equal online capacity. \\
+\bottomrule
+\end{tabular}
+\end{table}

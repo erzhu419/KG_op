@@ -1,0 +1,44 @@
+\begin{table}[t]
+\centering
+\caption{Study 3: Complete Table of All 29 Stochastic Direct Risks ($16{,}384$ Paired Outer Draws Each)}
+\label{tab:ec_study3_risks}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}rrlrrrr@{}}
+\toprule
+$L$ & Budget $C$ & Direct Control Policy & Errors & Simulator Calls & Point Estimate & Simultaneous 95\% CI \\
+\midrule
+8 & 800 & Balanced-Likelihood Menu & 1 & 13,107,200 & 0.000061 & [0.000000, 0.014736] \\
+8 & 800 & Adaptive-Likelihood Menu & 0 & 13,107,200 & 0.000000 & [0.000000, 0.014675] \\
+8 & 800 & Two-Stage Menu Race & 1 & 13,107,200 & 0.000061 & [0.000000, 0.014736] \\
+8 & 224 & Balanced-Likelihood Menu & 844 & 3,670,016 & 0.051514 & [0.036839, 0.066189] \\
+8 & 224 & Adaptive-Likelihood Menu & 107 & 3,670,016 & 0.006531 & [0.000000, 0.021206] \\
+8 & 224 & Two-Stage Menu Race & 844 & 3,670,016 & 0.051514 & [0.036839, 0.066189] \\
+8 & 32 & Balanced-Likelihood Menu & 5,700 & 524,288 & 0.347900 & [0.333226, 0.362575] \\
+8 & 32 & Adaptive-Likelihood Menu & 4,628 & 524,288 & 0.282471 & [0.267796, 0.297146] \\
+8 & 32 & Two-Stage Menu Race & 5,700 & 524,288 & 0.347900 & [0.333226, 0.362575] \\
+32 & 800 & Balanced-Likelihood Menu & 2,661 & 13,107,200 & 0.162415 & [0.147740, 0.177089] \\
+32 & 800 & Adaptive-Likelihood Menu & 75 & 13,107,200 & 0.004578 & [0.000000, 0.019253] \\
+32 & 800 & Two-Stage Menu Race & 880 & 13,107,200 & 0.053711 & [0.039036, 0.068386] \\
+32 & 224 & Balanced-Likelihood Menu & 6,511 & 3,670,016 & 0.397400 & [0.382725, 0.412075] \\
+32 & 224 & Adaptive-Likelihood Menu & 2,573 & 3,670,016 & 0.157043 & [0.142369, 0.171718] \\
+32 & 224 & Two-Stage Menu Race & 4,854 & 3,670,016 & 0.296265 & [0.281590, 0.310940] \\
+32 & 32 & Balanced-Likelihood Menu & 8,014 & 524,288 & 0.489136 & [0.474461, 0.503811] \\
+32 & 32 & Adaptive-Likelihood Menu & 7,219 & 524,288 & 0.440613 & [0.425938, 0.455288] \\
+32 & 32 & Two-Stage Menu Race & 7,621 & 524,288 & 0.465149 & [0.450474, 0.479824] \\
+128 & 800 & Balanced-Likelihood Menu & 7,653 & 13,107,200 & 0.467102 & [0.452427, 0.481777] \\
+128 & 800 & Adaptive-Likelihood Menu & 3,009 & 13,107,200 & 0.183655 & [0.168980, 0.198330] \\
+128 & 800 & Two-Stage Menu Race & 6,592 & 13,107,200 & 0.402344 & [0.387669, 0.417019] \\
+128 & 224 & Balanced-Likelihood Menu & 8,144 & 3,670,016 & 0.497070 & [0.482395, 0.511745] \\
+128 & 224 & Adaptive-Likelihood Menu & 6,652 & 3,670,016 & 0.406006 & [0.391331, 0.420681] \\
+128 & 224 & Two-Stage Menu Race & 7,700 & 3,670,016 & 0.469971 & [0.455296, 0.484646] \\
+128 & 32 & Balanced-Likelihood Menu & 8,216 & 524,288 & 0.501465 & [0.486790, 0.516140] \\
+128 & 32 & Adaptive-Likelihood Menu & 8,055 & 524,288 & 0.491638 & [0.476963, 0.506313] \\
+128 & 32 & Two-Stage Menu Race & 8,147 & 524,288 & 0.497253 & [0.482579, 0.511928] \\
+128 & 224 & IID Hypercube MAP & 686 & 3,670,016 & 0.041870 & [0.027195, 0.056545] \\
+128 & 224 & Sign-Balanced Hypercube & 632 & 3,670,016 & 0.038574 & [0.023899, 0.053249] \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Total charged calls across all 29 stochastic risks equal $163{,}053{,}568$ with zero failed draws. Simultaneous two-sided Hoeffding half-width is $0.014674$ ($\alpha=0.05$), clipped to $[0,1]$ and outward-rounded to six decimals (lower bound down, upper bound up).\end{minipage}
+\end{table}

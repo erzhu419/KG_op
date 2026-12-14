@@ -1,0 +1,22 @@
+\begin{table}[t]
+\centering
+\caption{Exact Rational Finite-Depth Moment Scores $\mathcal{S}$ in Lemma~\ref{lem:nongaussian} over $r \in \{2,4,8,16,32\}$}
+\label{tab:lemma4_rational}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lcrrrrrc@{}}
+\toprule
+Replicate Law ($\kappa$) & Budget $B$ & $r=2$ & $r=4$ & $r=8$ & $r=16$ & $r=32$ & Exact Winner \\
+\midrule
+Gaussian ($\kappa=3$) & 64 & 0.222014 & 0.449150 & \textbf{0.486539} & 0.343323 & 0.146933 & 8 \\
+ & 128 & 0.237064 & 0.507380 & \textbf{0.622349} & 0.574393 & 0.383068 & 8 \\
+ & 256 & 0.243828 & 0.535489 & 0.693714 & \textbf{0.719614} & 0.621295 & 16 \\
+\midrule
+Standardized Laplace ($\kappa=6$) & 64 & 0.423182 & \textbf{0.545414} & 0.446451 & 0.251660 & 0.112581 & 4 \\
+ & 128 & 0.475310 & 0.678191 & \textbf{0.678920} & 0.543417 & 0.319008 & 8 \\
+ & 256 & 0.495392 & 0.734646 & \textbf{0.796534} & 0.749790 & 0.602228 & 8 \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Scores evaluate Equation~\eqref{eq:lemma4_score} deterministically via exact rational degree-8 bivariate moment convolution for the true column. For Laplace at $B=128$, the exact rational scores are $1{,}613{,}742{,}975 / 2{,}379{,}481{,}984 \approx 0.678191$ at $r=4$ and $1{,}642{,}412{,}625 / 2{,}419{,}153{,}808 \approx 0.678920$ at $r=8$.\end{minipage}
+\end{table}

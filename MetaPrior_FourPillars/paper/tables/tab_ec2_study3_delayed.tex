@@ -1,0 +1,24 @@
+\begin{table}[t]
+\centering
+\caption{Study 3: Selected Delayed-Access Per-Use Gains $G$ and Payback Horizons at $H=4$, $p_{\mathrm{off}} A_{\mathrm{off}} = \Delta$ ($C = B_t = 32$; Subset of 240-Row Delayed Grid)}
+\label{tab:ec_study3_delayed}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}rrrcccccc@{}}
+\toprule
+$M$ & $L$ & $\rho$ & Analyt.\ $G/\Delta$ & Analyt.\ Payback & Named $G/\Delta$ & Named Payback & Net Val.\ (An.) & Net Val.\ (Nm.) \\
+\midrule
+48 & 2 & 1 & [-0.0663, 0.0000] & $[\infty, \infty]$ & [0.0000, 0.0000] & $[\infty, \infty]$ & [-1.2650, -1.0000] & [-1.0000, -1.0000] \\
+48 & 8 & 0.9 & [-0.0988, 0.2928] & $[4, \infty]$ & [0.1690, 0.1984] & $[6, 6]$ & [-1.3952, 0.1712] & [-0.3240, -0.2065] \\
+48 & 32 & 0.9 & [-0.1070, 0.3660] & $[3, \infty]$ & [0.3190, 0.3484] & $[3, 4]$ & [-1.4277, 0.4640] & [0.2761, 0.3935] \\
+48 & 128 & 0.5 & [0.0913, 0.2135] & $[5, 11]$ & [0.1972, 0.2135] & $[5, 6]$ & [-0.6346, -0.1460] & [-0.2111, -0.1460] \\
+48 & 128 & 0.75 & [0.1981, 0.3203] & $[4, 6]$ & [0.3039, 0.3203] & $[4, 4]$ & [-0.2076, 0.2810] & [0.2158, 0.2810] \\
+48 & 128 & 0.9 & [0.2621, 0.3843] & $[3, 4]$ & [0.3680, 0.3843] & $[3, 3]$ & [0.0485, 0.5372] & [0.4720, 0.5372] \\
+48 & 128 & 1 & [0.3048, 0.4270] & $[3, 4]$ & [0.4107, 0.4270] & $[3, 3]$ & [0.2193, 0.7079] & [0.6428, 0.7079] \\
+12 & 128 & 0.9 & [0.2618, 0.3843] & $[3, 4]$ & [0.3677, 0.3843] & $[3, 3]$ & [0.0474, 0.5372] & [0.4709, 0.5372] \\
+12 & 128 & 1 & [0.3045, 0.4270] & $[3, 4]$ & [0.4103, 0.4270] & $[3, 3]$ & [0.2180, 0.7079] & [0.6415, 0.7079] \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Nine selected $H=4$ rows from the full 240-row delayed-access ledger (40 $(M, L, \rho)$ combinations $\times$ 6 horizons). Offline capacity expires before independent balanced partition and action-label reveal, capping direct selection at $C = B_t = 32$. Strict payback equals $1 + \lfloor p_{\mathrm{off}} A_{\mathrm{off}} / G \rfloor$ when $G > 0$ (and is impossible, denoted $\infty$, whenever $G \le 0$) at $p_{\mathrm{off}} A_{\mathrm{off}} = \Delta$. All displayed brackets are outward-rounded to four decimals. At $L=2$, exact zero archive information value yields $G \le 0$ and $[\infty,\infty]$ payback across all $\rho$ and $H$.\end{minipage}
+\end{table}

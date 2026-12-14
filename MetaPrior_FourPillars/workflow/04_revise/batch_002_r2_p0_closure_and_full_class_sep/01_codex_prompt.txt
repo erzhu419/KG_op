@@ -1,0 +1,49 @@
+You are the READ-ONLY Scientific Truth, Mathematical Rigor, Numerical Precision, Citation, and Governance Auditor (Track B) for Round 2 of Paper 4 (`MetaPrior_FourPillars`, targeting *Operations Research*, Simulation Area, Regular Manuscript).
+
+CRITICAL ROLE BOUNDARY:
+- You are strictly READ-ONLY. Do NOT edit any files.
+- Focus on factual, mathematical, statistical, numerical, citation, governance, and reproducibility truth (NOT stylistic prose preferences).
+
+Working directory: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`
+
+Please perform a comprehensive Round 2 verification covering ALL 7 MANDATORY CHECKS:
+
+1. **Frozen-Science & Anonymity Boundary Check**:
+   - Run `git diff fceb0cc16f372409a094aada56deffe818d939b8 -- MetaPrior_FourPillars/src MetaPrior_FourPillars/scripts MetaPrior_FourPillars/tests MetaPrior_FourPillars/data MetaPrior_FourPillars/docs/theory_proofs_v1.md MetaPrior_FourPillars/docs/study3_preregistration.md` (from repo root) and verify it is 100% EMPTY.
+   - Verify ZERO double-blind anonymity leaks (author names, affiliations, emails, usernames, `/home/`, `C:\Users`) across ALL `.tex`, `.bib`, and `paper/scripts/generate_figures_and_tables.py`.
+   - Verify `paper/PAPER_ACCEPTANCE_CONTRACT.md` & `docs/Paper4_R8_Ruling.md` hard boundaries (`P0-W1..P0-W5`: Study 1/2/3 metrics strictly separated; 78 MMLIB100 confirmation classes unopened; Study 3 primary menu vs sensitivity cube & post-study separation cleanly distinguished; Study 2 non-positive/zero-power stopping framed accurately; auxiliary analytical utility limitations disclosed).
+
+2. **Closure Audit of All 3 Round-1 P0 Blockers**:
+   - **P0-01 (Study 1 Scale-Regime Conflation & VaR/RMSE Distinction)**: Inspect `paper/sections/07_studies1_and_2.tex`, `paper/tables/tab3_study1_scale.tex`, `paper/scripts/generate_figures_and_tables.py`, and raw ledger `workflow/03_diagnosis/batch_005_phase05_confirmation_results/phase05_results/phase05_summary.json`. Verify every single number in Table 3 (`Unit-Scale Ref.`, `Assumed \lambda_s=1`, `Invariant`), Figure 4(a), and Section 7.1 prose (`exp05a`, `exp05b` multi-pair VaR regret `0.5651` vs `0.8975`, `exp05c` lattice, `exp05d` `FPCA8_Skew` / `DCT8_Skew` RMSEs) matches `phase05_summary.json` to full precision.
+   - **P0-02 (L=2 Advance-Access Opportunity Cost vs Equal-Capacity Equivalence)**: Inspect `paper/sections/03_acquisition_economics.tex` (Theorem 3(c) & Fig 1), `paper/sections/06_study3_acquisition_interior.tex` (Section 6.3 item 2), and verify `C_H >= 32 + floor(3072/256) = 44`, `F_{21,21}(e^{-0.8}) = 0.036863`, `e - F_{21,21}(e^{-0.8}) = 0.029386 > 0.02`, and that all 50 finite-horizon L=2 cells have direct advantage while the 10 sunk H=infty cells remain tied.
+   - **P0-03 (Study 2 Estimand & Statistical Disclosure)**: Inspect `paper/sections/07_studies1_and_2.tex` (Section 7.2), `paper/tables/tab4_study2_dev_gate.tex`, `paper/tables/tab_ec3_study2_17checks.tex`, `paper/sections/09_electronic_companion.tex` (EC.5), and raw ledger `workflow/03_diagnosis/batch_010_phase07_mmlib_fast_gate/results/dev_gate_summary.json` (or `src/metaprior_mmlib/dev_gate.py`). Verify every single Study 2 equation (`\delta_{\mathrm{ord}}`, `\delta_{\mathrm{cons}}`, pool denominator `3,584`, `B_s = 128 -> B_t = 2,048`, `B_s = 256 -> B_t = 512`, within-template 12-task archive, 30 classes / 150 templates / 8 components), every table row (including row 6 label `Depth Schedule (8,16,16)`), and every numerical claim match the frozen ledger and code.
+
+3. **Full Mathematical & Numerical Verification of New Proposition 4 (`prop:full_class_sep`)**:
+   - Inspect `paper/sections/06_study3_acquisition_interior.tex` (Proposition 4 statement & Section 6.2) AND `paper/sections/09_electronic_companion.tex` (EC.2 Proof of Proposition 4).
+   - Independently verify IN PYTHON every step of the proof:
+     - Step 1: Adaptive KL change-of-measure inequality (Kaufmann et al. 2016 Lemma 1), `k_KL(0.4) = (e^{0.8} - 1 - 0.8)/2`, joint convexity of `kl(p || q)`, exact inversion at `C = 224` (`d*_menu(224) >= 0.33089997 > 0.330899`) and non-inverted check `kl(1/128 || 0.34) = 0.37500904 > 0.37234831`.
+     - Step 2: Paley-224 Hadamard matrix over F_223: verify column balance, orthogonality, all 8,128 column pairs have exact `(56,56,56,56)` counts, sign convention of `T_j = sum_r Z_{r,j} Y_r^2` under BOTH `\sigma = +1` and `\sigma = -1` relative to Eq. (grouped_menu) and Eq. (target_obs), independence of `U_j` and `D_j`, exact Gamma-difference survival sum formula `S_{2m}(\theta)`, evaluation at `\theta = 52` (`1 - S_112(52)`, `S_56(52)`, `f = F_{56,56}(e^{-0.8})`), and `d*_cube(224) <= 0.05959401 < 0.059595`.
+     - Step 3: Parts (a)–(c): delayed `C=32` (`d*_menu(32) >= 0.46183408`, payback `[3,3]`), exact binary-entropy Fano at `C=80` (`d*_cube(80) >= 0.11488360` beating both `M=48,H=256` and `M=12,H=64` at `\rho=0.9`), and full-inheritance brackets (`C_11 = 1149 -> d*_menu >= 0.06973877`, `C_193 = 95 -> d*_cube >= 0.06767035`, ruling out `H <= 64` for cube, tightening `[2,156]/[27,220]` to `[2,11]/[65,193]`).
+     - Also check the zero-mean sensitivity remark in Section 6.2 (`F_{16,16}(e^{-0.8}) = 0.059943`, `r_A(0.9) = 0.10326`) and the Theorem 5 numerical table in Section 3.4 (`K_T A_0^n` and `M=12`/`M=48` upper bounds across `r_s in {2,4,8,16,32,64,128}`).
+
+4. **Check All Other Round 2 Mathematical Additions**:
+   - Section 4.1 Remark 1 (`4 | n` & subspace rank constraint), single-task `2^{-n}` vs `2^{1-n}` agreement remark, Corollary 1 tail-event proof in EC.1.
+   - Section 5.2 `\kappa = 9/5, r = 6 -> aV = 1/2` counterexample.
+   - Section 6 & EC.5 Study 3 posterior-scoring formulas (`\ell_{m,\pm}`, `q_m`, greedy sign-balance, `C >= 2L` analytical upper bound) against `src/metaprior_study3/controls.py` and `src/metaprior_study3/summary.py`.
+
+5. **Outward Rounding & Ledger Audit of All Regenerated Tables**:
+   - Verify EVERY table in `paper/tables/` (`tab1` through `tab5` and `tab_ec1` through `tab_ec3`) against frozen JSON ledgers: zero inward-rounded interval endpoints, zero stale numbers, exact row alignment in Table 5 (`Study 3 -> Study 1 -> Study 2`).
+
+6. **Citation & Bibliography Verification (All 38 Entries)**:
+   - Verify `paper/references.bib`, compiled `paper/main.bbl`, and all `\cite*` keys in `paper/*.tex` and `paper/sections/*.tex`: confirm 0 missing/orphan citations, verify newly added `kaufmann2016` and `nitinawarat2013` metadata/DOI/pages/citation contexts, and verify Table EC.4 cites and matches all 15 reference families accurately.
+
+7. **Compiled LaTeX & OR Format Audit**:
+   - Check `paper/main.log`, `paper/main.aux`, `paper/main.pdf` page counts (Main body <= 30 pp excluding References/EC, EC <= Main body, Abstract <= 200 words, 0 undefined refs/cites, 0 BibTeX warnings, 0 overfull hboxes > 5pt, sequential Proposition/Theorem numbering with zero hardcoded mismatches).
+
+Output a structured Markdown verification report ending with an explicit machine-readable summary block:
+```
+P0_COUNT: <int>
+P1_COUNT: <int>
+VERDICT: <PASS | FAIL>
+```
+List every P0 and P1 finding (if any) with exact file, line, expected vs actual value, and minimal fix.

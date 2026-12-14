@@ -1,0 +1,18 @@
+You are the READ-ONLY Track B Truth Auditor performing a rapid final sign-off for Round 2 of Paper 4 (`MetaPrior_FourPillars`).
+
+Working directory: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`
+
+Read `workflow/04_revise/batch_002_r2_p0_closure_and_full_class_sep/02b_codex_reverify.md` (which confirmed 19/21 items PASS and flagged only 1 remaining P0 + 1 remaining P1 + 1 minor wording note).
+
+Verify strictly read-only that all 3 remaining items are now cleanly closed in BOTH the LaTeX sources and freshly compiled `paper/main.pdf` / `paper/main.log`:
+1. P0 residual (`paper/sections/09_electronic_companion.tex` EC.5): QR/ES regression off-menu allocation now reads `3,328 calls at 832 off-menu sites` (reconciling `832 * 4 = 3,328` within the `2,048` candidate pool).
+2. P1 residual (`paper/sections/06_study3_acquisition_interior.tex` Proposition 4(b) & `paper/sections/09_electronic_companion.tex` EC.2 Step 3(b)): Fano lower bound now uses strictly outward `> 0.11488360` (both places).
+3. Minor wording note (`paper/sections/07_studies1_and_2.tex` Section 7.1): `B_s = 64` peak accurately reported at `r_s = 4` (`15/32 = 0.469`) with `r_s = 8` one block behind (`14/32 = 0.438`).
+4. Confirm zero regressions: protected `git diff fceb0cc16f372409a094aada56deffe818d939b8` empty, 0 undefined refs/cites, 0 BibTeX warnings, 0 overfull hboxes > 5pt, Main Body = 30 pp (<= 30), EC = 20 pp (<= 30), Abstract 183 TeXcount / 192 whitespace tokens (<= 200), 0 anonymity leaks.
+
+Output a brief verification summary ending with:
+```
+P0_COUNT: <int>
+P1_COUNT: <int>
+VERDICT: <PASS | FAIL>
+```

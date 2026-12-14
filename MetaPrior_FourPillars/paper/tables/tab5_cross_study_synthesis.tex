@@ -1,0 +1,21 @@
+\begin{table}[t]
+\centering
+\caption{Cross-Study Synthesis: Models, Distinct Outcome Scales, Budgets, and Decisions}
+\label{tab:cross_study}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.09\linewidth}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.20\linewidth}>{\raggedright\arraybackslash}p{0.20\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}@{}}
+\toprule
+Study & Probability Model & Outcome Metric \& Units\newline(Never Pooled Across Rows) & Budget \& Stopping Rule & Main Finding \\
+\midrule
+\textbf{Study 3}\newline Acquisition\newline Interior & Theorem~\ref{thm:crossover} Walsh-pair model ($K=D=128$, $d=256$, $b=0.4$), fresh fair $\sigma$, $L \in \{2,8,32,128\}$ & Gap-normalized $95\%$-CVaR regret ($R/\Delta$, $\Delta \approx 0.830597$) & Single run, $16{,}384$ draws/risk ($29$ risks); sim.\ Hoeffding $\pm 0.014674$, $0.02$ margin & Primary menu gain ($\ge 0.282385$) flips to cube loss ($\ge 0.055697$); Prop.~\ref{prop:full_class_sep} proves full-class separation across optimal direct \& archive rules \\
+\addlinespace[2pt]
+\textbf{Study 1}\newline Synthetic\newline Validation & Heteroscedastic Walsh/OAK benchmarks, Gaussian replicates, variable scales, fair \& biased signs & Exact MAP recovery, pooled log-variance RMSE, Gaussian $95\%$ VaR regret & 32 confirmation blocks ($106$ cells); 21-contrast Holm selection rule & At $B_s=128, r_s=8$: invariant \& unit-scale ref.\ recover $32/32$ vs.\ $6/32$ for assumed $\lambda_s=1$; simpler global transfer selected \\
+\addlinespace[2pt]
+\textbf{Study 2}\newline \textsc{MMLIB100}\newline Scheduling & 150 dev MRCPSP templates ($30$ classes, $8$ components; $390$ reserved excluded from outcome eval.), synthetic shocks & Normalized $95\%$-CVaR makespan (ratio to pool min.\ nominal makespan) & $4{,}096$ paid calls and $14.879\,\mathrm{s}$ timed cap; 17 Student criteria & \textbf{Stop before confirmation}: $0/17$ passed; direct racing ($2.124$) and nominal ($2.165$) beat transfer ($2.201$) \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\begin{minipage}{0.96\linewidth}\scriptsize\emph{Notes.} Rows follow presentation order (Studies~3, 1, and~2). Each study measures a distinct outcome scale and unit; metrics are never pooled across studies.\end{minipage}
+\end{table}

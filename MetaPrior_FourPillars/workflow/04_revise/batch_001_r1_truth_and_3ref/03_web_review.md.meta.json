@@ -1,0 +1,103 @@
+{
+  "job_id": "ced446552fce4228",
+  "kind": "read_last",
+  "site": "chatgpt",
+  "tab_id": 1622396412,
+  "thread_url": "https://chatgpt.com/c/6b1f5f98-34cc-83e8-b17e-e349deefa4e4",
+  "client_id": "prof-mx01rcqe-o3jy3ctc",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": null,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "MetaPrior-FourPillars-blind-paper-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622396412,
+    "client_id": "prof-mx01rcqe-o3jy3ctc",
+    "thread_url": "https://chatgpt.com/c/6b1f5f98-34cc-83e8-b17e-e349deefa4e4",
+    "open_new_tab": false
+  },
+  "delivery_mode": "read_last",
+  "attachment_paths": [],
+  "downloaded_attachments": [
+    {
+      "name": "Paper4_R1_Editorial_Review.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/04_revise/batch_001_r1_truth_and_3ref/attachments/Paper4_R1_Editorial_Review.md",
+      "size_bytes": 276144,
+      "sha256": "d2aeed232d284536e8a63c8eef24874d04138c52054391f21c504127a6be36b8",
+      "mime": "text/markdown"
+    },
+    {
+      "name": "Paper4_R1_Line_Edits.tsv",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/04_revise/batch_001_r1_truth_and_3ref/attachments/Paper4_R1_Line_Edits.tsv",
+      "size_bytes": 206005,
+      "sha256": "a2a54fd3837c2fd8cd5aef6e4afc928a2fe6d3437e2fe14ac4a3c262577a9e00",
+      "mime": "text/tab-separated-values"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars/workflow/04_revise/batch_001_r1_truth_and_3ref/03_web_review.md",
+  "response_chars": 19697,
+  "response_sha256": "29d45f900c54137e7ba08da6b4e15350dd158657ad1799d46590863cfa5ae70a",
+  "duration_sec": 8.0,
+  "captured_at": "2026-12-14T11:41:38+0800",
+  "turns_count": 1,
+  "assistant_turns_count": 1,
+  "scroll_debug": {
+    "scrollerTag": "div",
+    "scrollHeight": 9114,
+    "scrollTop": 8322.6669921875,
+    "clickedBtn": false
+  },
+  "reloaded": true,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/a329246f-e4cc-41ec-9625-23e66d6e2898",
+      "attempts": [
+        "tab(include):ok:276144B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/08a33e68-53f3-4963-adda-ba4527b0031c",
+      "attempts": [
+        "tab(include):ok:206005B"
+      ]
+    }
+  ]
+}
