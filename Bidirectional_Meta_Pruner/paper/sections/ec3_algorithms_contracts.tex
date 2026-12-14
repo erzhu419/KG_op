@@ -1,0 +1,66 @@
+\section{Formulation, Algorithms, Certification Auditing, and Cost Accounting}\label{ec:algorithms}
+
+\subsection{Public Fixed-Charge Multicommodity Network Design Formulation}
+
+For each directed graph $G = (V, E)$ with commodities $k \in \mathcal{D}$ (origin $o_k$, destination $d_k$, demand $q_k > 0$, outsourcing penalty $M_k > 0$) and arc parameters $(c_e^{\mathrm{fix}}, u_e, c_e^k)$, every instance solves
+\begin{align}
+\min_{y, x, v} \quad & \sum_{e \in E} c_e^{\mathrm{fix}} y_e + \sum_{k \in \mathcal{D}}\sum_{e \in E} c_e^k x_e^k + \sum_{k \in \mathcal{D}} M_k v_k \label{eq:fcmcnf_obj}\\
+\text{s.t.} \quad & \sum_{e \in \delta^+(i)} x_e^k - \sum_{e \in \delta^-(i)} x_e^k = b_i^k (q_k - v_k), && \forall i \in V,\; k \in \mathcal{D}, \label{eq:fcmcnf_flow}\\
+& \sum_{k \in \mathcal{D}} x_e^k \le u_e y_e, && \forall e \in E, \label{eq:fcmcnf_cap}\\
+& x_e^k \le q_k y_e, && \forall e \in E,\; k \in \mathcal{D}, \label{eq:fcmcnf_force}\\
+& y_e \in \{0, 1\},\quad x_e^k \ge 0,\quad 0 \le v_k \le q_k, && \forall e \in E,\; k \in \mathcal{D}, \label{eq:fcmcnf_dom}
+\end{align}
+where $b_{o_k}^k = 1$, $b_{d_k}^k = -1$, and $b_i^k = 0$ otherwise. Because $x_e^k = 0$ and $v_k = q_k$ satisfy~\eqref{eq:fcmcnf_flow}--\eqref{eq:fcmcnf_dom} for \emph{any} binary vector $y \in \{0,1\}^{|E|}$, every consistent binary fixing mask yields a nonempty, bounded restricted subproblem.
+
+\subsection{Calibration Probing and Online Verified-Delivery Algorithms}
+
+Algorithm~\ref{alg:ec_cal} summarizes the calibration acquisition procedures (\texttt{Screened-Whole}, \texttt{DeferDF}, and \texttt{UB-CRC-Probed}), and Algorithm~\ref{alg:ec_online} summarizes the online verified first-delivery execution loop shared across HiGHS and PySCIPOpt~6.2.1.
+
+\begin{algorithm}[tbp]
+\caption{Calibration Acquisition (\texttt{Screened-Whole}, \texttt{DeferDF}, and \texttt{UB-CRC-Probed})}\label{alg:ec_cal}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Frozen nested domains $\{R_m\}_{m=0}^F$, $n$ calibration brackets $\{[L_i, U_{\mathrm{ref},i}]\}_{i=1}^n$, contract $\cK \in \{\mathrm{Binary}(\delta), \mathrm{UB\text{-}CRC}(\alpha, M_{\mathrm{sev}})\}$.
+\If{$\cK = \mathrm{Binary}(\delta)$}
+  \State Set $h \gets \lfloor(n+1)\delta\rfloor$, $k \gets n+1-h$. Map each verified $1\%$ witness ($100 U_{\mathrm{ref},i} \le 101 L_i$) to its minimal containing index $u_i \in \{0,\dots,F\}$ with $[l_i, u_i] = [0, u_i]$. Pin invalid references to $[F, F]$. Under \texttt{Screened-Whole} (and \texttt{Grid}), also pin valid wide brackets ($100 U_{\mathrm{ref},i} > 101 L_i$) to $[F, F]$ and short-circuit to $\hat{m} = F$ if $h = 0$ or $n_{\mathrm{pinned}} \ge h$; under unscreened \texttt{Whole}, \texttt{Partial}, and \texttt{DeferDF}, initialize valid wide brackets to $[0, F]$ (and return $F$ if $h = 0$).
+  \State Run the registered acquisition schedule under a $1.0$\,s cap per probe (midpoint $m = \lfloor(l_i + u_i - 1)/2\rfloor$; hit $100 U \le 101 L_i \Rightarrow u_i \gets m$, miss $\Rightarrow l_i \gets m+1$; any verified probe with $U < L_i$ voids the schedule and returns $F$):
+  \Statex \hspace{1.4em} -- \texttt{Screened-Whole} / \texttt{Whole}: while $l_{(k)} < u_{(k)}$, complete eligible row $i$ (descending initial $u_i$, archive-order ties) before advancing.
+  \Statex \hspace{1.4em} -- \texttt{Partial}: while $l_{(k)} < u_{(k)}$, select eligible row $i$ straddling $u_{(k)}$ by least depth, largest $u_i$, then archive index.
+  \Statex \hspace{1.4em} -- \texttt{DeferDF}: Phase~1 descends each unpinned full-width row ($u_i = F$) until first hit or exhaustion, exiting Phase~1 once $h - v$ unpinned rows exhaust ($l_{(k)} = u_{(k)} = F$, where $v$ is the pre-existing invalid-reference pin count) or $u_{(k)} < F$; Phase~2 sorts \emph{all} remaining unresolved intervals ($l_i < u_i$) once descending in $u_i$ (archive ties) and resumes them depth-first, checking $l_{(k)} = u_{(k)}$ after every probe in both phases.
+  \State \Return $\hat{m} = u_{(k)}$.
+\Else \Comment{\texttt{UB-CRC} expected clipped-loss contract}
+  \State Set $A_{\mathrm{bud}} \gets (n+1)\alpha - 1$. If $A_{\mathrm{bud}} < 0$, return $\hat{m}_{\mathrm{CRC}} = F$. Initialize $\tilde{\ell}_i(m) \gets 1$ for $m < F$ and $0$ at $F$; for every \emph{valid} reference witness at containing index $j$ (including wide brackets), update $\tilde{\ell}_i(m) \gets \min\{\tilde{\ell}_i(m),\, \min\{1, [U_{\mathrm{ref},i} - 1.01 L_i]_+/(M_{\mathrm{sev}} L_i)\}\}$ for all $m \ge j$. Set $\hat{m}_{\mathrm{CRC}} \gets \min\{m : \sum_{i=1}^n \tilde{\ell}_i(m) \le A_{\mathrm{bud}}\}$ (default $F$).
+  \State Under \texttt{UB-CRC-Probed}, execute at most $3$ one-second probes: while $\hat{m}_{\mathrm{CRC}} > 0$, budget remains, and at least one valid untried row--column pair with positive $\tilde{\ell}_i(m_0-1)$ exists at column $m_0 - 1$ ($\hat{m}_{\mathrm{CRC}} = m_0$), select the pair with largest positive loss (archive-order ties). If a verified probe satisfies $U < L_i$, void the schedule and return $\hat{m}_{\mathrm{CRC}} = F$ (retaining evidence and charges); otherwise register \emph{every} verified consistent in-budget best incumbent (including binary misses), update $\tilde{\ell}_i(m)$ for $m \ge m_0 - 1$ by pointwise minimum, and recompute $\hat{m}_{\mathrm{CRC}}$.
+  \State \Return $\hat{m}_{\mathrm{CRC}}$.
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[tbp]
+\caption{Online Verified First-Delivery Execution (Exact Rational Auditing)}\label{alg:ec_online}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Instance $C$, arm protocol $\omega_0$ (mask $R_{\hat{m}}(C)$, warm start, optional CS threshold $\hat{\kappa}$), online wall-clock cap $T = 30$\,s.
+\State Start wall clock $t$ \emph{before} retrieval, feature computation, predictor inference, LP completion (warm start), and MILP model construction (all charged within $T$). If LP completion yields a verified warm-start incumbent before the native solve, record and evaluate that pre-dual event (\texttt{warm\_start\_lp}) through the same predicate loop below.
+\State Launch single-threaded MILP solver on $R_{\hat{m}}(C)$ with preterminal incumbent/bound callbacks.
+\For{each warm-start, callback, or terminal event observed at wall clock $t_{\mathrm{ev}} \le T$}
+  \State If a new primal column vector $(y, x, v)$ is present, copy it and independently audit finiteness, mask consistency, nonnegativity, integrality, flow balance, aggregate capacity, and strong forcing to $10^{-6}$ tolerance (if nonzero tolerable residuals exist, apply conservative breadth-first path repair and add fixed cost to the larger of nonnegative raw and repaired variable costs before upward-rounded binary64 evaluation $U_{\mathrm{ver}}$), updating $U \gets \min(U, U_{\mathrm{ver}})$; bound-only events update only the running dual $L \gets \max(L, L_{\mathrm{event}})$ without fabricating a new primal (using full-domain dual or initial full-LP bound when the realized mask fixes zero binary variables, and native restricted dual $L_R$ when at least one variable is fixed).
+  \State Evaluate exact-rational deterministic certification first ($0 < L \le U$ with $100 U \le 102 L$ when zero binary variables are fixed, or $101 U \le 102 L_R$ when at least one binary variable is fixed) and, if \texttt{CS-Warm} is active, run its recurrent gap predictor $\hat{g}$ (triggering statistical stopping only when deterministic certification fails, $\hat{\kappa} > 0$, $0 \le \hat{g} < \hat{\kappa}$, $0 < L \le U$, and zero variables are fixed).
+  \State Read the final decision wall clock $t_{\mathrm{dec}}$ \emph{after} primal verification, exact predicate evaluation, and any \texttt{CS-Warm} prediction. If $t_{\mathrm{ev}} \le t_{\mathrm{dec}} \le T$ and either predicate holds (giving deterministic certification priority over statistical stopping), record verified first-delivery receipt with timestamp $t_{\mathrm{issue}} = t_{\mathrm{dec}}$, interrupt solver, and \Return receipt.
+\EndFor
+\State \Return unissued receipt (\texttt{UNCERTIFIED}, graded $Y = T = 30$\,s).
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Exact Rational Contracts, Equal-Timestamp Aggregation, and Deployment Ledger}
+
+All contract constants in the ten-family confirmation campaign are encoded as exact rationals ($r_{\mathrm{cut}} = 1/100$, $r_{\mathrm{target}} = 2/100$, $d = 102/101$, $\delta = \alpha = 1/20$, $M_{\mathrm{sev}} = 1/10$, gap tolerance $= 0$) to prevent binary64 parameter drift; numerical validity of solver-supplied dual bounds ($L \le z^\star$, $L_R \le z_R^\star$) remains a solver assumption \citep[for rigorous safe LP/MIP dual bounding, see][]{neumaier2004}. By contrast, the earlier eight-block motivating study (EC Section~\ref{ec:prior_studies}) separately applied a one-ULP inversion clamp, direct floating-point gap comparisons, and explicit grouping of equal-timestamp solver events before predicate testing. In the ten-family confirmation backend, each recorded callback or terminal event updates cumulative best bounds, rechecks the deadline $t \le 30.0$\,s after audit and prediction, and evaluates the first-certificate predicate immediately (solver return margin never extends the $30.0$\,s deadline). Certification scope is determined strictly by the realized per-instance fixing mask: whenever zero binary variables are fixed on instance $C$ (whether at $\hat{m} = F$ as on \texttt{R08} HiGHS \texttt{Screened-Whole}, which issued $29$ global certificates and $3$ unissued timeouts, or below $F$ as on \texttt{PDH}, where \texttt{Grid} and \texttt{UB-CRC-Grid} at cutoff~$14$ issued $32$ global certificates each and \texttt{UB-CRC-Probed} at cutoff~$13$ issued $2$ global and $30$ restricted certificates), the global predicate $100 U \le 102 L$ applies.
+
+\paragraph{\texttt{CS-Warm} Calibration Path Score and Stage-1 Selector Gates.}
+Our \texttt{CS-Warm} comparator adapts \citet{clarke2026}'s architecture (two 200-unit LSTM layers plus two 200-unit feedforward hidden layers) to a 128-unit LSTM layer (80 epochs, quarter-second training buckets, 4/12/20-tick trailing windows) calibrated on 59 independent 30\,s full-domain EB warm runs with statistical interruption disabled. On each calibration trace, the scorer validates the \emph{entire} logged full-domain trajectory against the reference bracket $[L_{\mathrm{ref}}, U_{\mathrm{ref}}]$ and freezes the running minimum eligible prediction $\hat{g}(t)$ (over verified positive-dual ticks) at the first tick satisfying \emph{either} $100 U \le 102 L_{\mathrm{ref}}$ \emph{or} $100 U \le 102 L_{\mathrm{best}}$ with a valid ordered bracket (assigning $0$ to invalid or unresolved traces, and $+\infty$ to a proven-safe prefix with no eligible prediction). Potential calibration scores are computed with statistical interruption disabled. Setting $\hat{\kappa}$ to the third smallest score among 59 ($\hat{\kappa} = 0$ disables stopping), testing deterministic global certification first, and triggering statistical stopping strictly when $0 \le \hat{g}(t) < \hat{\kappa}$ ensures that under conditional exchangeability of these potential paths given $\cH_{\mathrm{trn}}$ (including reference evidence and clocks) and agreement up to stopping, unsafe statistical issuance implies a test score strictly below the third calibration order statistic, bounding its joint probability by $3/60 = 0.05$.
+
+For each scenario $(\cK, N, \mathrm{ownership})$ on graph $g$, the per-policy deployment ledger~\eqref{eq:net_saving} decomposes total policy setup across three frozen pre-stage checkpoints (before training, before calibration, and before probing) plus deployment model loading into four strictly additive components:
+\[
+\mathrm{Setup}_g \;=\; F_{\mathrm{trn},g} + F_{\mathrm{calref},g} + F_{\mathrm{probe},g} + F_{\mathrm{load},g},
+\]
+where owned archives exempt only duplicate archive acquisition. At the before-calibration gate, the selector chooses $O = \arg\min_{a \in \{\texttt{Cold}, \texttt{Retrieval}\}} \hat{S}_a$ (ties to \texttt{Cold}), requires LP-gap proxy $> 0.02$ and predicted fixing $\ge 0.15$, credits estimated probe net saving $\hat{g}_{\mathrm{probe}} - \hat{C}_{\mathrm{probe}}/N$ only when strictly above $0.25$\,s/job, and purchases calibration iff $(\hat{S}_O - \hat{S}_{\mathrm{Grid}}) + \mathrm{credit}_{\mathrm{probe}} - \hat{P}_{\mathrm{unowned}}/N > 0.25$\,s/job (excluding sunk training fees). At the before-probing gate, binary pin count $\ge h$ reverts to $O$ while retaining all incurred training and calibration charges; otherwise probing is purchased iff $\hat{g}_{\mathrm{probe}} - \hat{C}_{\mathrm{probe}}/N > 0.25$\,s/job. Incremental trial cost is $D_g = F_{\mathrm{trn},g} - B_{O,g}$ and incremental downstream cost is $A_g = F_{\mathrm{calref},g} + F_{\mathrm{probe},g} + F_{\mathrm{load},g}$.

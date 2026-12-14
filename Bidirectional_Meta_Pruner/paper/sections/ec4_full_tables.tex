@@ -1,0 +1,126 @@
+\section{Complete Multi-Topology, Scenario, Prefix, and Cross-Solver Tables}\label{ec:full_tables}
+
+Every numerical table in this section is generated deterministically from the sealed full-precision summary archive with zero manual transcription.
+
+\begin{table}[tbp]
+\TABLE{Ten Public-Topology-Derived FC-MCNF Families, Preregistered Strata, Dimensions, and Training LP-Gap Proxies.\label{tab:ec_topologies}}{%
+\footnotesize
+\setlength{\tabcolsep}{5.2pt}
+\begin{tabular}{@{}lllrrrrr@{}}
+\toprule
+Graph & Library & Prereg.\ Stratum & Nodes & Arcs & Comm. & LP-Gap Proxy & SCIP Slice \\
+\midrule
+\input{tables_gen/ec3_topologies_rows}
+\end{tabular}}{Note: Directed families adapted from SHA-256 pinned \texttt{Canad} \citep{crainic2001} (native economics with perturbations), \texttt{SNDlib~1.0} \citep{orlowski2010} (bidirected, rescaled single-module, $\le 36$ OD pairs), and \texttt{SiouxFalls} \citep{siouxfalls} (simulated OD pairs, hop-scaled capacities); base seeds $0$ and $1{,}000$ are excluded. LP-Gap Proxy denotes mean $(U_{\mathrm{ref}} - z_{\mathrm{LP}})/U_{\mathrm{ref}}$ on valid training records.}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{All 24 Preregistered Economic Scenarios (2 Contracts $\times$ 4 Horizons $\times$ 3 Archive Ownerships).\label{tab:ec_scenarios24}}{%
+\footnotesize
+\setlength{\tabcolsep}{5.5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Contract & Horizon $N$ & Ownership & Mean Saving (s/job) & Worst Loss (s/job) & Switched & Positive \\
+\midrule
+\input{tables_gen/ec4_scenarios24_rows}
+\end{tabular}}{Note: All 24 ten-graph portfolio means are strictly negative ($-32.7849$ to $-1.4294$\,s/job). Across all 240 graph-scenario cells, only the 8 cells on \texttt{France} under \texttt{Train+Cal} switch arms (4 net positive), incremental calibration reference purchases equal zero everywhere, and lenient ambiguity grading leaves all 240 economic differences unchanged.}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{Complete HiGHS Service Scores ($Y$, s/job) and Delivery Grades (GOOD/AMBIGUOUS/UNCERTIFIED) Across All 80 Graph-Arm Cells ($n_{\mathrm{target}} = 32$ per Cell, 0 BAD Everywhere).\label{tab:ec_highs80}}{%
+\begin{minipage}{\textwidth}\centering
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+\multicolumn{9}{@{}l}{\textit{Panel A: Primary Graded Service Score $Y$ (s/job, $30$\,s Cap on Non-GOOD)}} \\
+\midrule
+Graph & Cold & Retr. & Warm-Full & CS-Warm & Grid & Scr-Whole & UB-Grid & UB-Prob \\
+\midrule
+\input{tables_gen/ec5a_highs_scores_rows}
+\end{tabular}
+
+\vspace{5pt}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\multicolumn{9}{@{}l}{\textit{Panel B: Delivery Grade Counts (GOOD / AMBIGUOUS / UNCERTIFIED; 0 BAD Across All 2,560 Evaluations)}} \\
+\midrule
+Graph & Cold & Retr. & Warm-Full & CS-Warm & Grid & Scr-Whole & UB-Grid & UB-Prob \\
+\midrule
+\input{tables_gen/ec5b_highs_grades_rows}
+\end{tabular}
+
+\vspace{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multicolumn{5}{@{}l}{\textit{Panel C: Separate \texttt{UB-CRC} Clipped Loss Scoreboard ($\alpha = 0.05$, $M_{\mathrm{sev}} = 0.10$; First / Term.)}} \\
+\midrule
+Graph & \texttt{UB-CRC-Grid} First & \texttt{UB-CRC-Grid} Term. & \texttt{UB-CRC-Probed} First & \texttt{UB-CRC-Probed} Term. \\
+\midrule
+\input{tables_gen/ec5c_ubcrc_loss_rows}
+\end{tabular}
+\end{minipage}}{Note: \texttt{UB-Grid} and \texttt{UB-Prob} operate under the separate expected clipped delivery-loss contract (Panel~C reports outward-rounded four-decimal containment brackets for first-delivery and terminal clipped loss; unissued solves have zero first-delivery loss and terminal loss evaluated from the verified terminal vector). Across all 2,560 HiGHS evaluations (and 512 SCIP evaluations in Table~\ref{tab:ec_scip16}), missing terminal vectors, solver failures, and rejected warm hints all equal zero ($0/3{,}072$), unclipped first-delivery severity has lower endpoint $0.00000$ everywhere (finite upper endpoint $\le 0.01573$ on \texttt{R08} Binary/full arms and $\le 0.00415$ on HiGHS \texttt{UB-CRC}; undefined upper endpoints occur solely on 3 invalid \texttt{Geant} references across 8 HiGHS + 4 SCIP arms and 1 ambiguous \texttt{R07} reference across 5 HiGHS arms), and unclipped terminal severity has non-zero lower endpoint only on \texttt{R08} (mean $\le 0.00076$, max finite upper $\le 0.04550$) and \texttt{Sioux} timeouts (mean $0.00228$--$0.00338$, max finite upper $\le 0.15998$). On \texttt{Sioux}, all eight arms time out on all 32 targets ($Y = 30.000$\,s). On \texttt{Geant}, three invalid target references contribute 24 ambiguous claims across the eight HiGHS arms (plus 12 across the four SCIP arms).}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{Complete PySCIPOpt 6.2.1 Cross-Solver Results and Paired DiD Across All 16 Graph-Arm Cells ($n_{\mathrm{target}} = 32$ per Cell, 0 BAD Everywhere).\label{tab:ec_scip16}}{%
+\footnotesize
+\setlength{\tabcolsep}{4.6pt}
+\begin{tabular}{@{}llcrrrr@{}}
+\toprule
+Graph & Arm & G / A / U / OT & Return (s) & Primary $Y$ (s) & Lenient $Y$ (s) & SCIP$-$HiGHS DiD \\
+\midrule
+\input{tables_gen/ec6_scip16_rows}
+\end{tabular}}{Note: Negative DiD favors the named arm relative to \texttt{Cold} more strongly on PySCIPOpt~6.2.1 than on HiGHS. Four-graph mean DiD is $0.0000$ (\texttt{Cold}), $-0.0906$ (\texttt{Retrieval}), $-0.0476$ (\texttt{Screened-Whole}), and $-0.4996$\,s/job (\texttt{UB-CRC-Grid}). Under its separate expected-loss contract, SCIP \texttt{UB-CRC-Grid} records four-graph mean outward-rounded first-delivery clipped loss within $[0.0000, 0.0236]$ (raw $0.023529$; non-zero only on \texttt{Geant} $[0.0000, 0.0938]$ and \texttt{R08} $[0.0000, 0.0004]$) and terminal loss within $[0.0000, 0.0242]$ (raw $0.024110$; \texttt{Geant} $[0.0000, 0.0938]$, \texttt{R08} $[0.0000, 0.0027]$), with unclipped first-delivery severity lower endpoint $0.00000$ everywhere (max finite upper $\le 0.00752$ across SCIP arms).}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{Preregistered 32-Row Offline \texttt{Grid} Prefix Diagnostics and Ten-Graph Training Estimates and Prediction Errors.\label{tab:ec_prefix32}}{%
+\begin{minipage}{\textwidth}\centering
+\scriptsize
+\setlength{\tabcolsep}{4.4pt}
+\begin{tabular}{@{}rrcccc@{}}
+\toprule
+\multicolumn{6}{@{}l}{\textit{Panel A: 32-Row Prefix Diagnostics (Pinned / Fallback / Cutoff Index; $15 =$ Full Domain)}} \\
+\midrule
+Prefix $n$ & Rank $k$ & \texttt{R05} & \texttt{France} & \texttt{Geant} & \texttt{R08} \\
+\midrule
+\input{tables_gen/ec7a_prefix32_rows}
+\end{tabular}
+
+\vspace{5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\multicolumn{7}{@{}l}{\textit{Panel B: Training-Set Estimates and Out-of-Sample Service Prediction Errors (Actual $-$ Est., s/job)}} \\
+\midrule
+Graph & Est.\ Cal Ref (s) & OOF Sim (s) & OOF Out (s) & OOF Fix \% & Err.\ Cold & Err.\ Scr-Whole \\
+\midrule
+\input{tables_gen/ec7b_training_rows}
+\end{tabular}
+\end{minipage}}{Note: Panel~A prefixes are evaluated offline on fixed calibration records without re-selection or re-timing, directly exhibiting \texttt{France}'s sawtooth jumps at tooth edges $n = 79$ and $n = 99$ and \texttt{R08}'s pinning across all observed prefixes.}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{Conformal Early Stopping (\texttt{CS-Warm}) Calibration Thresholds and Paired Savings vs.\ \texttt{Warm-Full} Across All Ten Graphs.\label{tab:ec_cswarm}}{%
+\footnotesize
+\setlength{\tabcolsep}{5.2pt}
+\begin{tabular}{@{}lrcrrrr@{}}
+\toprule
+Graph & Threshold $\hat{\kappa}$ & Rank & Stat.\ Certs & \texttt{Warm-Full} $Y$ (s) & \texttt{CS-Warm} $Y$ (s) & Paired Saving (s/job) \\
+\midrule
+\input{tables_gen/ec8_cswarm_rows}
+\end{tabular}}{Note: Zero statistical early-stopping certificates ($0/320$ targets) and zero missing \texttt{CS-Warm} calibration predictions ($0/590$ calibration runs, counting traces with at least one recorded eligible prediction rather than a complete-path validity check) were recorded across all ten graphs; only \texttt{PDH} shows a slight positive paired saving ($+0.0467$\,s/job), while the ten-graph mean is $-0.0988$\,s/job.}
+\end{table}
+
+\begin{table}[tbp]
+\TABLE{Ten-Graph Calibration Query Counts and Wall-Clock Concentration Across Probe Orders.\label{tab:probe_orders}}{%
+\footnotesize
+\setlength{\tabcolsep}{6.0pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Acquisition Order & Total Calls & 10-Graph Wall (s) & \texttt{R08} + \texttt{Sioux} (s) & Other 8 Graphs (s) \\
+\midrule
+\input{tables_gen/tab5_probe_rows}
+\end{tabular}}{Note: All four binary probe orders recover identical final cutoffs on all 10 graphs. Wall clock sums probing and scheduling time; \texttt{UB-CRC-Probed} operates under the separate expected-loss contract.}
+\end{table}
+\FloatBarrier

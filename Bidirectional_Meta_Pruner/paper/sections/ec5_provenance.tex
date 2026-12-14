@@ -1,0 +1,39 @@
+\section{Forensic Uncertified Inventory, Physical Compute Ledger, and Reproducibility Boundaries}\label{ec:provenance}
+
+\subsection{Complete Forensic Inventory of All 37 Non-Overtime Uncertified Evaluations}
+
+Across all 3,072 target evaluations (2,560 HiGHS + 512 PySCIPOpt~6.2.1), exactly $337 - 300 = 37$ uncertified outcomes returned strictly within the $30.0$\,s wall-clock cap (34 HiGHS, 3 PySCIPOpt~6.2.1, spanning 14 distinct backend--graph--target pairs). Table~\ref{tab:ec_ulp_forensics} summarizes the read-only forensic inspection of their archived solver receipts (with zero solver re-execution). Every one of the 37 cases terminated with status \texttt{Optimal} in $\le 0.366$\,s, zero integrality error, zero raw outsourcing (6 of 37 invoked conservative flow repair; post-repair outsourcing is not separately logged in the compact forensic extract), independently verified primal feasibility (residual $\le 4.01\times 10^{-11}$), and terminal clipped delivery-loss bracket $[0, 0]$ (zero excess beyond the $2\%$ tolerance). Every one recorded a terminal restricted pair violating the frozen zero-tolerance ordering check ($L_R > U_{\mathrm{ver}}$ by $1$--$18$ IEEE-754 ULPs, $1.46\times 10^{-11}$ to $5.9605\times 10^{-8} \le 5.97\times 10^{-8}$). All primary scores remain strictly untouched under the preregistered contract.
+
+\begin{table}[tbp]
+\TABLE{Forensic Audit of All 37 Non-Overtime \texttt{UNCERTIFIED} Evaluations Across Both Solver Backends.\label{tab:ec_ulp_forensics}}{%
+\footnotesize
+\setlength{\tabcolsep}{4.6pt}
+\begin{tabular}{@{}lllrlrrr@{}}
+\toprule
+Backend & Graph & Arm & Count & Status & Max Ret.\ (s) & ULP Range & $\max(L - U_{\mathrm{ver}})$ \\
+\midrule
+\input{tables_gen/ec9_ulp_forensics_rows}
+\end{tabular}}{Note: Every one of the 37 evaluations occurred on a restricted-domain arm (\texttt{Grid}, \texttt{Screened-Whole}, \texttt{UB-CRC-Grid}, or \texttt{UB-CRC-Probed}), achieved exact terminal clipped delivery-loss bracket $[0, 0]$, and triggered strict zero-tolerance rejection ($L > U_{\mathrm{ver}}$).}
+\end{table}
+
+\subsection{Physical Research Compute Ledger and Execution Provenance}
+
+Table~\ref{tab:ec_physical_ledger} reports the complete physical research compute ledger, strictly separated from the per-policy deployment ledger~\eqref{eq:net_saving}. Total cumulative consumption was $86{,}324 / 100{,}800$ core-seconds ($23.9789 / 28.0$ core-hours, $85.64\%$ utilization, $14{,}476$ core-seconds surplus), with zero billing residual across all stages. The frozen parent carry ($38{,}739$ core-seconds) retains the initial training stage ($15{,}618$), eight completed single-graph fits ($6{,}085$), and the full two-worker cap ($17{,}036$) of the single failed parent fit shard (exit code $137$ after $8{,}503.0$\,s, exact cause unverified, covering both the completed ninth \texttt{R08} fit and lost \texttt{Sioux} work) verbatim. Prior to target execution, the pre-target sample-size gate evaluated Stage-2 seal telemetry ($62{,}873$ core-seconds spent, $681.33$\,s per paired round, $100{,}305$ core-second projection cap across 16/16/1 worker ceilings): $n_{\mathrm{target}} = 48$ projected $102{,}717.80$\,s $> 100{,}305$\,s, whereas $n_{\mathrm{target}} = 32$ projected $89{,}636.20$\,s $\le 100{,}305$\,s, locking $n_{\mathrm{target}} = 32$ before any target solve.
+
+\begin{table}[tbp]
+\TABLE{Physical Research Compute Ledger Across Frozen Parent Carry and All Six Confirmation Stages.\label{tab:ec_physical_ledger}}{%
+\footnotesize
+\setlength{\tabcolsep}{5.2pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Campaign Stage & Stage Core-s & Cumulative Core-s & Billing Residual \\
+\midrule
+\input{tables_gen/ec10_physical_ledger_rows}
+\end{tabular}}{Note: Pre-target sample-size gate locked $n_{\mathrm{target}} = 32$ prior to target execution; all six recovery and confirmation stages completed cleanly with zero failed or retried shards.}
+\end{table}
+
+\paragraph{Execution Provenance and Runtime Verification.}
+Across all six recovery and confirmation stages, scheduler logs confirmed $18$ single shard launches, $33$ pre-release prerequisite wait cycles ($33 + 18 = 51$ total dispatch increments across all six stages; $17$ launches and $33$ waits in Stages~2--6), and zero scientific retries. Because prerequisite waits incremented scheduler attempt counters above~$1$, Stages~2--6 were finalized via the release-completion interface after log verification confirmed single-launch execution, and full physical ledger replay confirmed zero billing residual while preserving original counters verbatim. Two transient synchronization interruptions during staging and Stage-2 release resumed cleanly without duplicate compute. Stage~4 enforced PySCIPOpt~6.2.1 across all four shards, and the four retained per-graph runtime witnesses correspond to the primary execution shard.
+
+\paragraph{Offline Reproducibility Boundaries.}
+The anonymous replication package verifies SHA-256 manifest digests, all 240 graph-scenario cells across 24 economic scenarios, all 3,072 individual target delivery grades and service scores, all 5,725 available exact rational loss entries and all 6,144 floating first- and terminal-loss brackets (41 unresolved first-delivery and 41 unresolved terminal severity upper endpoints occur on the invalid/ambiguous \texttt{Geant} and \texttt{R07} references), all four zero diagnostic counters, all 16 paired solver DiDs, all 32 prefix diagnostics, all 37 forensic ULP-inversion receipts (including exact return timestamps used for the partial-rescue subset checks, exact IEEE-754 ULP distance, exact dual-minus-primal gap, zero raw outsourcing, repair count, and unique target keys), direct reconciliation against all six physical compute stage seals, all theoretical counterexamples in Section~\ref{sec:theory} and EC Section~\ref{ec:counterexamples}, and deterministic regeneration of all 17 confirmation-cohort LaTeX row fragments (populating the 12 confirmation-cohort numerical tables among the 16 numbered Main and EC tables) and 4 vector PDF figures from the sealed summary archives (excluding host-path transfer vouchers, host-identifying recovery manifests, and commit identifiers to preserve double-anonymous review). It does \emph{not} re-execute the original cluster HiGHS/SCIP solver campaigns, retrain predictors, replay raw per-event solver callbacks, re-run the archived prior eight-block study, or reconstruct unarchived per-instance return timestamps outside the 37-case forensic extract, raw continuous flow vectors, conformal early-stopping calibration arrays, raw probe trajectories, or cluster-side scheduler logs beyond the sealed summaries.

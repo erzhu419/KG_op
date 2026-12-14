@@ -1,0 +1,144 @@
+\section{Empirical Results and Mechanism Decomposition}\label{sec:results}
+
+We preserve the three preregistered difficulty strata throughout; the failure/success mechanisms below (\emph{trial-cost dominance}, \emph{fast-but-uncertified tight-LP cliff}, and \emph{conditional amortizable consolidation}) are post-hoc interpretive groupings rather than revised strata.
+
+\subsection{Primary Endpoint and Post-Hoc Economic Decompositions}\label{sec:res_primary}
+
+Table~\ref{tab:primary_endpoint} reports the complete ten-graph primary comparison under the binary marginal contract, $N = 200$, and training-owned archives. The frozen ex-ante selector decisively fails the preregistered $+0.25$\,s/job practical threshold: the ten-graph equal-weighted net saving is $\bar{\Delta} = -7.8684$\,s/job, with $0/10$ graphs positive, $0/10$ leave-one-out means positive (ranging from $-8.5931$ to $-4.4425$\,s/job), and a worst single-graph loss of $38.7010$\,s/job on \texttt{Sioux}. In post-hoc influence diagnostics, dropping \texttt{Sioux} leaves a nine-graph mean of $-4.4425$\,s/job, and dropping both hard graphs (\texttt{R08} and \texttt{Sioux}) still leaves an eight-graph mean of $-2.1606$\,s/job.
+
+\begin{table}[tb]
+\TABLE{Ten-Graph Primary Comparison (Binary Marginal Contract, $N = 200$, Training-Owned Archives) and Ex-Post Attainability Bounds.\label{tab:primary_endpoint}}{%
+\footnotesize
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabular}{@{}lllrrrrr@{}}
+\toprule
+Graph & Stratum & Common Arm & $\bar{Y}_g^O$ (s/job) & $D_g/200$ (s/job) & $\Delta_g$ (s/job) & LOO Mean & Ex-Post Bound \\
+\midrule
+\input{tables_gen/tab2_primary_rows}
+\end{tabular}}{Note: In the primary scenario both the paid outside rule and the frozen selector deploy the identical arm on all ten graphs ($7$ \texttt{Cold}, $3$ \texttt{Retrieval}), so $\bar{Y}_g^O - \bar{Y}_g^\pi = 0$ and $A_g = 0$; hence $\Delta_g = -D_g / 200$. Ex-post attainability bound $\bar{Y}_g^O - D_g / 200$ is a post-hoc descriptive diagnostic assuming instantaneous, free, $100\%$ \texttt{GOOD} downstream service while keeping observed trial costs $D_g$.}
+\end{table}
+
+On every family in the primary scenario, the frozen selector abstains before calibration and deploys the exact same service arm as the paid outside rule ($7$ \texttt{Cold}, $3$ \texttt{Retrieval} on \texttt{France}, \texttt{Geant}, and \texttt{Polska}). Because both rules share identical paired online service realizations ($\bar{Y}_g^O - \bar{Y}_g^\pi = 0$) and zero incremental downstream fees ($A_g = 0$), each family's loss equals its amortized incremental trial cost $-D_g / 200$ ($D_g$ spans $269.26$\,s on \texttt{Abilene} to $7{,}740.20$\,s on \texttt{Sioux}, averaging $1{,}573.68$\,s). Across all 24 preregistered repriced scenarios ($2$ contracts $\times 4$ horizons $\times 3$ ownerships; EC Table~\ref{tab:ec_scenarios24}), every ten-family mean is negative ($-32.7849$ to $-1.4294$\,s/job; zero-asset and training-owned differences coincide because both rules share unowned training archive costs). Among all 240 cells, only the 8 cells on \texttt{France} under training-and-calibration ownership switch arms (4 net positive), incremental calibration reference purchases equal zero everywhere, and lenient ambiguity grading leaves all 240 economic differences unchanged.
+
+To anchor absolute costs under the $30$\,s graded contract, Figure~\ref{fig:primary_voi}(b) contrasts three ten-family total-cost averages: zero-setup fixed \texttt{Cold} averages $5.5714$\,s/job, the paid outside rule averages $8.6112$\,s/job, and the full selector averages $16.4796$\,s/job (mean ex-post fixed-arm regret $11.0512$\,s/job relative to an infeasible per-graph oracle). Three descriptive decompositions isolate why this primary endpoint fails and what calibration probing itself contributes:
+
+\begin{figure}[tb]
+\FIGURE{\includegraphics[width=0.76\textwidth]{figures/fig1_primary_voi_decomposition.pdf}}{Primary Endpoint Failure Decomposition and Three-Way Benchmark Ladder.\label{fig:primary_voi}}{Panel~(a) contrasts $\bar{Y}_g^O$ against $D_g/200$ ($N=200$, training-owned archives; $D_g/200 > \bar{Y}_g^O$ on 9/10 graphs). Panel~(b) compares ten-family total per-job costs across fixed \texttt{Cold}, the paid outside rule, and the full selector.}
+\end{figure}
+
+\begin{enumerate}
+\item \emph{Stage-0 validation-cost bridge ($95.8\%$ six-arm CV overhead).} Summing the full-precision out-of-fold simulation and outside trial archives (summarized to one decimal in EC Table~\ref{tab:ec_prefix32} Panel~B) gives $\sum_g (\mathrm{OOF\ Sim}_g - \mathrm{OOF\ Out}_g) = 21{,}238.48 - 6{,}163.24 = 15{,}075.24$\,s, or $7.5376$\,s/job at $N = 200$---accounting for \emph{$95.80\%$ of the $-7.8684$\,s/job primary loss}---leaving only $0.3308$\,s/job ($4.20\%$) for differential final predictor fitting. Because the frozen validation routine simulates all six arms (including both \texttt{UB-CRC} arms even when pricing the Binary trial) across every topology without an early cheap pre-screen on sub-second (\texttt{Abilene}, \texttt{R02}) or $100\%$-timeout (\texttt{Sioux}) graphs, $-7.8684$\,s/job measures the cost of this \emph{implemented} trial design rather than a lower bound on the minimum necessary cost of learning.
+
+\item \emph{Ex-post attainability ceiling and observed switching-coverage cap (Figure~\ref{fig:primary_voi}(a)).} Retaining the observed outside rule and Stage-0 trial costs $D_g$, even instantaneous, free, $100\%$ \texttt{GOOD} downstream service could gain at most $\bar{Y}^O = 5.5296$\,s/job, yielding
+\[
+\sup_{\pi'\text{ keeping } D_g} \bar{\Delta}(\pi') \;\le\; \bar{Y}^O - \frac{\bar{D}}{200} \;=\; 5.5296 - 7.8684 \;=\; -2.3388\ \text{s/job},
+\]
+negative on $9/10$ families (all except \texttt{Geant}, where paid \texttt{Retrieval} scores $2.9632 > 1.8765$\,s/job, giving $+1.0867$\,s/job in Table~\ref{tab:primary_endpoint}). Clearing $+0.25$\,s/job even with instantaneous downstream service requires cutting incremental trial cost $D$ by $32.90\%$ (equivalently $23.64\%$ of gross selector setup $10.9500$\,s/job). Writing portfolio net saving as $\rho g - \bar{S}_{\mathrm{inc}}/N$ (with $\rho g := 0$ when switching fraction $\rho = 0$), keeping observed actions fixed gives zero-cost portfolio gross savings of only $\approx 0.1455$\,s/job (Binary) and $\approx 0.1413$\,s/job (\texttt{UB-CRC}) when \texttt{France} is the sole switching family ($\rho = 1/10$; note $\rho = 1/10$ alone bounds gross saving only by $\rho T = 3.0$\,s/job).
+
+\item \emph{Direct matched fixed-arm probing value (\texttt{Screened-Whole} vs.\ \texttt{Grid}).} Because Stage-0 trial costs dominate the selector comparison, we also isolate the incremental economic value of calibration probing directly by comparing matched fixed-arm \texttt{Screened-Whole} against witness-only \texttt{Grid} (where common training, fitting, mapping, and model loading cancel). Across all ten HiGHS families, \texttt{Grid} averages $6.3188$\,s/job versus $6.3196$\,s/job for \texttt{Screened-Whole}, while \texttt{Screened-Whole} spends $28.2376$\,s in ten-graph probing wall clock, yielding a descriptive equal-weighted incremental net saving of $-0.0149$\,s/job at $N = 200$.
+\end{enumerate}
+
+\subsection{Delivery Grading, Speed-Ranking Fragility, and ULP-Inversion Forensics}\label{sec:res_reversal}
+
+Table~\ref{tab:grading_reversal}(a) reports the full delivery grading denominator across all 3,072 correlated evaluations (2,560 HiGHS and 512 PySCIPOpt~6.2.1; exact 96-cell breakdown in EC Tables~\ref{tab:ec_highs80}--\ref{tab:ec_scip16}). Overall we record 2,674 \texttt{GOOD}, 0 \texttt{BAD}, 61 \texttt{AMBIGUOUS} (36 driven by three invalid target references on \texttt{Geant}), and 337 \texttt{UNCERTIFIED} deliveries, with 300 overtime returns and 2,735 issued certificates; combining these marginals with the independent 37-case non-overtime uncertified receipt census (fixing zero late issued certificates) yields the exact overtime-vs-issuance cross-tabulation of 300 late unissued, 37 in-budget unissued, 0 late issued, and 2,735 in-budget issued evaluations. Observing zero \texttt{BAD} deliveries across shared targets does not certify zero risk (even under illustrative i.i.d.\ Bernoulli sampling, $0/32$ failures on a single cell leaves a one-sided $95\%$ upper endpoint of $1 - 0.05^{1/32} = 8.94\%$), and this cohort is distinct from our earlier eight-block study (which recorded three \texttt{BAD} deliveries on one target).
+
+\begin{table}[tb]
+\TABLE{Delivery Grading Denominators (3,072 Evaluations) and Pooled HiGHS Fixed-Arm Speed-Ranking Reversal.\label{tab:grading_reversal}}{%
+\begin{minipage}{\textwidth}\centering
+\footnotesize
+\renewcommand{\arraystretch}{0.90}
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\multicolumn{8}{@{}l}{\textit{Panel A: Full Delivery Grading Denominator Across Both Backends}} \\
+\midrule
+Backend & Evaluations & GOOD & BAD & AMBIGUOUS & UNCERTIFIED & Overtime ($>30$\,s) & Issued \\
+\midrule
+\input{tables_gen/tab3a_grading_rows}
+\end{tabular}
+
+\vspace{6pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\multicolumn{4}{@{}l}{\textit{Panel B: Pooled HiGHS Fixed-Arm Speed-Ranking Reversal and Descriptive Fragility ($m = 320$ Targets)}} \\
+\midrule
+Metric & \texttt{Screened-Whole} & \texttt{Cold} & Difference (\texttt{SW} $-$ \texttt{Cold}) \\
+\midrule
+\input{tables_gen/tab3b_reversal_rows}
+\end{tabular}
+\end{minipage}}{Note: Panel~A totals span 320 paired HiGHS targets (128 reused on SCIP). Panel~B compares fixed arms across all 320 HiGHS targets (distinct from the primary selector's same-arm comparison); conditional issued times span different issued subsets. The final Panel~B row is a strictly descriptive fragility calculation assuming all 10 HiGHS \texttt{Screened-Whole} terminal ULP-inversion receipts certified as \texttt{GOOD} at their recorded return times (all frozen primary scores remain untouched).}
+\end{table}
+
+Panel~B of Table~\ref{tab:grading_reversal} and Figure~\ref{fig:speed_reversal}(a) expose a sharp operational paradox: \emph{speed-ranking reversal under certification penalties}. Across all 320 HiGHS targets, \texttt{Screened-Whole} outperforms \texttt{Cold} on both conditional issued time ($1.9710$ vs.\ $2.2200$\,s) and all-instance return time ($4.9788$ vs.\ $5.2621$\,s), yet loses on primary graded score $Y$ by $+0.7482$\,s/job ($6.3196$ vs.\ $5.5714$\,s) and on the lenient ambiguity-as-GOOD score ($5.9126$ vs.\ $5.2584$\,s). Writing $\bar{Y} = \frac{1}{m}\sum_{i\in\mathrm{GOOD}} t_i + 30(1 - n_{\mathrm{GOOD}}/m)$ decomposes the reversal exactly: 11 fewer \texttt{GOOD} deliveries ($269$ vs.\ $280$) add $+1.03125$\,s of penalty, outweighing the $-0.2831$\,s reduction in \texttt{GOOD} delivery times.
+
+\begin{figure}[tb]
+\FIGURE{\includegraphics[width=0.76\textwidth]{figures/fig2_speed_reversal_and_ulp_forensics.pdf}}{Pooled HiGHS Speed-Ranking Reversal and Forensics of All 37 Non-Overtime Uncertified Evaluations.\label{fig:speed_reversal}}{Panel~(a) contrasts raw timing against graded scores ($m = 320$ HiGHS targets). Panel~(b) summarizes all 37 non-overtime \texttt{UNCERTIFIED} evaluations (14 distinct backend--graph--target pairs): all terminated \texttt{Optimal} in $\le 0.366$\,s with zero clipped loss while violating $L_R \le U_{\mathrm{ver}}$ by 1--18 ULPs.}
+\end{figure}
+
+What caused those extra non-GOOD penalties on fast, tight-LP families? On \texttt{Abilene}, \texttt{Screened-Whole} returns in $0.0438$\,s with zero timeouts yet incurs $7/32$ \texttt{UNCERTIFIED} penalties contributing $7 \times 30 / 32 = 6.5625$\,s ($99.48\%$ of its $6.5968$\,s score). Because full outsourcing renders every consistent binary mask feasible in our FC-MCNF formulation, restricted-subproblem infeasibility is impossible. Read-only forensic inspection of all 448 archived cluster target receipts reveals a single numerical rejection pattern across \emph{all 37 non-overtime uncertified evaluations} ($337 - 300 = 37$ cases across 14 distinct backend--graph--target pairs: 34 HiGHS, including 28 correlated evaluations across 4 arms on \texttt{Abilene}, and 3 SCIP; Figure~\ref{fig:speed_reversal}(b) and EC Table~\ref{tab:ec_ulp_forensics}):
+\begin{itemize}
+\item \emph{All 37/37 terminated \texttt{Optimal} in $\le 0.366$\,s with zero terminal clipped delivery loss.} Every case passed terminal primal verification with zero integrality error, zero raw outsourcing (6 of 37 invoked conservative flow repair), primal residual $\le 4.01\times 10^{-11}$, and terminal clipped delivery-loss bracket $[0, 0]$ (zero excess beyond the $2\%$ target tolerance).
+\item \emph{All 37/37 recorded terminal pairs violating the zero-tolerance ordering check ($L_R \le U_{\mathrm{ver}}$) by 1--18 ULPs.} On these restricted solves (\texttt{Abilene} $7\times 4$ arms at 1--2 ULP, $\le 2.92\times 10^{-11}$; \texttt{Polska} 2 cases at 1--2 ULP; \texttt{PDH} 1 case at 8 ULP, $5.9605\times 10^{-8} \le 5.97\times 10^{-8}$; HiGHS \texttt{Geant} $1\times 3$ arms at 18 ULP, $1.31\times 10^{-10}$; SCIP \texttt{Geant} 3 cases at 2--6 ULP, $\le 4.37\times 10^{-11}$), the solver's native restricted dual bound exceeded the independently recomputed primal upper bound by a few IEEE-754 ULPs, triggering zero-tolerance rejection (recall that online execution evaluates cumulative running best bounds event by event, so terminal pairs identify the rejection mechanism without proving counterfactual trajectories under altered numerical rules). By contrast, zero of the 37 inspected non-overtime uncertified receipts occurred on full-domain arms (\texttt{Cold}, \texttt{Warm-Full}) or unfixed-mask solves (notably on \texttt{PDH}, where realized masks left all binary variables unfixed on 66 evaluations below $F = 15$: $32/32$ on \texttt{Grid} and \texttt{UB-CRC-Grid} at cutoff~$14$, and $2/32$ on \texttt{UB-CRC-Probed} at cutoff~$13$).
+\end{itemize}
+These 10 HiGHS ULP inversions on \texttt{Screened-Whole} (\texttt{Abilene} 7, \texttt{Polska} 2, \texttt{PDH} 1, plus 1 \texttt{AMBIGUOUS} on \texttt{R07}) account for $10/11$ of its extra non-GOOD penalties over \texttt{Cold}, illustrating the terminal-noncertification penalty mechanism of Theorem~\ref{thm:voi_bound}(iv-c) (noting that \texttt{Screened-Whole} and \texttt{Cold} also differ in warm-start protocol, whereas Theorem~\ref{thm:voi_bound} fixes $\omega_0$): under discrete $30$\,s penalties on $n_{\mathrm{target}} = 32$ ($0.9375$\,s per event), a single uncertified solve defeats any baseline scoring below $0.9375$\,s. Two descriptive fragility checks quantify how sensitive the pooled ranking is (preserving every frozen score untouched): holding execution and grades fixed, the score gap $D(P) \approx -0.2831 + 11 P / 320$ flips sign at penalty $P^* \approx 8.24$\,s; separately, if $k$ of the 10 HiGHS \texttt{Screened-Whole} ULP inversions hypothetically certified as \texttt{GOOD} at their recorded return times ($\sum t_i = 0.4691$\,s), rescuing any $k \le 7$ leaves \texttt{Cold} ahead ($+0.0929$ to $+0.0930$\,s across all $\binom{10}{7}$ subsets), any $k = 8$ flips the ranking ($-0.0007$ to $-0.0006$\,s across all $\binom{10}{8}$ subsets), and all $k = 10$ yields $5.3835$ vs.\ $5.5714$\,s ($-0.1879$\,s/job; Table~\ref{tab:grading_reversal} Panel~B). Production certified-optimization pipelines therefore require rigorous safe dual bounding \citep{neumaier2004} rather than ad-hoc one-ULP clamping, which does not establish mathematical dual validity.
+
+Three additional boundary diagnostics stand out cleanly in EC Tables~\ref{tab:ec_highs80}, \ref{tab:ec_scip16}, and~\ref{tab:ec_cswarm}:
+\begin{itemize}
+\item \emph{Separate \texttt{UB-CRC} expected-loss scoreboard, unclipped severity, and failure counts.} Under their own expected-loss contract ($\alpha = 0.05$, $M_{\mathrm{sev}} = 0.10$; outward-rounded four-decimal containment brackets in EC Table~\ref{tab:ec_highs80} Panel~C and EC Table~\ref{tab:ec_scip16}), both HiGHS \texttt{UB-CRC} arms achieve ten-family mean first-delivery clipped loss within $[0.0000, 0.0127]$ (well below $0.05$; pooled terminal $[0.0040, 0.1022]$ and $[0.0039, 0.1022]$ due to \texttt{Sioux} timeouts), and PySCIPOpt~6.2.1 \texttt{UB-CRC-Grid} achieves $[0.0000, 0.0236]$ (terminal $[0.0000, 0.0242]$). Across all 3,072 evaluations, unclipped first-delivery severity has lower endpoint $0.00000$ everywhere (finite upper $\le 0.01573$ on \texttt{R08}, $\le 0.00415$ on HiGHS \texttt{UB-CRC}; undefined upper endpoints occur solely on the invalid/ambiguous \texttt{Geant} and \texttt{R07} references), and all four preregistered reliability counters equal zero: $0/3{,}072$ missing terminal vectors, $0/3{,}072$ solver failures, $0/3{,}072$ rejected warm hints, and $0/590$ missing \texttt{CS-Warm} calibration predictions (meaning every calibration trace recorded at least one eligible prediction, distinct from a complete-path validity audit).
+\item \emph{Hard-graph separation (\texttt{Sioux} vs.\ \texttt{R08}).} On \texttt{Sioux}, all eight HiGHS arms produce $0/32$ issued certificates and $32/32$ timeouts ($Y = 30.0$\,s uniformly); zero-probe short-circuiting avoids wasted probing time but does not create delivery capability. By contrast, \texttt{R08} issues $27/32$ \texttt{GOOD} ($2$ \texttt{AMBIGUOUS}, $3$ overtime; $29$ global certificates on unfixed fallback) under HiGHS \texttt{Cold} and \texttt{Screened-Whole}, and $29/32$ \texttt{GOOD} ($2$ \texttt{AMBIGUOUS}, $1$ overtime) under SCIP \texttt{Screened-Whole}; the two hard families must therefore be analyzed separately.
+\item \emph{Conformal early stopping (\texttt{CS-Warm}).} Across all 320 HiGHS targets, \texttt{CS-Warm} issued $0/320$ statistical early-stopping certificates ($\hat{\kappa} > 0$ including $+\infty$ on 7 graphs, $\hat{\kappa} = 0$ on 3 graphs), averaging $-0.0988$\,s/job paired saving relative to \texttt{Warm-Full} ($9/10$ graphs $\le 0$, sole positive $+0.0467$\,s on \texttt{PDH}). This establishes that our tie-safe 128-unit adaptation yielded no speedup on these benchmarks without claiming to disprove statistical early stopping generally.
+\end{itemize}
+
+\subsection{Conditional Local Gains: \texttt{France} Amortization and Cross-Solver \texttt{SCIP} Slice}\label{sec:res_local}
+
+Although portfolio economics fail, two medium-stratum families isolate precisely when localization delivers strong operational value (Table~\ref{tab:local_gains} and Figure~\ref{fig:france_scip}).
+
+\begin{table}[tb]
+\TABLE{Conditional Local Gains on \texttt{France} and Four-Graph Cross-Solver Comparison (HiGHS vs.\ PySCIPOpt 6.2.1).\label{tab:local_gains}}{%
+\begin{minipage}{\textwidth}\centering
+\footnotesize
+\renewcommand{\arraystretch}{0.90}
+\setlength{\tabcolsep}{4.6pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\multicolumn{6}{@{}l}{\textit{Panel A: \texttt{France} Amortization vs.\ \texttt{Retrieval} ($\bar{Y}^O = 1.8930$\,s, Owned Train+Cal)}} \\
+\midrule
+Contract (Arm) & Inc.\ Setup $S_{\mathrm{inc}}$ (s) & Gross $g$ (s/job) & Net $N=500$ & Net $N=1{,}000$ & Break-Even $N^*$ (Cont.) \\
+\midrule
+\input{tables_gen/tab4a_france_rows}
+\end{tabular}
+
+\vspace{6pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+\multicolumn{8}{@{}l}{\textit{Panel B: Cross-Solver Service Scores ($Y$, s/job) and Paired DiD (\texttt{SW} vs.\ \texttt{Cold})}} \\
+\midrule
+Graph & HiGHS Cold & HiGHS SW & Ratio & SCIP Cold & SCIP SW & Ratio & Paired DiD (s/job) \\
+\midrule
+\input{tables_gen/tab4b_scip_rows}
+\end{tabular}
+\end{minipage}}{Note: Panel~A strictly positive integer break-even $N^* = \lfloor S_{\mathrm{inc}}/g \rfloor + 1$ holds for fixed actions and owned training+calibration archives; it is not extrapolated to zero-asset purchase or SCIP. Panel~B reports negative DiD when SCIP amplifies \texttt{Screened-Whole}'s advantage relative to \texttt{Cold}; SCIP \texttt{Geant} includes 3 non-overtime ULP inversions and 3 ambiguous claims (lenient score $2.9736$\,s vs.\ primary $5.7725$\,s).}
+\end{table}
+
+\paragraph{\texttt{France}: Conditional Break-Even, Stage-1 Gate vs.\ Price Frontier, and Fragility.}
+On \texttt{France}, both \texttt{Screened-Whole} and \texttt{Cold} achieve $32/32$ \texttt{GOOD} deliveries on both backends, cutting primary score relative to \texttt{Cold} from $2.0889$ to $0.4377$\,s ($4.77\times$) on HiGHS and from $1.7753$ to $0.3886$\,s ($4.57\times$) on PySCIPOpt~6.2.1. Moreover, isolating probing on \texttt{France} shows that \texttt{Screened-Whole} ($0.4377$\,s) saves $+0.3599$\,s/job over witness-only \texttt{Grid} ($0.7976$\,s) for only $4.7640$\,s in extra probing wall clock ($+0.3552$\,s/job net at $N = 1{,}000$). Amortizing separately against the paid outside choice \texttt{Retrieval} ($1.8930$\,s service score, $2.1321$\,s/job total cost on HiGHS at $N = 1{,}000$) under training-and-calibration ownership (still paying incremental trial, mapping, probing, and loading setup $S_{\mathrm{inc}} = 549.4980$\,s for Binary and $546.8468$\,s for \texttt{UB-CRC}), net savings turn strictly positive at fixed-action integer break-even $N^* = \lfloor S_{\mathrm{inc}}/g \rfloor + 1 = 378$ ($377.58$ continuous) for Binary and $N^* = 388$ ($387.10$) for \texttt{UB-CRC}, reaching $+0.3563$\,s/job at $N = 500$ and $+0.9058$\,s/job ($42.5\%$ HiGHS total cost reduction vs.\ paid \texttt{Retrieval}) at $N = 1{,}000$ under Binary ($+0.3190$ and $+0.8658$\,s/job under \texttt{UB-CRC}). As a finite-sample fragility check on $n_{\mathrm{target}} = 32$, replacing even a single mean-or-faster \texttt{GOOD} solve on \texttt{France} ($\le 0.4377$\,s) with a hypothetical non-\texttt{GOOD} $30$\,s penalty would add at least $(30 - 0.4377)/32 = 0.9238$\,s/job, exceeding the entire $+0.9058$\,s/job net gain at $N = 1{,}000$.
+
+We separate two distinct economic questions on \texttt{France}: (i)~\emph{why the frozen Stage-1 purchase gate abstained under training-only ownership at $N = 1{,}000$}, where training forecasts estimated $\hat{S}_{\mathrm{Retr}} - \hat{S}_{\mathrm{Grid}} = 1.8826 - 1.2794 = 0.6032$\,s/job, credited probe net gain $0.3606 - 4.6820/1{,}000 = 0.3559$\,s/job ($> 0.25$), and predicted calibration reference cost $\hat{P} = 763.705$\,s, leaving predicted net saving $0.6032 + 0.3559 - 0.7637 = +0.1954 < 0.25$\,s/job (signed threshold shortfall $-0.0546$\,s/job, driven jointly by reference-cost overestimation and full-precision actual-minus-predicted score errors of $-0.4811$\,s for \texttt{Screened-Whole}---rounded to $-0.481$ in EC Table~\ref{tab:ec_prefix32} Panel~B---and $+0.0104$\,s for \texttt{Retrieval} from archived OOF diagnostics, understating gross gain by $+0.4915$\,s/job); and (ii)~\emph{the post-hoc all-in fixed-action price sensitivity frontier} (Figure~\ref{fig:france_scip}(a)), where paying an added reference price $P$ on top of $S_{\mathrm{inc}}$ clears target saving $\tau$ iff $P < N(g - \tau) - S_{\mathrm{inc}}$, yielding ceilings of $53.16$\,s at $N = 500$ and $655.81$\,s at $N = 1{,}000$ ($\tau = 0.25$\,s/job) versus the ownership-implied realized reference cost of $P = 422.494$\,s (forced-switch net savings $-0.4887$\,s/job at $N = 500$ and $+0.4833$\,s/job at $N = 1{,}000$).
+
+\begin{figure}[tb]
+\FIGURE{\includegraphics[width=0.76\textwidth]{figures/fig3_france_price_sensitivity_and_scip.pdf}}{\texttt{France} Post-Hoc Price Sensitivity and Four-Graph Cross-Solver Comparison.\label{fig:france_scip}}{Panel~(a) plots the tolerable added reference price $P < N(g - \tau) - S_{\mathrm{inc}}$ on \texttt{France} against realized ($422.5$\,s) and predicted ($763.7$\,s) reference cost. Panel~(b) compares HiGHS and PySCIPOpt~6.2.1 scores and paired DiD across the four cross-solver families.}
+\end{figure}
+
+\paragraph{\texttt{R05} and Cross-Solver Behavior.}
+On \texttt{R05} ($32/32$ \texttt{GOOD} across arms and solvers; note that \texttt{R05}'s $12.7\%$ predicted fixing fell below the $15\%$ selector gate so the frozen selector never deployed it), HiGHS yields $1.7682$\,s (\texttt{Cold}), $2.4288$\,s (\texttt{Grid}), and $1.3166$\,s (\texttt{Screened-Whole}, $1.34\times$), whereas PySCIPOpt~6.2.1 yields $4.4071$\,s (\texttt{Cold}) versus $1.3262$\,s (\texttt{Screened-Whole}, $3.32\times$, paired DiD $-2.6293$\,s/job). Notice that \texttt{Screened-Whole} runs in virtually identical time on both solvers ($1.3166$ vs.\ $1.3262$\,s); the larger SCIP ratio is driven chiefly by SCIP's slower \texttt{Cold} baseline. Across all four cross-solver families (Table~\ref{tab:local_gains} Panel~B and Figure~\ref{fig:france_scip}(b)), the mean \texttt{Screened-Whole} DiD is $-0.0476$\,s/job (\texttt{R05} $-2.6293$, \texttt{R08} $-0.8004$, \texttt{France} $+0.2645$, \texttt{Geant} $+2.9747$\,s, where SCIP's 3 ULP inversions contribute $+2.8125$\,s; excluding \texttt{R05}, the remaining three-graph mean DiD is $+0.8129$\,s/job). Because the SCIP paired pipeline reused Stage-3 masks, binary hints, applicable LP features, and shared preprocessing durations without binary \texttt{Grid} and ran HiGHS~1.15.1 for fixed-design LP completion, these results document solver-portable fixed-arm service gains on \texttt{R05} and \texttt{France} without claiming a separate SCIP selector deployment bill or universal probing causality.
+
+\subsection{Probe-Saving Concentration and Live Sawtooth Prefix Evidence}\label{sec:res_probing}
+
+EC Table~\ref{tab:probe_orders} and Figure~\ref{fig:probing_sawtooth}(a) compare all four binary probe orders on the same ten 59-instance archives. Every binary order recovers the exact same cutoff index on all 10/10 graphs. \texttt{Screened-Whole} cuts total calibration time from $52.8384$\,s (\texttt{Whole}, 357 calls) to $28.2376$\,s (333 calls)---saving $24.6008$\,s---yet $99.25\%$ ($24.4153$\,s) of that reduction comes strictly from \texttt{R08} and \texttt{Sioux}, which have 4 and 54 valid wide brackets triggering Lemma~\ref{lem:emptiness}'s $h = 3$ zero-probe short-circuit. On the remaining eight graphs, \texttt{Partial} ($20.2546$\,s) and \texttt{DeferDF} ($27.1003$\,s) are faster than \texttt{Screened-Whole} ($28.2329$\,s), whereas \texttt{Partial} spends 165 calls and $167.4999$\,s on \texttt{Sioux} alone. Thus, screening's empirical value is preventing wasted queries on collapse paths, distinct from \texttt{DeferDF}'s conditional step-order dominance in Theorem~\ref{thm:probe_reversal}. Separately, \texttt{UB-CRC-Probed} uses 27 calls ($15.1938$\,s) under its own contract.
+
+Finally, Figure~\ref{fig:probing_sawtooth}(b) (full 32-row data in EC Table~\ref{tab:ec_prefix32}) illustrates order-statistic sawtooth jumps directly on preregistered offline \texttt{Grid} prefixes $n \in \{58,59,60,78,79,80,98,99\}$ across four families (zero re-selection or re-timing). None of the four prefix trajectories changes fallback status across the eight prefixes---so these prefixes do not identify a population phase transition or optimal sample size: \texttt{R08} remains pinned at all observed prefixes (pinned rows rising from 4 at $n=58$ to 11 at $n=99$, locking $\hat{m} = 15$), while \texttt{France} exhibits a live non-fallback order-statistic sawtooth exactly at tooth edges, tightening $12 \to 11$ when $h$ increments at $n = 79$ ($k = 76$), loosening back to $12$ inside the next tooth at $n = 98$ ($k = 95, h = 4$), and tightening back to $11$ at tooth edge $n = 99$ ($k = 95, h = 5$).
+
+\begin{figure}[tb]
+\FIGURE{\includegraphics[width=0.76\textwidth]{figures/fig4_probe_concentration_and_sawtooth.pdf}}{Calibration Probe-Saving Concentration and Empirical Sawtooth Prefix Trajectories.\label{fig:probing_sawtooth}}{Panel~(a) splits ten-graph calibration wall clock into hard fallback graphs (\texttt{R08}+\texttt{Sioux}) versus the other eight graphs. Panel~(b) traces offline \texttt{Grid} cutoffs across eight prefixes straddling tooth edges $n^* \in \{59, 79, 99\}$.}
+\end{figure}

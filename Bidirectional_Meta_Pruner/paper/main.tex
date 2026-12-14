@@ -1,5 +1,6 @@
 \pdfminorversion=7
-\ifdefined\pdftrailerid\pdftrailerid{}\fi % avoid absolute build paths in the identifier
+\ifdefined\pdftrailerid\pdftrailerid{}\fi
+\RequirePackage{fix-cm}
 \documentclass[opre,dblanonrev]{informs4}
 
 \RequirePackage{newtxtext}
@@ -21,7 +22,7 @@
 \usepackage{natbib}
 \bibpunct[, ]{(}{)}{,}{a}{}{,}
 \def\bibfont{\small}
-\def\bibsep{1.8pt}
+\def\bibsep{0.9pt}
 \def\bibhang{24pt}
 \def\newblock{\ }
 \def\BIBand{and}
@@ -37,61 +38,62 @@
 \newcommand{\Prob}{\mathbb{P}}
 \newcommand{\Var}{\operatorname{Var}}
 \newcommand{\R}{\mathbb{R}}
+\newcommand{\Nset}{\mathbb{N}}
+\newcommand{\Zset}{\mathbb{Z}}
 \newcommand{\cX}{\mathcal{X}}
 \newcommand{\cF}{\mathcal{F}}
 \newcommand{\cH}{\mathcal{H}}
-\newcommand{\cC}{\mathcal{C}}
-\newcommand{\cI}{\mathcal{I}}
-\newcommand{\cP}{\mathcal{P}}
-\newcommand{\cR}{\mathcal{R}}
-\newcommand{\cA}{\mathcal{A}}
+\newcommand{\cE}{\mathcal{E}}
 \newcommand{\cK}{\mathcal{K}}
+\newcommand{\cP}{\mathcal{P}}
+\newcommand{\cA}{\mathcal{A}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\DKL}{D_{\mathrm{KL}}}
 
 \makeatletter
 \setlength{\@fptop}{0pt}
-\setlength{\@fpsep}{14pt}
+\setlength{\@fpsep}{12pt}
 \makeatother
 
 \MANUSCRIPTNO{}
-\RUNAUTHOR{Authors' names blinded for peer review}
-\RUNTITLE{When Does Conformal Localization Pay?}
-\TITLE{When Does Conformal Localization Pay in Repeated Mixed-Integer Optimization?}
+\RUNAUTHOR{Authors' names not included for peer review}
+\ECRUNAUTHOR{Authors' names not included for peer review}
+\RUNTITLE{The Cost of Certifying Search Restrictions}
+\ECRUNTITLE{The Cost of Certifying Search Restrictions}
+\TITLE{The Cost of Certifying Search Restrictions in Repeated Mixed-Integer Optimization}
 \ARTICLEAUTHORS{\AUTHOR{Authors omitted for double-anonymous peer review}}
 
-\ABSTRACT{When should a planner pay to restrict a recurring mixed-integer problem before solving it? A feasible solution close enough to a valid objective lower bound supplies a conservative calibration score. We derive a sharp price bound for whole records and characterize when a cutoff remains verifiable after evidence loss. On six archives, sequential probes recover the same cutoffs in 102 queries versus 145 for whole records. On another network the comparison reverses, 180 versus 12. For fixed replies and known probe prices, sharing costs at most twice the cheaper order. Our two original studies cover 14,400 runs. In facility location none of three hypotheses favoring dynamic updates is confirmed. In network design we charge the first claim time if the claim passes audit and 30 seconds otherwise. On a consolidation graph, localization reduces the mean score from 19.12 seconds with retrieval to 7.74. Requiring a global proof raises it to 30. On a second graph retrieval wins. On the favorable graph we then ran eight new calibrations with 48 targets each. Checking the rank after each probe used 123 calls versus 127 for stopping between records. Both chose identical cutoffs. Including service, checking after each probe cost 0.47 seconds more per job than stopping between records and 0.73 more than buying no probes. Neither comparison met our rule for repeatable savings. Initial setup alone exceeded 30 seconds per job in every block. Each policy had four ambiguous claims. All three claims graded BAD concerned one target. The objective exceeded the reference by 3.84\% without probes and 125.75\% with probes.}
+\ABSTRACT{Machine learning can accelerate recurring mixed-integer linear programs by restricting discrete search spaces, but statistical safety certification can incur costly offline references, validation, and calibration probing. We analyze certifying search-space restrictions as a multi-stage priced information-acquisition problem. Theoretically, we decompose continuing value via contract-admissible menu expansion, derive unified reachability-collapse stopping certificates, binary midpoint-tree query lower bounds, and upper-bound conformal risk control (UB-CRC) row-deficit bounds, characterize finite-sample collapse cliffs and separable-surrogate sawtooth sizing, establish failure-asymmetric probe-order reversals and conditional \texttt{DeferDF} dominance, and prove an exact finite-sample leave-maximum-out exchangeable tail bound for UB-CRC with online attainability alongside fixed-contract post-selection boundaries. Empirically, we evaluate a frozen ex-ante selector on ten fixed public-topology-derived network design families under HiGHS (320 targets) and compare four fixed arms under PySCIPOpt 6.2.1 on 128 of those targets from four families (3,072 evaluations). Under the primary binary contract (200-job horizon, training-owned archives), the selector fails its $+0.25$\,s/job threshold at $-7.8684$\,s/job ($0/10$ graphs positive; all 24 scenarios negative), with $95.8\%$ ($7.5376$\,s/job) from six-arm validation overhead and an ex-post ceiling of $-2.3388$\,s/job; matched fixed-arm probing averages $-0.0149$\,s/job. Despite zero BAD deliveries and faster raw timing, pooled HiGHS localization loses to cold starts on graded score ($6.3196$ vs.\ $5.5714$\,s) because 10 of 37 non-overtime uncertified solves across both solvers occur on HiGHS \texttt{Screened-Whole}, all $37/37$ recording $1$--$18$ ULP dual-over-primal rejections under zero-tolerance auditing. With owned training and calibration archives, fixed-arm localization yields $4.77\times$ HiGHS and $4.57\times$ SCIP speedups vs.\ \texttt{Cold} on \texttt{France} ($+0.9058$\,s/job, $42.5\%$ HiGHS cost cut vs.\ paid \texttt{Retrieval} at 1,000 jobs) and $3.32\times$ SCIP speedup vs.\ \texttt{Cold} on \texttt{R05}.}
 
-\KEYWORDS{mixed-integer optimization; conformal prediction; search-space localization; multicommodity network design; warm-starting; computational study}
-\SUBJECTCLASS{Programming: integer, algorithms; stochastic; Statistics: conformal inference.}
+\KEYWORDS{mixed-integer optimization; value of information; conformal risk control; search-space localization; multicommodity network design; computational economics}
+\SUBJECTCLASS{Programming: integer, algorithms; Decision analysis: sequential; Statistics: conformal inference.}
 \AREAOFREVIEW{Optimization}
 
 \begin{document}
 \maketitle
 
-\input{sections/01_introduction}
-\input{sections/02_literature}
-\input{sections/03_theory_and_contracts}
-\input{sections/04_methodology_cflp}
-\input{sections/05_experimental_design}
-\input{sections/06_results_and_mechanisms}
-\input{sections/07_structural_diagnosis_and_boundaries}
-\input{sections/08_conclusion}
+\input{sections/sec1_intro_lit}
+\input{sections/sec2_model_contracts}
+\input{sections/sec3_theory}
+\input{sections/sec4_policies_protocol}
+\input{sections/sec5_empirical_results}
+\input{sections/sec6_conclusion}
 
-\paragraph{Acknowledgments.}
-Acknowledgments and funding details are omitted for double-anonymous peer review. Generative AI tools assisted with the research design, analysis, proofs, programming, literature checks, and writing. The EC describes the scope and limits of the computational checks.
+\paragraph{Acknowledgments and data availability.}
+Acknowledgments and funding are omitted for double-anonymous review; generative AI tools assisted with research design, mathematical checks, programming, literature checks, and drafting. An anonymous replication package reproduces all confirmation-cohort tables, vector figures, 24-scenario economics, 16 paired DiDs, 32 prefix diagnostics, 37 forensic ULP checks, physical stage-seal reconciliations, and theoretical counterexamples from the sealed archives (exact offline boundaries in EC Section~\ref{ec:provenance}).
 
-\paragraph{Data and code availability.}
-The anonymous supplement reproduces tables, figures, first-certificate classifications, stopping causes and calibration diagnostics. EC Section~\ref{ec:provenance} distinguishes these checks from the original solver runs.
 \FloatBarrier
-\clearpage
 \bibliographystyle{informs2014}
 \bibliography{references}
 
 \clearpage
-\input{sections/08b_main_tables}
+\ECSwitch
+\ECHead{Electronic Companion: Proofs, Counterexamples, Prior Studies, Full Tables, and Provenance}
 
-\clearpage
-\input{sections/09_electronic_companion}
-\input{sections/10_rank_certificate}
-\input{sections/11_diagnostics}
+\input{sections/ec1_proofs}
+\input{sections/ec2_counterexamples_prior}
+\input{sections/ec3_algorithms_contracts}
+\input{sections/ec4_full_tables}
+\input{sections/ec5_provenance}
 
 \end{document}
