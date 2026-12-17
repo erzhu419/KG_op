@@ -38,18 +38,20 @@
 
 ## 3. Milestones & Hard Kill-Gates
 
-### Phase 0 — Proofs, Contracts, 18 Adversarial Fixtures & DES Observability Pilot (`$0` LLM, CURRENT)
-- **Gates (`P0-A` through `P0-G`)**:
-  - `P0-A`: Frozen information rights, observation model, and 12-field `StructuralRuleContract` + lifecycle (`PROPOSED/SCREENED/PROVISIONAL/FALSIFIED/DECISION_CERTIFIED/RETIRED`).
-  - `P0-B`: Verified proof & implementation of Lemma 1 (sealed CRN filtration + lifetime FWER).
-  - `P0-C`: Verified proof & implementation of Proposition 1 + Theorem 1 + Theorem 2 + finite separation certificate + Theorem 3A/3B extensions.
-  - `P0-D`: Independent Codex `read-only` audit (`P0 = 0`) + `6.3 Astra Pro` review of proofs & numerical certificates.
-  - `P0-E`: All **18 mandatory adversarial acceptance fixtures** pass under `pytest -W error` (`tests/test_phase0_contract.py`), including global-refit invalidation, parity-guard attack, CRN cherry-picking rejection, informative timeout refusal, and upgraded G1–G3 operational gates.
-  - `P0-F`: Independently constructed **Multi-Echelon Perishable Inventory DES** passes conservation, event-ordering, and analytical single-echelon validation tests, plus a lightweight Phase 0 structural-observability & unpadded timing pilot confirming natural emergence of shared intervention rules + sparse local exceptions.
-  - `P0-G`: Verified 2025–2026 closest-literature priority matrix (`docs/P0_G_LITERATURE_PRIORITY_MATRIX.md`).
+### Phase 0 — Proofs, Contracts, 18 Adversarial Fixtures & DES Observability Pilot (`$0` LLM, COMPLETED & DUAL-SIGNED @ `2c127815`)
+- **All 7 Gates (`P0-A` through `P0-G`) PASSED** (`138/138` `-W error` tests, Tier-1 independent read-only Codex `PASS` `P0=0`, Tier-2 `6.3 Astra Pro` max independent GitHub audit & DES replay `PASS` `0` new mathematical P0s, verified durable archive `/home/erzhu419/.local/state/kg-op/paper5-archive/phase0_2c127815/manifest.json` `894555e2...`).
+- **Key Phase 0 Audit Discoveries Incorporated Into Phase 1**:
+  - Exact coordinatewise local minimax comparator `DirectBinaryMinimax` ($V_{\text{loc}}$: `57.11 / 136.27 / 316.56 / 720.93` at $M \in \{16,32,64,128\}$) showing frozen linear `TwoStageExceptionSolver-v1` is suboptimal at $M=64$ (`344.04 > 316.56`) — preserved honestly as an empirical/analytical baseline!
+  - Known-gap exponential-tilt inspector `TwoStageGapTilt` achieving strict finite-sample separation over $V_{\text{loc}}$ at $M=32, 64, 128$ (`119.06 < 136.27`, `232.93 < 316.56`, `479.17 < 720.93`) + sharper Theorem 2 adaptation corollary (`26.38 / 255.67 / 1797.84 / 10166.20`).
+  - Exact bounded centered-cost DES bridge ($C'_a = C_a - B(\omega)$) eliminating unbounded Poisson demand cancellation for Phase 2.
 
-### Phase 1 — Study 1 Controlled Structural Economics (`$0` LLM, `node001–node006` Cluster)
-- Fractional design over $(M, d, K, \eta, r, x, xr/M^2, \text{witness access}, \text{CRN}, \text{noise})$ testing BOTH positive and negative theoretical regions + separate all-true / boundary-null FWER check + mandatory strong baselines (`Direct-Adaptive-Race`, `Contextual R&S`, `Pooled + Local Override`, `Best Dev Fixed`, `Tuned-CUSUM`, `ScopeVeto-Only`, `Flat-FIFO-Margin`, `Flat-Signed-Exact`).
+### Phase 1 — Study 1 Controlled Structural Economics (`$0` LLM, `node001–node006` Cluster, CURRENT — Preflight Authorized)
+- **Preregistration Contract**: `docs/PHASE1_STUDY1_PREREGISTRATION.md` (`150` unique cells across Panels A–G, `125,952` cell-root pairs, canonical SHA-256 `911ad42d0a54f2649f8c5cc9e8e5ce35866704e505f09069a1e52e29cfc8fc98`).
+- **Pre-Production Mandatory Conditions**:
+  1. Close `P1-14` (`clopper_pearson_upper` exact rational complement) & proof clarifications `P1-15..P1-20` in `docs/theory_proofs_v1.md`.
+  2. Implement & independently verify `DirectBinaryMinimax`, `TwoStageGapTilt`, Sharper Theorem 2 Corollary, and exact survivor-recursion / Wald-absorption rare-loss checkers (keeping frozen `TwoStageExceptionSolver-v1` untouched!).
+  3. Implement full Study 1 baseline suite (`ZeroSample`, `BestDevFixed`, `DirectBinaryMinimax`, `DirectAdaptiveRaceCRN`, `TwoStageExceptionSolver-v1`, `TwoStageGapTilt`, `FitOnly`, `PooledPlusLocalOverride`, `ContextualRS`, `TunedCUSUM`, Panel E/F/G comparators, static fixtures).
+  4. Execute 8-root/cell dry preflight (separate dry seed namespace) verifying exact v1 branch counts (Panel A: `8/24/16`, Panel B: `2/22/12`, Panel F: `11/7`), CPU profile, and `Tier-1 PASS` before launching the 125,952 cell-root `scheduleurm` cluster campaign on `node001–node006`.
 
 ### Phase 2 — Study 2 Flagship Multi-Echelon Perishable Inventory DES (`$0` LLM, `node001–node006` Cluster)
 - Disjoint dev/confirmation networks frozen before grammar calibration; no artificial slowness; fast-instance negative control included; full computational & wall-clock accounting; expand to a 2nd DES only if a distinct theoretical mechanism requires it.
