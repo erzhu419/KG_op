@@ -10,11 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import MAX_EMAX, MIN_EMIN, ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from fractions import Fraction
-from math import exp, inf, isfinite, log
+from math import exp
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Mapping
 
 from shared_rule_simopt.contracts.rule_contract import Number, exact_number, normalize_token
+from shared_rule_simopt.discovery._bounds import log_interval, upper_float
 
 if TYPE_CHECKING:
     from shared_rule_simopt.decision_risk.gates_and_reuse import LifecycleResourceController
@@ -25,11 +26,6 @@ def _probability(alpha: Number) -> Fraction:
     if not 0 < level < 1:
         raise ValueError("The allocated level must be strictly between zero and one")
     return level
-
-
-def _positive(value: float) -> None:
-    if not isfinite(value) or value <= 0:
-        raise ValueError("Expected a positive finite value")
 
 
 class _Process:
@@ -172,16 +168,23 @@ class WitnessMixture(_Process):
                 break
         return exp(float(increment))
 
-    def visit_bound(self, witness: str, q: float = 1) -> float:
-        """Expected visits, or expected rounds with a conditional routing floor q."""
+    def visit_bound(self, witness: str, q: Number = 1) -> float:
+        """Round expected visits (or rounds at routing floor q) outward."""
+        q = exact_number(q)
         if not 0 < q <= 1 or witness not in self.weights:
             raise ValueError("Invalid routing floor or witness")
-        ratio = float(self._ratio[witness])
-        if ratio**2 == 0:
-            return inf
-        threshold = 1 / (self._level * self.weights[witness])
-        boundary = log(threshold.numerator) - log(threshold.denominator)
-        return 2 * (boundary + ratio) / ratio**2 / q
+        ratio = self._ratio[witness]
+        scale = 2 / (ratio**2 * q)
+        mass = self._level * self.weights[witness]
+        precision = 64
+        while True:
+            # Negating the logarithm reverses its enclosure. Include the
+            # overshoot and routing factor before the single float conversion.
+            lo, hi = log_interval(mass, precision)
+            bound = upper_float(scale * (ratio - lo))
+            if upper_float(scale * (ratio - hi)) == bound:
+                return bound
+            precision *= 2
 
 
 class LifetimeAlphaAllocator:
@@ -224,6 +227,36 @@ class LifetimeAlphaAllocator:
         return level
 
 
+def _covers_bias(limit: Fraction, power: Fraction, moment: Fraction, bias: Fraction) -> bool:
+    """Certify bias >= moment / limit**power for an exact positive power."""
+    if moment == 0 or limit == 1:
+        return bias >= moment
+    if bias <= 0:
+        return False
+    m, n = power.as_integer_ratio()
+    if n == 1 and m <= 1024:
+        return bias >= moment / limit**m
+
+    # Bound the correction relative to the allowance on the log scale. This
+    # avoids both nonintegral float powers and enormous integer exponents.
+    ratio = moment / bias
+    precision = 64
+    while True:
+        lo, hi = log_interval(limit, precision)
+        ratio_lo, ratio_hi = log_interval(ratio, precision)
+        if ratio_hi <= power * lo:
+            return True
+        if ratio_lo > power * hi:
+            return False
+        # Resolve exact roots (e.g. sqrt(4) = 2). With coprime m,n, equality
+        # requires ratio and limit to be m-th and n-th powers of one rational.
+        # Their bit lengths rule this out for large binary-float exponents.
+        if (m <= max(ratio.numerator, ratio.denominator).bit_length()
+                and n <= max(limit.numerator, limit.denominator).bit_length()):
+            return ratio**n <= limit**m
+        precision *= 2
+
+
 @dataclass(frozen=True)
 class ClippingGuard:
     """Freeze a clipped estimand or pay a one-sided bias allowance.
@@ -233,14 +266,19 @@ class ClippingGuard:
     registered allowance from every increment before using bounded betting.
     """
 
-    limit: float
+    limit: Number
     estimand: str = "mean"
-    moment_order: float | None = None
-    moment_bound: float | None = None
-    bias_allowance: float | None = None
+    moment_order: Number | None = None
+    moment_bound: Number | None = None
+    bias_allowance: Number | None = None
 
     def __post_init__(self):
-        _positive(self.limit)
+        for name in ("limit", "moment_order", "moment_bound", "bias_allowance"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, exact_number(value))
+        if self.limit is None or self.limit <= 0:
+            raise ValueError("Expected a positive finite limit")
         p, V, bias = self.moment_order, self.moment_bound, self.bias_allowance
         if self.estimand == "clipped_mean":
             if (p, V, bias) != (None, None, None):
@@ -248,23 +286,18 @@ class ClippingGuard:
             return
         if self.estimand != "mean" or p is None or V is None or bias is None:
             raise ValueError("Clipping the original mean requires a moment bound and bias allowance")
-        if not isfinite(p) or p <= 1 or not isfinite(V) or V < 0:
+        if p <= 1 or V < 0:
             raise ValueError("Require a finite conditional moment envelope of order p > 1")
-        try:
-            required = V / self.limit ** (p - 1)
-        except (OverflowError, ZeroDivisionError) as exc:
-            raise ValueError("Rescale the registered moment bound") from exc
-        if not isfinite(self.L) or bias < required or (V > 0 and bias == 0):
-            raise ValueError("Insufficient clipping bias allowance or invalid adjusted bound")
+        if not _covers_bias(self.limit, p - 1, V, bias):
+            raise ValueError("Insufficient clipping bias allowance")
 
     @property
-    def L(self) -> float:
-        return self.limit + (self.bias_allowance or 0.0)
+    def L(self) -> Fraction:
+        return self.limit + (self.bias_allowance or 0)
 
-    def contrast(self, z: float) -> float:
-        if not isfinite(z):
-            raise ValueError("Missing or nonfinite contrasts require a missingness protocol")
-        return min(self.limit, max(-self.limit, z)) - (self.bias_allowance or 0.0)
+    def contrast(self, z: Number) -> Fraction:
+        value = exact_number(z)
+        return min(self.limit, max(-self.limit, value)) - (self.bias_allowance or 0)
 
 
 @dataclass(frozen=True)
@@ -276,7 +309,8 @@ class ExposureGate:
 def exposure_gate(remaining_affected_exposure: Number, schedule_kind: str) -> ExposureGate:
     if schedule_kind not in {"known_schedule", "forecast"}:
         raise ValueError("Unknown exposure source")
-    if exact_number(remaining_affected_exposure) < 0:
+    remaining_affected_exposure = exact_number(remaining_affected_exposure)
+    if remaining_affected_exposure < 0:
         raise ValueError("Invalid remaining exposure")
     decision = "ADMIT" if remaining_affected_exposure else "DECLINE_BEFORE_DISPATCH"
     return ExposureGate(decision, schedule_kind)

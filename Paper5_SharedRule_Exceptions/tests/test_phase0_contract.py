@@ -3,10 +3,11 @@
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
-from math import exp, fsum, log, nextafter, sqrt
+from math import ceil, exp, fsum, inf, log, nextafter, sqrt
 from statistics import fmean
 
 import numpy as np
@@ -407,6 +408,62 @@ def test_fixture_10_clipping_reverses_a_mean_null():
     assert max(abs(corrected.contrast(z)) for z in outcomes) == corrected.L
 
 
+def test_fixture_10_wrapped_limit_cannot_fund_a_false_rejection():
+    limit = Fraction(np.int32(1), np.int32(65537))
+    a, p = Fraction(1, 2**18), Fraction(9, 10)
+    assert p * a + (1 - p) * (-9 * a) == 0
+    assert p * a**3 + (1 - p) * (9 * a)**3 < 2**-47
+    T, bias = Fraction(1, 65537), Fraction(1, 2**24)
+    assert p * a - (1 - p) * T - bias > 0
+    assert (1 + (a - bias) / (T + bias))**17 > 40 and p**17 > Fraction(1, 20)
+    with pytest.raises(ValueError, match="Insufficient clipping bias"):
+        ClippingGuard(limit, moment_order=3, moment_bound=2**-47, bias_allowance=2**-24)
+    required = Fraction(1, 2**47) / T**2
+    guard = ClippingGuard(limit, moment_order=np.int8(3), moment_bound=2**-47,
+                          bias_allowance=required)
+    assert guard.limit**2 == Fraction(1, 4295098369)
+    assert p * guard.contrast(a) + (1 - p) * guard.contrast(-9 * a) <= 0
+
+
+def test_fixture_10_binary_float_correction_survives_subtraction():
+    a = Fraction(1, 2**60)
+    r = a**2
+    masses = ((1 - r) / 2 + a, (1 - r) / 2 - a, r)
+    outcomes = (2**-60, -(2**-60), -2.0)
+    assert sum(p * Fraction(z) for p, z in zip(masses, outcomes)) == 0
+    assert sum(p * Fraction(z)**2 for p, z in zip(masses, outcomes)) == 5 * r - r**2
+    guard = ClippingGuard(1.0, moment_order=2.0, moment_bound=float(5 * r),
+                          bias_allowance=float(5 * r))
+    contrasts = tuple(map(guard.contrast, outcomes))
+    assert contrasts == (a - 5 * r, -a - 5 * r, -1 - 5 * r)
+    assert guard.L == 1 + 5 * r
+    assert sum(p * z for p, z in zip(masses, contrasts)) == -4 * r
+    factors = [BoundedBetting.increment(guard.L, Fraction(1, 4), z) for z in contrasts]
+    assert sum(p * f for p, f in zip(masses, factors)) < 1
+
+
+@pytest.mark.parametrize("limit, order, moment, lower", [
+    (0.1, 3, 0.05, 4.999999999999999),
+    (0.3, 1.5, 0.7, 1.2780193008453875),
+])
+def test_fixture_10_float_allowance_must_round_outward(limit, order, moment, lower):
+    upper = nextafter(lower, inf)
+    # Squaring the inequality gives an independent rational test for both orders.
+    scale = Fraction(limit)**int(2 * (order - 1))
+    assert Fraction(lower)**2 * scale < Fraction(moment)**2 < Fraction(upper)**2 * scale
+    with pytest.raises(ValueError, match="Insufficient clipping bias"):
+        ClippingGuard(limit, moment_order=order, moment_bound=moment, bias_allowance=lower)
+    guard = ClippingGuard(limit, moment_order=order, moment_bound=moment, bias_allowance=upper)
+    assert guard.L == Fraction(limit) + Fraction(upper)
+
+
+def test_fixture_10_exact_fractional_power_and_fixed_width_contrast():
+    guard = ClippingGuard(4, moment_order=Fraction(np.int8(3), np.int8(2)),
+                          moment_bound=np.float32(1),
+                          bias_allowance=Fraction(np.int8(1), np.int8(2)))
+    assert guard.contrast(Fraction(np.int8(1), np.int8(97))) == Fraction(1, 97) - Fraction(1, 2)
+
+
 def _contract(name, i, tolerance=0.0):
     return StructuralRuleContract(
         contract_id=name, estimand="ordered cost", guard=("A", "B", "C"),
@@ -594,8 +651,6 @@ def test_fixture_14_global_refit_requires_checks_outside_guard():
 
 
 def test_fixture_15_signed_gap_reuse_and_exact_zero_abstention():
-    from decimal import Decimal
-
     intervals = [(2.9, 3.1), (-4, -2)]
     reuse = SimultaneousConfidenceReuse(intervals)
     flat = FlatSignedExactRecomputer(intervals)
@@ -736,6 +791,29 @@ def test_prefix_code_spending_and_persistent_nonrefund(tmp_path):
         restarted.register(third, code="1")
     restarted.register(third, code="11")
     assert fsum(restarted.snapshot().levels.values()) == 0.05
+
+
+def test_visit_bound_rounds_outward_near_a_unit_level():
+    alpha = nextafter(1.0, 0.0)
+    process = WitnessMixture(1, alpha, {"w": 1}, {"w": 2**-62})
+    with localcontext() as ctx:
+        ctx.prec = 140
+        delta = Decimal(2)**-62
+        crossing = -2 * Decimal.from_float(alpha).ln() / delta**2
+        assert ceil(crossing) == 4_722_366_482_869_645_475_841
+        analytical = crossing + 2 / delta
+        for q in (1, Fraction(np.int8(1), np.int8(23))):
+            bound = process.visit_bound("w", q=q)
+            expected = analytical * int(q.denominator) / int(q.numerator)
+            assert nextafter(bound, 0.0) < expected <= bound
+
+
+def test_visit_bound_refines_when_the_level_rounds_to_one_at_low_precision():
+    alpha = 1 - Fraction(1, 10**100)
+    process = WitnessMixture(1, alpha, {"w": 1}, {"w": Fraction(1, 10**100)})
+    # -ln(1-u) is strictly greater than u.
+    bound = process.visit_bound("w")
+    assert nextafter(bound, 0) <= 4 * 10**100 < bound
 
 
 def test_predictable_witness_mixture_visit_bound_and_idle_wealth():
@@ -1081,7 +1159,6 @@ def test_outward_mixture_near_one_and_conventional_thirteenth_visit():
 
 
 def test_mixture_refines_ambiguous_interval_and_inspection_waits_until_24():
-    from decimal import Decimal, localcontext
     from random import Random
 
     with localcontext() as ctx:

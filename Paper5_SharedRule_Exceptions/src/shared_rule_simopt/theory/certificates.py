@@ -1,9 +1,9 @@
 """Small, reproducible checks of the Phase 0 proofs and their information rights."""
 
 from dataclasses import dataclass
-from decimal import Context, Decimal, ROUND_FLOOR, localcontext
 from fractions import Fraction
 from math import atanh, ceil, exp, inf, isfinite, log, log1p, nextafter
+from operator import index
 from random import Random
 from statistics import fmean
 from typing import Sequence
@@ -13,42 +13,48 @@ from scipy.optimize import linprog
 from scipy.stats import beta
 
 from shared_rule_simopt.contracts.rule_contract import Number, exact_number
+from shared_rule_simopt.discovery._bounds import ceil_scaled_log, log_interval
 from shared_rule_simopt.discovery.two_stage_solver import TwoStageExceptionSolver
 
 
-def clopper_pearson_upper(k: int, n: int, error: float = 0.05) -> float:
+def clopper_pearson_upper(k: int, n: int, error: Number = 0.05) -> float:
     """One-sided (1 - error) upper limit for k events in n independent roots."""
     if type(k) is not int or type(n) is not int or n < 1 or not 0 <= k <= n:
         raise ValueError("Require integer counts 0 <= k <= n with n positive")
+    error = exact_number(error)
     if not 0 < error < 1:
         raise ValueError("The tail probability must lie in (0, 1)")
-    return 1.0 if k == n else float(beta.isf(error, k + 1, n - k))
+    return 1.0 if k == n else float(beta.isf(float(error), k + 1, n - k))
 
 
-def binary_kl(delta: float) -> float:
+def binary_kl(delta: Number) -> float:
     """Information in one flipped binary observation of mean magnitude delta."""
+    delta = exact_number(delta)
     if not 0 < delta <= 0.5:
         raise ValueError("Require 0 < delta <= 1/2")
     return 2 * delta * atanh(delta)
 
 
-def chord_growth(delta: float) -> float:
+def chord_growth(delta: Number) -> float:
     """Worst conditional log growth in the favorable inspection direction."""
+    delta = exact_number(delta)
     return (binary_kl(delta) + log1p(-delta**2)) / 2
 
 
-def grouped_lower_bound(M: int, r: int, x: float, delta: float) -> float:
+def grouped_lower_bound(M: int, r: int, x: Number, delta: Number) -> float:
     """Minimize the grouped Bayes lower bound over scaled sampling spend."""
     if type(M) is not int or M < 1 or type(r) is not int or not 0 <= r <= M:
         raise ValueError("Require integer 0 <= r <= M and M positive")
-    if not isfinite(x) or x < 0:
+    x, delta = exact_number(x), exact_number(delta)
+    if x < 0:
         raise ValueError("Require finite nonnegative exposure ratio")
     kappa = binary_kl(delta) / delta**2
     t = kappa * x * r / M**2
-    return x * r / (4 * M) if t <= 1 else M * (1 + log(t)) / (4 * kappa)
+    return float(x * r / (4 * M)) if t <= 1 else M * (1 + log(t)) / (4 * kappa)
 
 
-def correctness_kl(error: float) -> float:
+def correctness_kl(error: Number) -> float:
+    error = exact_number(error)
     if not 0 < error < 0.5:
         raise ValueError("Uniform decision error must be in (0, 1/2)")
     return (1 - 2 * error) * (log1p(-error) - log(error))
@@ -67,6 +73,7 @@ class FiniteCertificate:
 
 
 def _opposites(M: int, r: int) -> TwoStageExceptionSolver:
+    M = index(M)
     return TwoStageExceptionSolver(
         ((1,) * M, (-1,) * M), delta=0.20, r=r, x=M**3, alpha_f=0.05
     )
@@ -75,10 +82,10 @@ def _opposites(M: int, r: int) -> TwoStageExceptionSolver:
 def finite_certificate(M: int = 64) -> FiniteCertificate:
     """Section 4.1 at x=M^3. Round the clean budget upward to cents."""
     clean, robust = _opposites(M, 0), _opposites(M, 1)
-    x, d = clean.x, clean.delta
+    M, x, d = clean.M, clean.x, clean.delta
     D = binary_kl(d)
-    cap = ceil(100 * clean.plan.staged_bound) / 100
-    lower = x / M * max(0, 0.5 * exp(-(D / d**2) * cap / M) - cap / x)
+    cap = ceil(100 * (d**2 * clean.plan.fit_blocks + x / (1 + x))) / 100
+    lower = x / M * max(0.0, 0.5 * exp(-(D / d**2) * cap / M) - cap / x)
     return FiniteCertificate(
         M, clean.plan.fit_blocks, robust.plan.fit_blocks, clean.plan.staged_bound,
         cap, lower, robust.plan.staged_bound, M * correctness_kl(0.05) / D,
@@ -101,23 +108,24 @@ class SanityPanel:
     one_flip_errors: tuple[int, ...]
 
 
-def stochastic_sanity(amplitude: float = 0.5) -> SanityPanel:
+def stochastic_sanity(amplitude: Number = 0.5) -> SanityPanel:
     """Four paired, seeded unit traces per case, without error-rate inference.
 
     Y equals +/- amplitude with mean delta * theta[j]. Both worlds run the
     same exception-aware policy. Use independent routing and observation RNGs.
     """
     solver = _opposites(64, 1)
+    amplitude = exact_number(amplitude)
     if not solver.delta <= amplitude <= 1:
         raise ValueError("The two-point law must have delta <= amplitude <= 1")
+    probabilities = {s: (1 + solver.delta * s / amplitude) / 2 for s in (-1, 1)}
     paths = 4
 
     def trace(theta: tuple[int, ...], i: int) -> tuple[int, int]:
         responses = Random(20261217 + 100 + i)
 
-        def observe(j: int) -> float:
-            p = (1 + solver.delta * theta[j] / amplitude) / 2
-            return amplitude if responses.random() < p else -amplitude
+        def observe(j: int) -> Fraction:
+            return amplitude if responses.random() < probabilities[theta[j]] else -amplitude
 
         result = solver.solve(observe, rng=Random(20261217 + i))
         return result.blocks, sum(a != t for a, t in zip(result.actions, theta))
@@ -130,7 +138,7 @@ def stochastic_sanity(amplitude: float = 0.5) -> SanityPanel:
 
     clean, n0, e0 = case(1)
     flip, n1, e1 = case(-1)
-    return SanityPanel(amplitude, paths, clean, flip, n0, n1, e0, e1)
+    return SanityPanel(float(amplitude), paths, clean, flip, n0, n1, e0, e1)
 
 
 @dataclass(frozen=True)
@@ -151,32 +159,25 @@ class InformationBound:
         """Absolute numerical discrepancy. The primal estimate is approximate."""
         if not self.feasible:
             return None
-        return abs(self.primal_estimate - self.certified_lower_bound)
+        gap = exact_number(self.primal_estimate) - exact_number(self.certified_lower_bound)
+        return float(abs(gap))
 
 
-def _exact(value: Number | np.generic) -> Fraction:
-    return exact_number(value.item() if isinstance(value, np.generic) else value)
+_exact = exact_number
 
 
-def _kl_lower(error: float) -> Fraction:
+def _kl_lower(error: Number) -> Fraction:
     """Enclose kl(1-error, error) from below for the supplied error."""
     p = _exact(error)
-    odds = (1 - p) / p
-    with localcontext(Context(prec=80, rounding=ROUND_FLOOR)):
-        odds_lo = Decimal(odds.numerator) / Decimal(odds.denominator)
-        if odds_lo <= 1:
-            return Fraction(0)
-        # Decimal.ln uses correctly rounded half-even even in a floor context.
-        # Its predecessor bounds the true logarithm of the rounded-down odds.
-        log_lo = odds_lo.ln().next_minus()
-    return (1 - 2 * p) * Fraction(log_lo)
+    log_lo, _ = log_interval((1 - p) / p, precision=80)
+    return (1 - 2 * p) * log_lo
 
 
 def _certify_dual(
-    costs: Sequence[float],
-    matrix: Sequence[Sequence[float]],
+    costs: Sequence[Number],
+    matrix: Sequence[Sequence[Number]],
     dual: Sequence[float],
-    error: float,
+    error: Number,
 ) -> tuple[tuple[Fraction, ...], float]:
     """Rescale against the original inputs before rounding the bound down."""
     clean = tuple(max(Fraction(0), _exact(y)) for y in dual)
@@ -194,9 +195,9 @@ def _certify_dual(
 
 
 def solve_information_lp(
-    costs: Sequence[float],
-    kl_by_alternative: Sequence[Sequence[float]],
-    error: float = 0.05,
+    costs: Sequence[Number],
+    kl_by_alternative: Sequence[Sequence[Number]],
+    error: Number = 0.05,
 ) -> InformationBound:
     """Minimize expected experiment cost given joint, directed KL per block.
 
@@ -205,24 +206,32 @@ def solve_information_lp(
     Only the exactly feasible dual supplies the certified lower bound. The
     primal allocation and its objective are numerical diagnostics.
     """
+    error = exact_number(error)
     target = correctness_kl(error)
+    try:
+        costs = tuple(map(exact_number, costs))
+        kl_by_alternative = tuple(tuple(map(exact_number, row)) for row in kl_by_alternative)
+    except TypeError as exc:
+        raise ValueError("Require a cost vector and a matrix of KL coefficients") from exc
+    if any(cost <= 0 for cost in costs) or any(v < 0 for row in kl_by_alternative for v in row):
+        raise ValueError("Require positive costs and nonnegative joint KL entries")
     c = np.asarray(costs, dtype=float)
     D = np.asarray(kl_by_alternative, dtype=float)
     if c.ndim != 1 or not c.size or not np.isfinite(c).all() or np.any(c <= 0):
         raise ValueError("Require a vector of positive finite costs")
     if D.ndim != 2 or not D.shape[0] or D.shape[1] != c.size:
         raise ValueError("Require one KL column per cost and at least one alternative")
-    if not np.isfinite(D).all() or np.any(D < 0):
+    if not np.isfinite(D).all():
         raise ValueError("Require finite nonnegative joint KL entries")
     # Nonnegative entries and unbounded counts imply infeasibility exactly
     # when a whole row is zero. Normalize so small KL does not look like zero
     # to the solver. One scaled unit purchases target / scale experiments.
     peak = D.max(axis=1)
     if np.any(peak == 0):
-        if any(all(_exact(v) == 0 for v in row) for row in kl_by_alternative):
+        if any(not any(row) for row in kl_by_alternative):
             return InformationBound(False, inf, None, None, inf)
         raise ArithmeticError("A positive KL row underflowed in the LP solver")
-    scale = peak.min()
+    scale = float(peak.min())
     result = linprog(c, A_ub=-D / peak[:, None], b_ub=-scale / peak,
                      bounds=(0, None), method="highs")
     if not result.success:
@@ -252,7 +261,7 @@ def coupled_diagnostic_example() -> CoupledExample:
     # additivity of directed KL under this explicitly independent product law.
     singles = binary_kl(d) * np.eye(M)
     joint = np.column_stack((singles, singles.sum(axis=1)))
-    n = ceil(2 * log(M / error) / d**2)
+    n = ceil_scaled_log(M / exact_number(error), 2 / exact_number(d)**2)
     return CoupledExample(
         solve_information_lp([1] * M, singles, error),
         solve_information_lp([1] * M + [price], joint, error),

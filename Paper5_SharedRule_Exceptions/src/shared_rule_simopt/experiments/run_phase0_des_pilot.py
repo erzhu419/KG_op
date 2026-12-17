@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import operator
 import platform
 import resource
 from dataclasses import asdict
@@ -119,6 +120,8 @@ def run_phase0_des_pilot(*, sizes=(16, 32), blocks=16):
     """
     start_cpu, start = process_time(), perf_counter()
     catalog = development_contexts()
+    blocks = operator.index(blocks)
+    sizes = tuple(map(operator.index, sizes))
     if blocks < 2 or not sizes or any(m < 1 or m > len(catalog) for m in sizes):
         raise ValueError("Require at least two pairs and valid development sizes")
     control = fast_control()

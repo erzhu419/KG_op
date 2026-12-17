@@ -3,28 +3,24 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations
-from math import ceil, isfinite, log, log1p
 from numbers import Integral
+from operator import index
 from random import Random
 from typing import Callable, Sequence
 
+from shared_rule_simopt.contracts.rule_contract import Number, exact_number
+from shared_rule_simopt.discovery._bounds import ceil_scaled_log, log_interval, upper_float
+
 
 Pattern = tuple[int, ...]
-GroupProbe = Callable[[tuple[int, ...], Pattern], float]
+GroupProbe = Callable[[tuple[int, ...], Pattern], Number]
 
 
-def _rational(value: float) -> Fraction:
-    # Keep fixed-width integer scalars out of all products and numerators.
-    if isinstance(value, Integral):
-        return Fraction(int(value))
-    numerator, denominator = value.as_integer_ratio()
-    return Fraction(int(numerator), int(denominator))
-
-
-def _bounded(value: float) -> Fraction:
+def _bounded(value: Number) -> Fraction:
+    value = exact_number(value)
     if not -1 <= value <= 1:
         raise ValueError("A fresh block must return a finite contrast in [-1, 1]")
-    return _rational(value)
+    return value
 
 
 @dataclass(frozen=True)
@@ -33,8 +29,8 @@ class SweepPlan:
 
     a0: Fraction
     b0: Fraction
-    A: float
-    B: float
+    A: Fraction
+    B: Fraction
 
 
 @dataclass(frozen=True)
@@ -50,8 +46,8 @@ class EconomicPlan:
 class GuardPlan:
     max_tests: int
     blocks_per_test: int
-    rho: float
-    scaled_cost_cap: float
+    rho: Fraction
+    scaled_cost_cap: Fraction
     admissible: bool
 
 
@@ -64,7 +60,7 @@ class GuardReport:
 
     @property
     def blocks(self) -> int:
-        return self.tests * self.plan.blocks_per_test
+        return index(self.tests) * index(self.plan.blocks_per_test)
 
 
 class _Fallback(Exception):
@@ -80,7 +76,8 @@ class CovariateGuardLocalizer:
     is an additional information right beyond scalar context sampling.
     """
 
-    def __init__(self, cells: Sequence[Sequence[int]], gamma: float):
+    def __init__(self, cells: Sequence[Sequence[int]], gamma: Number):
+        gamma = exact_number(gamma)
         self.cells = tuple(tuple(cell) for cell in cells)
         self.covered = frozenset(j for cell in self.cells for j in cell)
         if not self.cells or not all(self.cells) or not 0 < gamma <= 1:
@@ -99,10 +96,10 @@ class CovariateGuardLocalizer:
         rho = 1 / (1 + solver.x)
         if solver.alpha_f is not None:
             rho = min(rho, solver.alpha_f / 2)
-        blocks = ceil(2 * (log(tests) - log(rho)) / self.gamma**2)
+        blocks = ceil_scaled_log(tests / rho, 2 / self.gamma**2)
         cap = solver.delta**2 * tests * blocks
         enabled = (solver.plan.sample and solver.plan.y > 1
-                   and cap <= solver.M * log1p(solver.plan.y))
+                   and cap <= solver.M * log_interval(1 + solver.plan.y)[0])
         return GuardPlan(tests, blocks, rho, cap, enabled)
 
     def search(
@@ -156,7 +153,7 @@ class SolveResult:
 
     @property
     def blocks(self) -> int:
-        return (sum(self.fit_visits) + sum(self.sweep_visits)
+        return (sum(map(index, self.fit_visits)) + sum(map(index, self.sweep_visits))
                 + (self.guard.blocks if self.guard else 0))
 
 
@@ -171,13 +168,13 @@ class TwoStageExceptionSolver:
     def __init__(
         self,
         prototypes: Sequence[Sequence[int]],
-        delta: float,
+        delta: Number,
         r: int,
-        x: float,
-        alpha_f: float | None = None,
-        eta: float | None = None,
+        x: Number,
+        alpha_f: Number | None = None,
+        eta: Number | None = None,
     ):
-        self.prototypes = tuple(tuple(row) for row in prototypes)
+        self.prototypes = tuple(tuple(map(exact_number, row)) for row in prototypes)
         if len(self.prototypes) < 2 or not self.prototypes[0]:
             raise ValueError("Require at least two nonempty sign patterns")
         self.M = len(self.prototypes[0])
@@ -188,37 +185,42 @@ class TwoStageExceptionSolver:
         self.prototypes = tuple(tuple(map(int, row)) for row in self.prototypes)
         distance = min(sum(a != b for a, b in zip(s, t))
                        for s, t in combinations(self.prototypes, 2))
-        self.eta = distance / self.M if eta is None else eta
-        if not 0 < self.eta <= distance / self.M:
+        separation = Fraction(distance, self.M)
+        self.eta = separation if eta is None else exact_number(eta)
+        if not 0 < self.eta <= separation:
             raise ValueError("The public separation must be positive and attainable")
-        if type(r) is not int or not 0 <= r < self.eta * self.M / 4:
+        if not isinstance(r, Integral):
+            raise ValueError("Require an integer exception count")
+        r = int(exact_number(r))
+        if not 0 <= r < self.eta * self.M / 4:
             raise ValueError("Require integer 0 <= r < eta M / 4")
-        if not 0 < delta <= 0.5 or not isfinite(x) or x < 0:
+        delta, x = exact_number(delta), exact_number(x)
+        if not 0 < delta <= Fraction(1, 2) or x < 0:
             raise ValueError("Require 0 < delta <= 1/2 and finite x >= 0")
-        if alpha_f is not None and not 0 < alpha_f < 1:
-            raise ValueError("A supplied false-patch budget must lie in (0, 1)")
+        if alpha_f is not None:
+            alpha_f = exact_number(alpha_f)
+            if not 0 < alpha_f < 1:
+                raise ValueError("A supplied false-patch budget must lie in (0, 1)")
         self.delta, self.r, self.x, self.alpha_f = delta, r, x, alpha_f
         self.plan = self._economic_plan(distance)
 
-    def _sweep_plan(self, y: Fraction, alpha: Fraction | float | None) -> SweepPlan:
-        a = self.M / (2 * _rational(self.x))
+    def _sweep_plan(self, y: Fraction, alpha: Fraction | None) -> SweepPlan:
+        a = self.M / (2 * self.x)
         b = 1 / (2 * y)
         if alpha is not None:
-            a = min(a, _rational(alpha) / self.M)
-        # Logarithms enter the economic cost estimate only. Taking the logs
-        # separately also avoids rounding a positive level to float zero.
-        A, B = (2 * (log(p.denominator) - log(p.numerator) + log1p(self.delta))
-                for p in (a, b))
+            a = min(a, alpha / self.M)
+        A, B = (2 * log_interval((1 + self.delta) / p)[1] for p in (a, b))
         return SweepPlan(a, b, A, B)
 
     def _economic_plan(self, distance: int) -> EconomicPlan:
         M, r, x, d = self.M, self.r, self.x, self.delta
         K = len(self.prototypes)
         if K == 2 and distance == M:
-            n = ceil(2 * log1p(x) / ((1 - 2 * r / M)**2 * d**2))
+            signal = (1 - Fraction(2 * r, M)) * d
+            n = ceil_scaled_log(1 + x, 2 / signal**2)
         else:
-            n = ceil(8 * (log(K - 1) + log1p(x)) / (self.eta**2 * d**2))
-        y = _rational(x) * r / M**2
+            n = ceil_scaled_log((K - 1) * (1 + x), 8 / (self.eta * d)**2)
+        y = x * r / M**2
         bound = d**2 * n + x / (1 + x)
         sweep = None
         if y <= 1:
@@ -227,11 +229,11 @@ class TwoStageExceptionSolver:
             sweep = self._sweep_plan(y, self.alpha_f)
             bound += M * sweep.B + r * sweep.A + M * sweep.A / (1 + x)
             bound += x / M * (M * sweep.a0 + r * sweep.b0)
-        return EconomicPlan(n, y, sweep, bound, bound < x)
+        return EconomicPlan(n, y, sweep, upper_float(bound), bound < x)
 
     def solve(
         self,
-        observe: Callable[[int], float],
+        observe: Callable[[int], Number],
         *,
         rng: Random,
         localizer: CovariateGuardLocalizer | None = None,
@@ -263,16 +265,15 @@ class TwoStageExceptionSolver:
                     actions[j] *= -1
                 return SolveResult(fitted, tuple(actions), tuple(visits), empty, report)
             if report.plan.admissible and self.alpha_f is not None:
-                sweep = self._sweep_plan(self.plan.y, _rational(self.alpha_f) / 2)
+                sweep = self._sweep_plan(self.plan.y, self.alpha_f / 2)
 
         inspections = [0] * self.M
-        delta = _rational(self.delta)
         for j, sign in enumerate(fitted):
             # Store a0 * E^- and b0 * E^+ exactly, including equality at one.
             minus, plus = sweep.a0, sweep.b0
             while minus < 1 and plus < 1:
                 # The same fresh block updates both directions, costing one visit.
-                bet = delta * sign * _bounded(observe(j))
+                bet = self.delta * sign * _bounded(observe(j))
                 inspections[j] += 1
                 minus *= 1 - bet
                 plus *= 1 + bet

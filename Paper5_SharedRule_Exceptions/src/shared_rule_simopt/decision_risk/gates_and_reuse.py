@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from decimal import Context, Decimal, ROUND_CEILING, localcontext
 from fractions import Fraction
-from math import inf, isfinite
+from math import inf
 from types import MappingProxyType
 from typing import Callable, Hashable, Iterable, Mapping, Sequence
 
@@ -461,9 +461,10 @@ class LifecycleResourceController:
         *, residual_capacity: int = 0, residual_charge: Number = 0, bound_L: Number = 1,
     ) -> Fraction:
         _counts(residual_capacity)
+        residual_charge, bound_L = map(exact_number, (residual_charge, bound_L))
         if bool(residual_capacity) != bool(residual_charge):
             raise ValueError("Each fitted residual requires both capacity and compute charges")
-        if exact_number(bound_L) <= 0:
+        if bound_L <= 0:
             raise ValueError("Require a positive finite envelope")
         with self._registry.transaction() as db:
             depth = 0 if parent is None else 1 + self._require_state(
@@ -483,8 +484,8 @@ class LifecycleResourceController:
                 raise ValueError("Contract must carry its exact scheduled lifetime allocation")
             db.execute("INSERT INTO g3_births(id,parent,depth,code,level,capacity,cost,bound_L,state) "
                        "VALUES (?,?,?,?,?,?,?,?,?)", (contract.contract_id, parent, depth, code,
-                       str(level), str(residual_capacity), str(exact_number(residual_charge)),
-                       str(exact_number(bound_L)), RuleLifecycle.PROPOSED.value))
+                       str(level), str(residual_capacity), str(residual_charge),
+                       str(bound_L), RuleLifecycle.PROPOSED.value))
             self._registry._insert(db, contract)
             return level
 
@@ -810,14 +811,13 @@ class FlatFIFOMargin:
     """Keep a strict margin only when the certified unsigned shift is smaller."""
 
     @staticmethod
-    def renew(margin: float, absolute_shift: float) -> bool:
+    def renew(margin: Number, absolute_shift: Number) -> bool:
+        margin, absolute_shift = map(exact_number, (margin, absolute_shift))
         _nonnegative(absolute_shift)
-        if not isfinite(margin):
-            raise ValueError("Invalid margin")
         return margin > absolute_shift
 
     @classmethod
-    def revisit(cls, changes: Iterable[tuple[Hashable, float, float]]) -> tuple:
+    def revisit(cls, changes: Iterable[tuple[Hashable, Number, Number]]) -> tuple:
         """Return the unresolved queue in arrival order."""
         return tuple(key for key, margin, shift in changes if not cls.renew(margin, shift))
 
@@ -827,13 +827,13 @@ class TraceComparison:
     identical: bool
     scheduling_credit: bool | None
     indexing_credit: bool | None
-    overhead_delta: float
+    overhead_delta: Fraction
 
 
 @dataclass(frozen=True)
 class Attribution:
     attributable: bool
-    effects: Mapping[str, float]
+    effects: Mapping[str, Fraction]
     activity: Mapping[str, int]
 
 
@@ -855,8 +855,9 @@ class FactorialAttributionAuditor:
 
     @staticmethod
     def compare(
-        flat_trace: Sequence, graph_trace: Sequence, flat_overhead: float, graph_overhead: float,
+        flat_trace: Sequence, graph_trace: Sequence, flat_overhead: Number, graph_overhead: Number,
     ) -> TraceComparison:
+        flat_overhead, graph_overhead = map(exact_number, (flat_overhead, graph_overhead))
         _nonnegative(flat_overhead, graph_overhead)
         identical = tuple(flat_trace) == tuple(graph_trace)
         # A difference still needs a controlled experiment to attribute a cause.
@@ -867,7 +868,7 @@ class FactorialAttributionAuditor:
     def audit(
         traces: Mapping[str, Sequence[TreatmentEvent]],
         activity: Mapping[str, int] | None,
-        losses: Mapping[str, float],
+        losses: Mapping[str, Number],
     ) -> Attribution:
         """Match operational events across all four arms. Counts are audit checks only."""
         arms = {"F00", "H10", "F01", "G11"}
@@ -875,8 +876,7 @@ class FactorialAttributionAuditor:
             raise ValueError("Require all four factorial arms")
         if activity is not None:
             _counts(*activity.values())
-        if any(not isfinite(x) for x in losses.values()):
-            raise ValueError("Invalid loss")
+        losses = {arm: exact_number(loss) for arm, loss in losses.items()}
         logs = {}
         for arm, trace in traces.items():
             log = {}

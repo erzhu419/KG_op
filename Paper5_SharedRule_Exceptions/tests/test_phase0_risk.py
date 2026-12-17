@@ -4,12 +4,14 @@ from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
-from shared_rule_simopt.contracts.rule_contract import GlobalRuleRegistry
+from shared_rule_simopt.contracts.rule_contract import GlobalRuleRegistry, exact_number
 from shared_rule_simopt.decision_risk.gates_and_reuse import (
     BudgetedNegativeTransferGuard,
     FactorialAttributionAuditor,
+    FlatFIFOMargin,
     RootCoverage,
     SimultaneousConfidenceReuse,
     TreatmentEvent,
@@ -17,6 +19,46 @@ from shared_rule_simopt.decision_risk.gates_and_reuse import (
     ValidationLedger,
     check_nonvacuous_coverage,
 )
+
+
+def test_numpy_scalars_are_exact_native_rationals():
+    for value, expected in (
+        (np.int8(-7), Fraction(-7)),
+        (np.uint64(2**64 - 1), Fraction(2**64 - 1)),
+        (np.float32(0.35), Fraction(float(np.float32(0.35)))),
+        (np.finfo(np.longdouble).eps + np.longdouble(1),
+         1 + Fraction(1, 2**int(np.finfo(np.longdouble).nmant))),
+    ):
+        result = exact_number(value)
+        assert result == expected
+        assert type(result.numerator) is type(result.denominator) is int
+    for invalid in (True, np.bool_(False), np.float32(np.nan), np.float64(np.inf),
+                    np.timedelta64(1, "ns"), np.complex64(1), np.array(1)):
+        with pytest.raises(ValueError):
+            exact_number(invalid)
+
+
+def test_fixed_width_margins_overheads_and_factorial_differences():
+    def small(n, d):
+        return Fraction(np.int8(n), np.int8(d))
+
+    # Comparing these fractions directly multiplies 7 by 23 in int8.
+    assert FlatFIFOMargin.renew(small(7, 11), small(11, 23))
+    audit = FactorialAttributionAuditor
+    comparison = audit.compare((), (), small(1, 11), small(1, 23))
+    assert comparison.overhead_delta == Fraction(-12, 253)
+
+    traces = {
+        "F00": (TreatmentEvent("x", "A", "keep"),),
+        "H10": (TreatmentEvent("x", "B", "keep"),),
+        "F01": (TreatmentEvent("x", "A", "switch"),),
+        "G11": (TreatmentEvent("x", "B", "switch"),),
+    }
+    result = audit.audit(traces, None, {
+        "F00": small(1, 11), "H10": small(1, 23), "F01": np.int8(0), "G11": np.float32(0.5),
+    })
+    assert result.effects == {"H_at_V0": Fraction(-12, 253), "V_at_H0": Fraction(-1, 11),
+                              "interaction": Fraction(1, 2) + Fraction(12, 253)}
 
 
 def _design(**changes):

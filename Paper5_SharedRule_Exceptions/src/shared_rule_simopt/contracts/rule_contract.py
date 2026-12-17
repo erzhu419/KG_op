@@ -11,25 +11,27 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
+from numbers import Integral, Real
+from operator import index
 from pathlib import Path
 from typing import Iterator
 
 
-Number = int | float | Fraction | Decimal
+Number = int | float | Fraction | Decimal | Real
 
 
 def exact_number(x: Number) -> Fraction:
     """Preserve the supplied value, including every bit of a binary float."""
-    if isinstance(x, bool) or not isinstance(x, (int, float, Fraction, Decimal)):
+    if isinstance(x, bool) or not isinstance(x, (Real, Decimal)):
         raise ValueError("Expected an integer, binary float, Fraction or Decimal")
     try:
-        # Fraction(x) can retain fixed-width components from a Rational.
-        if isinstance(x, Fraction):
-            return Fraction(int(x.numerator), int(x.denominator))
-        if isinstance(x, int):
-            return Fraction(int(x))
-        return Fraction(x)
-    except (ValueError, OverflowError) as exc:
+        if isinstance(x, Integral):
+            return Fraction(index(x))
+        # Fractions can contain NumPy integers. Unwrap both components before
+        # any arithmetic, preserving even extended-precision binary floats.
+        numerator, denominator = x.as_integer_ratio()
+        return Fraction(index(numerator), index(denominator))
+    except (AttributeError, TypeError, ValueError, OverflowError, ZeroDivisionError) as exc:
         raise ValueError("Expected a finite quantity") from exc
 
 

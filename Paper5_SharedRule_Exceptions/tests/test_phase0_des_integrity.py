@@ -4,6 +4,7 @@ import ast
 import hashlib
 import json
 from dataclasses import asdict, replace
+from fractions import Fraction
 from math import exp, factorial, fsum, sqrt
 from pathlib import Path
 from statistics import correlation, fmean, stdev, variance
@@ -156,19 +157,51 @@ def test_disruption_precedes_dispatch_and_emergency_service_is_prospective():
     assert result.cost == 30 + 51 - 0.5 * (3 + 6 + 2 + 2)
 
 
-def test_disruption_uses_exact_capacity_floor_and_preserves_development_catalog():
+@pytest.mark.parametrize(("share", "expected"), [
+    (0.35, 63), (np.float64(0.35), 63), (np.float32(0.35), 63),
+    (Fraction(np.int8(7), np.int8(20)), 63), (np.nextafter(0.35, 0.0), 62),
+])
+def test_disruption_uses_exact_capacity_floor(share, expected):
     assert int(180 * 0.35) == 62
     net = des.Network(
         (0.0,), (1.0,), 3, 1, supplier_capacity=180, disruption_probability=1,
-        disrupted_fraction=0.35, initial_stock=((0,) * 3,) * 2,
+        disrupted_fraction=share, initial_stock=((0,) * 3,) * 2,
     )
+    assert type(net.disrupted_capacity) is int
+    assert net.disrupted_capacity == expected
     result = des.simulate(net, des.Policy((0,), dc_target=180), trace=True)
     assert result.trace[0].disrupted
-    assert result.trace[0].produced == (180 * 35) // 100 == 63
+    assert result.trace[0].produced == expected
     assert result.conservation_error == 0
+
+
+def test_disruption_capacity_preserves_development_catalog():
     for context in (fast_control(), *development_contexts()):
         capacity = context.network.supplier_capacity
         assert context.network.disrupted_capacity == (capacity * 35) // 100 == int(capacity * 0.35)
+
+
+def test_fixed_width_inputs_cannot_wrap_inventory_costs():
+    price = Fraction(np.int8(100), np.int8(3))
+    net = des.Network(
+        (np.int8(0),), (price,), 1, 1, holding_cost=np.int8(80), spoilage_cost=np.int8(80),
+    )
+    path = des.Path(((4,),), (False,), (0,), ((0,),))
+    assert des.simulate(net, des.Policy((0,)), path=path).cost == 400 / 3
+    assert des.simulate(net, des.Policy((6,)), path=path).cost == 320
+    assert des.exact_newsvendor_expected_cost(
+        2, np.int8(0), np.int8(80), price, np.int8(80),
+    ) == 320
+
+
+def test_fixed_width_inputs_cannot_wrap_external_accounting():
+    units = np.int8(80)
+    assert des.Balance(units, units, 0, 0, 0, 0, 0, 0).conservation_error == 160
+    result = des.Result(units, 0, 0, units, 0, 0, 0, 0, (), (), trajectories=units)
+    pair = des.PairedBlock(result, replace(result, cost=-units), 0, 0)
+    assert pair.contrast == pair.events_processed == pair.trajectories == 160
+    high = replace(result, cost=np.int64(2**53 + 1))
+    assert des.PairedBlock(high, replace(high, cost=2**53), 0, 0).contrast == 1
 
 
 def test_priority_rations_a_binding_dc_with_equal_penalties_as_a_control():
@@ -303,7 +336,7 @@ def test_phase0_pilot_charges_one_block_per_pair_and_reuses_prefix(monkeypatch):
         return calls[seed]
 
     monkeypatch.setattr(pilot, "paired_block", record)
-    result = pilot.run_phase0_des_pilot(sizes=(1, 3), blocks=3)
+    result = pilot.run_phase0_des_pilot(sizes=(1, np.int8(3)), blocks=np.int8(3))
     assert result["total"]["blocks"] == len(calls) == 3 * (1 + 3 * len(INTERVENTIONS))
     assert result["total"]["events"] == sum(b.events_processed for b in calls.values())
     assert result["trajectories"] == 2 * len(calls)

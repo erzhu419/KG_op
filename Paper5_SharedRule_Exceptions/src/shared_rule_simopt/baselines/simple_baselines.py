@@ -9,12 +9,15 @@ selection preclude interpreting them as action certificates.
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass
-from math import isfinite, sqrt
+from math import sqrt
+from operator import index
 from statistics import fmean
 from typing import Literal, TypeVar
 
+from shared_rule_simopt.contracts.rule_contract import Number, exact_number
+
 Key = TypeVar("Key", bound=Hashable)
-Draw = Callable[[Key, int], float]
+Draw = Callable[[Key, int], Number]
 
 
 @dataclass(frozen=True)
@@ -35,9 +38,8 @@ class _Sample:
     mean: float = 0.0
     m2: float = 0.0
 
-    def add(self, value: float) -> None:
-        if not isfinite(value):
-            raise ValueError("Expected a finite paired contrast")
+    def add(self, value: Number) -> None:
+        value = float(exact_number(value))
         self.blocks += 1
         delta = value - self.mean
         self.mean += delta / self.blocks
@@ -55,9 +57,12 @@ class _Race:
     z: float = 2.0
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "min_blocks", index(self.min_blocks))
+        object.__setattr__(self, "max_blocks", index(self.max_blocks))
+        object.__setattr__(self, "z", float(exact_number(self.z)))
         if not 2 <= self.min_blocks <= self.max_blocks:
             raise ValueError("Require 2 <= min_blocks <= max_blocks")
-        if not isfinite(self.z) or self.z <= 0:
+        if self.z <= 0:
             raise ValueError("Require a positive finite interval multiplier")
 
     def _race(
@@ -72,7 +77,7 @@ class _Race:
         samples = {key: _Sample() for key in keys}
         for index in range(self.min_blocks):
             for key in keys:
-                samples[key].add(float(draw(key, index)))
+                samples[key].add(draw(key, index))
 
         # Freeze the equally weighted pool before any selective follow-up.
         pooled = {}
@@ -91,7 +96,7 @@ class _Race:
             if not active:
                 break
             for key in active:
-                samples[key].add(float(draw(key, index)))
+                samples[key].add(draw(key, index))
             active = [key for key in active if abs(samples[key].mean) <= self.z * samples[key].se]
 
         results = {}

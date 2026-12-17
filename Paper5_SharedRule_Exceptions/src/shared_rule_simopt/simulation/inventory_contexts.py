@@ -8,11 +8,12 @@ Constructing a catalog neither samples demand nor evaluates a policy.
 
 from dataclasses import dataclass, replace
 from math import ceil, sqrt
+from operator import index
 from statistics import fmean
 
 import numpy as np
 
-from .perishable_inventory_des import Network, Policy
+from .perishable_inventory_des import Network, Policy, _nonnegative_float
 
 LAW_VERSION = "inventory-periodic-v1"
 INTERVENTIONS = ("raise_safety_buffer", "priority_allocation", "disruption_expediting")
@@ -59,6 +60,9 @@ def intervention(context: InventoryContext, name: str) -> tuple[Policy, Policy]:
 
 
 def _context(name, means, life, penalty, asymmetry, risk, transport, common):
+    life = index(life)
+    means = tuple(map(_nonnegative_float, means))
+    penalty, asymmetry, transport = map(_nonnegative_float, (penalty, asymmetry, transport))
     n = len(means)
     scale = {1: "fast_control", 6: "medium_6store", 12: "large_12store"}[n]
     # Premium and ordinary service contracts have the same network-average

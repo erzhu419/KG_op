@@ -7,13 +7,14 @@ from itertools import combinations
 from types import MappingProxyType
 from typing import Iterable, Mapping
 
-from shared_rule_simopt.contracts.rule_contract import normalize_token
+from shared_rule_simopt.contracts.rule_contract import exact_number, normalize_token
 
 G0 = frozenset({"guarded_order", "approximate_symmetry", "localized_exception"})
 
 
 def _sign(value: int) -> int:
-    if isinstance(value, bool) or value not in (-1, 1):
+    value = exact_number(value)
+    if value not in (-1, 1):
         raise ValueError("expected an action sign of -1 or +1")
     return int(value)
 

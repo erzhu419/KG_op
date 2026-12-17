@@ -16,11 +16,13 @@ The receiving node owns goods from dispatch, including any transit spoilage.
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
-from math import isfinite
+from operator import index
 from time import perf_counter, process_time
 
 import numpy as np
 from scipy.stats import poisson
+
+from ..contracts.rule_contract import Number, exact_number
 
 Cohorts = tuple[int, ...]  # youngest first
 Shipment = tuple[int, int, int]  # arrival period, age, units
@@ -30,6 +32,17 @@ PILOT_ROOT_SEED = 20261217
 
 def _counts(values):
     return all(type(x) is int and x >= 0 for x in values)
+
+
+def _nonnegative_float(value: Number, *, probability: bool = False) -> float:
+    """Validate before conversion, then use native doubles for the Poisson law and costs."""
+    amount = exact_number(value)
+    if amount < 0 or (probability and amount > 1):
+        raise ValueError("Invalid probability, demand mean or cost")
+    try:
+        return float(amount)
+    except OverflowError as exc:
+        raise ValueError("Demand means and costs must fit in a finite float") from exc
 
 
 @dataclass(frozen=True)
@@ -47,7 +60,7 @@ class Network:
     retail_leads: tuple[int, ...] = (0,)
     disruption_probability: float = 0.0
     recovery_probability: float = 1.0
-    disrupted_fraction: float = 0.5
+    disrupted_fraction: Number = 0.5
     disruption_delay: int = 1
     common_fraction: float = 0.0  # fraction of the smallest Poisson mean shared
     backlog: bool = False
@@ -71,14 +84,15 @@ class Network:
             raise ValueError("Shelf life and measurement horizon must be positive")
         if not _counts(x for x in (self.supplier_capacity, self.dc_capacity) if x is not None):
             raise ValueError("Invalid capacity")
-        if not all(0 <= x <= 1 for x in (self.disruption_probability, self.recovery_probability,
-                                        self.disrupted_fraction, self.common_fraction)):
-            raise ValueError("Invalid probability or fraction")
-        if not all(isfinite(x) and x >= 0 for x in (
-            *self.demand_means, *self.penalties, self.holding_cost, self.spoilage_cost,
-            self.transport_cost, self.expedite_cost, self.terminal_credit,
-        )):
-            raise ValueError("Invalid demand mean or cost")
+        if not 0 <= self._disrupted_share <= 1:
+            raise ValueError("Invalid disrupted fraction")
+        for name in ("disruption_probability", "recovery_probability", "common_fraction"):
+            object.__setattr__(self, name, _nonnegative_float(getattr(self, name), probability=True))
+        for name in ("demand_means", "penalties"):
+            object.__setattr__(self, name, tuple(map(_nonnegative_float, getattr(self, name))))
+        for name in ("holding_cost", "spoilage_cost", "transport_cost", "expedite_cost",
+                     "terminal_credit"):
+            object.__setattr__(self, name, _nonnegative_float(getattr(self, name)))
         if self.initial_stock and (len(self.initial_stock) != self.stores + 1 or any(
             len(row) != self.shelf_life or not _counts(row) for row in self.initial_stock
         )):
@@ -93,12 +107,20 @@ class Network:
         return self.warmup + self.horizon
 
     @cached_property
+    def _disrupted_share(self) -> Fraction:
+        """Read each floating type's shortest decimal spelling. Preserve exact rationals."""
+        rate = self.disrupted_fraction
+        if isinstance(rate, (float, np.floating)):
+            # Keep the floor independent of process-wide NumPy print options.
+            return Fraction(np.format_float_scientific(rate, unique=True, trim="-"))
+        return exact_number(rate)
+
+    @cached_property
     def disrupted_capacity(self) -> int | None:
         """Floor the configured decimal share, e.g. 35/100 in the frozen law."""
         if self.supplier_capacity is None:
             return None
-        rate = self.disrupted_fraction
-        share = Fraction(repr(rate)) if type(rate) is float else Fraction(rate)
+        share = self._disrupted_share
         return (self.supplier_capacity * share.numerator) // share.denominator
 
 
@@ -172,18 +194,17 @@ def sample_path(net: Network, block_seed: Seed) -> Path:
 def exact_newsvendor_expected_cost(target: int, demand_mean: float, holding_cost: float,
                                    penalty: float, spoilage_cost: float) -> float:
     """One-period Poisson loss using truncated first moments, without simulation."""
-    if not _counts((target,)) or not all(isfinite(x) and x >= 0 for x in (
-        demand_mean, holding_cost, penalty, spoilage_cost
-    )):
+    if not _counts((target,)):
         raise ValueError("Invalid newsvendor inputs")
+    demand_mean, holding_cost, penalty, spoilage_cost = map(
+        _nonnegative_float, (demand_mean, holding_cost, penalty, spoilage_cost)
+    )
     # E[D 1{D <= k}] = mean * P(D <= k-1). Use survival functions for the right tail.
-    left = target * poisson.cdf(target - 1, demand_mean) - demand_mean * poisson.cdf(
-        target - 2, demand_mean
-    )
-    right = demand_mean * poisson.sf(target - 1, demand_mean) - target * poisson.sf(
-        target, demand_mean
-    )
-    return float((holding_cost + spoilage_cost) * left + penalty * right)
+    left = (target * float(poisson.cdf(target - 1, demand_mean))
+            - demand_mean * float(poisson.cdf(target - 2, demand_mean)))
+    right = (demand_mean * float(poisson.sf(target - 1, demand_mean))
+             - target * float(poisson.sf(target, demand_mean)))
+    return (holding_cost + spoilage_cost) * left + penalty * right
 
 
 @dataclass(frozen=True)
@@ -201,8 +222,8 @@ class Balance:
 
     @property
     def conservation_error(self):
-        return (self.initial + self.entered - self.transferred - self.fulfilled
-                - self.spoiled - self.on_hand - self.in_transit)
+        outflows = (self.transferred, self.fulfilled, self.spoiled, self.on_hand, self.in_transit)
+        return index(self.initial) + index(self.entered) - sum(map(index, outflows))
 
 
 @dataclass(frozen=True)
@@ -248,15 +269,18 @@ class PairedBlock:
 
     @property
     def contrast(self):
-        return self.keep.cost - self.change.cost
+        keep, change = self.keep.cost, self.change.cost
+        if type(keep) is type(change) is float:
+            return keep - change
+        return float(exact_number(keep) - exact_number(change))
 
     @property
     def events_processed(self):
-        return self.keep.events_processed + self.change.events_processed
+        return index(self.keep.events_processed) + index(self.change.events_processed)
 
     @property
     def trajectories(self):
-        return self.keep.trajectories + self.change.trajectories
+        return index(self.keep.trajectories) + index(self.change.trajectories)
 
 
 class _Node:

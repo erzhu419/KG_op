@@ -3,9 +3,10 @@
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from itertools import product
-from math import ceil, e, exp, inf, log, log1p, nextafter
+from math import ceil, comb, e, exp, inf, log, log1p, nextafter
 from random import Random
 
+import numpy as np
 import pytest
 
 from shared_rule_simopt.discovery.two_stage_solver import (
@@ -147,6 +148,24 @@ def test_general_uniform_fit_and_zero_exceptions(K):
     assert result.blocks == expected == sum(result.fit_visits)
     assert result.fitted == result.actions == truth
     assert solver.plan.sweep is None and not any(result.sweep_visits)
+
+
+def test_fit_and_guard_round_up_just_above_integer_boundaries():
+    solver = TwoStageExceptionSolver(opposite_patterns(64), 0.48294748204268256, 1, 64**3)
+    guard = CovariateGuardLocalizer([(0, 1)], 0.9777859375734934)
+    assert solver.plan.fit_blocks == 115
+    assert guard.plan(solver).blocks_per_test == 30
+
+
+def test_fit_ceiling_refines_on_both_sides_of_an_integer():
+    # The opposite-pattern fit with r=0, delta=1/2 needs ceil(8 ln(1+x)).
+    with localcontext() as ctx:
+        ctx.prec = 140
+        threshold = Fraction(Decimal("0.125").exp()) - 1
+    epsilon = Fraction(1, 10**100)
+    for x, count in ((threshold - epsilon, 1), (threshold + epsilon, 2)):
+        solver = TwoStageExceptionSolver(opposite_patterns(8), 0.5, 0, x)
+        assert solver.plan.fit_blocks == count
 
 
 @pytest.mark.parametrize("alpha", [None, 0.01])
@@ -330,7 +349,7 @@ def test_guard_tree_alignment_localization_and_outside_fallback(flips):
     report = result.guard
     plan = report.plan
     assert plan.max_tests == 2 + r * (2 * 2 + 2)
-    assert plan.rho == 1 / (1 + M**3)
+    assert plan.rho == Fraction(1, 1 + M**3)
     assert plan.blocks_per_test == ceil(2 * log(plan.max_tests / plan.rho) / 0.8**2)
     assert report.tests <= plan.max_tests and report.blocks == len(diagnostic_blocks)
     assert plan.scaled_cost_cap <= M * log1p(solver.plan.y)
@@ -342,6 +361,46 @@ def test_guard_tree_alignment_localization_and_outside_fallback(flips):
     else:
         assert report.status == "LOCALIZED" and report.flips == flips
         assert not any(result.sweep_visits)
+
+
+def test_fixed_width_guard_bypasses_the_false_change_counterexample():
+    solver = TwoStageExceptionSolver(opposite_patterns(64), 0.25, 1, 64**3, alpha_f=0.05)
+    guard = CovariateGuardLocalizer([(0,)], Fraction(np.int8(1), np.int8(23)))
+    assert guard.gamma**2 == Fraction(1, 529)
+    plan = guard.plan(solver)
+    assert (plan.max_tests, plan.blocks_per_test) == (3, 14363)
+    assert plan.scaled_cost_cap == Fraction(43089, 16)
+    assert not plan.admissible
+
+    # At the wrapped count, a negative outside test followed by a spurious
+    # singleton detection alone would exceed the whole false-change budget.
+    p = Fraction(sum(comb(462, k) * 11**k * 12**(462-k) for k in range(232, 463)), 23**462)
+    assert p * (1 - p) > Fraction(1364, 10000) > solver.alpha_f
+    with localcontext() as ctx:
+        ctx.prec = 80
+        error = 3 * (-Decimal(plan.blocks_per_test) / 1058).exp()
+        assert error <= plan.rho <= solver.alpha_f / 2
+    result = solver.solve(lambda _: 0.25, rng=Random(1), localizer=guard,
+                          group_probe=lambda *_: pytest.fail("Guard must be bypassed"))
+    assert result.guard.status == "BYPASSED" and result.guard.blocks == 0
+    assert result.actions == result.fitted == (1,) * 64
+    assert all(result.sweep_visits) and 64 * solver.plan.sweep.a0 <= solver.alpha_f
+
+
+def test_fixed_width_solver_parameters_and_fresh_probes():
+    d = Fraction(np.int8(1), np.int8(23))
+    solver = TwoStageExceptionSolver(
+        opposite_patterns(16), d, np.int8(1), np.int16(16**3),
+        alpha_f=Fraction(np.int8(1), np.int8(20)), eta=np.float32(1),
+    )
+    native = TwoStageExceptionSolver(opposite_patterns(16), Fraction(1, 23), 1, 16**3,
+                                     alpha_f=Fraction(1, 20))
+    assert solver.plan == native.plan and solver.delta**2 == Fraction(1, 529)
+    guard = CovariateGuardLocalizer([(0,)], np.float32(0.5))
+    result = solver.solve(lambda _: d, rng=Random(1), localizer=guard,
+                          group_probe=lambda *_: Fraction(np.int8(-1), np.int8(2)))
+    assert result.guard.status == "LOCALIZED" and result.guard.flips == ()
+    assert result.actions == (1,) * 16
 
 
 def test_guard_invalid_overlap_weak_signal_and_contradictory_paths():
