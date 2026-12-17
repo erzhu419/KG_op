@@ -6,7 +6,7 @@ from fractions import Fraction as Q
 from hashlib import sha256
 from itertools import combinations, product
 import json
-from math import ceil, comb, log, prod
+from math import ceil, comb, isfinite, log, prod
 from random import Random
 from time import perf_counter
 
@@ -18,8 +18,10 @@ from shared_rule_simopt.discovery.two_stage_solver import (
     CovariateGuardLocalizer, TwoStageExceptionSolver,
 )
 from shared_rule_simopt.evidence.trial_ledger import IndependentTrialLedger
+from shared_rule_simopt.experiments import study1_analysis as analysis
 from shared_rule_simopt.experiments import study1_prereg as prereg
 from shared_rule_simopt.experiments import study1_runner as runner
+from shared_rule_simopt.theory.certificates import linear_bet_drift_enclosure
 
 
 CELLS = prereg.generate_study1_cells()
@@ -47,6 +49,51 @@ def test_locked_matrix():
     blob = json.dumps(CELLS, sort_keys=True, separators=(",", ":")).encode()
     assert sha256(blob).hexdigest() == "911ad42d0a54f2649f8c5cc9e8e5ce35866704e505f09069a1e52e29cfc8fc98"
     assert (prereg.DELTA, prereg.ALPHA_F) == (Q(1, 5), Q(1, 20))
+
+
+def test_linear_bet_drift_enclosure():
+    d = Q(1, 5)
+    weak = linear_bet_drift_enclosure(d, Q(1, 20))
+    assert weak["both_barriers_negative_drift"] is True
+    lo, hi = weak["delta_crit"]
+    assert Q("0.10067") < lo <= hi < Q("0.10069")
+    reverse = linear_bet_drift_enclosure(d, -Q(1, 20))
+    for side, other in (("log_drift_plus", "log_drift_minus"), ("log_drift_minus", "log_drift_plus")):
+        lo, hi = weak[side]
+        assert isinstance(lo, Q) and isinstance(hi, Q) and lo <= hi < 0
+        assert weak[side] == reverse[other]
+    for gap in (d, Q(7, 20)):
+        strong = linear_bet_drift_enclosure(d, gap)
+        assert strong["both_barriers_negative_drift"] is False
+        assert strong["log_drift_plus"][0] > 0
+    # A lower bound below zero alone cannot certify negative drift.
+    uncertain = linear_bet_drift_enclosure(d, Q("0.100679"), precision=4)
+    lo, hi = uncertain["log_drift_plus"]
+    assert lo < 0 < hi and uncertain["both_barriers_negative_drift"] is False
+    touching = linear_bet_drift_enclosure(Q(1, 1000), 0, precision=4)
+    assert touching["log_drift_plus"][1] == touching["log_drift_minus"][1] == 0
+    assert touching["both_barriers_negative_drift"] is False
+
+
+def test_unequal_frozen_barriers_and_exit_probability_bounds():
+    cells = [c for c in CELLS if c["panel"] == "D" and c.get("noise") == "unequal"]
+    assert [c["id"] for c in cells] == ["P5-113", "P5-115"]
+    for cell in cells:
+        plan = runner._v1(cell).plan
+        assert plan.sample and plan.fit_blocks == 665
+        assert (plan.sweep.a0, plan.sweep.b0) == (Q(1, 8192), Q(1, 128))
+    # Square-root wealth gives an exit bound of 9/sqrt(8192) per weak site.
+    assert 798**2 * 24 < (8000 - 4090)**2 and 9**2 * 100 < 8192
+    # This binomial event forces an exit even for the higher barrier.
+    assert Q(6, 5)**234 * Q(4, 5)**150 > 8192
+    assert 10_000 * comb(384, 234) * 21**234 * 19**150 > 40**384
+
+
+def test_analytical_v1_requires_certified_negative_drifts(monkeypatch):
+    monkeypatch.setattr(runner, "linear_bet_drift_enclosure",
+                        lambda d, mu: {"both_barriers_negative_drift": False})
+    with pytest.raises(ArithmeticError, match="negative drift"):
+        runner._analytical_v1("fixture")
 
 
 def test_walsh_skeletons_and_inverse_relabeling():
@@ -464,6 +511,65 @@ def test_panel_g_exact_crossings_and_excluded_invalid_arm(monkeypatch):
     d = clip["diagnostics"]
     assert Q(d["exact_bias"]) == Q(97, 100)
     assert d["invalid_uncorrected"] and not d["moment_corrected"] and not clip["primary_fwer"]
+
+
+def test_unequal_dry_roots_record_analytical_v1_and_run_all_controls(tmp_path, monkeypatch):
+    solve = TwoStageExceptionSolver.solve
+
+    def check_sweep(solver, *args, **kwargs):
+        if type(solver) is TwoStageExceptionSolver and solver.plan.sweep is not None:
+            pytest.fail("The frozen linear sweep must never start on unequal gaps")
+        return solve(solver, *args, **kwargs)
+
+    monkeypatch.setattr(TwoStageExceptionSolver, "solve", check_sweep)
+    controls = {"ZeroSampleFirst", "ZeroSampleFair", "BestDevFixed", "FitOnly", "CleanOnly",
+                "DirectAdaptiveRaceCRN", "DirectAdaptiveRaceCRN-unrounded", "DirectBinaryMinimax",
+                "TwoStageGapTilt", "PooledPlusLocalOverride", "ContextualRS"}
+    bounds = linear_bet_drift_enclosure(Q(1, 5), Q(1, 20))
+    keys = ("P5-113", "P5-115")
+    args = ["--mode", "dry", "--cell-ids", ",".join(keys), "--roots-override", "1",
+            "--output-dir", str(tmp_path)]
+    start = perf_counter()
+    assert runner.main(args) == 0
+    elapsed = perf_counter() - start
+    rows = []
+    for key in keys:
+        row = json.loads((tmp_path / f"{key}.json").read_bytes())
+        rows.append(row)
+        root = json.loads((tmp_path / f"{key}.jsonl").read_bytes())
+        assert root.pop("checksum") == runner._digest(root)
+        assert root["replay"] == [prereg.DRY_NAMESPACE, key, 0]
+        assert Counter(root["sealed"]["gaps"]) == {"1/20": 32, "7/20": 32}
+        assert row["status"] == root["status"] == "complete"
+        assert row["failures"] == 0 and row["roots"] == 1
+        assert "certificates.py" in row["hashes"]
+        assert set(row["methods"]) == set(root["methods"]) == controls | {runner.V1}
+        v1 = root["methods"][runner.V1]
+        summary = row["methods"][runner.V1]
+        assert v1["policy"] == runner.V1 and v1["tuning_id"] == root["tuning_id"]
+        assert v1["auxiliary"] is False and v1["cpu_seconds"] == v1["wall_seconds"] == 0.0
+        assert v1["reason"] == "fixed_linear_bet_negative_drift_both_barriers"
+        assert v1["status"] == summary["status"] == "analytically_nonterminating"
+        assert v1["analytical_expected_risk"] == summary["analytical_expected_risk"] == "inf"
+        assert summary["nonterminating_roots"] == 1
+        assert v1["delta_nominal"] == "1/5" and v1["delta_true_min"] == "1/20"
+        assert summary["drift_certificate"] == v1["drift_certificate"]
+        for field in ("delta_crit", "log_drift_plus", "log_drift_minus"):
+            lo, hi = map(Q, v1["drift_certificate"][field])
+            assert lo <= bounds[field][0] <= bounds[field][1] <= hi
+        for field in ("risk", "blocks", "sampling_cost", "terminal_loss"):
+            assert v1[field] is None and field not in summary["means"]
+        for name in controls:
+            arm = root["methods"][name]
+            assert arm["status"] == "complete" and isfinite(arm["risk"])
+            assert row["methods"][name]["means"]["risk"] == arm["risk"]
+        risks = [root["methods"][name]["risk"] for name in controls]
+        assert row["minimum_ties"] == int(risks.count(min(risks)) > 1)
+        print(f"{key} one dry root took {analysis._timing(row, 'wall_seconds'):.6f} s in methods")
+    assert elapsed < 2, f"Both unequal dry roots took {elapsed:.3f}s"
+    results = analysis._analytical_arms(rows)
+    assert [(a["cell_id"], a["method"]) for a in results] == [
+        ("P5-113", runner.V1), ("P5-115", runner.V1)]
 
 
 def test_two_dry_roots_per_panel_timing_accounting_and_resume(tmp_path):

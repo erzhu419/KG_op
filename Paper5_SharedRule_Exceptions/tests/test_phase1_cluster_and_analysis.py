@@ -244,6 +244,8 @@ def _fixture(directory, roots=8):
             methods = _fixture_methods(cell, i)
             for arm in methods.values():
                 arm.update(status="complete", cpu_seconds=(j + i) / 1000, wall_seconds=j / 100)
+            if cell["panel"] == "D" and cell["noise"] == "unequal":
+                methods[runner.V1] = runner._analytical_v1("fixture")
             record = dict(**common, methods=methods, status="complete", root_id=i, cell_id=key,
                           host="fixture")
             totals.observe(record)
@@ -254,6 +256,23 @@ def _fixture(directory, roots=8):
         summary = dict(**common, **totals.summarize(), cell=cell, matrix=prereg.CELL_DIGEST,
                        status="complete", mode="dry", failures=0, missing_solvers=[])
         (directory / f"{key}.json").write_bytes(runner._encode(summary))
+
+
+def _assert_analytical_arms(report, markdown, roots):
+    arms = report["analytical_nonterminating_arms"]
+    assert [arm["cell_id"] for arm in arms] == ["P5-113", "P5-115"]
+    assert "analytical_nonterminating_arms" in markdown and runner.V1 in markdown
+    for arm in arms:
+        assert arm["cell_id"] in markdown and arm["method"] == runner.V1
+        assert arm["status"] == "analytically_nonterminating"
+        assert arm["analytical_expected_risk"] == "inf" and arm["nonterminating_roots"] == roots
+        assert arm["delta_true_min"] == "1/20"
+        cert = arm["drift_certificate"]
+        lo, hi = map(Q, cert["delta_crit"])
+        assert Q(1, 20) < lo == Q(arm["delta_crit_lower_bound"]) <= hi
+        for field in ("log_drift_plus", "log_drift_minus"):
+            lo, hi = map(Q, cert[field])
+            assert lo <= hi < 0
 
 
 def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
@@ -268,6 +287,7 @@ def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
     assert report["bootstrap"]["confidence"] == 0.9875
     assert report["bootstrap"]["quantiles"] == [0.00625, 0.99375]
     assert "98.75%" in md.read_text() and "3/128" in md.read_text()
+    _assert_analytical_arms(report, md.read_text(), 8)
     assert analysis.main(args) == 0 and target.read_bytes() == before
 
     contrasts = report["contrasts"]
@@ -306,6 +326,14 @@ def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
     for row in panels["C"]["cells"]:
         arm = row["methods"][analysis.TILT]
         assert arm["physical_observations"] == arm["blocks"] * (2 if row["correlation"] is not None else 1)
+    for row in panels["D"]["cells"]:
+        arm = row["methods"][runner.V1]
+        if row["noise"] == "unequal":
+            assert arm["status"] == "analytically_nonterminating"
+            assert arm["analytical_expected_risk"] == "inf" and arm.get("risk") is None
+            assert row["methods"][analysis.TILT]["risk"] == 37.5
+        else:
+            assert arm["risk"] == 37.5
     boundary = panels["D"]["boundary"]
     assert [r["y"] for r in boundary] == ["63/64"] * 2 + ["1"] * 2 + ["65/64"] * 2
     assert all(r["auxiliary"] and set(r["methods"]) == set(analysis.FORCED) for r in boundary)
@@ -331,11 +359,13 @@ def test_profile_and_snake_order_without_ledgers(tmp_path):
     for ledger in tmp_path.glob("*.jsonl"):
         ledger.unlink()  # The profile needs only summaries.
     target, order = tmp_path / "profile.json", tmp_path / "order.json"
+    md = tmp_path / "profile.md"
     args = ["--input-dir", str(tmp_path), "--output-json", str(target), "--profile-only",
-            "--order-out", str(order), "--cores", "24"]
+            "--order-out", str(order), "--cores", "24", "--output-md", str(md)]
     assert analysis.main(args) == 0
     report = json.loads(target.read_bytes())
     assert report["roots"] == 300 and "contrasts" not in report
+    _assert_analytical_arms(report, md.read_text(), 2)
     assert report["branch_counts"] == {"A": [8, 24, 16], "B": [2, 22, 12], "F": [11, 7]}
     profile = report["profile"]
     assert profile["projected_roots"] == 125_952
@@ -354,6 +384,12 @@ def test_profile_and_snake_order_without_ledgers(tmp_path):
     hours = fsum(times.values()) / 3600
     assert profile["projected_cpu_hours"] == hours
     assert profile["projected_wall_hours"] == hours / 24
+    path = tmp_path / "P5-113.json"
+    row = json.loads(path.read_bytes())
+    row["methods"][runner.V1]["nonterminating_roots"] -= 1
+    path.write_bytes(runner._encode(row))
+    with pytest.raises(ValueError, match="P5-113"):
+        analysis.analyze(tmp_path, profile_only=True)
 
 
 def test_registered_allocation_and_screen_without_scipy(tmp_path):
@@ -368,6 +404,8 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
         summary["minimum_ties"] *= scale
         summary["hosts"]["fixture"] *= scale
         for arm in summary["methods"].values():
+            if "nonterminating_roots" in arm:
+                arm["nonterminating_roots"] *= scale
             for field in ("totals", "guard_statuses"):
                 arm[field] = {key: value * scale for key, value in arm[field].items()}
         if cell["panel"] == "G":

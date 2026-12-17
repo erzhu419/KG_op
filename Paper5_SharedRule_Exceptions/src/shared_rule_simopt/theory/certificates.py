@@ -120,6 +120,29 @@ def chord_growth(delta: Number) -> float:
     return (binary_kl(delta) + log1p(-delta**2)) / 2
 
 
+def linear_bet_drift_enclosure(delta: Number, mu: Number, precision: int = 100) -> dict:
+    """Enclose both log drifts and the critical absolute mean for binary signs."""
+    d, mu = exact_number(delta), exact_number(mu)
+    if not 0 < d < 1 or not -1 <= mu <= 1:
+        raise ValueError("Require 0 < delta < 1 and -1 <= mu <= 1")
+    if type(precision) is not int or precision < 1:
+        raise ValueError("Require positive integer precision")
+    ratio = (1 + d) / (1 - d)
+    ell_lo, ell_hi = log_interval(ratio, precision)
+    while ell_lo <= 0:
+        # At low precision the lower endpoint of the ratio can round to one.
+        precision *= 2
+        ell_lo, ell_hi = log_interval(ratio, precision)
+    base_lo, base_hi = log_interval(1 - d**2, precision)
+    # Twice each drift is log(1-d^2) +/- mu * log((1+d)/(1-d)).
+    lo, hi = sorted((mu * ell_lo, mu * ell_hi))
+    plus = ((base_lo + lo) / 2, (base_hi + hi) / 2)
+    minus = ((base_lo - hi) / 2, (base_hi - lo) / 2)
+    return dict(log_drift_plus=plus, log_drift_minus=minus,
+                delta_crit=(-base_hi / ell_hi, -base_lo / ell_lo),
+                both_barriers_negative_drift=plus[1] < 0 and minus[1] < 0)
+
+
 def grouped_lower_bound(M: int, r: int, x: Number, delta: Number) -> float:
     """Minimize the grouped Bayes lower bound over scaled sampling spend."""
     if type(M) is not int or M < 1 or type(r) is not int or not 0 <= r <= M:

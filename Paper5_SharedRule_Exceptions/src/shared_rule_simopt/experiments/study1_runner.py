@@ -12,7 +12,7 @@ import argparse
 from collections import Counter, defaultdict
 from copy import copy
 from dataclasses import asdict, replace
-from decimal import Context, Decimal, ROUND_CEILING, localcontext
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 import fcntl
 from fractions import Fraction as Q
 from functools import lru_cache
@@ -41,10 +41,14 @@ from shared_rule_simopt.experiments.study1_prereg import (
     ALPHA_F, CELL_DIGEST, DELTA, DEV_NAMESPACE, DRY_NAMESPACE, EVAL_NAMESPACE,
     SeedChannel, generate_study1_cells, generate_world, make_library,
 )
+from shared_rule_simopt.theory.certificates import linear_bet_drift_enclosure
 
 BASE_COMMIT = "2c12781512fbaa117dd7d416bd930e8d6141415d"
 NAMESPACES = {"dev": DEV_NAMESPACE, "dry": DRY_NAMESPACE, "eval": EVAL_NAMESPACE}
 V1 = "TwoStageExceptionSolver-v1"
+ANALYTICAL_STATUS = "analytically_nonterminating"
+ANALYTICAL_FIELDS = ("status", "analytical_expected_risk", "reason", "delta_nominal",
+                     "delta_true_min", "delta_crit_lower_bound", "drift_certificate")
 TUNABLE = (controls.BestDevFixed, controls.PooledPlusLocalOverride,
            controls.ContextualRS, controls.TunedCUSUM)
 VECTOR = (controls.panel_e_independent_llr, controls.panel_e_joint_hoeffding,
@@ -343,6 +347,26 @@ def _score(world, result, tape):
     result["physical_observations"] = physical
 
 
+def _analytical_v1(tuning_id):
+    """Study 1 v1.1. Certify the weak binary coordinate before omitting the path."""
+    weak = Q(1, 20)
+    bounds = linear_bet_drift_enclosure(DELTA, weak)
+    if not bounds["both_barriers_negative_drift"]:
+        raise ArithmeticError("Cannot certify negative drift at both v1 barriers")
+    # Preserve enclosure when shortening exact endpoints for every root ledger.
+    contexts = (Context(prec=16, rounding=ROUND_FLOOR), Context(prec=16, rounding=ROUND_CEILING))
+    certificate = {"both_barriers_negative_drift": True}
+    for key in ("log_drift_plus", "log_drift_minus", "delta_crit"):
+        certificate[key] = [str(ctx.divide(q.numerator, q.denominator))
+                            for ctx, q in zip(contexts, bounds[key], strict=True)]
+    return dict(status=ANALYTICAL_STATUS, policy=V1, tuning_id=tuning_id, auxiliary=False,
+                blocks=None, risk=None, sampling_cost=None, terminal_loss=None,
+                cpu_seconds=0.0, wall_seconds=0.0, analytical_expected_risk="inf",
+                reason="fixed_linear_bet_negative_drift_both_barriers",
+                delta_nominal=DELTA, delta_true_min=weak,
+                delta_crit_lower_bound=certificate["delta_crit"][0], drift_certificate=certificate)
+
+
 def _run_root(cell, seed, configs, extra, record):
     panel = cell["panel"]
     if panel == "G":
@@ -370,6 +394,9 @@ def _run_root(cell, seed, configs, extra, record):
     offset = seed.root_id % len(names)
     record["method_order"] = names[offset:] + names[:offset]
     for name in record["method_order"]:
+        if name == V1 and panel == "D" and cell.get("noise") == "unequal":
+            record["methods"][name] = _analytical_v1(record["tuning_id"])
+            continue
         tape = world.tape() if world else None
         wall, cpu = perf_counter(), process_time()
         try:
@@ -427,6 +454,7 @@ class _Totals:
         self.hosts = Counter()
         self.metrics = defaultdict(Counter)
         self.statuses = defaultdict(Counter)
+        self.analytical = {}
         self.max_cpu_seconds = Counter()
 
     def observe(self, record):
@@ -450,7 +478,12 @@ class _Totals:
                 for k in ("invalid_uncorrected", "moment_corrected"):
                     if k in method["diagnostics"]:
                         totals[k] += method["diagnostics"][k]
-            if not method.get("auxiliary") and ("risk" in method or "cost" in method):
+            if method.get("status") == ANALYTICAL_STATUS:
+                if name not in self.analytical:
+                    info = {key: method[key] for key in ANALYTICAL_FIELDS}
+                    self.analytical[name] = dict(info, nonterminating_roots=0)
+                self.analytical[name]["nonterminating_roots"] += 1
+            elif not method.get("auxiliary") and ("risk" in method or "cost" in method):
                 values.append(method.get("risk", method.get("cost")))
         if values and values.count(min(values)) > 1:
             self.ties += 1
@@ -463,6 +496,10 @@ class _Totals:
                 result["max_cpu_seconds"] = self.max_cpu_seconds[name]
             result["means"] = {k: v / self.roots for k, v in total.items()
                                if k not in ("denominator", "invalid_uncorrected", "moment_corrected")}
+            if name in self.analytical:
+                if self.analytical[name]["nonterminating_roots"] != self.roots:
+                    raise ArithmeticError(f"Mixed analytical and sampled results for {name}")
+                result.update(self.analytical[name])
             if "primary_fwer" in total:
                 if total["denominator"] != self.roots:
                     raise ArithmeticError("Lifetime FWER denominator must equal independent roots")
@@ -497,6 +534,7 @@ def _provenance(extra):
     except (OSError, subprocess.CalledProcessError):
         commit = _deployed_commit(root.parents[3])
     files = (root, Path(controls.__file__), Path(frozen.__file__), Path(prereg.__file__),
+             root.parents[1] / "theory" / "certificates.py",
              root.parents[1] / "discovery" / "_bounds.py",
              root.parents[1] / "discovery" / "e_process.py")
     hashes = {f.name: sha256(f.read_bytes()).hexdigest() for f in files}

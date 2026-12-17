@@ -635,6 +635,42 @@ separately. These are model calculations independent of the fixed-seed checks.
 | TwoStageGapTilt | 0 | 180.198123 | 0.904568 | 181.102691 |
 | TwoStageGapTilt | 1 | 183.931900 | 32.459872 | 216.391773 |
 
+## Proposition 3B. Non-termination cliff of fixed-bet linear e-processes vs. universal termination of exponential gap-tilt under gap overestimation
+
+Fix the true signs and condition on the fit. Let $U_i=\hat s_jY_i$ be fresh i.i.d. signs of mean
+$\mu$, let $0<\Delta<1$, and stop when either $E_t^\pm=\prod_{i\le t}(1\pm\Delta U_i)$
+reaches its fixed barrier, both barriers exceeding $1+\Delta$ as in v1.
+With $\ell=\log((1+\Delta)/(1-\Delta))$, the two log drifts are
+$$
+g_\pm=\tfrac12[\log(1-\Delta^2)\pm\mu\ell].
+$$
+Thus both are negative exactly when
+$|\mu|<\Delta_{\rm crit}=-\log(1-\Delta^2)/\ell$.
+In that region the stopping time is infinite with positive probability.
+Above the threshold it has finite mean. Exponential inspection in
+TwoStageGapTilt has finite mean for **every** true gap $\Delta_j>0$.
+
+**Proof.** The drift formula follows by weighting the two log factors by
+$(1\pm\mu)/2$. Below the threshold the strong law sends both unstopped
+products to zero almost surely. To rule out a compulsory early exit, start
+with $m$ successive pairs $(+1,-1)$. This event has positive probability.
+Neither product crosses, and both end at $(1-\Delta^2)^m$. On the independent
+remaining tape the maximum of the two product suprema started at one is
+finite almost surely. For some finite $m$ it is below $(1-\Delta^2)^{-m}$
+with positive probability. On the intersection neither barrier is ever hit.
+Positive cost per visit then gives infinite expected cost and risk.
+
+For either rule let $T$ be the first exit and suppose the favorable log
+increment has conditional mean $g>0$ and upper bound $c$. If its log
+barrier is $h$, predictable continuation gives $g E(T\wedge k)\le h+c$
+even on a wrong exit. Above the linear threshold take $g=\max(g_+,g_-)$
+and $c=\log(1+\Delta)$. For exponential inspection the favorable increment
+is $\ell\theta_jY_i$. It suffices that $|Y_i|\le1$ and
+$E[\theta_jY_i\mid\mathcal F_{i-1}]=\Delta_j>0$, giving $g=\ell\Delta_j$
+and $c=\ell$. Monotone convergence proves finite mean and almost sure
+termination. The fit and number of coordinates are finite. This argument
+supplies no exact-gap error guarantee under misspecification.
+
 ## Theorem 2. Adaptation has a price
 
 Use the **same** strategy, including its initial information and randomization law,

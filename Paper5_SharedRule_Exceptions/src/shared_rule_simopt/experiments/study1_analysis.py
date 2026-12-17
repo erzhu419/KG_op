@@ -226,10 +226,40 @@ def _cell_info(row: dict) -> dict:
     return info
 
 
+def _analytical_result(arm: dict) -> dict:
+    return {key: arm[key] for key in (*runner.ANALYTICAL_FIELDS, "nonterminating_roots")}
+
+
+def _analytical_arms(rows: list[dict]) -> list[dict]:
+    """Verify the v1.1 amendment against the design, including for profiles."""
+    results = []
+    for row in rows:
+        cell = row["cell"]
+        expected = {runner.V1} if cell["panel"] == "D" and cell.get("noise") == "unequal" else set()
+        declared = {name for name, arm in row["methods"].items()
+                    if arm.get("status") == runner.ANALYTICAL_STATUS}
+        if declared != expected:
+            raise ValueError(f"{cell['id']}: unexpected analytical arm selection")
+        for name in declared:
+            arm = row["methods"][name]
+            reference = runner._analytical_v1(None)
+            reference["nonterminating_roots"] = row["roots"]
+            details = _analytical_result(arm)
+            if (runner._encode(details) != runner._encode(_analytical_result(reference))
+                    or "risk" in arm["means"] or "blocks" in arm["means"]):
+                raise ValueError(f"{cell['id']}: inconsistent analytical result for {name}")
+            results.append(dict(cell_id=cell["id"], method=name, **details))
+    return results
+
+
 def _economic(row: dict, names=None) -> dict:
     methods = {}
     for name in names or row["methods"]:
-        means = row["methods"][name]["means"]
+        arm = row["methods"][name]
+        if arm.get("status") == runner.ANALYTICAL_STATUS:
+            methods[name] = _analytical_result(arm)
+            continue
+        means = arm["means"]
         methods[name] = {k: means[k] for k in (
             "risk", "sampling_cost", "terminal_loss", "blocks", "physical_observations", "mistakes",
         )}
@@ -349,6 +379,7 @@ def analyze(input_dir: Path, *, profile_only: bool = False, bootstrap_reps: int 
         mode=first["mode"], namespace=first["namespace"], method_commit=first["method_commit"],
         matrix=CELL_DIGEST, cell_count=len(rows), roots=sum(row["roots"] for row in rows),
         failures=0, minimum_ties=sum(row["minimum_ties"] for row in rows),
+        analytical_nonterminating_arms=_analytical_arms(rows),
         branch_counts=runner.verify_branch_counts(), profile=_profile(rows, cores),
     )
     if not profile_only:
@@ -379,14 +410,6 @@ def _markdown(report: dict) -> str:
         f"Frozen v1 declines, fits and sweeps are {branches['A']} in A and {branches['B']} in B. "
         f"Panel F has {branches['F'][0]} admissions and {branches['F'][1]} bypasses.",
         "",
-        "## Evaluation projection", "",
-        f"At {p['projected_roots']:,} roots the method timers project "
-        f"**{p['projected_cpu_hours']:.3f} CPU hours** and "
-        f"**{p['projected_wall_hours']:.3f} hours on {p['cores']} cores** under ideal scaling. "
-        "The projection excludes tuning, startup and ledger I/O.", "",
-        f"ContextualRS averages {c['mean_cpu_seconds']:.6g} CPU seconds per root across cells. "
-        f"The largest cell mean is {c['max_cell_mean_cpu_seconds']:.6g} seconds. {peak_text}",
-        "",
     ]
 
     def table(headers, rows):
@@ -398,6 +421,32 @@ def _markdown(report: dict) -> str:
         lines.extend(line(row) for row in rows)
         lines.append("")
 
+    analytical = report["analytical_nonterminating_arms"]
+    lines.extend([
+        "## Analytical non-termination (`analytical_nonterminating_arms`)", "",
+        "Under amendment v1.1 the fixed linear bet has negative log drift in both directions "
+        "on weak coordinates. A positive probability of never stopping gives **infinite expected "
+        "risk**. Each listed root received the status `analytically_nonterminating` for v1 "
+        "without executing its path. The other eleven arms ran normally.", "",
+    ])
+    table(["Cell", "Method", "Analytical roots", "Expected risk", "Nominal gap", "Minimum gap"],
+          ((a["cell_id"], a["method"], a["nonterminating_roots"], a["analytical_expected_risk"],
+            a["delta_nominal"], a["delta_true_min"]) for a in analytical))
+    # Both cells have the same certificate, verified in _analytical_arms.
+    cert = analytical[0]["drift_certificate"]
+    table(["Quantity at the minimum gap", "Lower bound", "Upper bound"],
+          [("Critical gap", *cert["delta_crit"]), ("Plus log drift", *cert["log_drift_plus"]),
+           ("Minus log drift", *cert["log_drift_minus"])])
+    lines.extend([
+        "## Evaluation projection", "",
+        f"At {p['projected_roots']:,} roots the method timers project "
+        f"**{p['projected_cpu_hours']:.3f} CPU hours** and "
+        f"**{p['projected_wall_hours']:.3f} hours on {p['cores']} cores** under ideal scaling. "
+        "The projection excludes tuning, startup and ledger I/O.", "",
+        f"ContextualRS averages {c['mean_cpu_seconds']:.6g} CPU seconds per root across cells. "
+        f"The largest cell mean is {c['max_cell_mean_cpu_seconds']:.6g} seconds. {peak_text}",
+        "",
+    ])
     table(["Panel", "Cells", "Roots", "CPU s/root", "Wall s/root", "Projected CPU h"],
           ((key, item["cells"], item["roots"], item["mean_cpu_seconds"],
             item["mean_wall_seconds"], item["projected_cpu_seconds"] / 3600)
@@ -462,8 +511,10 @@ def _markdown(report: dict) -> str:
             a["inspection_minus_fit"]) for a in panels["D"]["boundary"]))
     lines.extend(["### Stress controls", ""])
     table(["Cell", "Stress", "x", "Flips", "v1 risk", "Tilt risk"],
-          ((a["id"], a["stress"], a["x"], a["flips"], a["methods"][runner.V1]["risk"],
-            a["methods"][TILT]["risk"]) for a in panels["D"]["cells"] if a["stress"] != "boundary"))
+          ((a["id"], a["stress"], a["x"], a["flips"],
+            "inf (analytical)" if v1.get("status") == runner.ANALYTICAL_STATUS else v1["risk"],
+            a["methods"][TILT]["risk"]) for a in panels["D"]["cells"] if a["stress"] != "boundary"
+           for v1 in [a["methods"][runner.V1]]))
     lines.extend(["## Panel E vector menu choice", ""])
     table(["Price", "Target", "Expected cost", "Cost / LP bound", "Errors / roots", "95% lower", "95% upper"],
           ((a["price"], a["error"], arm["expected_cost"], arm["cost_to_lower_bound"],
