@@ -11,11 +11,19 @@ The receiving node owns goods from dispatch, including any transit spoilage.
 4. Order up to inventory position targets, ration outbound capacity, expedite
    if eligible, then produce. Zero-lead production can cross-dock at close.
 5. Accrue costs for measured periods only and credit terminal stock once.
+
+Centered accounting v1 uses integer ticks at the common denominator of the
+financial rates. Binary floating prices denote their shortest round-trip
+decimals, with no rounding to cents. Rational inputs stay exact. Demand
+means are the actual binary64 Poisson parameters (private plus shared).
+No changes to the Phase 0 demand generator or physical event law are needed.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
+from hashlib import sha256
+from math import isfinite, lcm
 from operator import index
 from time import perf_counter, process_time
 
@@ -35,14 +43,35 @@ def _counts(values):
 
 
 def _nonnegative_float(value: Number, *, probability: bool = False) -> float:
-    """Validate before conversion, then use native doubles for the Poisson law and costs."""
+    """Validate before conversion to a finite binary64 parameter or display."""
     amount = exact_number(value)
     if amount < 0 or (probability and amount > 1):
         raise ValueError("Invalid probability, demand mean or cost")
+    return _finite_float(amount)
+
+
+def _finite_float(amount: Number) -> float:
     try:
-        return float(amount)
+        value = float(amount)
     except OverflowError as exc:
-        raise ValueError("Demand means and costs must fit in a finite float") from exc
+        raise ValueError("Expected a finite cost or model parameter") from exc
+    if not isfinite(value):
+        raise ValueError("Expected a finite cost or model parameter")
+    return value
+
+
+def _financial_input(value: Number) -> float | Fraction:
+    """Keep the frozen catalog's native floats and preserve exact input rates."""
+    _nonnegative_float(value)
+    if type(value) is float:
+        return value
+    if isinstance(value, np.floating):
+        return Fraction(np.format_float_scientific(value, unique=True, trim="-"))
+    return exact_number(value)
+
+
+def _rate(value: float | Fraction) -> Fraction:
+    return Fraction(str(value)) if isinstance(value, float) else value
 
 
 @dataclass(frozen=True)
@@ -50,7 +79,7 @@ class Network:
     """The first row of initial_stock is the DC. Empty means start at fresh targets."""
 
     demand_means: tuple[float, ...]
-    penalties: tuple[float, ...]
+    penalties: tuple[Number, ...]
     shelf_life: int
     horizon: int
     warmup: int = 0
@@ -65,11 +94,11 @@ class Network:
     common_fraction: float = 0.0  # fraction of the smallest Poisson mean shared
     backlog: bool = False
     expedite_capacity: int = 0  # per store and period
-    holding_cost: float = 1.0
-    spoilage_cost: float = 1.0
-    transport_cost: float = 0.0
-    expedite_cost: float = 10.0
-    terminal_credit: float = 0.0  # per usable unit on hand or in transit
+    holding_cost: Number = 1.0
+    spoilage_cost: Number = 1.0
+    transport_cost: Number = 0.0
+    expedite_cost: Number = 10.0
+    terminal_credit: Number = 0.0  # per usable unit on hand or in transit
     initial_stock: tuple[Cohorts, ...] = ()
 
     def __post_init__(self):
@@ -88,11 +117,11 @@ class Network:
             raise ValueError("Invalid disrupted fraction")
         for name in ("disruption_probability", "recovery_probability", "common_fraction"):
             object.__setattr__(self, name, _nonnegative_float(getattr(self, name), probability=True))
-        for name in ("demand_means", "penalties"):
-            object.__setattr__(self, name, tuple(map(_nonnegative_float, getattr(self, name))))
+        object.__setattr__(self, "demand_means", tuple(map(_nonnegative_float, self.demand_means)))
+        object.__setattr__(self, "penalties", tuple(map(_financial_input, self.penalties)))
         for name in ("holding_cost", "spoilage_cost", "transport_cost", "expedite_cost",
                      "terminal_credit"):
-            object.__setattr__(self, name, _nonnegative_float(getattr(self, name)))
+            object.__setattr__(self, name, _financial_input(getattr(self, name)))
         if self.initial_stock and (len(self.initial_stock) != self.stores + 1 or any(
             len(row) != self.shelf_life or not _counts(row) for row in self.initial_stock
         )):
@@ -105,6 +134,28 @@ class Network:
     @property
     def periods(self):
         return self.warmup + self.horizon
+
+    @cached_property
+    def cost_rates(self) -> tuple[Fraction, ...]:
+        return tuple(map(_rate, (self.holding_cost, self.spoilage_cost, self.transport_cost,
+                                 self.expedite_cost, self.terminal_credit)))
+
+    @cached_property
+    def penalty_rates(self) -> tuple[Fraction, ...]:
+        return tuple(map(_rate, self.penalties))
+
+    @cached_property
+    def _cost_ticks(self):
+        rates = (*self.cost_rates, *self.penalty_rates)
+        scale = lcm(*(p.denominator for p in rates))
+        return scale, tuple(p.numerator * (scale // p.denominator) for p in rates)
+
+    @cached_property
+    def expected_shortage_b0(self) -> Fraction:
+        shared = min(self.demand_means) * self.common_fraction
+        expected = sum(p * (Fraction(mu - shared) + Fraction(shared))
+                       for p, mu in zip(self.penalty_rates, self.demand_means))
+        return self.horizon * expected
 
     @cached_property
     def _disrupted_share(self) -> Fraction:
@@ -147,6 +198,19 @@ class Path:
     supplier_leads: tuple[int, ...]  # realized, including any disruption delay
     retail_leads: tuple[tuple[int, ...], ...]
 
+    @cached_property
+    def fingerprint(self) -> bytes:
+        """Bind every exogenous event without retaining a full path in each result."""
+        return sha256(repr(self).encode("ascii")).digest()
+
+
+def _validate_seed(seed: Seed) -> None:
+    scalar = type(seed) is int
+    words = (seed,) if scalar else seed
+    if (type(words) is not tuple or len(words) != (1 if scalar else 4)
+            or any(type(x) is not int or not 0 <= x < 2**32 for x in words)):
+        raise ValueError("Require a uint32 seed or a tuple of four uint32 fields")
+
 
 def _block_sequence(seed: Seed) -> np.random.SeedSequence:
     """Separate scalar seeds from (root, network, intervention, draw) tuples.
@@ -156,15 +220,11 @@ def _block_sequence(seed: Seed) -> np.random.SeedSequence:
     get a separate spawn-key namespace. Fixed uint32 fields prevent splitting
     an oversized field into the same words as multiple smaller fields.
     """
-    scalar = type(seed) is int
-    words = (seed,) if scalar else seed
-    if (type(words) is not tuple or len(words) != (1 if scalar else 4)
-            or any(type(x) is not int or not 0 <= x < 2**32 for x in words)):
-        raise ValueError("Require a uint32 seed or a tuple of four uint32 fields")
-    if scalar:
+    _validate_seed(seed)
+    if type(seed) is int:
         namespace = (1,) if seed == PILOT_ROOT_SEED else ()
     else:
-        namespace = () if words[0] == PILOT_ROOT_SEED else (2,)
+        namespace = () if seed[0] == PILOT_ROOT_SEED else (2,)
     return np.random.SeedSequence(seed, spawn_key=namespace)
 
 
@@ -246,6 +306,62 @@ class Period:
 
 
 @dataclass(frozen=True)
+class UnitLedger:
+    """Measured counts only. Node vectors include the DC at index zero."""
+
+    holding_units_by_node: tuple[int, ...]
+    spoilage_units_by_node: tuple[int, ...]
+    transport_units_by_store: tuple[int, ...]
+    expedite_units_by_store: tuple[int, ...]
+    fulfilled_units_by_store: tuple[int, ...]
+    demand_units_by_store: tuple[int, ...]
+    opening_backlog_by_store: tuple[int, ...]
+    terminal_units: int
+
+    @property
+    def holding_units(self):
+        return sum(self.holding_units_by_node)
+
+    @property
+    def spoilage_units(self):
+        return sum(self.spoilage_units_by_node)
+
+    @property
+    def transport_units(self):
+        return sum(self.transport_units_by_store)
+
+    @property
+    def expedite_units(self):
+        return sum(self.expedite_units_by_store)
+
+
+def exact_centered_cost_from_ledger(network: Network, ledger: UnitLedger) -> Fraction:
+    """Independent rational replay, including Phase 0 backlog and terminal charges."""
+    for row, length in (
+        (ledger.holding_units_by_node, network.stores + 1),
+        (ledger.spoilage_units_by_node, network.stores + 1),
+        (ledger.transport_units_by_store, network.stores),
+        (ledger.expedite_units_by_store, network.stores),
+        (ledger.fulfilled_units_by_store, network.stores),
+        (ledger.demand_units_by_store, network.stores),
+        (ledger.opening_backlog_by_store, network.stores),
+        ((ledger.terminal_units,), 1),
+    ):
+        if len(row) != length or not _counts(row):
+            raise ValueError("Invalid measured unit ledger")
+    if not network.backlog and (any(ledger.opening_backlog_by_store) or any(
+            f > d for f, d in zip(ledger.fulfilled_units_by_store, ledger.demand_units_by_store))):
+        raise ValueError("Inconsistent lost-sales ledger")
+    h, spoil, transport, rush, credit = network.cost_rates
+    sales = sum(p * (f - b) for p, f, b in zip(
+        network.penalty_rates, ledger.fulfilled_units_by_store, ledger.opening_backlog_by_store
+    ))
+    return (h * ledger.holding_units + spoil * ledger.spoilage_units
+            + transport * ledger.transport_units + rush * ledger.expedite_units
+            - sales - credit * ledger.terminal_units)
+
+
+@dataclass(frozen=True)
 class Result:
     cost: float
     cpu_sec: float
@@ -258,6 +374,31 @@ class Result:
     balances: tuple[Balance, ...]
     trace: tuple[Period, ...]
     trajectories: int = 1
+    centered_cost: Fraction | None = None
+    shortage_baseline_b0_realized: Fraction | None = None
+    expected_shortage_b0: Fraction | None = None
+    unit_ledger: UnitLedger | None = None
+    _inputs: tuple[Network, bytes] | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        for value in (self.cost, self.cpu_sec, self.wall_sec, self.fill_rate,
+                      self.spoilage_rate, self.expedite_rate, self.centered_cost,
+                      self.shortage_baseline_b0_realized, self.expected_shortage_b0):
+            if value is not None:
+                _finite_float(value)
+
+    @property
+    def raw_cost(self) -> Fraction:
+        """Exact operating cost. The legacy cost field is its float display."""
+        if self.centered_cost is None:
+            return exact_number(self.cost)
+        return self.centered_cost + self.shortage_baseline_b0_realized
+
+    @property
+    def unbiased_cost(self) -> Fraction:
+        if self.centered_cost is None or self.expected_shortage_b0 is None:
+            raise ValueError("Missing centered observations")
+        return self.centered_cost + self.expected_shortage_b0
 
 
 @dataclass(frozen=True)
@@ -267,12 +408,40 @@ class PairedBlock:
     cpu_sec: float
     wall_sec: float
 
+    def __post_init__(self):
+        _finite_float(self.cpu_sec)
+        _finite_float(self.wall_sec)
+        if (self.keep._inputs != self.change._inputs
+                or self.keep.expected_shortage_b0 != self.change.expected_shortage_b0
+                or self.keep.shortage_baseline_b0_realized != self.change.shortage_baseline_b0_realized):
+            raise ValueError("Both arms require one common network and exogenous path")
+
+    @property
+    def paired_centered_contrast(self) -> Fraction:
+        """Positive D favors change. Never use raw floating totals here."""
+        if self.keep.centered_cost is None or self.change.centered_cost is None:
+            raise ValueError("Missing centered observations")
+        return self.keep.centered_cost - self.change.centered_cost
+
+    def materiality_contrast(self, s: int) -> Fraction:
+        """A positive mean favors departing from the fitted action s."""
+        if type(s) is not int or s not in (-1, 1):
+            raise ValueError("The fitted sign must be +1 or -1")
+        return -s * self.paired_centered_contrast - self.keep.unbiased_cost / 100
+
+    def evaluation_cost(self, action: int) -> Fraction:
+        """Unbiased per-window score for a locked action on an independent pair."""
+        if type(action) is not int or action not in (0, 1):
+            raise ValueError("Use action 0 for keep or 1 for change")
+        return self.keep.unbiased_cost - action * self.paired_centered_contrast
+
     @property
     def contrast(self):
-        keep, change = self.keep.cost, self.change.cost
-        if type(keep) is type(change) is float:
-            return keep - change
-        return float(exact_number(keep) - exact_number(change))
+        """Float view of D. Phase 0 also accepts externally supplied raw costs."""
+        if all(a.centered_cost is not None and a.cost == float(a.raw_cost)
+               for a in (self.keep, self.change)):
+            return _finite_float(self.paired_centered_contrast)
+        return _finite_float(exact_number(self.keep.cost) - exact_number(self.change.cost))
 
     @property
     def events_processed(self):
@@ -382,15 +551,26 @@ def simulate(net: Network, policy: Policy, block_seed: Seed = 0, *,
              path: Path | None = None, trace: bool = False) -> Result:
     """Run one trajectory. An explicit exogenous path supports deterministic audits."""
     cpu, wall = process_time(), perf_counter()
+    path = _resolve_path(net, block_seed, path)
+    result = _run(net, policy, path, trace, cpu, wall)
+    if not net.backlog and not net.terminal_credit:
+        from .des_bounds import assert_within_support, arm_bounds
+        assert_within_support(result.centered_cost, arm_bounds(net, policy), "centered cost")
+    return result
+
+
+def _resolve_path(net, block_seed, path):
     if path is None:
-        path = sample_path(net, block_seed)
-    elif (any(len(series) != net.periods for series in (
-        path.demand, path.disrupted, path.supplier_leads, path.retail_leads
-    )) or not _counts(path.supplier_leads) or any(
-        len(row) != net.stores or not _counts(row) for row in (*path.demand, *path.retail_leads)
-    )):
+        return sample_path(net, block_seed)
+    series = path.demand, path.disrupted, path.supplier_leads, path.retail_leads
+    if (any(len(values) != net.periods for values in series)
+            or any(type(state) is not bool for state in path.disrupted)
+            or not _counts(path.supplier_leads)
+            or any(len(row) != net.stores or not _counts(row)
+                   for row in (*path.demand, *path.retail_leads))
+            or any(min(row) < min(net.retail_leads) for row in path.retail_leads)):
         raise ValueError("Invalid exogenous path")
-    return _run(net, policy, path, trace, cpu, wall)
+    return path
 
 
 def _replenish(net, policy, priorities, dc, stores, t, disrupted, lead, routes):
@@ -444,7 +624,11 @@ def _run(net, policy, path, trace, cpu, wall):
     priorities = net.penalties if policy.allocation == "priority_high_penalty" else (0,) * n
     history = []
     events = demanded = filled = spoiled = supplied = expedited = regular = 0
-    total_cost = 0.0
+    scale, (hold, spoil, transport, fee, credit, *prices) = net._cost_ticks
+    centered = baseline = 0
+    held_units, spoiled_units = [0] * (n + 1), [0] * (n + 1)
+    shipped_units, rush_units = [0] * n, [0] * n
+    fulfilled_units, demand_units, opening_backlog = [0] * n, [0] * n, [0] * n
     external = sum(node.initial for node in nodes)
 
     for t in range(net.periods):
@@ -461,23 +645,32 @@ def _run(net, policy, path, trace, cpu, wall):
         # 2. Old claims precede fresh demand. Only same-period service counts for fill.
         demand = path.demand[t]
         sales = []
-        shortage_cost = 0.0
-        for store, requested, penalty in zip(stores, demand, net.penalties):
+        measured = t >= net.warmup
+        demand_charge = sales_credit = 0
+        for i, (store, requested, penalty) in enumerate(zip(stores, demand, prices)):
             due = store.backlog + requested
             sold = store.issue(due)
             sales.append(sold)
-            if t >= net.warmup:
+            if measured:
                 demanded += requested
                 filled += max(0, sold - store.backlog)
-            shortage_cost += (due - sold) * penalty
+                demand_units[i] += requested
+                fulfilled_units[i] += sold
+                opening_backlog[i] += store.backlog
+                demand_charge += requested * penalty
+                sales_credit += (sold - store.backlog) * penalty
             store.backlog = due - sold if net.backlog else 0
 
         # 3. A unit left after service incurs holding even on its last usable day.
         held = losses = 0
         transit_losses = []
-        for node in nodes:
-            held += sum(node.stock)
+        for i, node in enumerate(nodes):
+            residual = sum(node.stock)
+            held += residual
             expired, in_transit = node.age()
+            if measured:
+                held_units[i] += residual
+                spoiled_units[i] += expired
             losses += expired
             transit_losses.append(in_transit)
             events += int(expired > 0)
@@ -503,14 +696,20 @@ def _run(net, policy, path, trace, cpu, wall):
         if external != accounted:
             raise ArithmeticError(f"Network imbalance in period {t}")
         cost = 0.0
-        if t >= net.warmup:
+        if measured:
             supplied += production + rush
             spoiled += losses
             regular += shipped
             expedited += rush
-            cost = (held * net.holding_cost + losses * net.spoilage_cost + shortage_cost
-                    + shipped * net.transport_cost + rush * net.expedite_cost)
-            total_cost += cost
+            for i in range(n):
+                shipped_units[i] += allocation[i]
+                rush_units[i] += extra[i]
+            period_centered = (held * hold + losses * spoil + shipped * transport
+                               + rush * fee - sales_credit)
+            centered += period_centered
+            baseline += demand_charge
+            if trace:
+                cost = _finite_float(Fraction(period_centered + demand_charge, scale))
         if trace:
             history.append(Period(
                 disrupted, opening, demand, tuple(sales), tuple(orders), tuple(allocation),
@@ -522,19 +721,43 @@ def _run(net, policy, path, trace, cpu, wall):
 
     balances = tuple(node.balance() for node in nodes)
     terminal = sum(b.on_hand + b.in_transit for b in balances)
-    total_cost -= net.terminal_credit * terminal
+    centered -= credit * terminal
+    ledger = UnitLedger(tuple(held_units), tuple(spoiled_units), tuple(shipped_units),
+                        tuple(rush_units), tuple(fulfilled_units), tuple(demand_units),
+                        tuple(opening_backlog), terminal)
     return Result(
-        total_cost, process_time() - cpu, perf_counter() - wall, events,
+        _finite_float(Fraction(centered + baseline, scale)),
+        process_time() - cpu, perf_counter() - wall, events,
         filled / demanded if demanded else 1.0, spoiled / supplied if supplied else 0.0,
         expedited / (regular + expedited) if regular + expedited else 0.0,
         max(abs(b.conservation_error) for b in balances), balances, tuple(history),
+        centered_cost=Fraction(centered, scale),
+        shortage_baseline_b0_realized=Fraction(baseline, scale),
+        expected_shortage_b0=net.expected_shortage_b0, unit_ledger=ledger,
+        _inputs=(net, path.fingerprint),
     )
 
 
-def paired_block(net: Network, keep: Policy, change: Policy, block_seed: Seed) -> PairedBlock:
+def paired_block(net: Network, keep: Policy, change: Policy, block_seed: Seed = 0, *,
+                 path: Path | None = None, trace: bool = False) -> PairedBlock:
     """Seal the policy pair before generating one shared path. Return complete pairs only."""
     cpu, wall = process_time(), perf_counter()
-    path = sample_path(net, block_seed)
-    a = _run(net, keep, path, False, process_time(), perf_counter())
-    b = _run(net, change, path, False, process_time(), perf_counter())
-    return PairedBlock(a, b, process_time() - cpu, perf_counter() - wall)
+    path = _resolve_path(net, block_seed, path)
+    a = _run(net, keep, path, trace, process_time(), perf_counter())
+    b = _run(net, change, path, trace, process_time(), perf_counter())
+    pair = PairedBlock(a, b, process_time() - cpu, perf_counter() - wall)
+    if not net.backlog and not net.terminal_credit:
+        from .des_bounds import paired_contrast_and_materiality_bounds
+        paired_contrast_and_materiality_bounds(net, keep, change).check(pair)
+    return pair
+
+
+def paired_batch(net: Network, keep: Policy, change: Policy,
+                 seeds: tuple[Seed, ...]) -> tuple[PairedBlock, ...]:
+    """Dispatch complete, ordered batches. The caller owns the stream and paid cap."""
+    seeds = tuple(seeds)
+    for seed in seeds:
+        _validate_seed(seed)
+    if len(seeds) not in (1, 4, 16) or len(set(seeds)) != len(seeds):
+        raise ValueError("Require 1, 4 or 16 distinct block seeds")
+    return tuple(paired_block(net, keep, change, seed) for seed in seeds)

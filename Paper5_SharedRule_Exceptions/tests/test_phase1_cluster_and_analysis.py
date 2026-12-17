@@ -526,6 +526,63 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
         analysis.analyze(tmp_path, profile_only=True)
 
 
+def test_provenance_binds_reports_and_verified_owner_configs(tmp_path, synthetic_tuning):
+    # Build only synthetic summaries and selector reports. No seed channels are needed.
+    tuning = tmp_path / "tuning"
+    tuning.mkdir()
+    _fixture(tmp_path, roots=1)
+    hashes = json.loads((tmp_path / "P5-001.json").read_bytes())["hashes"]
+    configs = {}
+    for owner, source in runner._dev_sources().items():
+        path, key = runner._tuning_target(source, tuning, hashes)
+        configs[owner], reports = synthetic_tuning(source, dry=False)
+        token = runner._digest([key, configs[owner], reports])
+        runner._save(path, dict(key=key, configs=configs[owner], reports=reports, id=token))
+    freeze = cluster.verify_dev(tuning, write_manifest=True)
+    manifest = tuning / runner.FREEZE_MANIFEST
+    fields = (*provenance._RUN_FIELDS, "freeze_digest")
+    transfers = []
+    for cell in CELLS:
+        path = tmp_path / (cell["id"] + ".json")
+        row = json.loads(path.read_bytes())
+        n = cell["roots"]
+        row.update(mode="eval", namespace=prereg.EVAL_NAMESPACE, roots=n, hosts={"fixture": n},
+                   freeze_digest=None)
+        for arm in row["methods"].values():
+            arm["nonterminating_roots" if "nonterminating_roots" in arm else "roots"] = n
+        if source := runner.tuning_cells(cell):
+            owner = source[0]["id"]
+            row.update(configs=configs[owner], tuning_id=freeze["owners"][owner],
+                       freeze_digest=freeze["freeze_digest"])
+            if owner == "P5-035":
+                transfers.append(path)
+        row["run_id"] = runner._digest({k: row[k] for k in fields})
+        runner._save(path, row)
+
+    rows, evidence = provenance.read_campaign(tmp_path, freeze_manifest=manifest)
+    # Reports may be emitted between reading the campaign and writing its manifest.
+    for name in ("study1_eval_report.json", "study1_eval_report.md"):
+        (tmp_path / name).write_bytes(name.encode())
+        files = provenance.provenance_manifest(tmp_path, rows, evidence)["archive_sha256"]
+        assert files[name] == sha256(name.encode()).hexdigest()
+
+    # Reseal every summary for an owner, retaining the genuine ID and selector roster.
+    assert len(transfers) == 26
+    for value in (1, False):  # JSON false and numeric zero compare equal in Python.
+        for path in transfers:
+            row = json.loads(path.read_bytes())
+            row["configs"]["BestDevFixed"]["index"] = value
+            row["run_id"] = runner._digest({k: row[k] for k in fields})
+            runner._save(path, row)
+        with pytest.raises(ValueError, match="P5-035: .*configs"):
+            provenance.read_campaign(tmp_path, freeze_manifest=tuning)
+
+    # A partial tuning directory cannot silently downgrade to ID-only verification.
+    (tuning / "P5-035.tuning.json").rename(tuning / "omitted.json")
+    with pytest.raises(runner.FreezeError, match="Missing frozen development choices"):
+        provenance.read_campaign(tmp_path, freeze_manifest=manifest)
+
+
 def test_reject_incomplete_mixed_or_corrupt_inputs(tmp_path):
     _fixture(tmp_path, roots=2)
     path = tmp_path / "P5-002.json"

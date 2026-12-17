@@ -1,9 +1,10 @@
-"""Analytical risks for opposite prototypes with fresh binary observations."""
+"""Analytical risks for opposite prototypes with binary observations."""
 
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
-from itertools import count
+from itertools import accumulate, count
+from math import ceil, comb
 from numbers import Integral
 from operator import add, index
 
@@ -42,8 +43,8 @@ class BinaryRisk:
                 f"tail_bound={float(self.tail_bound)})")
 
 
-def _fit_failure(n: int, p: Fraction) -> Fraction:
-    """Binomial lower tail, with half the tie mass under uniform prototypes."""
+def _fit_failure(n: int, p: Fraction, *, worst_tie: bool = False) -> Fraction:
+    """Lower tail, charging half a tie under uniform prototypes or all under the worst one."""
     up, down = p.numerator, p.denominator - p.numerator
     weight = down**n
     total = 0
@@ -51,7 +52,7 @@ def _fit_failure(n: int, p: Fraction) -> Fraction:
         total += 2 * weight
         weight = weight * (n - k) * up // ((k + 1) * down)
     if n % 2 == 0:
-        total += weight
+        total += (2 if worst_tie else 1) * weight
     return Fraction(total, 2 * p.denominator**n)
 
 
@@ -114,6 +115,15 @@ def _linear_exit(
                                    remaining * Fraction(survivor, denominator))
 
 
+def _integer_exit(d: Fraction, upper: int, lower: int, start: int = 0) -> _Inspection:
+    """Truth-oriented walk. A crossing at the end of fit costs no further visits."""
+    s = min(upper, max(-lower, start))
+    ratio = (1 - d) / (1 + d)
+    span = ratio ** (upper + lower)
+    error = (ratio ** (s + lower) - span) / (1 - span)
+    return _Inspection((upper - (upper + lower) * error - s) / d, error)
+
+
 def _wald_exit(d: Fraction, good: Fraction, bad: Fraction) -> _Inspection:
     """Exact gambler's ruin and Wald identities for the tilted binary walk."""
     ratio = (1 + d) / (1 - d)
@@ -125,10 +135,100 @@ def _wald_exit(d: Fraction, good: Fraction, bad: Fraction) -> _Inspection:
             h += 1
         return h
 
-    upper, lower = barrier(good), barrier(bad)
-    span = ratio ** -(upper + lower)
-    error = (ratio ** -lower - span) / (1 - span)
-    return _Inspection((upper * (1 - error) - lower * error) / d, error)
+    return _integer_exit(d, barrier(good), barrier(bad))
+
+
+def _short_fit_m16(n: int, flips: int) -> BinaryRisk:
+    """The post-evaluation example keeps fresh inspection and fixed integer barriers."""
+    d = Fraction(1, 5)
+    failure = _fit_failure(n, Fraction(3, 5) - d * flips / 16, worst_tie=True)
+    wrong = flips + (16 - 2 * flips) * failure
+    keep, change = _integer_exit(d, 9, 21), _integer_exit(d, 21, 9)
+    visits = (16 - wrong) * keep.visits + wrong * change.visits
+    errors = (16 - wrong) * keep.error + wrong * change.error
+    return BinaryRisk(n, failure, d**2 * (n + visits), 256 * errors, Fraction(0))
+
+
+def _override_barrier(d: Fraction, exposure: Fraction, multiplier: Fraction) -> int:
+    """First integer score crossing max(1/4, multiplier * log(1 + exposure))."""
+    odds = (1 + d) / (1 - d)
+    target = (1 + exposure) ** int(2 * multiplier)
+    precision = 48
+    while True:
+        lo, hi = log_interval(odds, precision)
+        # The log of rational odds > 1 cannot tie a rational floor.
+        if lo > 0 and ceil(1 / (4 * lo)) == ceil(1 / (4 * hi)):
+            h = ceil(1 / (4 * lo))
+            break
+        precision *= 2
+    while odds ** (2 * h) < target:
+        h += 1
+    return h
+
+
+def _score_rows(n: int, up: int, down: int, h: int):
+    """Binomial weights by score -h,...,h. Clip only the output, never the recursion."""
+    row = [1]
+    for t in range(n + 1):
+        scores = [0] * (2 * h + 1)
+        for a, weight in enumerate(row):
+            scores[max(0, min(2 * h, h + 2 * a - t))] += weight
+        yield scores
+        row = [down * x + up * y for x, y in zip(row + [0], [0] + row)]
+
+
+def _pooled_risk(
+    solver: TwoStageExceptionSolver, flips: int, fit_frac: Fraction,
+    upper_mult: Fraction, lower_mult: Fraction,
+) -> BinaryRisk:
+    """Joint finite sum over tagged visits V, true votes A and remaining votes B."""
+    M, d, x = solver.M, solver.delta, solver.x
+    n = ceil(fit_frac * solver.plan.fit_blocks)
+    retain = _override_barrier(d, x / M, lower_mult)
+    override = _override_barrier(d, x / M, upper_mult)
+    h = max(retain, override)
+    p = (1 + d) / 2
+    up, down = p.numerator, p.denominator - p.numerator
+    tagged = list(_score_rows(n, up, down, h))
+    # All fit sequences have common denominator (M * p.denominator)**n.
+    # Double the mass to split first-row ties over uniform prototype orientations.
+    denominator = 2 * (M * p.denominator)**n
+    matched = [0] * (2 * h + 1)
+    mismatched = [0] * (2 * h + 1)
+    for z, sites in enumerate((M - flips, flips)):
+        if not sites:
+            continue
+        # Orient the other n-V votes towards the tagged truth too. For an
+        # exceptional tag the other score is -(2B - (n-V)).
+        aligned = (M - 1) * up - (flips - z) * (up - down)
+        opposed = (M - 1) * p.denominator - aligned
+        if z:
+            aligned, opposed = opposed, aligned
+        others = _score_rows(n, aligned, opposed, h)
+        for v, row in zip(range(n, -1, -1), others):
+            cumulative = list(accumulate(row))
+            multiplicity = sites * comb(n, v)
+            for i, weight in enumerate(tagged[v]):
+                if not weight:
+                    continue
+                # Tagged S=i-h. A mismatch requires other score below -S,
+                # plus half of equality. At |S| >= h both orientations give
+                # the same immediate action, so clipped tails suffice.
+                j = 2 * h - i
+                wrong = 2 * cumulative[j] - row[j]
+                mass = multiplicity * weight
+                matched[i] += mass * (2 * cumulative[-1] - wrong)
+                mismatched[i] += mass * wrong
+
+    visits = errors = Fraction(0)
+    for weights, u, l in ((matched, retain, override), (mismatched, override, retain)):
+        for i, mass in enumerate(weights):
+            outcome = _integer_exit(d, u, l, i - h)
+            visits += mass * outcome.visits
+            errors += mass * outcome.error
+    failure = _fit_failure(n, p - d * flips / M)
+    return BinaryRisk(n, failure, d**2 * (n + visits / denominator),
+                      x / M * errors / denominator, Fraction(0))
 
 
 def _binary_risk(solver: TwoStageExceptionSolver, flips: int, tol: Fraction | None) -> BinaryRisk:

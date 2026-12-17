@@ -21,7 +21,9 @@ from shared_rule_simopt.discovery.two_stage_solver import (
     TwoStageGapTilt,
     gap_tilt_economic_plan,
 )
-from shared_rule_simopt.theory._binary_risks import BinaryRisk, _binary_risk
+from shared_rule_simopt.theory._binary_risks import (
+    BinaryRisk, _binary_risk, _integer_exit, _pooled_risk, _short_fit_m16,
+)
 
 
 def _binomial_tail_reached(p: float, k: int, n: int, alpha: Fraction) -> bool:
@@ -316,6 +318,60 @@ def exact_tilt_wald_risk(
     M, delta, x = _economic_inputs(M, delta, x)
     solver = TwoStageGapTilt(((1,) * M, (-1,) * M), delta, r, x, alpha_f)
     return _binary_risk(solver, flips, None)
+
+
+def exact_pooled_override_binary_risk(
+    M: int, delta: Number = Fraction(1, 5), r: int = 1, x: Number | None = None,
+    flips: int = 0, fit_frac: Number = 1, upper_mult: Number = 2,
+    lower_mult: Number = Fraction(1, 2),
+) -> BinaryRisk:
+    """Exact active pooled-grid risk, averaging over the two opposite prototypes."""
+    M, d, exposure = _economic_inputs(M, delta, 0 if x is None else x)
+    if x is None:
+        exposure = Fraction(M**3)
+    if not isinstance(flips, Integral) or isinstance(flips, bool) or not 0 <= flips <= M:
+        raise ValueError("Require an integer number of actual flips between zero and M")
+    fit, upper, lower = map(exact_number, (fit_frac, upper_mult, lower_mult))
+    mults = (Fraction(1, 2), 1, 2)
+    if fit not in (0, Fraction(1, 8), Fraction(1, 2), 1) or upper not in mults or lower not in mults:
+        raise ValueError("Unknown fit fraction or override multiplier")
+    solver = TwoStageExceptionSolver(((1,) * M, (-1,) * M), d, r, exposure, Fraction(1, 20))
+    return _pooled_risk(solver, index(flips), fit, upper, lower)
+
+
+def exact_tilt_short_fit_m16(n_fit: int = 272) -> tuple[BinaryRisk, BinaryRisk]:
+    """Clean and one-flip risks with all prototype ties charged as fit failures."""
+    if not isinstance(n_fit, Integral) or isinstance(n_fit, bool) or n_fit < 0:
+        raise ValueError("Require a nonnegative integer fit count")
+    return _short_fit_m16(index(n_fit), 0), _short_fit_m16(index(n_fit), 1)
+
+
+def exact_unequal_weak_site_false_change(
+    delta_nom: Number = Fraction(1, 5), mu: Number = Fraction(1, 20),
+    u: int = 12, l: int = 31, n_weak: int = 32,
+) -> tuple[Fraction, Fraction]:
+    """Single-site and family wrong-change probabilities conditional on a correct fit.
+
+    The nominal gap determines the supplied barriers. Once they are fixed, only
+    the actual mean enters the binary absorption probability.
+    """
+    nominal, mean = exact_number(delta_nom), exact_number(mu)
+    if not 0 < mean <= nominal <= Fraction(1, 2):
+        raise ValueError("Require 0 < mu <= delta_nom <= 1/2")
+    if any(not isinstance(i, Integral) or isinstance(i, bool) or i < 1 for i in (u, l, n_weak)):
+        raise ValueError("Require positive integer barriers and number of weak sites")
+    single = _integer_exit(mean, index(u), index(l)).error
+    return single, 1 - (1 - single)**index(n_weak)
+
+
+def support_power_ceiling(alpha: Number, g: Number, B: Number, n: int) -> Fraction:
+    """Lemma 3B for a fresh local tape with lower endpoint -B and signal g."""
+    level, signal, magnitude = map(exact_number, (alpha, g, B))
+    if not 0 <= level <= 1 or signal < 0 or magnitude <= 0:
+        raise ValueError("Require 0 <= alpha <= 1, g >= 0 and B > 0")
+    if not isinstance(n, Integral) or isinstance(n, bool) or n < 0:
+        raise ValueError("Require a nonnegative integer inspection budget")
+    return min(Fraction(1), level * (1 + signal / magnitude)**index(n))
 
 
 @dataclass(frozen=True)

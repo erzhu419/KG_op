@@ -1,6 +1,6 @@
 # The price of finding exceptions to shared decision rules
 
-## Phase 0 proofs and Phase 1 finite comparisons
+## Phase 0 proofs, Phase 1 finite comparisons and Phase 2 inventory bounds
 
 All logarithms are natural. Costs are minimized. A structural rejection, a local diagnosis,
 an economic recommendation and an action certificate answer different questions. Separate
@@ -587,8 +587,9 @@ on a correct fit sets $m=1$ in the risk formula below and still gives
 $60.1940727142>57.1138201913$. The unconditional risk averages over admissible
 worlds and therefore lower-bounds the policy's worst-case risk. This proves
 that the registered tilt policy has worst-case risk strictly above the local
-minimax value at $M=16$. Whether another pooled policy can improve on the
-local class at this size remains open. The registered campaign is unchanged.
+minimax value at $M=16$. The post-evaluation corollary below settles the
+existence question for a different fit allocation. The registered campaign
+is unchanged.
 
 **Scope.** The known gap is essential. A fair sign under the mean-null
 $E[U]\le0$ gives expected factor $\cosh\ell>1$, and by continuity the
@@ -653,6 +654,84 @@ separately. These are model calculations independent of the fixed-seed checks.
 | TwoStageGapTilt | 0 | 180.198123 | 0.904568 | 181.102691 |
 | TwoStageGapTilt | 1 | 183.931900 | 32.459872 | 216.391773 |
 
+### Post-evaluation analytical sensitivity to the pooled grid
+
+Take the same binary anchors, with equally likely opposite prototypes,
+$r=1$, $\Delta=1/5$ and $x=M^3$. Consider the registered
+PooledPlusLocalOverride candidate that uses the entire fit, enables
+overrides and sets the upper and lower multipliers to $2$ and $1/2$.
+Its coordinate scores reuse the observations that selected the prototype.
+The following calculation keeps that dependence.
+
+Fix $k\in\{0,1\}$ actual flips. Tag a coordinate with exception indicator
+$z$ in a stratum of positive size. Among the $n$ uniformly routed fit
+observations let $V$ count visits to this coordinate and $A$ count their
+truth-aligned signs. Let $B$ count votes for the true **prototype** from
+the remaining visits. Conditional on $V$, the two groups of draws are
+independent, with
+$$
+V\sim{\rm Bin}(n,1/M),\quad A\mid V\sim{\rm Bin}(V,3/5),\quad
+B\mid V\sim{\rm Bin}\left(n-V,\frac35-\frac{k-z}{5(M-1)}\right).
+$$
+The prototype wins precisely when $B+(1-z)A+z(V-A)>n/2$, with ties
+awarded to the first library row. Averaging over the two orientations gives
+half the tie mass to each. The fitted entry is correct on a prototype win
+for $z=0$ and on a loss for $z=1$.
+
+The binary retention and override barriers are the least positive integers
+$h$ with $\ell h\ge\max\{1/4,c\log(1+x/M)\}$ for the respective
+multipliers $c=1/2,2$. In truth orientation take $(u,l)$ in that order
+for a correct entry and exchange them for an incorrect entry. Clip
+$S=2A-V$ to $s\in[-l,u]$ so an initial crossing costs zero further visits.
+Starting the preceding martingale at $(2/3)^s$ and the walk at $s$ gives
+$$
+e(s)=\frac{(2/3)^{s+l}-(2/3)^{u+l}}{1-(2/3)^{u+l}},\qquad
+E[T\mid s,u,l]=\frac{u-(u+l)e(s)-s}{\Delta}.
+$$
+For each $z$ average $\Delta^2 E[T\mid s,u,l]+(x/M)e(s)$ over the
+finite joint law above, including the orientation. Weight these terms by
+$M-k$ for $z=0$ and $k$ for $z=1$, and add $\Delta^2 n$ once. Linearity
+of expectation suffices even though different sites share a fit.
+
+| $M$ | $n$ | Retain, override | Pooled clean | Pooled one flip | Pooled average | Tilt clean | Tilt one flip | Tilt average |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 544 | 7, 28 | 29.541 | 42.979 | 36.260 | 51.341 | 60.197 | 55.769 |
+| 32 | 592 | 9, 35 | 59.092 | 89.311 | 74.202 | 94.929 | 109.656 | 102.293 |
+| 64 | 665 | 11, 42 | 140.862 | 194.242 | 167.552 | 181.103 | 216.392 | 198.747 |
+| 128 | 752 | 12, 48 | 307.208 | 440.592 | 373.900 | 389.436 | 449.918 | 419.677 |
+
+The fixed pooled candidate has lower scaled risk in all eight conditional
+comparisons. The averages weight the two strata equally before rounding.
+Theorem 1B's conditional false-change proof uses fresh evidence and does
+not cover this reuse. The calculation leaves the development selections
+and the four preregistered contrasts intact.
+
+### Corollary to Theorem 1B. Shortened fit at $M=16$
+
+For $x=4096$, $r=1$ and $\Delta=1/5$ with two opposite prototypes,
+use 272 fit blocks in place of 544, then inspect on fresh observations
+with the same retention and change barriers $9,21$. For bounded
+observations use Proposition 3's private binary randomization throughout.
+For every admissible history the resulting signs have the binary
+conditional probabilities used above.
+
+The worst tie orientation places the true prototype second. For
+$k\in\{0,1\}$ this gives fit error and expected mismatches
+$$
+q_k=P\!\left\{{\rm Bin}\left(272,\frac35-\frac{k}{80}\right)\le136\right\},
+\qquad m_k=k+(16-2k)q_k .
+$$
+Indeed a wrong entry costs more than a correct entry in the fresh Wald
+formula, and $16-2k>0$, so risk increases with the fit error. Substituting
+$n=272$ and $m=m_k$ gives worst-orientation risks $40.536066$ for a
+clean world and $49.584535$ for one flip. The larger is strictly below
+$V_{\rm loc}=57.113820$ even before rounding. Conditional on any fit,
+the probability of any false change is at most
+$16(2/3)^{21}=0.00320777\ldots<0.05$ by the exponential martingale and
+a union bound. This establishes existence at $M=16$ while giving up the
+original conservative fit-failure bound. The calculation integrates fit
+failure directly and leaves the frozen policy unchanged.
+
 ## Proposition 3B. Non-termination cliff of fixed-bet linear e-processes vs. universal termination of exponential gap-tilt under gap overestimation
 
 Fix the true signs and condition on the fit. Let $U_i=\hat s_jY_i$ be fresh i.i.d. signs of mean
@@ -688,6 +767,24 @@ $E[\theta_jY_i\mid\mathcal F_{i-1}]=\Delta_j>0$, giving $g=\ell\Delta_j$
 and $c=\ell$. Monotone convergence proves finite mean and almost sure
 termination. The fit and number of coordinates are finite. This argument
 supplies no exact-gap error guarantee under misspecification.
+The linear drift threshold assumes unit-amplitude binary signs and the
+uncapped two-barrier rule. The equality case $|\mu|=\Delta_{\rm crit}$
+is outside this proposition.
+
+**Weak-site calibration for P5-113.** Conditional on a correct fit in the
+clean unequal-gap cell, each weak site has $\mu=1/20$ and Tilt still uses
+the nominal $1/5$ barriers $+12,-31$. Substituting the true walk ratio
+$(1-\mu)/(1+\mu)=19/21$ gives
+$$
+e=\frac{(19/21)^{31}-(19/21)^{43}}{1-(19/21)^{43}}
+=0.031843369\ldots,\qquad
+1-(1-e)^{32}=0.644974151\ldots .
+$$
+The second expression is the probability of at least one false change
+among the 32 independent weak-site inspections, approximately **64.50%**.
+Finite expected termination therefore coexists with a large loss of
+error protection. A bounded inventory contrast alone does not justify
+using exact-gap Tilt in Study 2.
 
 ## Theorem 2. Adaptation has a price
 
@@ -1118,7 +1215,7 @@ for store demand, $F^a_{it}$ for fulfilled units under action $a$, $p_i$ for
 the unit shortage penalty and $p_{\max}=\max_i p_i$. Over the **measured**
 periods define
 $$
-B(\omega)=\sum_{t,i}p_iD_{it}(\omega),\qquad C'_a=C_a-B(\omega).
+B_0(\omega)=\sum_{t,i}p_iD_{it}(\omega),\qquad C'_a=C_a-B_0(\omega).
 $$
 Lost sales cost $p_i(D_{it}-F^a_{it})$ and terminal credit is zero. Writing
 $K_a$ for all nonshortage charges gives the pathwise identities
@@ -1128,14 +1225,16 @@ D_j^{\rm obs}=C_{\rm keep}-C_{\rm change}
 =C'_{\rm keep}-C'_{\rm change}.
 $$
 This cancels unbounded Poisson demand exactly even with common demand shocks.
+Compute the centered cost directly in each measured period from unit counts
+and rates. Subtracting two large floating-point totals can change its sign.
 
 Let $I_0$ bound total initial stock with empty pipelines, $c_{\rm sup}$ the
-daily normal supply cap and $e_i$ the daily emergency cap at store $i$.
+daily normal supply cap and $\bar e_i$ the daily emergency capacity at store $i$.
 A common bound on externally introduced units in either arm is
-$S=I_0+70(c_{\rm sup}+\sum_i e_i)$. Include all 14 warm-up days because
-their supplies can survive into the 56 measured days. Disruptions only reduce
-the regular cap. The same bound covers the shorter control with its own
-network parameters. A physical unit can be sold at most once, so the sales
+$S=I_0+(w+h)(c_{\rm sup}+\sum_i\bar e_i)$, counting emergency capacity
+even if unused. Include all $w=14$ warm-up days and $h=56$ measured days,
+or $w=2$ and $h=8$ on the shorter control. Disruptions only reduce
+the regular cap. A physical unit can be sold at most once, so the sales
 credit is at most $p_{\max}S$. Under FEFO and age tracking through transit
 a unit with shelf life $L$ incurs at most $L$ holding charges of $0.35$,
 one expiry charge of $2.65$, one regular shipment charge of $0.25$ and one
@@ -1149,13 +1248,110 @@ For a public sign $s_j$ with $+1$ recommending change, its adverse mean
 contrast less one percent of expected incumbent cost is
 $$
 -s_j E[D_j^{\rm obs}]-0.01 E[C_{\rm keep}]
-=E[-s_j D_j^{\rm obs}-0.01 C'_{\rm keep}]-0.01 E[B].
+=E[-s_j D_j^{\rm obs}-0.01 C'_{\rm keep}]-0.01 b_0.
 $$
 If $[l,u]$ is the centered-cost interval, the absolute value of the random
 contrast inside the expectation is at most $u-l+0.01\max(|l|,|u|)$, and
-$E[B]=\sum_{t,i}p_i E[D_{it}]$ is known from the demand law. Thus materiality
-can be tested using a bounded contrast and a fixed offset without estimating
-a noisy denominator. The envelope can
-be loose and establishes neither a common gap nor a sparse exception count.
+$b_0=E[B_0]=h\sum_i p_i\lambda_i$ is known from the marginal demand
+means $\lambda_i$. In centered accounting v1, financial rates use exact
+rational inputs or the shortest round-trip decimal of each floating price.
+Each $\lambda_i$ is the exact sum of the binary64 private and shared
+Poisson parameters actually passed to the generator. Thus $C'_a+b_0$
+is unbiased for expected operating cost. Materiality uses a bounded
+contrast and a fixed offset without estimating a noisy denominator.
+The envelope establishes neither a common gap nor a sparse exception count.
 Backlogging, different terminal credits or changed supply and transit rules
 require a new analysis.
+
+## Lemma 3A. Arm-specific tightened finite-horizon inventory bounds
+
+Assume the frozen lost-sales law with zero terminal credit, empty initial
+pipelines, $h=56$ measured periods, warm-up $w\ge L$, shelf life $L\le12$,
+and every regular retail lead at least one full intervening period. The
+argument works for any positive even $h$ under these conditions. Use
+Lemma 3 alone on the eight-period control, whose warm-up is too short.
+
+Fix an arm $a$. Write $T_i$ for its retail target, $\theta_i$ for its
+emergency threshold and $e_i=\min(\theta_i,\bar e_i)$ for its maximum
+rush quantity. Set both $\theta_i$ and $e_i$ to zero if rush is unavailable.
+Let $c_N$ be normal supplier capacity, $c_D=\lfloor 0.35c_N\rfloor$
+the frozen disrupted capacity with exact decimal flooring, and
+$c_{\rm out}$ the outbound DC capacity. Define
+$$
+E=\sum_i e_i,\qquad m=\max(c_N,c_D+E),\qquad A=(L+h-1)m .
+$$
+Then $-R_a\le C'_a\le U_a$ with
+$$
+R_a=\min\left\{p_{\max}A,\frac h2\sum_i p_i(T_i+\theta_i+e_i)\right\},
+\qquad
+U_a=0.35hLm+2.65A+0.25h c_{\rm out}+7hE .
+$$
+
+**Proof.** Rush is available only during disruption, so at most $m$
+units enter externally at any close. At the first measured opening every
+initial unit has been sold or has expired. All lots age even in transit
+and retain their age on transfer. Each measured opening therefore contains
+at most $Lm$ units across stock and pipelines. At most $hLm$ holding
+charges accrue. Only the first $h-1$ measured closes can introduce units
+that sell or expire before the end, bounding each of sales and spoilage by
+$A$. All $h$ closes, including the last, can incur transport and rush
+charges on at most $c_{\rm out}$ and $E$ units per close respectively.
+This proves the charge bound and the first sales-credit bound. The same
+unit bounds allow other nonnegative rates by replacing each coefficient
+with the corresponding rate and using the configured disrupted capacity.
+
+The regular retail pipeline starts empty. Adding at most the positive
+shortfall to $T_i$ keeps that pipeline at most $T_i$. Without rush, the
+post-order position cannot exceed the larger of its old value and $T_i$.
+With rush, on-hand rises at most to $\theta_i$ while regular shipments
+remain in transit. Thus opening position is at most $T_i+\theta_i$ by
+induction from the frozen initial positions. Even if initial stock exceeds
+this bound, the first regular replenishment or rush restores it, and absent
+either event the initial stock ages out before measurement. Over two
+consecutive demand periods, a regular dispatch at the first close cannot
+arrive in time for the second demand. Only first-close rush can serve
+additional demand beyond the first opening position. Summing the resulting
+bound $T_i+\theta_i+e_i$ over disjoint pairs gives the second sales-credit
+bound. Nonnegativity of charges and credits completes the proof.
+
+Intersect each arm's interval with Lemma 3 and write the resulting endpoints
+as $[-R_a,U_a]$. For keep $k$ and change $c$, positive $D$ favors change.
+The paired contrast and materiality intervals follow by signed arithmetic,
+including the constant offset, with $s=+1$ for a change recommendation and
+$s=-1$ for keep.
+$$
+\begin{aligned}
+D=C'_k-C'_c &\in [-R_k-U_c,U_k+R_c],\\
+Z_s&=(-s-0.01)C'_k+sC'_c-0.01 b_0,\\
+Z_{+1}&\in[-1.01U_k-R_c,\ 1.01R_k+U_c]-0.01b_0,\\
+Z_{-1}&\in[-0.99R_k-U_c,\ 0.99U_k+R_c]-0.01b_0 .
+\end{aligned}
+$$
+These outer bounds require no independence between arms. A support
+violation calls for stopping and investigating the implementation.
+
+## Lemma 3B. Support-based power ceiling
+
+Condition on a locked fit and use a fresh local tape of i.i.d. observations
+in $[-B,U]$ with $B>0$. Let $\tau$ be the rejection time of a sequential
+test with ever-rejection probability at most $\alpha$ under every i.i.d.
+law on this support with nonpositive mean. Under any alternative $P$ with
+mean $g>0$, for every integer $n\ge0$,
+$$
+P_g(\tau\le n)\le\min\{1,\alpha(1+g/B)^n\}.
+$$
+
+**Proof.** Set $Q=\frac{B}{B+g}P+\frac{g}{B+g}\delta_{-B}$, an admissible mean-zero null.
+Under $Q$ all first $n$ draws come from the $P$ component with probability $(1+g/B)^{-n}$.
+Hence $\alpha\ge Q(\tau\le n)\ge(1+g/B)^{-n}P_g(\tau\le n)$.
+Rearrange and cap the bound at one.
+
+This argument may fail for procedures using extra informative observations
+or a narrower proved null class. For a development planning example, the
+archived buffer pilot on **dev_network_12** gives
+$\widehat g=121.93125-0.01(2534.8625)=96.582625$ for $s=+1$.
+At $\alpha=0.05/32$ and $n=512$ paid inspection blocks, the original
+and tightened negative support magnitudes for $Z_{+1}$ are approximately
+$68{,}464.46$ and $15{,}734.81$, giving ceilings of **0.32%** and
+**3.59%**. These plug-in calculations concern a planning signal only.
+They establish neither the true gap nor power on confirmation networks.

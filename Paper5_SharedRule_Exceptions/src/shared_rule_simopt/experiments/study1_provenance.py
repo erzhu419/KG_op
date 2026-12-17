@@ -81,6 +81,24 @@ def _check_arms(row: dict) -> bool:
     return legacy
 
 
+def _verified_freeze(directory, manifest, hashes):
+    """Bind summaries to verified winners when the selection records are available."""
+    if manifest.is_dir():
+        manifest = manifest / runner.FREEZE_MANIFEST
+    freeze = runner._read_freeze_manifest(manifest, hashes)
+    owners = {}
+    for tuning_dir in dict.fromkeys((manifest.parent, directory)):
+        # A standalone historical freeze only binds IDs. When selections are
+        # present, validate the complete set once, before checking transfers.
+        if not any(tuning_dir.glob("*.tuning.json")):
+            continue
+        for owner, source in runner._dev_sources().items():
+            configs, token = runner._configuration(
+                source[0], "eval", tuning_dir, hashes, freeze=freeze)
+            owners[owner] = token, runner._encode(configs)
+    return freeze, owners
+
+
 def _check_provenance(row, reference, owners, freeze):
     key = row["cell"]["id"]
     if (not isinstance(row.get("method_commit"), str)
@@ -111,12 +129,12 @@ def _check_provenance(row, reference, owners, freeze):
                 raise ValueError(f"{key}: tuning_id differs from development freeze for {owner}")
             if row.get("freeze_digest") != freeze["freeze_digest"]:
                 raise ValueError(f"{key}: incorrect freeze_digest")
-        selection = token, row["configs"]
+        selection = token, runner._encode(row["configs"])
         if (not isinstance(token, str) or not token.strip()
                 or owners.setdefault(owner, selection) != selection
                 or (token.startswith("dry-defaults-") and (
                     row["mode"] != "dry" or token != "dry-defaults-" + runner._digest(row["configs"])))):
-            raise ValueError(f"{key}: missing or inconsistent tuning_id for {owner}")
+            raise ValueError(f"{key}: missing or inconsistent tuning_id or configs for {owner}")
     elif token is not None or row["configs"] or row.get("freeze_digest") is not None:
         raise ValueError(f"{key}: unexpected tuning_id, configurations or freeze_digest")
     if row.get("run_id") != runner._digest({k: row[k] for k in fields}):
@@ -266,8 +284,8 @@ def read_campaign(directory: Path, verify_ledgers: bool = False, *, freeze_manif
             if mode == "dry" and n != rows[0]["roots"]:
                 raise ValueError(f"{path}: dry root override must be uniform")
         elif mode == "eval" or freeze_manifest is not None:
-            freeze = runner._read_freeze_manifest(
-                freeze_manifest or directory / runner.FREEZE_MANIFEST, row.get("hashes"))
+            freeze, owners = _verified_freeze(
+                directory, freeze_manifest or directory / runner.FREEZE_MANIFEST, row.get("hashes"))
         _check_provenance(row, reference, owners, freeze)
         if _check_arms(row):
             legacy.add(key)
@@ -334,7 +352,8 @@ def provenance_manifest(directory: Path, rows: list[dict], evidence: dict) -> di
             files[name] = sha256_file(path)
     for path in (directory / "shards").glob("*.json"):
         files[str(path.relative_to(directory))] = sha256_file(path)
-    for name in ("dry_profile.json", "dry_profile.md", "eval_cell_order.json"):
+    for name in ("dry_profile.json", "dry_profile.md", "eval_cell_order.json",
+                 "study1_eval_report.json", "study1_eval_report.md"):
         if (directory / name).exists():
             files[name] = sha256_file(directory / name)
 
