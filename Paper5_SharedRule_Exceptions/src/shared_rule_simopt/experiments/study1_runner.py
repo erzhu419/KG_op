@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import socket
 import subprocess
 from time import perf_counter, process_time
@@ -157,17 +158,28 @@ def _tune(source, dry):
     return configs, reports
 
 
+def _tuning_target(source, directory, hashes):
+    key = dict(source=[c["id"] for c in source], namespace=DEV_NAMESPACE,
+               roots_per_stratum=64, matrix=CELL_DIGEST, hashes=hashes)
+    return directory / (source[0]["id"] + ".tuning.json"), key
+
+
+def _read_tuning(path, key):
+    saved = json.loads(path.read_bytes())
+    if (not isinstance(saved, dict) or saved.get("key") != key
+            or not isinstance(saved.get("configs"), dict)
+            or saved.get("id") != _digest([key, saved["configs"]])):
+        raise ValueError(f"Stale or mismatched tuning file {path}")
+    return saved
+
+
 def _configuration(cell, mode, directory, hashes):
     source = tuning_cells(cell)
     if not source:
         return {}, None
-    key = dict(source=[c["id"] for c in source], namespace=DEV_NAMESPACE,
-               roots_per_stratum=64, matrix=CELL_DIGEST, hashes=hashes)
-    path = directory / (source[0]["id"] + ".tuning.json")
+    path, key = _tuning_target(source, directory, hashes)
     if path.exists():
-        saved = json.loads(path.read_bytes())
-        if saved["key"] != key or saved["id"] != _digest([key, saved["configs"]]):
-            raise ValueError(f"Stale or mismatched tuning file {path}")
+        saved = _read_tuning(path, key)
         return saved["configs"], saved["id"]
     if mode == "eval":
         raise ValueError(f"Missing frozen development choices {path}")
@@ -415,6 +427,7 @@ class _Totals:
         self.hosts = Counter()
         self.metrics = defaultdict(Counter)
         self.statuses = defaultdict(Counter)
+        self.max_cpu_seconds = Counter()
 
     def observe(self, record):
         self.roots += 1
@@ -422,6 +435,8 @@ class _Totals:
         values = []
         for name, method in record["methods"].items():
             totals = self.metrics[name]
+            if "cpu_seconds" in method:
+                self.max_cpu_seconds[name] = max(self.max_cpu_seconds[name], method["cpu_seconds"])
             for key in ("blocks", "physical_observations", "cost", "ratio", "sampling_cost",
                         "terminal_loss", "risk", "mistakes", "false_changes", "misses",
                         "accepted_mistake", "outside", "cap_breach", "fallback_blocks",
@@ -444,6 +459,8 @@ class _Totals:
         methods = {}
         for name, total in self.metrics.items():
             result = dict(totals=total, guard_statuses=self.statuses[name])
+            if name in self.max_cpu_seconds:
+                result["max_cpu_seconds"] = self.max_cpu_seconds[name]
             result["means"] = {k: v / self.roots for k, v in total.items()
                                if k not in ("denominator", "invalid_uncorrected", "moment_corrected")}
             if "primary_fwer" in total:
@@ -461,13 +478,24 @@ class _Totals:
         return dict(roots=self.roots, hosts=self.hosts, minimum_ties=self.ties, methods=methods)
 
 
+def _deployed_commit(package):
+    try:
+        marker = (package / "DEPLOYED_COMMIT.txt").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        marker = ""
+    for value in (marker, os.environ.get("PAPER5_COMMIT_SHA", "").strip()):
+        if re.fullmatch(r"[0-9a-f]{40}", value):
+            return value
+    return "unavailable"
+
+
 def _provenance(extra):
     root = Path(__file__).resolve()
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root.parent,
                                          stderr=subprocess.DEVNULL, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
-        commit = "unavailable"
+        commit = _deployed_commit(root.parents[3])
     files = (root, Path(controls.__file__), Path(frozen.__file__), Path(prereg.__file__),
              root.parents[1] / "discovery" / "_bounds.py",
              root.parents[1] / "discovery" / "e_process.py")

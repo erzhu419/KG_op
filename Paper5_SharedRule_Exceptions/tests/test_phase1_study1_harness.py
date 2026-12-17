@@ -274,7 +274,7 @@ def test_contextual_posterior_and_portfolio_evsi_against_full_cube():
                 future += sum(abs(sum(n * s[i] for s, n in updated.items())) for i in range(p.M))
             gain = Q(future - sum(map(abs, mean)) * 5**size, 2 * total * 5**size)
             assert evsi[index, j] == pytest.approx(float(gain), abs=1e-12)
-            assert exact.net(size, j) == p.x / p.M * gain - Q(size, 25)
+            assert exact.net(size, j) == p.x / p.M * gain / size - Q(1, 25)
 
 
 def test_contextual_gain_zero_and_sub_float_positive_preference():
@@ -283,11 +283,57 @@ def test_contextual_gain_zero_and_sub_float_positive_preference():
     model = baselines.ContextualRS(eps=0.25)
     _, means, moments = model.posterior(design, sums)
     # The fair independent prior gives a one-draw gain of exactly 1/10.
-    gains = 0.4 * model.evsi(means, moments) - np.array((1, 8, 32, 128))[:, None] / 25
+    gains = 0.4 * model.evsi(means, moments) / np.array((1, 8, 32, 128))[:, None] - 1 / 25
     positive = replace(design, x=design.x + Q(1, 10**18))
     assert float(positive.x) == float(design.x)
     assert baselines._purchase(design, 0.25, sums, gains) is None
     assert baselines._purchase(positive, 0.25, sums, gains) == (0, 0)
+
+
+def test_contextual_evsi_at_unit_margin_and_extreme_transcripts():
+    model = baselines.ContextualRS(eps=0.25)
+    cutoffs, tails = baselines._binomial_tails()
+    assert np.all(np.diff(cutoffs) < 0) and cutoffs[-1] > 0
+    assert len(tails) == 129 and not tails[-1].any()
+
+    # Construct the posterior directly to probe the last representable
+    # margin below one. Its 128-block gain is lost if rounded after costs.
+    single = prereg.PublicDesign(M=1, prototypes=((1,),), x=Q(1))
+    for margin in (1 - 1e-16, 1.0):
+        exact = baselines._ExactPosterior(single, (1 - Q(margin)) / 2, (0,))
+        evsi = model.evsi(np.array([margin]), np.ones((1, 1)))
+        for index, size in enumerate((1, 8, 32, 128)):
+            gain = (exact.net(size, 0) + Q(1, 25)) * size
+            assert evsi[index, 0] == pytest.approx(float(gain), rel=1e-13, abs=0)
+        assert (evsi[-1, 0] > 0) == (margin < 1)
+
+    design = prereg.PublicDesign(M=4, prototypes=tuple(product((-1, 1), repeat=4)), x=Q(40))
+    sums = np.array([200, 0, 0, 0])
+    _, means, moments = model.posterior(design, sums)
+    evsi = model.evsi(means, moments)
+    exact = baselines._ExactPosterior(design, 0.25, sums)
+    for index, size in enumerate((1, 8, 32, 128)):
+        for j in range(design.M):
+            net = float(exact.scale) * evsi[index, j] / size - 1 / 25
+            assert net == pytest.approx(float(exact.net(size, j)), abs=1e-14)
+
+
+def test_contextual_purchases_by_gain_per_block():
+    design = prereg.PublicDesign(M=4, prototypes=tuple(product((-1, 1), repeat=4)), x=Q(40))
+    exact = baselines._ExactPosterior(design, 0.25, (0,) * design.M)
+    scores = {size: exact.net(size, 0) for size in (1, 8, 32, 128)}
+    assert max(scores, key=lambda size: size * scores[size]) == 32
+    assert scores[1] > max(scores[8], scores[32], scores[128]) > 0
+
+    purchases = []
+
+    class PositiveTape:
+        def batch(self, j, size):
+            purchases.append((j, size))
+            return (1,) * size
+
+    baselines.ContextualRS(eps=0.25).solve(design, PositiveTape(), Random(0))
+    assert purchases[0] == (0, 1)
 
 
 def test_dev_grids_and_shared_prefixes_match_individually_charged_policies():

@@ -351,24 +351,23 @@ class TunedCUSUM(_Tunable):
 
 
 _BATCHES = (1, 8, 32, 128)
-_BATCH_COSTS = float(DELTA**2) * np.array(_BATCHES)[:, None]
+_BATCH_SIZES = np.array(_BATCHES)[:, None]
 
 
 @lru_cache(maxsize=1)
 def _binomial_tails():
     """Likelihood tails indexed by the excess of positive over negative signs."""
-    p = (1 + float(DELTA)) / 2
-    table = np.zeros((max(_BATCHES), 2, len(_BATCHES)))
+    limit = max(_BATCHES)
+    # The final row is the empty tail when no excess can reverse the sign.
+    table = np.zeros((limit + 1, 2, len(_BATCHES)))
     for i, n in enumerate(_BATCHES):
-        k = np.arange(n // 2 + 1, n + 1)
-        log_choose = np.array([math.log(math.comb(n, j)) for j in k])
-        plus = np.exp(log_choose + k * math.log(p) + (n - k) * math.log1p(-p))
-        minus = np.exp(log_choose + k * math.log1p(-p) + (n - k) * math.log(p))
-        table[2*k - n - 1, 0, i] = (plus - minus) / 2
-        table[2*k - n - 1, 1, i] = (plus + minus) / 2
-    cutoffs = np.tanh(_ELL * np.arange(1, len(table) + 1) / 2)
+        denominator = 2 * 5**n
+        for k, (d, u) in enumerate(_count_weights(n), start=n // 2 + 1):
+            # Form u-d before rounding. It can be much smaller than u.
+            table[2*k - n - 1, :, i] = u / denominator, (u - d) / denominator
+    one_minus_cutoffs = 2 / (np.exp(_ELL * np.arange(1, limit + 1)) + 1)
     tails = np.cumsum(table[::-1], axis=0)[::-1].copy()
-    return cutoffs, tails
+    return one_minus_cutoffs, tails
 
 
 def _posterior(prior_logit, sums):
@@ -436,7 +435,7 @@ class _ExactPosterior:
             c, a = abs(joint), abs(mean)
             if c > a:
                 numerator += sum(max(0, c * d - a * u) for d, u in _count_weights(size))
-        return self.scale * Fraction(numerator, 2 * self.mass * 5**size) - DELTA**2 * size
+        return self.scale * Fraction(numerator, 2 * self.mass * 5**size * size) - DELTA**2
 
 
 def _purchase(design, eps, sums, gains):
@@ -461,7 +460,7 @@ def _purchase(design, eps, sums, gains):
         return divmod(first, design.M)
     exact = _ExactPosterior(design, eps, sums)
     scores = {choice: exact.net(_BATCHES[choice[0]], choice[1]) for choice in distinct.values()}
-    winner = max(scores, key=scores.get)
+    winner = max(scores, key=lambda choice: (scores[choice], -choice[0], -choice[1]))
     return winner if scores[winner] > 0 else None
 
 
@@ -499,13 +498,17 @@ class ContextualRS(_Tunable):
         |d*E[theta_i theta_j]| - |u*E[theta_j]|. Since d/u increases with
         the excess of positive signs, one tail lookup integrates all counts.
         """
-        cutoffs, tails = _binomial_tails()
+        one_minus_cutoffs, tails = _binomial_tails()
         a, c = np.abs(means), np.abs(moments)
         i, j = np.nonzero(c > a)
         corr, margin = c[i, j], a[j]
-        index = np.searchsorted(cutoffs, margin / corr, side="right")
+        # Keep counts with 1 - d/u < gap. Using complements preserves the
+        # tiny tails even when d/u rounds to one.
+        gap = (corr - margin) / corr
+        index = len(one_minus_cutoffs) - np.searchsorted(one_minus_cutoffs[::-1], gap)
         values = tails[index]
-        gains = values[:, 0] * corr[:, None] - values[:, 1] * margin[:, None]
+        gains = values[:, 0] * (corr - margin)[:, None] - values[:, 1] * corr[:, None]
+        np.maximum(gains, 0, out=gains)
         return np.array([np.bincount(i, row, minlength=len(means)) for row in gains.T])
 
     def solve(self, design: PublicDesign, tape, rng: Random) -> dict:
@@ -527,7 +530,7 @@ class ContextualRS(_Tunable):
             if pilot_size > cap:
                 reason = "CAP"
                 break
-            gains = scale * self.evsi(means, moments) - _BATCH_COSTS
+            gains = scale * self.evsi(means, moments) / _BATCH_SIZES - float(DELTA**2)
             choice = _purchase(design, eps, sums, gains)
             if choice is None:
                 reason = "NONPOSITIVE_GAIN"

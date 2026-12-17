@@ -1,0 +1,430 @@
+"""Deterministic Study 1 deployment, dispatch, and analysis contracts."""
+
+from fractions import Fraction as Q
+import json
+from math import fsum
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from scripts import sync_paper5_cluster as sync
+from shared_rule_simopt.experiments import study1_analysis as analysis
+from shared_rule_simopt.experiments import study1_cluster as cluster
+from shared_rule_simopt.experiments import study1_prereg as prereg
+from shared_rule_simopt.experiments import study1_runner as runner
+from shared_rule_simopt.theory.certificates import exact_tilt_wald_risk, exact_v1_survivor_risk
+
+
+CELLS = prereg.generate_study1_cells()
+
+
+def test_cluster_targets_and_permutation(tmp_path, capsys):
+    dev = cluster.unique_dev_cells()
+    assert len(dev) == 43 and dev == tuple(sorted(set(dev)))
+    for cell in CELLS:
+        source = runner.tuning_cells(cell)
+        if cell["panel"] in "ABCDF":
+            assert source[0]["id"] in dev
+        else:
+            assert not source
+    canonical = tuple(c["id"] for c in CELLS)
+    assert cluster.ordered_eval_cells() == canonical
+    for stage, ids in (("dev", dev), ("dry", canonical), ("eval", canonical)):
+        assert cluster.main(["list-items", "--stage", stage]) == 0
+        expected = dict(stage=stage, count=len(ids), cell_ids=list(ids))
+        assert json.loads(capsys.readouterr().out) == expected
+    path = tmp_path / "order.json"
+    path.write_text(json.dumps({"cell_ids": canonical[::-1]}))
+    assert cluster.ordered_eval_cells(path) == canonical[::-1]
+    for bad in (canonical[1:], canonical[1:] + canonical[-1:], canonical[1:] + ("unknown",)):
+        path.write_text(json.dumps({"cell_ids": bad}))
+        with pytest.raises(ValueError):
+            cluster.ordered_eval_cells(path)
+
+
+def test_cluster_dry_shard_and_invalid_workers(tmp_path, monkeypatch):
+    args = ["worker", "--stage", "dry", "--start", "0", "--end", "3", "--workers", "2",
+            "--roots-override", "2", "--output-dir", str(tmp_path)]
+    monkeypatch.setattr(cluster.socket, "gethostname", lambda: "workstation.example")
+    with pytest.raises(SystemExit):
+        cluster.main(args)
+    args.append("--allow-local-test")
+    for key, value in (("--start", "-1"), ("--end", "0"), ("--end", "151"), ("--workers", "0")):
+        with pytest.raises(SystemExit):
+            cluster.main(args + [key, value])
+    assert not list(tmp_path.iterdir())
+    assert cluster.main(args) == 0
+    report = json.loads((tmp_path / "shards/shard_dry_0_3.json").read_bytes())
+    ids = [c["id"] for c in CELLS[:3]]
+    assert report["status"] == "complete" and report["failed"] == []
+    assert report["completed"] == report["cell_ids"] == ids
+    assert report["workers"] == 2 and report["wall_seconds"] > 0
+    assert sorted(p.stem for p in tmp_path.glob("*.jsonl")) == ids
+    for cell_id in ids:
+        summary = json.loads((tmp_path / f"{cell_id}.json").read_bytes())
+        assert summary["status"] == "complete" and summary["failures"] == 0
+        roots = [json.loads(line) for line in (tmp_path / f"{cell_id}.jsonl").read_bytes().splitlines()]
+        assert [r["root_id"] for r in roots] == [0, 1] and summary["roots"] == 2
+        for root in roots:
+            assert root["status"] == "complete" and root["run_id"] == summary["run_id"]
+            assert root.pop("checksum") == runner._digest(root)
+        peak = max(r["methods"]["ContextualRS"]["cpu_seconds"] for r in roots)
+        assert summary["methods"]["ContextualRS"]["max_cpu_seconds"] == peak
+
+
+def test_failed_dev_shard_reports_each_owner_once(tmp_path, monkeypatch):
+    owners = cluster.unique_dev_cells()[1:4]
+    launched = []
+
+    def run(cmd, *, env, check):
+        assert cmd[:4] == [sys.executable, "-u", "-m", runner.__name__]
+        assert env["PYTHONPATH"] == str(Path(cluster.__file__).resolve().parents[2])
+        for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "PYTHONDONTWRITEBYTECODE"):
+            assert env[key] == "1"
+        cell = cmd[cmd.index("--cell-ids") + 1]
+        launched.append(cell)
+        return subprocess.CompletedProcess(cmd, 1 if cell == owners[1] else 0)
+
+    monkeypatch.setattr(cluster.socket, "gethostname", lambda: "node006.example")
+    monkeypatch.setattr(cluster.subprocess, "run", run)
+    assert cluster.main(["worker", "--stage", "dev", "--start", "1", "--end", "4",
+                         "--workers", "2", "--output-dir", str(tmp_path)]) != 0
+    report = json.loads((tmp_path / "shards/shard_dev_1_4.json").read_bytes())
+    assert sorted(launched) == list(owners)
+    assert report["status"] == "failed" and report["failed"] == [owners[1]]
+    assert report["completed"] == [owners[0], owners[2]]
+
+
+def test_verify_dev_checks_all_keys_and_checksums(tmp_path, monkeypatch, capsys):
+    def tune(source, dry):
+        assert not dry
+        report = dict(winner="BestDevFixed(index=0)", offline_blocks=7, cpu_seconds=0.5)
+        return {"BestDevFixed": {"index": 0}}, {"BestDevFixed": report}
+
+    monkeypatch.setattr(runner, "_tune", tune)
+    hashes = runner._provenance(runner._optional_solvers())["hashes"]
+    dev = cluster.unique_dev_cells()
+    for cell in CELLS:
+        if cell["id"] in dev:
+            runner._configuration(cell, "dev", tmp_path, hashes)
+    args = ["verify-dev", "--tuning-dir", str(tmp_path)]
+    assert cluster.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["count"] == 43 and report["offline_blocks"] == 43 * 7
+    assert report["cpu_seconds"] == 21.5
+    assert report["winners"] == {"BestDevFixed": {"BestDevFixed(index=0)": 43}}
+    path = tmp_path / f"{dev[0]}.tuning.json"
+    original = path.read_bytes()
+    for key in ("hashes", "matrix"):
+        record = json.loads(original)
+        record["key"][key] = "stale"
+        record["id"] = runner._digest([record["key"], record["configs"]])
+        runner._save(path, record)
+        with pytest.raises(ValueError):
+            cluster.verify_dev(tmp_path)
+    runner._save(path, dict(json.loads(original), id="bad"))
+    with pytest.raises(ValueError):
+        cluster.verify_dev(tmp_path)
+    path.rename(tmp_path / "missing.json")
+    with pytest.raises(SystemExit):
+        cluster.main(args)
+
+
+def test_deployed_commit_precedence_and_validation(tmp_path, monkeypatch):
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    source = Path(runner.__file__).resolve().parents[1]
+    target = tmp_path / "src" / source.name
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(runner, "__file__", str(target / "experiments/study1_runner.py"))
+    marker = tmp_path / "DEPLOYED_COMMIT.txt"
+    marker.write_text(" " + "a" * 40 + "\n")
+    monkeypatch.setenv("PAPER5_COMMIT_SHA", "b" * 40)
+    monkeypatch.setattr(runner.subprocess, "check_output", no_git)
+    assert runner._provenance({})["method_commit"] == "a" * 40
+    marker.write_text("A" * 40)
+    assert runner._provenance({})["method_commit"] == "b" * 40
+    monkeypatch.setenv("PAPER5_COMMIT_SHA", "b" * 39)
+    assert runner._provenance({})["method_commit"] == "unavailable"
+    marker.write_text("a" * 40)
+    monkeypatch.setattr(runner.subprocess, "check_output", lambda *a, **kw: "c" * 40 + "\n")
+    assert runner._provenance({})["method_commit"] == "c" * 40
+
+
+def test_sync_dirty_preview_and_code_only_upload(tmp_path, monkeypatch, capsys):
+    package, stage = tmp_path / "package", tmp_path / "stage"
+    wanted = ["src/module.py", "tests/test_case.py", "docs/plan.md", "scripts/tool.py", "pyproject.toml"]
+    excluded = ["src/__pycache__/file", "tests/file.pyc", "docs/.pytest_cache/cache", "src/workflow/run"]
+    for name in wanted + excluded:
+        path = package / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    stage.mkdir()
+    (stage / "stale").touch()
+    calls = []
+    commit = "f" * 40
+
+    def git(command, *args):
+        if command == "ls-files":
+            paths = args[args.index("--") + 1:]
+            assert set(paths) == {"src", "tests", "docs", "scripts", "pyproject.toml"}
+            return "\0".join(wanted + excluded)
+        return {"status": " M src/module.py\n", "rev-parse": commit + "\n"}[command]
+
+    monkeypatch.setattr(sync, "ROOT", package)
+    monkeypatch.setattr(sync, "STAGE", stage)
+    monkeypatch.setattr(sync, "_git", git)
+    monkeypatch.setattr(sync.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
+    monkeypatch.setattr(sys, "argv", ["sync", "--dry-run"])
+    with pytest.raises(SystemExit):
+        sync.main()
+    sys.argv.append("--allow-dirty")
+    sync.main()
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["download_bytes"] == 0 and preview["commit"] == commit
+    assert preview["files"] == len(wanted) + 1 and preview["bytes"] == len(wanted) + 41
+    assert not calls and (stage / "stale").exists()
+    sys.argv.remove("--dry-run")
+    sync.main()
+    expected = set(wanted) | {"DEPLOYED_COMMIT.txt"}
+    assert {str(p.relative_to(stage)) for p in stage.rglob("*") if p.is_file()} == expected
+    assert (stage / "DEPLOYED_COMMIT.txt").read_text().strip() == commit
+    (mkdir, _), (upload, options) = calls
+    assert "ssh" in mkdir and "rsync" in upload and "--delete" not in upload
+    assert upload[-1] == f"{sync.REMOTE}:{sync.REMOTE_ROOT}/"
+    assert set(options["input"].rstrip("\0").split("\0")) == expected
+
+
+def _fixture_methods(cell, i):
+    """Small artificial histories with a common root effect and known differences."""
+    panel = cell["panel"]
+    if panel == "G":
+        return {cell["test"]: dict(denominator=1, primary_fwer=i == 0,
+                                  diagnostics=dict(invalid_uncorrected=True, moment_corrected=False))}
+    if panel == "E":
+        return {fn.__name__: dict(cost=10 + i, family_error=i == 0) for fn in runner.VECTOR}
+    methods = {}
+    names = list(analysis.ABLATIONS)
+    if panel == "F":
+        names.extend(analysis.GUARDS)
+    if panel in "AD" and cell["M"] == 64 and cell["y"] in ("63/64", "1", "65/64"):
+        names.extend(analysis.FORCED)
+    for name in names:
+        sampling = 20 + i**2
+        if name == analysis.POOLED:
+            sampling += (2 if cell["flips"] else 8) - i
+        elif name == analysis.CONTEXTUAL:
+            sampling += 4
+        error = int(name == analysis.CONTEXTUAL and cell["flips"] and i == 0)
+        loss = error * float(Q(cell["x"]) / cell["M"])
+        blocks = sampling * 25
+        method = dict(sampling_cost=sampling, terminal_loss=loss, risk=sampling + loss,
+                      mistakes=error, blocks=blocks, auxiliary=name in analysis.FORCED,
+                      physical_observations=blocks * (2 if cell["noise"].startswith("pair") else 1))
+        if name in analysis.GUARDS:
+            method.update(guard=dict(status="OUTSIDE" if i == 0 else "LOCALIZED"),
+                          cap_breach=False, accepted_mistake=False, outside=i == 0,
+                          fallback_blocks=7 if i == 0 else 0)
+        methods[name] = method
+    return methods
+
+
+def _fixture(directory, roots=8):
+    for j, cell in enumerate(CELLS, 1):
+        key = cell["id"]
+        common = dict(method_commit="a" * 40, namespace=prereg.DRY_NAMESPACE, run_id=f"run-{key}")
+        totals = runner._Totals()
+        lines = []
+        for i in range(roots):
+            methods = _fixture_methods(cell, i)
+            for arm in methods.values():
+                arm.update(status="complete", cpu_seconds=(j + i) / 1000, wall_seconds=j / 100)
+            record = dict(**common, methods=methods, status="complete", root_id=i, cell_id=key,
+                          host="fixture")
+            totals.observe(record)
+            if cell["panel"] == "A" and cell["M"] >= 64 and int(cell["x"]) == cell["M"]**3:
+                lines.append(runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
+        if lines:
+            (directory / f"{key}.jsonl").write_bytes(b"".join(lines))
+        summary = dict(**common, **totals.summarize(), cell=cell, matrix=prereg.CELL_DIGEST,
+                       status="complete", mode="dry", failures=0, missing_solvers=[])
+        (directory / f"{key}.json").write_bytes(runner._encode(summary))
+
+
+def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
+    _fixture(tmp_path)
+    target, md = tmp_path / "report.json", tmp_path / "report.md"
+    args = ["--input-dir", str(tmp_path), "--output-json", str(target), "--output-md", str(md)]
+    assert analysis.main(args) == 0
+    before = target.read_bytes()
+    report = json.loads(before)
+    assert report["roots"] == 1200 and report["cell_count"] == 150
+    assert report["bootstrap"]["reps"] == 20_000
+    assert report["bootstrap"]["confidence"] == 0.9875
+    assert report["bootstrap"]["quantiles"] == [0.00625, 0.99375]
+    assert "98.75%" in md.read_text() and "3/128" in md.read_text()
+    assert analysis.main(args) == 0 and target.read_bytes() == before
+
+    contrasts = report["contrasts"]
+    assert [(c["M"], c["comparator"]) for c in contrasts.values()] == [
+        (m, other) for m in (64, 128) for other in (analysis.POOLED, analysis.CONTEXTUAL)]
+    c1 = contrasts["C1"]
+    assert (c1["clean"], c1["one_flip"], c1["mean"], c1["worst"]) == (-4.5, 1.5, -1.5, 1.5)
+    # Compute the reference in one draw per stratum, independent of chunking.
+    rng = prereg.SeedChannel("P5-S1-bootstrap-v1", "C1", 0).rng()
+    clean = rng.choice(np.arange(8) - 8, size=(20_000, 8)).mean(axis=1)
+    flip = rng.choice(np.arange(8) - 2, size=(20_000, 8)).mean(axis=1)
+    expected = np.quantile((clean + flip) / 2, [0.00625, 0.99375])
+    np.testing.assert_array_equal(c1["ci"], expected)
+    for name, contrast in contrasts.items():
+        rare = contrast["rare_tail"]
+        assert len(rare["events"]) == 4 and rare["tail"] == "1/320"
+        assert rare["events"][-1]["k"] == int(name in ("C2", "C4"))
+        for arm in rare["events"]:
+            assert arm["upper"] == runner._upper(arm["k"], 8, Q(1, 320))
+            u = runner._upper(0, 8, Q(1, 320))
+            assert arm["unseen_coordinate_loss"] == u * contrast["x"] / contrast["M"]
+            assert arm["unseen_vector_loss"] == u * contrast["x"]
+
+    panels = report["panels"]
+    assert [len(panels[k]["cells"]) for k in "ABCDEFG"] == [48, 36, 20, 12, 12, 18, 4]
+    assert len(panels["A"]["anchors"]) == 8
+    for row in panels["A"]["anchors"]:
+        m = row["M"]
+        assert set(row["methods"]) == set(analysis.ABLATIONS)
+        assert row["methods"][analysis.TILT]["risk"] == 37.5
+        for check in (exact_v1_survivor_risk, exact_tilt_wald_risk):
+            expected = check(m, prereg.DELTA, m**3, flips=row["flips"])
+            exact = row[check.__name__]
+            assert exact["risk"] == expected.risk and exact["tail_bound"] < 1e-5
+            assert exact["terminal_loss"] == float(expected.terminal_loss)
+    for row in panels["C"]["cells"]:
+        arm = row["methods"][analysis.TILT]
+        assert arm["physical_observations"] == arm["blocks"] * (2 if row["correlation"] is not None else 1)
+    boundary = panels["D"]["boundary"]
+    assert [r["y"] for r in boundary] == ["63/64"] * 2 + ["1"] * 2 + ["65/64"] * 2
+    assert all(r["auxiliary"] and set(r["methods"]) == set(analysis.FORCED) for r in boundary)
+    e = panels["E"]["cells"][0]
+    menu = e["methods"]["panel_e_menu_choice"]
+    assert menu["cost_to_lower_bound"] == 13.5 / e["lp_lower_bound"]
+    assert menu["family_error"] == 1 / 8
+    assert menu["family_error_ci95"] == [1 - runner._upper(7, 8, Q(1, 40)),
+                                         runner._upper(1, 8, Q(1, 40))]
+    guards = panels["F"]["cells"][0]["methods"]
+    assert set(guards) == {runner.V1, *analysis.GUARDS}
+    for name in analysis.GUARDS:
+        assert guards[name]["guard_statuses"] == {"OUTSIDE": 1, "LOCALIZED": 7}
+        assert guards[name]["fallback_blocks"] == 7
+    screens = panels["G"]["cells"]
+    assert screens[0]["exact"] == "3/128"
+    assert screens[-1]["diagnostics"] == dict(invalid_uncorrected=8, moment_corrected=0)
+    assert all(s["screen_pass"] is None and s["upper"] == runner._upper(1, 8) for s in screens)
+
+
+def test_profile_and_snake_order_without_ledgers(tmp_path):
+    _fixture(tmp_path, roots=2)
+    for ledger in tmp_path.glob("*.jsonl"):
+        ledger.unlink()  # The profile needs only summaries.
+    target, order = tmp_path / "profile.json", tmp_path / "order.json"
+    args = ["--input-dir", str(tmp_path), "--output-json", str(target), "--profile-only",
+            "--order-out", str(order), "--cores", "24"]
+    assert analysis.main(args) == 0
+    report = json.loads(target.read_bytes())
+    assert report["roots"] == 300 and "contrasts" not in report
+    assert report["branch_counts"] == {"A": [8, 24, 16], "B": [2, 22, 12], "F": [11, 7]}
+    profile = report["profile"]
+    assert profile["projected_roots"] == 125_952
+    assert profile["cells"]["P5-001"]["mean_cpu_seconds"] == pytest.approx(0.015)
+    assert profile["contextual_rs"]["max_cpu_seconds"] == 0.147
+    ids = cluster.ordered_eval_cells(order)
+    plan = json.loads(order.read_bytes())
+    times = plan["projected_cpu_seconds"]
+    assert len(ids) == len(times) == 150
+    ranked = sorted(times, key=lambda k: (-times[k], k))
+    assert [c["id"] for c in profile["slowest_15"]] == ranked[:15]
+    for i in range(5):
+        shard = ids[i * 30:(i + 1) * 30]
+        assert list(shard) == [ranked[j * 5 + (4 - i if j % 2 else i)] for j in range(30)]
+        assert plan["bucket_totals"][i] == fsum(times[k] for k in shard)
+    hours = fsum(times.values()) / 3600
+    assert profile["projected_cpu_hours"] == hours
+    assert profile["projected_wall_hours"] == hours / 24
+
+
+def test_registered_allocation_and_screen_without_scipy(tmp_path):
+    # Repeat two fixed records at the registered allocation. This never
+    # opens evaluation seed channels or simulates validation experiments.
+    _fixture(tmp_path, roots=2)
+    for cell in CELLS:
+        path = tmp_path / (cell["id"] + ".json")
+        summary = json.loads(path.read_bytes())
+        summary.update(mode="eval", namespace=prereg.EVAL_NAMESPACE, roots=cell["roots"])
+        scale = cell["roots"] // 2
+        summary["minimum_ties"] *= scale
+        summary["hosts"]["fixture"] *= scale
+        for arm in summary["methods"].values():
+            for field in ("totals", "guard_statuses"):
+                arm[field] = {key: value * scale for key, value in arm[field].items()}
+        if cell["panel"] == "G":
+            counts = summary["methods"][cell["test"]]["totals"]
+            counts["primary_fwer"] = 444 if cell["test"] == "child" else 443
+            summary["methods"][cell["test"]]["means"]["primary_fwer"] = counts["primary_fwer"] / 8192
+            counts.update(denominator=8191)
+            with pytest.raises(ValueError, match="denominator"):
+                analysis._screen(summary)
+            counts.update(denominator=8192)
+        path.write_bytes(runner._encode(summary))
+        ledger = path.with_suffix(".jsonl")
+        if ledger.exists():
+            pair = [json.loads(line) for line in ledger.read_bytes().splitlines()]
+            for record in pair:
+                record.pop("checksum")
+                record["namespace"] = prereg.EVAL_NAMESPACE
+                record["methods"] = {name: record["methods"][name] for name in
+                                     (analysis.TILT, analysis.POOLED, analysis.CONTEXTUAL)}
+            with ledger.open("wb") as stream:
+                for i in range(cell["roots"]):
+                    record = dict(pair[i % 2], root_id=i)
+                    stream.write(runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
+    target = tmp_path / "eval.json"
+    command = ("import sys; sys.modules['scipy'] = None; "
+               "from shared_rule_simopt.experiments.study1_analysis import main; "
+               "raise SystemExit(main())")
+    subprocess.run([sys.executable, "-W", "error", "-c", command, "--input-dir", str(tmp_path),
+                    "--output-json", str(target), "--bootstrap-reps", "31"], check=True)
+    report = json.loads(target.read_bytes())
+    assert report["roots"] == 125_952 and report["bootstrap"]["reps"] == 31
+    screens = report["panels"]["G"]["cells"]
+    assert [(s["k"], s["n"], s["screen_pass"]) for s in screens[:2]] == [
+        (443, 8192, True), (444, 8192, False)]
+    summary["roots"] -= 1
+    path.write_bytes(runner._encode(summary))
+    with pytest.raises(ValueError, match="root count"):
+        analysis.analyze(tmp_path, profile_only=True)
+
+
+def test_reject_incomplete_mixed_or_corrupt_inputs(tmp_path):
+    _fixture(tmp_path, roots=2)
+    path = tmp_path / "P5-002.json"
+    original = path.read_bytes()
+    for key, bad in (("status", "failed"), ("failures", 1), ("missing_solvers", ["TwoStageGapTilt"]),
+                     ("matrix", "other"), ("method_commit", "b" * 40), ("namespace", "other"),
+                     ("roots", 1), ("cell", CELLS[0])):
+        path.write_bytes(runner._encode({**json.loads(original), key: bad}))
+        with pytest.raises(ValueError, match="P5-002"):
+            analysis.analyze(tmp_path, profile_only=True)
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        analysis.analyze(tmp_path, profile_only=True)
+    path.write_bytes(original)
+    ledger = min(tmp_path.glob("*.jsonl"))
+    first, second = ledger.read_bytes().splitlines(keepends=True)
+    for damaged in (first, first + first, first + second.replace(b'"risk":21', b'"risk":22')):
+        ledger.write_bytes(damaged)
+        with pytest.raises(ValueError, match="ledger"):
+            analysis.analyze(tmp_path, bootstrap_reps=10)

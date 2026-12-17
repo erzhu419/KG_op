@@ -12,8 +12,6 @@ from struct import pack, unpack
 from typing import Sequence
 
 import numpy as np
-from scipy.optimize import linprog
-from scipy.special import betainccinv, betaincinv
 
 from shared_rule_simopt.contracts.rule_contract import Number, exact_number
 from shared_rule_simopt.discovery._bounds import ceil_scaled_log, log_interval, upper_float
@@ -51,6 +49,8 @@ def clopper_pearson_upper(
     inverse beta function supplies a guess only. Integer arithmetic certifies
     both the endpoint and the failure of its predecessor.
     """
+    from scipy.special import betainccinv, betaincinv
+
     if type(k) is not int or type(n) is not int or n < 1 or not 0 <= k <= n:
         raise ValueError("Require integer counts 0 <= k <= n with n positive")
     if alpha is not None and error != 0.05:
@@ -414,6 +414,8 @@ def solve_information_lp(
     Only the exactly feasible dual supplies the certified lower bound. The
     primal allocation and its objective are numerical diagnostics.
     """
+    from scipy.optimize import linprog
+
     error = exact_number(error)
     target = correctness_kl(error)
     try:

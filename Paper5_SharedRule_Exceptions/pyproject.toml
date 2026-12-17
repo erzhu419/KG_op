@@ -7,7 +7,10 @@ name = "shared-rule-simopt"
 version = "0.1.0"
 description = "The Price of Finding Exceptions to Shared Decision Rules in Simulation Optimization"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "scipy>=1.11"]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+des-and-certificates = ["scipy>=1.11"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
