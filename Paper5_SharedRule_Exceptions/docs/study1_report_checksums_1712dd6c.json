@@ -1,0 +1,41 @@
+{
+  "archived_manifest_entries": 305,
+  "base_commit": "2c12781512fbaa117dd7d416bd930e8d6141415d",
+  "bound_artifacts": {
+    "dev_freeze_manifest.json": {
+      "bytes": 9428,
+      "remote_match": true,
+      "remote_path": "/home/zhengliang01/scheduleurm_work/paper5_runs/study1_prod_1712dd6c/tuning/dev_freeze_manifest.json",
+      "sha256": "0e02ec1f9ae16a51f151032d5a3bb29679e62ec69998ed6282ac0b780f2840cf"
+    },
+    "provenance_manifest.json": {
+      "bytes": 39713,
+      "remote_match": true,
+      "remote_path": "/home/zhengliang01/scheduleurm_work/paper5_runs/study1_prod_1712dd6c/eval_runs/provenance_manifest.json",
+      "sha256": "211494025e6c3409f3ade1b3e40440e59c4aac5af8a8c6be08b273ce3c2e8f63"
+    },
+    "study1_eval_report.json": {
+      "bytes": 441958,
+      "remote_match": true,
+      "remote_path": "/home/zhengliang01/scheduleurm_work/paper5_runs/study1_prod_1712dd6c/eval_runs/study1_eval_report.json",
+      "sha256": "7947d68aab08bbb368cbe6d49b3439348f2da5f695e9529d42bf966f40ce9b44"
+    },
+    "study1_eval_report.md": {
+      "bytes": 12872,
+      "remote_match": true,
+      "remote_path": "/home/zhengliang01/scheduleurm_work/paper5_runs/study1_prod_1712dd6c/eval_runs/study1_eval_report.md",
+      "sha256": "9a3b30d9313da6b2cda9fa23755a39c7dc5516a7b0d8280bf54ab53142603054"
+    }
+  },
+  "cells": 150,
+  "commit_sha": "1712dd6c00b45414da0c87d97a1f4be4673fbe2c",
+  "created_utc": "2026-12-17T17:02:44.184328+00:00",
+  "dev_freeze_digest": "7ea6bec4f809ff0e3001ebca7604467107ae253cc21528dccb15895f16b40019",
+  "failures": 0,
+  "ledgers_verified_on_nfs": true,
+  "matrix_digest": "911ad42d0a54f2649f8c5cc9e8e5ce35866704e505f09069a1e52e29cfc8fc98",
+  "namespace": "P5-S1-eval-2c127815-v1",
+  "purpose": "Supplementary SHA-256 binding of immutable Study 1 production reports and manifests (closes Tier-1 P1 without altering provenance_manifest.json or rerunning Study 1)",
+  "roots": 125952,
+  "schema_version": 1
+}

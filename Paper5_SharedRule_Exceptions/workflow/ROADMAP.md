@@ -45,16 +45,20 @@
   - Known-gap exponential-tilt inspector `TwoStageGapTilt` achieving strict finite-sample separation over $V_{\text{loc}}$ at $M=32, 64, 128$ (`119.06 < 136.27`, `232.93 < 316.56`, `479.17 < 720.93`) + sharper Theorem 2 adaptation corollary (`26.38 / 255.67 / 1797.84 / 10166.20`).
   - Exact bounded centered-cost DES bridge ($C'_a = C_a - B(\omega)$) eliminating unbounded Poisson demand cancellation for Phase 2.
 
-### Phase 1 — Study 1 Controlled Structural Economics (`$0` LLM, `node001–node006` Cluster, CURRENT — Preflight Authorized)
-- **Preregistration Contract**: `docs/PHASE1_STUDY1_PREREGISTRATION.md` (`150` unique cells across Panels A–G, `125,952` cell-root pairs, canonical SHA-256 `911ad42d0a54f2649f8c5cc9e8e5ce35866704e505f09069a1e52e29cfc8fc98`).
-- **Pre-Production Mandatory Conditions**:
-  1. Close `P1-14` (`clopper_pearson_upper` exact rational complement) & proof clarifications `P1-15..P1-20` in `docs/theory_proofs_v1.md`.
-  2. Implement & independently verify `DirectBinaryMinimax`, `TwoStageGapTilt`, Sharper Theorem 2 Corollary, and exact survivor-recursion / Wald-absorption rare-loss checkers (keeping frozen `TwoStageExceptionSolver-v1` untouched!).
-  3. Implement full Study 1 baseline suite (`ZeroSample`, `BestDevFixed`, `DirectBinaryMinimax`, `DirectAdaptiveRaceCRN`, `TwoStageExceptionSolver-v1`, `TwoStageGapTilt`, `FitOnly`, `PooledPlusLocalOverride`, `ContextualRS`, `TunedCUSUM`, Panel E/F/G comparators, static fixtures).
-  4. Execute 8-root/cell dry preflight (separate dry seed namespace) verifying exact v1 branch counts (Panel A: `8/24/16`, Panel B: `2/22/12`, Panel F: `11/7`), CPU profile, and `Tier-1 PASS` before launching the 125,952 cell-root `scheduleurm` cluster campaign on `node001–node006`.
+### Phase 1 — Study 1 Controlled Structural Economics (`$0` LLM, `node001–node006` Cluster, COMPLETED & TIER-1 VERIFIED @ `1712dd6c`, SENT FOR TIER-2 SIGN-OFF)
+- **Preregistration & Amendment**: `docs/PHASE1_STUDY1_PREREGISTRATION.md` + `docs/PHASE1_STUDY1_PREREGISTRATION_AMENDMENT_V1_1.md` (`150` unique cells across Panels A–G, `125,952` cell-root pairs, canonical SHA-256 `911ad42d0a54f2649f8c5cc9e8e5ce35866704e505f09069a1e52e29cfc8fc98`).
+- **Completed & Audited Deliverables (`1712dd6c`, `266/266` `-W error` tests, `P0 = 0`, 0 numerical discrepancies)**:
+  1. Closed `P1-14` (`clopper_pearson_upper` exact rational complement) & proof clarifications `P1-15..P1-20`, plus new Proposition 3, Corollary 2.1, Theorem 1B, Proposition 3B (Fixed-Bet Linear E-Process Non-Termination Cliff $\Delta_{\text{crit}}(1/5) \approx 0.10068$), and Lemma 3 in `docs/theory_proofs_v1.md`.
+  2. Completed 43-owner `--mode dev` freeze (`freeze_digest = 7ea6bec4...`, `8.21B` offline blocks, `4,694.7` CPU-s) and full **150-cell, 125,952-root `--mode eval` campaign** (`0` failures, `59m53s` wall clock on `node001–node005`, 100% raw NFS ledgers stream-verified, supplementary checksum manifest `docs/study1_report_checksums_1712dd6c.json`).
+  3. **Core Verified Findings (`docs/STUDY1_PRODUCTION_RESULTS_20261217.md`)**:
+     - All 4 primary contrasts `C1–C4` ($M=64,128$, $x=M^3$) strictly favor `TwoStageGapTilt` on Bonferroni 98.75% paired CIs AND exact-Wald Tilt vs. empirical comparator CIs (`-24.83`, `-139.22`, `-109.37`, `-267.84`), breaking $V_{\text{loc}}$ by 38–43%.
+     - Factorized ablation proves ~90% of gain over `v1` comes from exponential gap-tilting and ~10% from asymmetric tilt levels (`false_changes`: `22->0` at $M=64$, `13->1` at $M=128$).
+     - Honest negative calibrations preserved: small-$M$ reversals (`M=16, 32` favor `PooledPlusLocalOverride`; exact Tilt `M=16` 1-flip `60.20 > V_loc = 57.11`), Panel B conservative-fit blowup (0/36 wins vs `Pooled`/`ContextualRS`/`DirectBinaryMinimax`), Panel D 32-flip reversal, Panel F scalar Tilt beating group localizers (`5,236` vs `7,868` blocks), and failed full-vector empirical tail checks (`* x`).
+     - Panel E reaches `1.19×` certified LP lower bound; Panel G passes **4/4** lifetime FWER screens (`<= 0.06` at 8,192 roots each).
 
-### Phase 2 — Study 2 Flagship Multi-Echelon Perishable Inventory DES (`$0` LLM, `node001–node006` Cluster)
-- Disjoint dev/confirmation networks frozen before grammar calibration; no artificial slowness; fast-instance negative control included; full computational & wall-clock accounting; expand to a 2nd DES only if a distinct theoretical mechanism requires it.
+### Phase 2 — Study 2 Flagship Multi-Echelon Perishable Inventory DES (`$0` LLM, `node001–node006` Cluster, PREREGISTRATION DRAFT READY — CONFIRMATION `HOLD`)
+- **Preregistration Draft**: `docs/PHASE2_DES_PREREGISTRATION_DRAFT.md` (submitted to `6.3 Astra Pro` max alongside Phase 1 results for pre-confirmation sign-off).
+- **Mandatory Pre-Confirmation Prerequisite**: Fix Lemma 3 direct per-period centered-cost accumulation in `perishable_inventory_des.py` (eliminating float64 cancellation on extreme-demand paths), freeze nested libraries $\mathcal{S}_{\text{original}} \subset \mathcal{S}_{\text{dev}}$ (`B0..B3`, `E0..E3`, `P0..P3`), separate 3 streams (`dev`/`opt`/`eval`), include `expediting` & `fast_control` negative controls, test $b \in \{1,4,16\}$, and NEVER force Theorems 3A/3B or exact-gap formulas into Study 2.
 
 ### Phase 3 — Optional Proposer Ablation (`gpt-6.3-astra` ONLY, PERMANENT `HOLD` Until Phases 0–2 Stand Alone)
 - 6-arm proposer study (deterministic grammar / random valid / domain numerical / `gpt-6.3-astra` full / reduced / adversarial misleading), randomized dispatch, all-root inference, fixed-trajectory + actual rerun tariff break-even $p^*$.
@@ -71,3 +75,6 @@
 4. Never claim local margin renewal survives an uncalibrated global surrogate refit or claim graph storage beats `Flat-Signed-Exact` / `Flat-FIFO-Margin` when traces tie.
 5. Never claim novelty as "first adaptive e-process tree for scientific agents" (`EvidenceTree`, `POPPER`, `SERPANT`, `Lin et al.`) or "first evidence-gated LLM BO" (`CALIPER`, `LIMBO`).
 6. Never pad DES simulation runtimes or hide fast-instance negative controls.
+7. Never claim unqualified empirical tail-robust superiority when full-vector Monte Carlo CP allowances (`* x`) do not preserve sign — report exact-Wald vs. empirical comparator sensitivity alongside the explicit finite-MC limitation.
+8. Never claim broad multi-prototype or low-exposure dominance for `TwoStageGapTilt` — honestly report `M=16,32` reversals, Panel B conservative-fit blowup (`0/36` vs `Pooled`/`ContextualRS`/`DirectBinaryMinimax`), and Panel D 32-flip reversal.
+9. Never transfer known-gap exponential-tilt stopping formulas (`TwoStageGapTilt`) to heterogeneous unknown-gap DES contrasts in Study 2, and never silently truncate unbounded stopping rules.
