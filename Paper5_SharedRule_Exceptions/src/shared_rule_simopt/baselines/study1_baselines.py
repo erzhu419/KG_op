@@ -559,24 +559,27 @@ class ContextualRS(_Tunable):
 
 
 # Panel E. The menu is identical even for a procedure buying only one type.
+def lower_float(value: Fraction) -> float:
+    """Round a rational lower bound toward minus infinity for JSON output."""
+    rounded = float(value)
+    return math.nextafter(rounded, -math.inf) if rounded > value else rounded
+
+
 @lru_cache(maxsize=None)
 def _vector_plan(m, price, error):
     # D*w <= 1 and M*D*w <= p. Single-coordinate alternatives suffice
     # by additivity. Round the common feasible dual weight and bound down.
     odds = (1 + DELTA) / (1 - DELTA)
     d_upper = DELTA * log_interval(odds)[1]
-    weight = min(1, price / m) / d_upper
+    weight = min(1, Fraction(price) / m) / d_upper
     kl_lower = (1 - 2 * error) * log_interval((1 - error) / error)[0]
     lower = m * weight * kl_lower
-    displayed = float(lower)
-    if displayed > lower:
-        displayed = math.nextafter(displayed, 0.0)
     h, likelihood = 0, Fraction(1)
     while likelihood < m / error:
         likelihood *= odds
         h += 1
     n = ceil_scaled_log(m / error, 2 / DELTA**2)
-    return h, n, weight, displayed
+    return h, n, weight, lower_float(lower)
 
 
 def _vector_procedure(design, tape, rng, acquisition):
@@ -612,7 +615,8 @@ def _vector_procedure(design, tape, rng, acquisition):
     return dict(actions=actions, blocks=blocks, cost=float(cost), acquisition=acquisition,
                 first_crossing=None if acquisition == "joint_fixed" else exits.tolist(),
                 levels={"fixed_n": n} if acquisition == "joint_fixed" else {"abs_sum": h},
-                feasible=True, dual_weight=str(weight), dual_multiplicity=m,
+                feasible=True, dual_exact=str(weight), dual_weight=lower_float(weight),
+                dual_multiplicity=m,
                 lower_bound=lower, ratio=float(cost) / lower, ties=int((totals == 0).sum()))
 
 
@@ -779,15 +783,27 @@ def run_static_fixtures():
     box = ((Fraction(29, 10), Fraction(31, 10)), (-4, -2))
     weights = (Fraction(1, 5), Fraction(1, 2), Fraction(4, 5), Fraction(29, 69), Fraction(31, 51))
     signed = FlatSignedExactRecomputer(box)
-    unsigned = FlatFIFOMargin.revisit(
-        (w, box[0][0], w * (box[0][1] - box[1][0])) for w in weights
-    )
+
+    def fifo(queue):
+        unresolved = FlatFIFOMargin.revisit(
+            (key, box[0][0], w * (box[0][1] - box[1][0])) for key, w in queue.items()
+        )
+        return {key: "UNRESOLVED" if key in unresolved else "RETAIN" for key in queue}
+
+    # The same two actions start at weight zero for both decisions. A
+    # global refit reverses the ordering outside the syntactic guard.
+    refit = {"inside": Fraction(1, 5), "outside": Fraction(4, 5)}
     region = SimultaneousConfidenceReuse(box)
-    for key in ("inside", "outside"):
+    for key in refit:
         region.register_decision(key, "incumbent", {"incumbent": (0, 0), "rival": (1, 0)})
     region.update_model_version("global-refit")
-    stale = region.recheck({"inside": ("incumbent", {"incumbent": (0, 0), "rival": (0, 1)})},
-                           guard=("inside",))
+    policies = {key: ("incumbent", {"incumbent": (0, 0), "rival": (1 - w, w)})
+                for key, w in refit.items()}
+    global_refit = {
+        "SimultaneousConfidenceReuse": region.recheck(policies, guard=("inside",)),
+        "Flat-FIFO-Margin": fifo(refit),
+        "Flat-Signed-Exact": {key: signed.weight_shift(w).decision for key, w in refit.items()},
+    }
     # The factual law is identical under two distinct counterfactual costs.
     support = ((0, 0), (1, 2))
     factual = sum(sum(v) for v in support) / Fraction(2)
@@ -795,7 +811,7 @@ def run_static_fixtures():
     return {
         "ScopeVeto-Only": tuple(exposure_gate(h, "known_schedule").decision for h in (0, 1)),
         "Flat-Signed-Exact": tuple(signed.weight_shift(w).decision for w in weights),
-        "Flat-FIFO-Margin": tuple("UNRESOLVED" if w in unsigned else "RETAIN" for w in weights),
-        "global_refit": stale,
+        "Flat-FIFO-Margin": tuple(fifo(dict(enumerate(weights))).values()),
+        "global_refit": global_refit,
         "factual_zero_row": laws[0] == laws[1] and 1 < factual < 2,
     }

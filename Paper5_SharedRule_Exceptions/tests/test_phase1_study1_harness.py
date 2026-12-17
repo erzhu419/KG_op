@@ -6,7 +6,7 @@ from fractions import Fraction as Q
 from hashlib import sha256
 from itertools import combinations, product
 import json
-from math import ceil, comb, isfinite, log, prod
+from math import ceil, comb, inf, isfinite, log, nextafter, prod
 from random import Random
 from time import perf_counter
 
@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from shared_rule_simopt.baselines import study1_baselines as baselines
+from shared_rule_simopt.discovery._bounds import log_interval
 from shared_rule_simopt.discovery.two_stage_solver import (
     CovariateGuardLocalizer, TwoStageExceptionSolver,
 )
@@ -253,7 +254,11 @@ def test_off_grid_fixtures():
         "RETAIN", "UNRESOLVED", "SWITCH", "UNRESOLVED", "UNRESOLVED",
     )
     assert fixtures["Flat-FIFO-Margin"] == ("RETAIN",) + ("UNRESOLVED",) * 4
-    assert fixtures["global_refit"] == {"inside": False, "outside": False}
+    assert fixtures["global_refit"] == {
+        "SimultaneousConfidenceReuse": {"inside": True, "outside": False},
+        "Flat-FIFO-Margin": {"inside": "RETAIN", "outside": "UNRESOLVED"},
+        "Flat-Signed-Exact": {"inside": "RETAIN", "outside": "SWITCH"},
+    }
     assert fixtures["factual_zero_row"] is True
 
 
@@ -489,6 +494,26 @@ def test_panel_e_menu_prices_and_stopping(price):
         assert fixed["blocks"] == 324 and fixed["cost"] == 486
 
 
+@pytest.mark.parametrize("price", ("3/2", "32", "48"))
+def test_panel_e_serialized_duals_satisfy_both_constraints_exactly(price):
+    cell = _cell("E", price=price, error="1/20")
+    world = _world(cell)
+    p = world.public
+    root = baselines.panel_e_menu_choice(p, world.tape(), Random(0))
+    methods = {fn.__name__: dict(means={"cost": 1}, totals={"family_error": 0})
+               for fn in runner.VECTOR}
+    report = analysis._vector(dict(cell=cell, roots=1, methods=methods))
+    information = prereg.DELTA * log_interval(Q(3, 2))[1]
+    for record in json.loads(runner._encode([root, report])):
+        assert isinstance(record["dual_exact"], str)
+        assert isinstance(record["dual_weight"], float)
+        exact, rounded = Q(record["dual_exact"]), Q(record["dual_weight"])
+        assert information * exact == min(1, p.price / p.M)
+        assert rounded <= exact < Q(nextafter(record["dual_weight"], inf))
+        assert information * rounded <= 1
+        assert p.M * information * rounded <= p.price
+
+
 def test_panel_g_exact_crossings_and_excluded_invalid_arm(monkeypatch):
     assert baselines.enumerate_fair() == Q(3, 128)
     # These fixed histories hit the first possible true-claim crossing. They
@@ -673,7 +698,7 @@ def test_root_screen_has_conservative_rational_endpoint_and_registered_cutoff():
     assert runner._upper(443, 8192) <= 0.06 < runner._upper(444, 8192)
     totals = runner._Totals()
     totals.observe(dict(host="fixture", methods={"clip": dict(
-        primary_fwer=False, denominator=1,
+        status="complete", primary_fwer=False, denominator=1,
         diagnostics={"invalid_uncorrected": True, "moment_corrected": False},
     )}))
     summary = totals.summarize()["methods"]["clip"]
@@ -698,7 +723,7 @@ def test_contextual_pilot_cap_tie_and_private_binarization():
     )
 
 
-def test_runner_locks_and_development_freeze(tmp_path, monkeypatch):
+def test_runner_locks_and_development_freeze(tmp_path, monkeypatch, synthetic_tuning):
     args = ["--output-dir", str(tmp_path), "--cell-ids", "P5-001"]
     with pytest.raises(SystemExit):
         runner.main(args + ["--mode", "eval"])
@@ -714,8 +739,7 @@ def test_runner_locks_and_development_freeze(tmp_path, monkeypatch):
 
     def fixture_tune(strata, dry):
         calls.append(strata)
-        assert not dry
-        return {"BestDevFixed": {"index": 1}}, {"BestDevFixed": {"offline_blocks": 0}}
+        return synthetic_tuning(strata, dry)
 
     monkeypatch.setattr(runner, "_tune", fixture_tune)
     result = runner._configuration(a, "dev", tmp_path, {})

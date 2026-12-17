@@ -398,6 +398,77 @@ class _ExponentialSweep(SweepPlan):
     change: _PowerBoundary
     keep: _PowerBoundary
 
+    @classmethod
+    def enclose(cls, d: Fraction, a: Fraction, b: Fraction, precision: int = 120):
+        base = (1 + d) / (1 - d)
+        # Preserve significant digits in log(base) even when base is near one.
+        precision += max(0, d.denominator.bit_length() - d.numerator.bit_length()) // 3
+        change, keep = (_PowerBoundary.enclose(base, 1 / q, precision) for q in (a, b))
+        A, B = (d * (1 + boundary.upper) for boundary in (change, keep))
+        return cls(a, b, A, B, change, keep)
+
+
+def _power_product_is_one(terms: Sequence[tuple[Fraction, Fraction]]) -> bool:
+    """Test a rational-power identity without forming enormous integer powers."""
+    from math import gcd
+
+    factors = []
+    for base, exponent in terms:
+        factors.extend(((base.numerator, exponent), (base.denominator, -exponent)))
+    while factors:
+        value, exponent = factors.pop()
+        if value == 1 or not exponent:
+            continue
+        for i, (other, power) in enumerate(factors):
+            common = gcd(value, other)
+            if common > 1 and exponent * power < 0:
+                # Splitting out a common factor strictly reduces the product
+                # of the integer bases, irrespective of their exponents.
+                factors[i] = (other // common, power)
+                factors.extend(((value // common, exponent), (common, exponent + power)))
+                break
+        else:
+            return False
+    return True
+
+
+def gap_tilt_economic_plan(
+    M: int, d: Fraction, r: int, x: Fraction, alpha_f: Fraction | None, *,
+    opposite_two: bool, K: int = 2, eta: Fraction = Fraction(1),
+) -> tuple[EconomicPlan, Fraction]:
+    """Compute the Theorem 1B plan and its rational upper bound from validated inputs."""
+    if opposite_two:
+        signal = (1 - Fraction(2 * r, M)) * d
+        n = ceil_scaled_log(1 + x, 2 / signal**2)
+    else:
+        n = ceil_scaled_log((K - 1) * (1 + x), 8 / (eta * d)**2)
+    y = x * r / M**2
+    fixed = d**2 * n + x / (1 + x)
+    if y <= 1:
+        bound = fixed + x * r / M
+        return EconomicPlan(n, y, None, upper_float(bound), bound < x), bound
+
+    a = r / x if alpha_f is None else min(r / x, alpha_f / M)
+    b = 1 / (2 * y)
+    fixed += x / M * (M * a + r * b)
+    weight = r + M / (1 + x)
+    precision = 120
+    while True:
+        sweep = _ExponentialSweep.enclose(d, a, b, precision)
+        upper = fixed + weight * sweep.A + M * sweep.B
+        lower = fixed + d * (weight * (1 + sweep.change.lower) + M * (1 + sweep.keep.lower))
+        if upper < x or lower >= x:
+            break
+        # In the ambiguous case multiply U - x by log(base) and exponentiate.
+        # Exclude an exact tie once so that refinement is guaranteed to finish.
+        if precision == 120 and _power_product_is_one((
+            (sweep.change.base, fixed + d * (weight + M) - x),
+            (1 / a, d * weight), (1 / b, d * M),
+        )):
+            break
+        precision *= 2
+    return EconomicPlan(n, y, sweep, upper_float(upper), upper < x), upper
+
 
 class TwoStageGapTilt(TwoStageExceptionSolver):
     """Known-gap inspection with separate level and evidence controls.
@@ -444,15 +515,18 @@ class TwoStageGapTilt(TwoStageExceptionSolver):
             A, B = (2 * log_interval((1 + self.delta) / p)[1] for p in (a, b))
             return SweepPlan(a, b, A, B)
 
-        base = (1 + self.delta) / (1 - self.delta)
-        change, keep = (_PowerBoundary.enclose(base, 1 / level) for level in (a, b))
-        A, B = (self.delta * (1 + boundary.upper) for boundary in (change, keep))
-        return _ExponentialSweep(a, b, A, B, change, keep)
+        return _ExponentialSweep.enclose(self.delta, a, b)
 
     def _economic_plan(self, distance: int) -> EconomicPlan:
-        # v1 calls self._sweep_plan for y > 1, so its original cost gate
-        # uses both the new levels and the associated overshoot bounds.
-        plan = super()._economic_plan(distance)
+        if self.level_scheme == "tilt" and self.evidence_scheme == "exponential":
+            K = len(self.prototypes)
+            plan, _ = gap_tilt_economic_plan(
+                self.M, self.delta, self.r, self.x, self.alpha_f,
+                opposite_two=K == 2 and distance == self.M, K=K, eta=self.eta,
+            )
+        else:
+            # The ablations use v1's gate with their own levels and evidence.
+            plan = super()._economic_plan(distance)
         if not self.auxiliary:
             return plan
         n, y, x = plan.fit_blocks, plan.y, self.x

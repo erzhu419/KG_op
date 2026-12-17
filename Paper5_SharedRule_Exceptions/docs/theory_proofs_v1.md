@@ -554,7 +554,13 @@ U_{\rm tilt}=\Delta^2 n+MB_{\exp}+rA_{\exp}
 +\frac{MA_{\exp}}{1+x}+\frac{x}{M}(Ma+rb)+\frac{x}{1+x}.
 $$
 Before paying for fitting, use the first prototype without sampling if this
-bound is at least $x$. Forced inspection and fit-only forks are auxiliary
+bound is at least $x$. The solver and certificate use the same rational
+enclosure of the two log thresholds and of $U_{\rm tilt}$. If the enclosure
+straddles $x$, multiplying $U_{\rm tilt}-x$ by $\ell$ and exponentiating
+reduces equality to a product of rational bases with rational powers equaling
+one. Cancel common integer factors with opposite exponents to decide equality.
+In the absence of equality, refine the enclosure until the sign is determined.
+Forced inspection and fit-only forks are auxiliary
 comparisons outside this choice rule.
 
 With two opposite prototypes, $r=1$, $\Delta=1/5$, $\alpha_F=1/20$ and
@@ -570,7 +576,19 @@ $x=M^3$, $a=1/x$, $b=1/(2M)$. Substitution gives these six-decimal displays.
 The inequalities $119.058940<136.265094$, $232.928000<316.557480$ and
 $479.168310<720.931182$ persist before rounding. Thus the protected policy
 strictly improves worst-case risk over the entire local class at these three
-sizes. The $M=16$ comparison remains open.
+sizes.
+
+**Pre-evaluation analytical negative calibration at $M=16$.** For the registered
+TwoStageGapTilt policy at $x=16^3$, $r=1$, the binary one-flip model below
+gives $R_{\rm tilt,1}=60.1965081285>V_{\rm loc}=57.1138201913$ (rounded).
+In particular, $n=544$, $a=1/4096$ and $b=1/32$ give integer exit barriers
+$(u,l)=(9,21)$ for a correct entry and $(21,9)$ for a wrong one. Conditioning
+on a correct fit sets $m=1$ in the risk formula below and still gives
+$60.1940727142>57.1138201913$. The unconditional risk averages over admissible
+worlds and therefore lower-bounds the policy's worst-case risk. This proves
+that the registered tilt policy has worst-case risk strictly above the local
+minimax value at $M=16$. Whether another pooled policy can improve on the
+local class at this size remains open. The registered campaign is unchanged.
 
 **Scope.** The known gap is essential. A fair sign under the mean-null
 $E[U]\le0$ gives expected factor $\cosh\ell>1$, and by continuity the

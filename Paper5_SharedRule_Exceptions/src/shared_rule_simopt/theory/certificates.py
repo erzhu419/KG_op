@@ -19,6 +19,7 @@ from shared_rule_simopt.discovery.two_stage_solver import (
     DirectBinaryMinimax,
     TwoStageExceptionSolver,
     TwoStageGapTilt,
+    gap_tilt_economic_plan,
 )
 from shared_rule_simopt.theory._binary_risks import BinaryRisk, _binary_risk
 
@@ -284,32 +285,22 @@ def gap_tilt_certificate(
         raise ValueError("Require integer 0 <= r < M/4")
     if not 0 < alpha_f < 1 or type(opposite_two) is not bool:
         raise ValueError("Require a valid false-change budget and boolean fit choice")
-    r = index(r)
-    scale = 2 / (d * (1 - Fraction(2 * r, M)))**2 if opposite_two else 8 / d**2
-    n = ceil_scaled_log(1 + x, scale)
-    y = x * r / M**2
-    bound = d**2 * n + x / (1 + x)
-    if y <= 1:
-        bound += x * r / M
-        return GapTiltCertificate(n, None, None, None, None, bound, bound < x)
-    a, b = min(r / x, alpha_f / M), 1 / (2 * y)
-    base = (1 + d) / (1 - d)
-    precision = 120
-    ell_lo = log_interval(base, precision)[0]
-    while ell_lo <= 0:
-        precision *= 2
-        ell_lo = log_interval(base, precision)[0]
-    A, B = (d * log_interval(base / p, precision)[1] / ell_lo for p in (a, b))
-    bound += M * B + r * A + M * A / (1 + x) + x / M * (M * a + r * b)
-    return GapTiltCertificate(n, a, b, A, B, bound, bound < x)
+    plan, bound = gap_tilt_economic_plan(M, d, index(r), x, alpha_f, opposite_two=opposite_two)
+    sweep = plan.sweep
+    if sweep is None:
+        return GapTiltCertificate(plan.fit_blocks, None, None, None, None, bound, plan.sample)
+    return GapTiltCertificate(plan.fit_blocks, sweep.a0, sweep.b0, sweep.A, sweep.B,
+                              bound, plan.sample)
 
 
 def exact_v1_survivor_risk(
     M: int, delta: Number, x: Number, r: int = 1, flips: int = 0,
-    alpha_f: Number = Fraction(1, 20), tol: Number = 1e-5,
+    alpha_f: Number = Fraction(1, 20), tol: Number = 1e-5, *, tail_tol: Number | None = None,
 ) -> BinaryRisk:
     """Uniform opposite prototypes and exact v1 first exits through truncation."""
-    tol = exact_number(tol)
+    if tail_tol is not None and tol != 1e-5:
+        raise ValueError("Supply only one tail tolerance")
+    tol = exact_number(tol if tail_tol is None else tail_tol)
     if tol <= 0:
         raise ValueError("Require a positive scaled risk tolerance")
     M, delta, x = _economic_inputs(M, delta, x)

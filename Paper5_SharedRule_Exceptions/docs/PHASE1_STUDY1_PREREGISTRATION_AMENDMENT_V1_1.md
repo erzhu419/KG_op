@@ -115,3 +115,44 @@ sample means and minimum ties. `nonterminating_roots` counts analytical
 records, never observed failures. Both profile and full reports expose
 `analytical_nonterminating_arms`. Keep pre-amendment artifacts separate
 because the runner and certificate hashes participate in run and tuning IDs.
+
+## Pre-evaluation analytical negative calibration at $M=16$
+
+For opposite prototypes with $x=16^3$, $r=1$, $\Delta=1/5$ and $\alpha_F=1/20$,
+the [binary exit calculation in Theorem 1B](theory_proofs_v1.md) gives exact
+one-flip risk for the registered `TwoStageGapTilt` policy. Rounded to ten decimals,
+the risk is $60.1965081285>V_{\rm loc}=57.1138201913$. Even conditional on a
+correct fit, it is $60.1940727142>57.1138201913$. The unconditional comparison
+establishes that this policy's worst-case risk strictly exceeds the local
+minimax value at $M=16$. The general question of whether another pooled policy
+can improve on the local class at $M=16$ remains open. This analytical
+calibration uses no evaluation draws and changes no cell, comparator, seed,
+root allocation or primary contrast in the locked campaign.
+
+## Pre-evaluation clarification of the Section 6 tail sensitivity
+
+For C1–C4, count a root once if `mistakes > 0`, regardless of the number
+of wrong coordinates. Report `fit_correct is False` separately among roots
+with a fit. For each arm and each of the clean and one-flip strata, let
+$k_s$ be the observed any-mistake count among $n_s$ independent roots. Use
+the one-sided Clopper–Pearson upper endpoint $U_s$ at tail $0.05/16=1/320$.
+The family comprises four contrasts, two arms and two strata. Fit failures
+are diagnostic and do not enter that family.
+
+Report two calculations alongside the paired empirical interval.
+
+1. Subtract the observed comparator mean from the exact binary Wald risk of
+   tilt, averaging the two strata equally. Hold the tilt risk fixed and
+   resample comparator roots within strata for the 98.75% interval. The
+   exact tilt calculation already includes wrong fits and rare exits.
+2. For the empirical tilt-minus-comparator difference, increase the paired
+   upper endpoint by
+   $L\sum_s\max(0,U_s-k_s/n_s)/2$ using the **tilt** counts. Additional
+   comparator mistakes would decrease the difference. Report $L=x/M$ for
+   a single wrong coordinate and $L=x$ for a full vector. Require the
+   full-vector adjusted endpoint to remain strictly negative for the sign
+   check to pass.
+
+This sensitivity varies the probability of a root with an error. It does
+not bound every source of uncertainty in error severity or sampling cost.
+The paired intervals remain descriptive when rare events are undersampled.

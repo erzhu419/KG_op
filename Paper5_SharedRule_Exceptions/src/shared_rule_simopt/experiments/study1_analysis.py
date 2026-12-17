@@ -1,7 +1,11 @@
 """Validate Study 1 summaries, project dry-run costs and analyze paired risks.
 
-Only the four primary A cells need root ledgers. The profile uses the method
-timers in the summaries, excluding tuning, process startup and ledger I/O.
+Use --manifest-out PATH --verify-ledgers to reconcile a complete archive.
+Store the original staged package under deployment/ to check the source files,
+method definitions and commit marker and hash the historical documents.
+With no output paths, --verify-ledgers checks an existing provenance_manifest.json.
+Ordinary analysis reads four primary ledgers. Older campaigns without arm
+completion counts require full ledger verification, even for a profile.
 """
 
 from __future__ import annotations
@@ -15,11 +19,14 @@ from pathlib import Path
 
 import numpy as np
 
-from shared_rule_simopt.baselines.study1_baselines import _vector_plan, enumerate_fair
+from shared_rule_simopt.baselines.study1_baselines import _vector_plan, enumerate_fair, lower_float
 from shared_rule_simopt.discovery._bounds import upper_float
 from shared_rule_simopt.experiments import study1_runner as runner
 from shared_rule_simopt.experiments.study1_prereg import (
-    BOOTSTRAP_NAMESPACE, CELL_DIGEST, DELTA, SeedChannel, generate_study1_cells,
+    BOOTSTRAP_NAMESPACE, CELL_DIGEST, DELTA, SeedChannel,
+)
+from shared_rule_simopt.experiments.study1_provenance import (
+    FORCED, GUARDS, provenance_manifest, read_campaign, read_roots,
 )
 from shared_rule_simopt.theory.certificates import exact_tilt_wald_risk, exact_v1_survivor_risk
 
@@ -29,41 +36,8 @@ POOLED = "PooledPlusLocalOverride"
 CONTEXTUAL = "ContextualRS"
 ABLATIONS = (TILT, "TiltLevelsLinear", "V1LevelsExponential", runner.V1,
              "DirectBinaryMinimax", POOLED, CONTEXTUAL, "TunedCUSUM", "CleanOnly", "FitOnly")
-GUARDS = ("CovariateGuardLocalizer", "RandomPartitionLocalizer",
-          "SingletonPresenceSweep", "SingletonPresenceSweep-always")
-FORCED = ("ForcedFitOnly", "ForcedInspection")
 QUANTILES = (0.00625, 0.99375)
 RARE_TAIL = Q(1, 20 * 4 * 4)
-
-
-def _summaries(directory: Path) -> list[dict]:
-    rows = []
-    for cell in generate_study1_cells():
-        path = directory / (cell["id"] + ".json")
-        row = json.loads(path.read_bytes())
-        expected = dict(cell=cell, status="complete", failures=0, matrix=CELL_DIGEST,
-                        missing_solvers=[])
-        for field, value in expected.items():
-            if row.get(field) != value:
-                raise ValueError(f"{path}: invalid {field}")
-        mode = row.get("mode")
-        if mode not in ("dry", "eval") or row.get("namespace") != runner.NAMESPACES[mode]:
-            raise ValueError(f"{path}: invalid mode or namespace")
-        if not row.get("method_commit"):
-            raise ValueError(f"{path}: missing method_commit")
-        if rows:
-            for field in ("namespace", "method_commit", "hashes", "method_hashes"):
-                if row.get(field) != rows[0].get(field):
-                    raise ValueError(f"{path}: inconsistent {field}")
-        n = row.get("roots")
-        if type(n) is not int or n <= 0 or (mode == "eval" and n != cell["roots"]):
-            raise ValueError(f"{path}: invalid root count")
-        if mode == "dry" and rows and n != rows[0]["roots"]:
-            raise ValueError(f"{path}: dry root override must be uniform")
-        if not row.get("methods") or (cell["panel"] in "ABCDF" and CONTEXTUAL not in row["methods"]):
-            raise ValueError(f"{path}: missing method results")
-        rows.append(row)
-    return rows
 
 
 def _timing(row: dict, clock: str) -> float:
@@ -134,26 +108,21 @@ def _snake_order(profile: dict) -> dict:
 def _primary_roots(directory: Path, row: dict) -> dict:
     """Read complete paired observations once for both contrasts at this size."""
     key, n = row["cell"]["id"], row["roots"]
-    data = {name: dict(risks=[], errors=0) for name in (TILT, POOLED, CONTEXTUAL)}
-    with (directory / f"{key}.jsonl").open("rb") as stream:
-        for index, line in enumerate(stream):
-            record = json.loads(line)
-            checksum = record.pop("checksum", None)
-            if (index >= n or record.get("root_id") != index or record.get("cell_id") != key
-                    or record.get("status") != "complete" or not line.endswith(b"\n")
-                    or any(record.get(k) != row[k] for k in ("namespace", "method_commit", "run_id"))
-                    or checksum != runner._digest(record)):
-                raise ValueError(f"{key}: corrupt or incompatible ledger at root {index}")
-            for name, values in data.items():
-                method = record["methods"][name]
-                risk = method["risk"]
-                if method.get("status") != "complete" or not isfinite(risk) or risk < 0:
-                    raise ValueError(f"{key}: invalid {name} at root {index}")
-                values["risks"].append(risk)
-                values["errors"] += int(method["mistakes"] > 0)
+    data = {name: dict(risks=[], errors=0, fit_failures=0, fits=0)
+            for name in (TILT, POOLED, CONTEXTUAL)}
+    for record in read_roots(directory / f"{key}.jsonl", row):
+        for name, values in data.items():
+            method = record["methods"][name]
+            risk, mistakes, fit = method["risk"], method["mistakes"], method["fit_correct"]
+            if (not isfinite(risk) or risk < 0 or type(mistakes) is not int
+                    or not 0 <= mistakes <= row["cell"]["M"]
+                    or (fit is not None and type(fit) is not bool)):
+                raise ValueError(f"{key}: invalid {name} at root {record['root_id']}")
+            values["risks"].append(risk)
+            values["errors"] += int(mistakes > 0)
+            values["fits"] += int(fit is not None)
+            values["fit_failures"] += int(fit is False)
     for name, values in data.items():
-        if len(values["risks"]) != n:
-            raise ValueError(f"{key}: ledger root count differs from summary")
         mean = fsum(values["risks"]) / n
         if not isclose(mean, row["methods"][name]["means"]["risk"], rel_tol=1e-12):
             raise ValueError(f"{key}: {name} risk differs from summary")
@@ -183,27 +152,39 @@ def _contrast(contrast: str, m: int, other: str, strata: list[dict], reps: int) 
     arms = {name: _means(*(s[name]["risks"] for s in strata)) for name in (TILT, other)}
     differences = [s[TILT]["risks"] - s[other]["risks"] for s in strata]
     interval = _bootstrap(contrast, differences, reps)
+    # The Wald value integrates over fit failures and all wrong exits.
+    # Only comparator observations vary in this second bootstrap.
+    exact = [exact_tilt_wald_risk(m, DELTA, m**3, flips=k).risk_lower for k in (0, 1)]
+    exact_mean = float(sum(exact) / 2)
+    fixed = [float(value) - data[other]["risks"]
+             for value, data in zip(exact, strata, strict=True)]
+    exact_ci = _bootstrap(contrast, fixed, reps)
+    exact_tilt = dict(exact_tilt_avg=exact_mean, empirical_comp_avg=arms[other]["mean"],
+                      mean=exact_mean - arms[other]["mean"], ci=exact_ci,
+                      preserves_negative_sign=exact_ci[1] < 0)
+
     events = []
     for label, data in zip(("clean", "one_flip"), strata, strict=True):
         for name in arms:
-            n, k = len(data[name]["risks"]), data[name]["errors"]
-            # The denominator is the number of independent roots. The first
-            # bound covers any mistake, the second a specified unseen event.
+            arm = data[name]
+            n, k = len(arm["risks"]), arm["errors"]
             upper = runner._upper(k, n, RARE_TAIL)
-            unseen = runner._upper(0, n, RARE_TAIL)
+            excess = upper_float(max(Q(0), Q(upper) - Q(k, n)))
+            fit = dict(k=arm["fit_failures"], n=arm["fits"]) if arm["fits"] else None
             events.append(dict(method=name, stratum=label, k=k, n=n, upper=upper,
-                               coordinate_loss_upper=upper * m**2, vector_loss_upper=upper * m**3,
-                               unseen_upper=unseen, unseen_coordinate_loss=unseen * m**2,
-                               unseen_vector_loss=unseen * m**3))
-    # Charge both arms in each equally weighted stratum for the sensitivity
-    # check. A one-coordinate scenario is weaker than a full-vector bound.
-    rare = dict(tail=str(RARE_TAIL), coordinate_loss=m**2, vector_loss=m**3, events=events)
+                               fit_failure=fit, excess_probability=excess,
+                               unseen_coordinate_loss=excess * m**2, unseen_vector_loss=excess * m**3))
+    # Only additional tilt errors increase tilt minus comparator. Fit failures
+    # are diagnostics, outside the family of 16 any-mistake probabilities.
+    rare = dict(indicator="any_mistake = mistakes > 0", tail=str(RARE_TAIL),
+                coordinate_loss=m**2, vector_loss=m**3, events=events)
     for case in ("coordinate", "vector"):
-        allowance = 0.5 * fsum(e[f"unseen_{case}_loss"] for e in events)
+        allowance = 0.5 * fsum(e[f"unseen_{case}_loss"] for e in events if e["method"] == TILT)
         rare[case] = dict(allowance=allowance, adjusted_upper=interval[1] + allowance,
                           preserves_negative_sign=interval[1] + allowance < 0)
     return dict(M=m, x=m**3, method=TILT, comparator=other, arms=arms,
-                **_means(*differences), ci=interval, rare_tail=rare)
+                **_means(*differences), ci=interval, rare_tail=rare, exact_tilt=exact_tilt,
+                sensitivity_preserves_negative_sign=rare["vector"]["preserves_negative_sign"])
 
 
 def _contrasts(directory: Path, anchors: list[dict], reps: int) -> dict:
@@ -275,7 +256,8 @@ def _anchor(row: dict) -> dict:
     result = _economic(row, ABLATIONS)
     m, flips = result["M"], result["flips"]
     for check in (exact_v1_survivor_risk, exact_tilt_wald_risk):
-        value = check(m, DELTA, m**3, flips=flips)
+        kwargs = {"tail_tol": Q(1, 10**12)} if check is exact_v1_survivor_risk else {}
+        value = check(m, DELTA, m**3, flips=flips, **kwargs)
         result[check.__name__] = dict(
             risk=value.risk, sampling_cost=float(value.sampling_cost),
             terminal_loss=float(value.terminal_loss), tail_bound=upper_float(value.tail_bound),
@@ -297,11 +279,12 @@ def _vector(row: dict) -> dict:
             family_error_ci95=[1 - runner._upper(n - k, n, Q(1, 40)),
                                runner._upper(k, n, Q(1, 40))],
         )
-    return dict(**_cell_info(row), lp_lower_bound=lower, dual_weight=float(weight), methods=methods)
+    return dict(**_cell_info(row), lp_lower_bound=lower, dual_exact=str(weight),
+                dual_weight=lower_float(weight), methods=methods)
 
 
 def _guard(row: dict) -> dict:
-    result = _economic(row, (runner.V1, *GUARDS))
+    result = _economic(row)
     for name in GUARDS:
         arm = row["methods"][name]
         counts, statuses = arm["totals"], arm["guard_statuses"]
@@ -369,18 +352,22 @@ def _panels(rows: list[dict], anchors: list[dict]) -> dict:
 
 
 def analyze(input_dir: Path, *, profile_only: bool = False, bootstrap_reps: int = 20_000,
-            cores: int = 30) -> dict:
+            cores: int = 30, verify_ledgers: bool = False) -> dict:
     """Read a complete dry or evaluation campaign without changing its files."""
+    rows, evidence = read_campaign(input_dir, verify_ledgers)
+    return _report(input_dir, rows, evidence, profile_only, bootstrap_reps, cores)
+
+
+def _report(input_dir, rows, evidence, profile_only, bootstrap_reps, cores):
     if cores < 1 or bootstrap_reps < 1:
         raise ValueError("Require positive core and bootstrap replicate counts")
-    rows = _summaries(input_dir)
     first = rows[0]
     report = dict(
         mode=first["mode"], namespace=first["namespace"], method_commit=first["method_commit"],
         matrix=CELL_DIGEST, cell_count=len(rows), roots=sum(row["roots"] for row in rows),
         failures=0, minimum_ties=sum(row["minimum_ties"] for row in rows),
         analytical_nonterminating_arms=_analytical_arms(rows),
-        branch_counts=runner.verify_branch_counts(), profile=_profile(rows, cores),
+        branch_counts=evidence["branch_counts_verified"]["design"], profile=_profile(rows, cores),
     )
     if not profile_only:
         anchors = [row for row in rows if row["cell"]["panel"] == "A"
@@ -471,15 +458,27 @@ def _markdown(report: dict) -> str:
           ((key, r["M"], r["comparator"], r["clean"], r["one_flip"], r["worst"],
             r["mean"], *r["ci"]) for key, r in report["contrasts"].items()))
     lines.extend(["### Rare errors", "",
-                  "Each arm and stratum uses a one-sided Clopper–Pearson tail of 1/320. "
-                  "For a specified error with zero observations, the sensitivity adds the "
-                  "allowances for both arms and averages across strata. The scenarios charge "
-                  "x/M or x per unseen event. Treat intervals as descriptive when rare events "
-                  "are undersampled.", ""])
-    table(["ID", "Unseen probability bound", "Upper with x/M", "Upper with x"],
-          ((key, r["rare_tail"]["events"][0]["unseen_upper"],
-            r["rare_tail"]["coordinate"]["adjusted_upper"],
-            r["rare_tail"]["vector"]["adjusted_upper"])
+                  "An event is a root with at least one mistake. The one-sided Clopper–Pearson "
+                  "tail is 0.05 / 16 across four contrasts, two arms and two strata. Fit failures "
+                  "(fit_correct is false) are separate diagnostics among roots with fits.", ""])
+    table(["ID", "Arm", "Stratum", "Errors / roots", "CP upper", "Fit failures / fits"],
+          ((key, e["method"], e["stratum"], f"{e['k']}/{e['n']}", e["upper"],
+            f"{fit['k']}/{fit['n']}" if fit else "—")
+           for key, r in report["contrasts"].items() for e in r["rare_tail"]["events"]
+           for fit in [e["fit_failure"]]))
+    lines.extend(["The exact binary Wald risk includes all tilt errors. The interval below "
+                  "resamples only the observed comparator within each stratum at 98.75%.", ""])
+    table(["ID", "Exact tilt", "Comparator", "Difference", "Lower", "Upper"],
+          ((key, e["exact_tilt_avg"], e["empirical_comp_avg"], e["mean"], *e["ci"])
+           for key, r in report["contrasts"].items() for e in [r["exact_tilt"]]))
+    lines.extend(["For the empirical contrast, add the equal-weight mean of the positive "
+                  "excess of the tilt CP upper bound over its observed rate, times x/M or x, "
+                  "to the paired upper endpoint. Additional comparator errors decrease this "
+                  "contrast. The sign check uses the full-vector scenario. Intervals remain "
+                  "descriptive when rare outcomes are undersampled.", ""])
+    table(["ID", "Upper with x/M", "Upper with x", "Preserves negative sign"],
+          ((key, r["rare_tail"]["coordinate"]["adjusted_upper"],
+            r["rare_tail"]["vector"]["adjusted_upper"], r["sensitivity_preserves_negative_sign"])
            for key, r in report["contrasts"].items()))
     anchors = panels["A"]["anchors"]
     lines.extend(["## Panel A anchors at x = M³", ""])
@@ -539,28 +538,79 @@ def _markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _manifest(input_dir, rows, evidence):
+    profile_path = input_dir / "dry_profile.json"
+    order_path = input_dir / "eval_cell_order.json"
+    if rows[0]["mode"] == "dry":
+        saved = json.loads(profile_path.read_bytes()) if profile_path.exists() else None
+        cores = saved["profile"]["cores"] if saved is not None else 30
+        profile = _report(input_dir, rows, evidence, True, 1, cores)
+        if saved is not None and any(runner._encode(saved[k]) != runner._encode(v)
+                                     for k, v in profile.items()):
+            raise ValueError("Archived dry profile differs from the campaign")
+        if order_path.exists() and (json.loads(order_path.read_bytes())
+                                    != _snake_order(profile["profile"])):
+            raise ValueError("Archived cell order differs from the dry projection")
+    else:
+        _analytical_arms(rows)
+    return provenance_manifest(input_dir, rows, evidence)
+
+
+def build_manifest(input_dir: Path, *, verify_ledgers: bool = True) -> dict:
+    """Reconcile archived results without bootstrapping or opening seed channels."""
+    return _manifest(input_dir, *read_campaign(input_dir, verify_ledgers))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, required=True)
-    parser.add_argument("--output-json", type=Path, required=True)
+    parser.add_argument("--output-json", type=Path)
+    parser.add_argument("--manifest-out", type=Path, help="Write the campaign provenance JSON")
+    parser.add_argument("--verify-ledgers", action="store_true",
+                        help="Stream all root ledgers and reconcile every summary")
     parser.add_argument("--output-md", type=Path)
     parser.add_argument("--profile-only", action="store_true")
     parser.add_argument("--order-out", type=Path)
     parser.add_argument("--bootstrap-reps", type=int, default=20_000)
     parser.add_argument("--cores", type=int, default=30)
     args = parser.parse_args(argv)
+    outputs = [p for p in (args.output_json, args.output_md, args.order_out, args.manifest_out)
+               if p is not None]
+    if not outputs and not args.verify_ledgers:
+        parser.error("Specify a report destination, --manifest-out or --verify-ledgers")
+    if len({p.resolve() for p in outputs}) != len(outputs):
+        parser.error("Output paths must be distinct")
     try:
-        report = analyze(args.input_dir, profile_only=args.profile_only,
-                         bootstrap_reps=args.bootstrap_reps, cores=args.cores)
-        for path in (args.output_json, args.output_md, args.order_out):
-            if path is not None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-        runner._save(args.output_json, report)
+        rows, evidence = read_campaign(args.input_dir, args.verify_ledgers)
+        if args.manifest_out and rows[0]["mode"] == "dry" and not args.verify_ledgers:
+            raise ValueError("A dry preflight manifest requires --verify-ledgers")
+        archive = args.input_dir / "provenance_manifest.json"
+        if args.verify_ledgers and archive.exists():
+            saved = json.loads(archive.read_bytes())
+            if runner._encode(saved) != runner._encode(_manifest(args.input_dir, rows, evidence)):
+                raise ValueError(f"Archived provenance differs from {archive}")
+        if not outputs:
+            if not archive.exists():
+                _manifest(args.input_dir, rows, evidence)
+            return 0
+        inputs = {(args.input_dir / k).resolve() for k in evidence["archive_sha256"]}
+        inputs.update(p.resolve() for p in args.input_dir.glob("*.jsonl"))
+        for path in outputs:
+            if path.resolve() in inputs:
+                raise ValueError(f"Refusing to overwrite campaign input {path}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if args.output_json or args.output_md or args.order_out:
+            profile_only = args.profile_only or not (args.output_json or args.output_md)
+            report = _report(args.input_dir, rows, evidence, profile_only, args.bootstrap_reps, args.cores)
+        if args.output_json:
+            runner._save(args.output_json, report)
         if args.order_out:
             runner._save(args.order_out, _snake_order(report["profile"]))
         if args.output_md:
             args.output_md.write_text(_markdown(report), encoding="utf-8")
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+        if args.manifest_out:
+            runner._save(args.manifest_out, _manifest(args.input_dir, rows, evidence))
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, SyntaxError) as exc:
         parser.error(str(exc))
     return 0
 

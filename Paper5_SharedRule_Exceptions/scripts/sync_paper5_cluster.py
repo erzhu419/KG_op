@@ -16,15 +16,16 @@ REMOTE = "zhengliang01@202.197.46.16"
 TRANSPORT = Path("/home/erzhu419/mine_code/scheduleurm/skill/transport_exec.py")
 SSH = ["ssh", "-o", "ConnectTimeout=30", "-o", "BatchMode=yes", "-J", "jtl110gpu"]
 STAMP = Path("DEPLOYED_COMMIT.txt")
+DEPLOY_PATHS = ("src", "tests", "docs", "scripts", "pyproject.toml")
 
 
 def _git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True)
 
 
-def _files() -> list[Path]:
-    names = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                 "--", "src", "tests", "docs", "scripts", "pyproject.toml")
+def _files(*, include_untracked: bool = False) -> list[Path]:
+    extra = ("--others", "--exclude-standard") if include_untracked else ()
+    names = _git("ls-files", "-z", "--cached", *extra, "--", *DEPLOY_PATHS)
     files = []
     for name in names.split("\0"):
         path = Path(name)
@@ -64,14 +65,17 @@ def _upload(files: list[Path]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Preview without staging or uploading")
-    parser.add_argument("--allow-dirty", action="store_true", help="Include tracked worktree changes")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="Include tracked changes and non-ignored untracked deployment files")
     args = parser.parse_args()
-    dirty = bool(_git("status", "--porcelain", "--untracked-files=no", "--", "."))
+    dirty = bool(_git("status", "--porcelain", "--untracked-files=no", "--", ".")
+                 or _git("ls-files", "-z", "--others", "--exclude-standard", "--", *DEPLOY_PATHS))
     if dirty and not args.allow_dirty:
-        parser.error("Tracked Paper 5 files have uncommitted changes. Use --allow-dirty to proceed.")
+        parser.error("Paper 5 has tracked changes or untracked deployment files. "
+                     "Use --allow-dirty to proceed.")
     commit = _git("rev-parse", "HEAD").strip()
     stamp = (commit + "\n").encode("ascii")
-    files = _files()
+    files = _files(include_untracked=dirty)
     size = sum((ROOT / path).stat().st_size for path in files) + len(stamp)
     print(json.dumps({"files": len(files) + 1, "bytes": size, "commit": commit, "dirty": dirty,
                       "local_stage": str(STAGE), "remote_root": REMOTE_ROOT, "download_bytes": 0}),

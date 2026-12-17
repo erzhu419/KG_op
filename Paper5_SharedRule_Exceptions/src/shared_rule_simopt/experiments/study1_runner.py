@@ -91,24 +91,35 @@ def _v1(cell):
                                          Q(cell["x"]), ALPHA_F)
 
 
+BRANCHES = {"A": ("decline", "fit", "sweep"), "B": ("decline", "fit", "sweep"),
+            "F": ("admit", "bypass")}
+
+
+def design_branch(cell):
+    """The public gate is invariant to coordinate relabeling and needs no world."""
+    if cell["panel"] not in BRANCHES:
+        return None
+    solver = _v1(cell)
+    if cell["panel"] == "F":
+        covered, width = (cell["M"], 4) if cell["cover"] == "full" else (48, 3)
+        groups = [range(i, i + width) for i in range(0, covered, width)]
+        gamma = Q(cell["gamma"])
+        plan = frozen.CovariateGuardLocalizer(groups, gamma).plan(solver)
+        if cell["cover"] == "partial":
+            assert plan.max_tests == 13 and plan.blocks_per_test == (
+                121 if gamma == Q(1, 2) else 753
+            )
+        return "admit" if plan.admissible else "bypass"
+    plan = solver.plan
+    return "decline" if not plan.sample else "fit" if plan.sweep is None else "sweep"
+
+
 def verify_branch_counts():
-    counts = {"A": [0, 0, 0], "B": [0, 0, 0], "F": [0, 0]}
+    counts = {panel: [0] * len(labels) for panel, labels in BRANCHES.items()}
     for cell in generate_study1_cells():
         panel = cell["panel"]
-        if panel not in counts:
-            continue
-        solver = _v1(cell)
-        if panel == "F":
-            d = generate_world(cell, SeedChannel(DRY_NAMESPACE, cell["id"], 0)).public
-            plan = frozen.CovariateGuardLocalizer(d.cells, d.gamma).plan(solver)
-            if cell["cover"] == "partial":
-                assert plan.max_tests == 13 and plan.blocks_per_test == (
-                    121 if d.gamma == Q(1, 2) else 753
-                )
-            branch = int(not plan.admissible)
-        else:
-            branch = 0 if not solver.plan.sample else 1 + int(solver.plan.sweep is not None)
-        counts[panel][branch] += 1
+        if panel in counts:
+            counts[panel][BRANCHES[panel].index(design_branch(cell))] += 1
     result = {k: tuple(v) for k, v in counts.items()}
     if result != {"A": (8, 24, 16), "B": (2, 22, 12), "F": (11, 7)}:
         raise AssertionError(f"Frozen v1 branch mismatch {result}")
@@ -142,14 +153,21 @@ def _dev_stratum(cell):
         yield generate_world(cell, seed), seed
 
 
+def _tunable_classes(source):
+    plan = _v1(source[0]).plan
+    cusum = source[0]["panel"] == "A" and plan.sample and plan.sweep is not None
+    return tuple(cls for cls in TUNABLE if cls is not controls.TunedCUSUM or cusum)
+
+
+def _tuning_design(source):
+    """Candidate grids depend only on public inputs, before coordinate relabeling."""
+    cell = source[0]
+    return prereg.PublicDesign(cell["M"], make_library(cell), cell["r"], Q(cell["x"]))
+
+
 def _tune(source, dry):
     configs, reports = {}, {}
-    plan = _v1(source[0]).plan
-    for cls in TUNABLE:
-        if cls is controls.TunedCUSUM and not (
-            source[0]["panel"] == "A" and plan.sample and plan.sweep
-        ):
-            continue
+    for cls in _tunable_classes(source):
         if dry and cls is not controls.BestDevFixed:
             configs[cls.__name__] = asdict(cls())
             continue
@@ -168,12 +186,48 @@ def _tuning_target(source, directory, hashes):
     return directory / (source[0]["id"] + ".tuning.json"), key
 
 
-def _read_tuning(path, key):
-    saved = json.loads(path.read_bytes())
+def _validate_tuning(path, key, saved):
     if (not isinstance(saved, dict) or saved.get("key") != key
             or not isinstance(saved.get("configs"), dict)
-            or saved.get("id") != _digest([key, saved["configs"]])):
+            or not isinstance(saved.get("reports"), dict)
+            or saved.get("id") != _digest([key, saved["configs"], saved["reports"]])):
         raise ValueError(f"Stale or mismatched tuning file {path}")
+    cells = {c["id"]: c for c in generate_study1_cells()}
+    source = tuple(cells[k] for k in key["source"])
+    classes = _tunable_classes(source)
+    expected = {cls.__name__ for cls in classes}
+    if saved["configs"].keys() != expected or saved["reports"].keys() != expected:
+        raise ValueError(f"Incomplete or unexpected development selectors in {path}")
+    design = _tuning_design(source)
+    for cls in classes:
+        name = cls.__name__
+        report = saved["reports"][name]
+        grid = cls.grid(design)
+        if (not isinstance(report, dict) or report.get("roots") != [64] * len(source)
+                or not all(type(n) is int for n in report["roots"])
+                or not isinstance(report.get("candidates"), dict)
+                or report["candidates"].keys() != {repr(c) for c in grid}):
+            raise ValueError(f"Invalid development roots or grid for {name} in {path}")
+
+        def ranking(candidate):
+            row = report["candidates"][repr(candidate)]
+            try:
+                risk, blocks = Q(row["mean_risk"]), Q(row["mean_blocks"])
+                if risk < 0 or blocks < 0:
+                    raise ValueError("Negative candidate mean")
+            except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+                raise ValueError(f"Invalid candidate means for {name} in {path}") from exc
+            return risk, blocks, repr(candidate)
+
+        winner = min(grid, key=ranking)
+        if (report.get("winner") != repr(winner)
+                or _encode(saved["configs"][name]) != _encode(asdict(winner))):
+            raise ValueError(f"Inconsistent development winner for {name} in {path}")
+
+
+def _read_tuning(path, key):
+    saved = json.loads(path.read_bytes())
+    _validate_tuning(path, key, saved)
     return saved
 
 
@@ -197,8 +251,10 @@ def _configuration(cell, mode, directory, hashes):
         if path.exists():
             return _configuration(cell, mode, directory, hashes)
         configs, reports = _tune(source, dry=False)
-        identifier = _digest([key, configs])
-        _save(path, dict(key=key, configs=configs, reports=reports, id=identifier))
+        identifier = _digest([key, configs, reports])
+        saved = dict(key=key, configs=configs, reports=reports, id=identifier)
+        _validate_tuning(path, key, saved)
+        _save(path, saved)
         return configs, identifier
 
 
@@ -452,6 +508,7 @@ class _Totals:
     def __init__(self):
         self.roots = self.ties = 0
         self.hosts = Counter()
+        self.completed = Counter()
         self.metrics = defaultdict(Counter)
         self.statuses = defaultdict(Counter)
         self.analytical = {}
@@ -463,6 +520,8 @@ class _Totals:
         values = []
         for name, method in record["methods"].items():
             totals = self.metrics[name]
+            if method.get("status") == "complete":
+                self.completed[name] += 1
             if "cpu_seconds" in method:
                 self.max_cpu_seconds[name] = max(self.max_cpu_seconds[name], method["cpu_seconds"])
             for key in ("blocks", "physical_observations", "cost", "ratio", "sampling_cost",
@@ -500,6 +559,10 @@ class _Totals:
                 if self.analytical[name]["nonterminating_roots"] != self.roots:
                     raise ArithmeticError(f"Mixed analytical and sampled results for {name}")
                 result.update(self.analytical[name])
+            else:
+                if self.completed[name] != self.roots:
+                    raise ValueError(f"Incomplete sampled results for {name}")
+                result.update(status="complete", roots=self.completed[name])
             if "primary_fwer" in total:
                 if total["denominator"] != self.roots:
                     raise ArithmeticError("Lifetime FWER denominator must equal independent roots")
@@ -526,24 +589,30 @@ def _deployed_commit(package):
     return "unavailable"
 
 
+def _provenance_sources(extra):
+    root = Path(__file__).resolve()
+    files = (root, Path(controls.__file__), Path(frozen.__file__), Path(prereg.__file__),
+             root.parents[1] / "theory" / "certificates.py",
+             root.parents[1] / "discovery" / "_bounds.py",
+             root.parents[1] / "discovery" / "e_process.py")
+    policies = (*TUNABLE, controls.ZeroSampleFirst, controls.ZeroSampleFair,
+                controls.DirectAdaptiveRaceCRN, frozen.TwoStageExceptionSolver,
+                frozen.CovariateGuardLocalizer, controls.SingletonPresenceSweep,
+                controls.RandomPartitionLocalizer, *VECTOR, controls.run_panel_g, *extra.values())
+    return files, tuple(p for p in policies if p is not None)
+
+
 def _provenance(extra):
+    files, policies = _provenance_sources(extra)
     root = Path(__file__).resolve()
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root.parent,
                                          stderr=subprocess.DEVNULL, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         commit = _deployed_commit(root.parents[3])
-    files = (root, Path(controls.__file__), Path(frozen.__file__), Path(prereg.__file__),
-             root.parents[1] / "theory" / "certificates.py",
-             root.parents[1] / "discovery" / "_bounds.py",
-             root.parents[1] / "discovery" / "e_process.py")
     hashes = {f.name: sha256(f.read_bytes()).hexdigest() for f in files}
-    policies = (*TUNABLE, controls.ZeroSampleFirst, controls.ZeroSampleFair,
-                controls.DirectAdaptiveRaceCRN, frozen.TwoStageExceptionSolver,
-                frozen.CovariateGuardLocalizer, controls.SingletonPresenceSweep,
-                controls.RandomPartitionLocalizer, *VECTOR, controls.run_panel_g, *extra.values())
     methods = {p.__name__: sha256(inspect.getsource(p).encode()).hexdigest()
-               for p in policies if p is not None}
+               for p in policies}
     return dict(base_commit=BASE_COMMIT, method_commit=commit, matrix=CELL_DIGEST,
                 hashes=hashes, method_hashes=methods, python=platform.python_version(),
                 numpy=np.__version__, missing_solvers=[k for k, v in extra.items() if v is None])

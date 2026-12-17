@@ -64,31 +64,34 @@ def _items(stage, order_file):
     return tuple(key for key in ordered_eval_cells(order_file) if key in owners)
 
 
-def verify_dev(tuning_dir: Path) -> dict:
+def verify_dev(tuning_dir: Path, *, write_manifest: Path | bool = False) -> dict:
     """Check every frozen selection against the runner's evaluation contract."""
     hashes = runner._provenance(runner._optional_solvers())["hashes"]
     sources = _dev_sources()
     blocks, cpu = 0, 0.0
     winners = defaultdict(Counter)
+    owner_ids = {}
     for owner in sorted(sources):
         path, key = runner._tuning_target(sources[owner], tuning_dir, hashes)
         saved = runner._read_tuning(path, key)
-        reports = saved.get("reports")
-        if (not isinstance(reports, dict) or not reports
-                or reports.keys() != saved["configs"].keys()):
-            raise ValueError(f"Incomplete development reports in {path}")
-        for method, report in reports.items():
-            if (not isinstance(report, dict) or not isinstance(report.get("winner"), str)
-                    or not report["winner"]):
-                raise ValueError(f"Missing winner for {method} in {path}")
-            spent, elapsed = report["offline_blocks"], report["cpu_seconds"]
+        owner_ids[owner] = saved["id"]
+        for method, report in saved["reports"].items():
+            spent, elapsed = report.get("offline_blocks"), report.get("cpu_seconds")
             if (type(spent) is not int or spent < 0 or type(elapsed) not in (int, float)
                     or not isfinite(elapsed) or elapsed < 0):
                 raise ValueError(f"Invalid development expenditure for {method} in {path}")
             blocks += spent
             cpu += elapsed
             winners[method][report["winner"]] += 1
-    return dict(count=len(sources), offline_blocks=blocks, cpu_seconds=cpu, winners=winners)
+    digest = runner._digest([sorted(owner_ids.items()), runner.CELL_DIGEST, hashes])
+    result = dict(count=len(sources), offline_blocks=blocks, cpu_seconds=cpu, winners=winners,
+                  freeze_digest=digest, owner_ids=owner_ids, matrix_digest=runner.CELL_DIGEST,
+                  hashes=hashes)
+    if write_manifest:
+        target = tuning_dir / "dev_freeze_manifest.json" if write_manifest is True else write_manifest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        runner._save(target, result)
+    return result
 
 
 def _worker(args, items):
@@ -156,11 +159,13 @@ def main(argv=None):
     worker.add_argument("--allow-local-test", action="store_true")
     audit = commands.add_parser("verify-dev")
     audit.add_argument("--tuning-dir", type=Path, required=True)
+    audit.add_argument("--write-manifest", type=Path, nargs="?", const=True, default=False,
+                       help="Write the verified freeze (default path TUNING_DIR/dev_freeze_manifest.json)")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "verify-dev":
-            result = verify_dev(args.tuning_dir)
+            result = verify_dev(args.tuning_dir, write_manifest=args.write_manifest)
         else:
             items = _items(args.stage, args.order_file)
             if args.command == "list-items":

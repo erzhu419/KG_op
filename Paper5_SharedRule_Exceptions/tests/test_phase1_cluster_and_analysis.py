@@ -1,6 +1,7 @@
 """Deterministic Study 1 deployment, dispatch, and analysis contracts."""
 
 from fractions import Fraction as Q
+from hashlib import sha256
 import json
 from math import fsum
 from pathlib import Path
@@ -15,6 +16,7 @@ from scripts import sync_paper5_cluster as sync
 from shared_rule_simopt.experiments import study1_analysis as analysis
 from shared_rule_simopt.experiments import study1_cluster as cluster
 from shared_rule_simopt.experiments import study1_prereg as prereg
+from shared_rule_simopt.experiments import study1_provenance as provenance
 from shared_rule_simopt.experiments import study1_runner as runner
 from shared_rule_simopt.theory.certificates import exact_tilt_wald_risk, exact_v1_survivor_risk
 
@@ -99,13 +101,8 @@ def test_failed_dev_shard_reports_each_owner_once(tmp_path, monkeypatch):
     assert report["completed"] == [owners[0], owners[2]]
 
 
-def test_verify_dev_checks_all_keys_and_checksums(tmp_path, monkeypatch, capsys):
-    def tune(source, dry):
-        assert not dry
-        report = dict(winner="BestDevFixed(index=0)", offline_blocks=7, cpu_seconds=0.5)
-        return {"BestDevFixed": {"index": 0}}, {"BestDevFixed": report}
-
-    monkeypatch.setattr(runner, "_tune", tune)
+def test_verify_dev_checks_all_keys_and_checksums(tmp_path, monkeypatch, capsys, synthetic_tuning):
+    monkeypatch.setattr(runner, "_tune", synthetic_tuning)
     hashes = runner._provenance(runner._optional_solvers())["hashes"]
     dev = cluster.unique_dev_cells()
     for cell in CELLS:
@@ -115,14 +112,15 @@ def test_verify_dev_checks_all_keys_and_checksums(tmp_path, monkeypatch, capsys)
     assert cluster.main(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["count"] == 43 and report["offline_blocks"] == 43 * 7
-    assert report["cpu_seconds"] == 21.5
-    assert report["winners"] == {"BestDevFixed": {"BestDevFixed(index=0)": 43}}
+    assert report["cpu_seconds"] == (43 * 3 + 8) * 0.5
+    assert report["winners"]["BestDevFixed"] == {"BestDevFixed(index=0)": 43}
+    assert sum(report["winners"]["TunedCUSUM"].values()) == 8
     path = tmp_path / f"{dev[0]}.tuning.json"
     original = path.read_bytes()
     for key in ("hashes", "matrix"):
         record = json.loads(original)
         record["key"][key] = "stale"
-        record["id"] = runner._digest([record["key"], record["configs"]])
+        record["id"] = runner._digest([record["key"], record["configs"], record["reports"]])
         runner._save(path, record)
         with pytest.raises(ValueError):
             cluster.verify_dev(tmp_path)
@@ -200,20 +198,56 @@ def test_sync_dirty_preview_and_code_only_upload(tmp_path, monkeypatch, capsys):
     assert set(options["input"].rstrip("\0").split("\0")) == expected
 
 
-def _fixture_methods(cell, i):
+@pytest.mark.parametrize("path", (
+    "src/extra.py", "tests/test_extra.py", "docs/draft.md", "scripts/helper", "pyproject.toml",
+))
+def test_sync_rejects_untracked_deployment_files(tmp_path, monkeypatch, capsys, path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("*.ignored\n")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/cache.ignored").touch()
+    (tmp_path / "workflow").mkdir()
+    (tmp_path / "workflow/notes.md").touch()
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["sync", "--dry-run"])
+    original_git, selections = sync._git, []
+
+    def git(command, *args):
+        if command == "rev-parse":
+            return "a" * 40  # No commit is needed in the disposable repository.
+        if command == "ls-files" and "--cached" in args:
+            selections.append(args)
+        return original_git(command, *args)
+
+    monkeypatch.setattr(sync, "_git", git)
+    sync.main()
+    clean = json.loads(capsys.readouterr().out)
+    assert clean["dirty"] is False and clean["files"] == 1  # The commit marker only.
+    assert len(selections) == 1 and "--others" not in selections[0]
+    extra = tmp_path / path
+    extra.parent.mkdir(exist_ok=True)
+    extra.write_text("untracked")
+    with pytest.raises(SystemExit):
+        sync.main()
+    assert "--allow-dirty" in capsys.readouterr().err
+    sys.argv.append("--allow-dirty")
+    sync.main()
+    dirty = json.loads(capsys.readouterr().out)
+    assert dirty["dirty"] is True and dirty["files"] == 2
+
+
+def _fixture_methods(cell, i, names, branch):
     """Small artificial histories with a common root effect and known differences."""
     panel = cell["panel"]
     if panel == "G":
-        return {cell["test"]: dict(denominator=1, primary_fwer=i == 0,
+        return {cell["test"]: dict(blocks=provenance._G_BLOCKS[cell["test"]],
+                                  denominator=1, primary_fwer=i == 0,
                                   diagnostics=dict(invalid_uncorrected=True, moment_corrected=False))}
     if panel == "E":
-        return {fn.__name__: dict(cost=10 + i, family_error=i == 0) for fn in runner.VECTOR}
+        return {fn.__name__: dict(cost=10 + i, family_error=i == 0, blocks=10 + i,
+                                  visits={"scalar": [10 + i] + [0] * 31}, group_visits={},
+                                  joint_draws=0, physical_observations=10 + i) for fn in runner.VECTOR}
     methods = {}
-    names = list(analysis.ABLATIONS)
-    if panel == "F":
-        names.extend(analysis.GUARDS)
-    if panel in "AD" and cell["M"] == 64 and cell["y"] in ("63/64", "1", "65/64"):
-        names.extend(analysis.FORCED)
     for name in names:
         sampling = 20 + i**2
         if name == analysis.POOLED:
@@ -225,36 +259,51 @@ def _fixture_methods(cell, i):
         blocks = sampling * 25
         method = dict(sampling_cost=sampling, terminal_loss=loss, risk=sampling + loss,
                       mistakes=error, blocks=blocks, auxiliary=name in analysis.FORCED,
+                      visits={"scalar": [blocks] + [0] * (cell["M"] - 1)}, group_visits={},
+                      joint_draws=0, fit_correct=(i != 0 if name == analysis.TILT else None),
                       physical_observations=blocks * (2 if cell["noise"].startswith("pair") else 1))
+        if name == runner.V1 and panel in "AB":
+            method["branch"] = branch
         if name in analysis.GUARDS:
-            method.update(guard=dict(status="OUTSIDE" if i == 0 else "LOCALIZED"),
+            bypass = branch == "bypass"
+            status = "BYPASSED" if bypass else "OUTSIDE" if i == 0 else "LOCALIZED"
+            method.update(guard=dict(status=status, plan=dict(admissible=not bypass)), bypassed=bypass,
                           cap_breach=False, accepted_mistake=False, outside=i == 0,
                           fallback_blocks=7 if i == 0 else 0)
         methods[name] = method
     return methods
 
 
-def _fixture(directory, roots=8):
+def _fixture(directory, roots=8, *, all_ledgers=False):
+    inputs = runner._provenance(runner._optional_solvers())
     for j, cell in enumerate(CELLS, 1):
         key = cell["id"]
-        common = dict(method_commit="a" * 40, namespace=prereg.DRY_NAMESPACE, run_id=f"run-{key}")
+        source = runner.tuning_cells(cell)
+        tuning_id = runner._digest(source[0]["id"]) if source else None
+        manifest = dict(inputs, method_commit="a" * 40, namespace=prereg.DRY_NAMESPACE,
+                        cell=cell, configs={}, tuning_id=tuning_id, mode="dry")
+        common = dict(method_commit=manifest["method_commit"], namespace=prereg.DRY_NAMESPACE,
+                      base_commit=runner.BASE_COMMIT, tuning_id=tuning_id, run_id=runner._digest(manifest))
+        names, branch = provenance.expected_arms(cell), runner.design_branch(cell)
         totals = runner._Totals()
         lines = []
         for i in range(roots):
-            methods = _fixture_methods(cell, i)
-            for arm in methods.values():
-                arm.update(status="complete", cpu_seconds=(j + i) / 1000, wall_seconds=j / 100)
+            methods = _fixture_methods(cell, i, names, branch)
+            for name, arm in methods.items():
+                arm.update(status="complete", policy=name, tuning_id=tuning_id,
+                           cpu_seconds=(j + i) / 1000, wall_seconds=j / 100)
             if cell["panel"] == "D" and cell["noise"] == "unequal":
-                methods[runner.V1] = runner._analytical_v1("fixture")
+                methods[runner.V1] = runner._analytical_v1(tuning_id)
             record = dict(**common, methods=methods, status="complete", root_id=i, cell_id=key,
-                          host="fixture")
+                          host="fixture", replay=[prereg.DRY_NAMESPACE, key, i])
             totals.observe(record)
-            if cell["panel"] == "A" and cell["M"] >= 64 and int(cell["x"]) == cell["M"]**3:
+            if all_ledgers or (cell["panel"] == "A" and cell["M"] >= 64
+                               and int(cell["x"]) == cell["M"]**3):
                 lines.append(runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
         if lines:
             (directory / f"{key}.jsonl").write_bytes(b"".join(lines))
-        summary = dict(**common, **totals.summarize(), cell=cell, matrix=prereg.CELL_DIGEST,
-                       status="complete", mode="dry", failures=0, missing_solvers=[])
+        summary = dict(**manifest, **totals.summarize(), run_id=common["run_id"],
+                       status="complete", failures=0)
         (directory / f"{key}.json").write_bytes(runner._encode(summary))
 
 
@@ -307,7 +356,7 @@ def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
         assert rare["events"][-1]["k"] == int(name in ("C2", "C4"))
         for arm in rare["events"]:
             assert arm["upper"] == runner._upper(arm["k"], 8, Q(1, 320))
-            u = runner._upper(0, 8, Q(1, 320))
+            u = arm["upper"] - arm["k"] / 8
             assert arm["unseen_coordinate_loss"] == u * contrast["x"] / contrast["M"]
             assert arm["unseen_vector_loss"] == u * contrast["x"]
 
@@ -319,9 +368,10 @@ def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
         assert set(row["methods"]) == set(analysis.ABLATIONS)
         assert row["methods"][analysis.TILT]["risk"] == 37.5
         for check in (exact_v1_survivor_risk, exact_tilt_wald_risk):
-            expected = check(m, prereg.DELTA, m**3, flips=row["flips"])
+            kwargs = {"tail_tol": Q(1, 10**12)} if check is exact_v1_survivor_risk else {}
+            expected = check(m, prereg.DELTA, m**3, flips=row["flips"], **kwargs)
             exact = row[check.__name__]
-            assert exact["risk"] == expected.risk and exact["tail_bound"] < 1e-5
+            assert exact["risk"] == expected.risk and exact["tail_bound"] < 1e-12
             assert exact["terminal_loss"] == float(expected.terminal_loss)
     for row in panels["C"]["cells"]:
         arm = row["methods"][analysis.TILT]
@@ -343,8 +393,10 @@ def test_complete_analysis_paired_bootstrap_and_panels(tmp_path):
     assert menu["family_error"] == 1 / 8
     assert menu["family_error_ci95"] == [1 - runner._upper(7, 8, Q(1, 40)),
                                          runner._upper(1, 8, Q(1, 40))]
-    guards = panels["F"]["cells"][0]["methods"]
-    assert set(guards) == {runner.V1, *analysis.GUARDS}
+    for row in panels["F"]["cells"]:
+        assert set(row["methods"]) == set(json.loads((tmp_path / f"{row['id']}.json").read_bytes())["methods"])
+        assert {"FitOnly", "CleanOnly", "DirectBinaryMinimax", analysis.TILT} <= row["methods"].keys()
+    guards = panels["F"]["cells"][2]["methods"]
     for name in analysis.GUARDS:
         assert guards[name]["guard_statuses"] == {"OUTSIDE": 1, "LOCALIZED": 7}
         assert guards[name]["fallback_blocks"] == 7
@@ -369,7 +421,7 @@ def test_profile_and_snake_order_without_ledgers(tmp_path):
     assert report["branch_counts"] == {"A": [8, 24, 16], "B": [2, 22, 12], "F": [11, 7]}
     profile = report["profile"]
     assert profile["projected_roots"] == 125_952
-    assert profile["cells"]["P5-001"]["mean_cpu_seconds"] == pytest.approx(0.015)
+    assert profile["cells"]["P5-001"]["mean_cpu_seconds"] == pytest.approx(0.018)
     assert profile["contextual_rs"]["max_cpu_seconds"] == 0.147
     ids = cluster.ordered_eval_cells(order)
     plan = json.loads(order.read_bytes())
@@ -400,12 +452,15 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
         path = tmp_path / (cell["id"] + ".json")
         summary = json.loads(path.read_bytes())
         summary.update(mode="eval", namespace=prereg.EVAL_NAMESPACE, roots=cell["roots"])
+        summary["run_id"] = runner._digest({k: summary[k] for k in provenance._RUN_FIELDS})
         scale = cell["roots"] // 2
         summary["minimum_ties"] *= scale
         summary["hosts"]["fixture"] *= scale
         for arm in summary["methods"].values():
             if "nonterminating_roots" in arm:
                 arm["nonterminating_roots"] *= scale
+            else:
+                arm["roots"] *= scale
             for field in ("totals", "guard_statuses"):
                 arm[field] = {key: value * scale for key, value in arm[field].items()}
         if cell["panel"] == "G":
@@ -423,11 +478,10 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
             for record in pair:
                 record.pop("checksum")
                 record["namespace"] = prereg.EVAL_NAMESPACE
-                record["methods"] = {name: record["methods"][name] for name in
-                                     (analysis.TILT, analysis.POOLED, analysis.CONTEXTUAL)}
+                record["run_id"] = summary["run_id"]
             with ledger.open("wb") as stream:
                 for i in range(cell["roots"]):
-                    record = dict(pair[i % 2], root_id=i)
+                    record = dict(pair[i % 2], root_id=i, replay=[prereg.EVAL_NAMESPACE, cell["id"], i])
                     stream.write(runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
     target = tmp_path / "eval.json"
     command = ("import sys; sys.modules['scipy'] = None; "
@@ -466,3 +520,182 @@ def test_reject_incomplete_mixed_or_corrupt_inputs(tmp_path):
         ledger.write_bytes(damaged)
         with pytest.raises(ValueError, match="ledger"):
             analysis.analyze(tmp_path, bootstrap_reps=10)
+
+
+def test_manifest_reconciles_every_dry_root_and_binds_archived_files(tmp_path, monkeypatch):
+    def forbid_draw(*args, **kwargs):
+        pytest.fail("Archive verification must not draw worlds or open seed channels")
+
+    for module in (analysis, runner, prereg):
+        monkeypatch.setattr(module, "SeedChannel", forbid_draw)
+    monkeypatch.setattr(runner, "generate_world", forbid_draw)
+    _fixture(tmp_path, roots=8, all_ledgers=True)
+    manifest = tmp_path / "provenance_manifest.json"
+    args = ["--input-dir", str(tmp_path), "--manifest-out", str(manifest)]
+    with pytest.raises(SystemExit):
+        analysis.main(args)
+    assert not manifest.exists()
+    # Before per-arm completion counts were added, only the ledgers could
+    # prove that all eleven controls ran in the two analytical cells.
+    historical = tmp_path / "P5-113.json"
+    row = json.loads(historical.read_bytes())
+    for name, method in row["methods"].items():
+        if name != runner.V1:
+            del method["status"], method["roots"]
+    runner._save(historical, row)
+    assert analysis.main(args + [
+        "--verify-ledgers", "--profile-only", "--output-json", str(tmp_path / "dry_profile.json"),
+        "--output-md", str(tmp_path / "dry_profile.md"), "--order-out", str(tmp_path / "eval_cell_order.json"),
+    ]) == 0
+    data = json.loads(manifest.read_bytes())
+    assert data["ledgers_verified"] is True and data["cell_count"] == 150 and data["roots"] == 1200
+    assert data["branch_counts_verified"]["observed"] == data["branch_counts_verified"]["design"] == {
+        "A": [8, 24, 16], "B": [2, 22, 12], "F": [11, 7]}
+    assert data["seed_namespaces"].items() >= runner.NAMESPACES.items()
+    assert data["seed_namespaces"]["bootstrap"] == prereg.BOOTSTRAP_NAMESPACE
+    assert "--unlock-eval" in data["seed_namespaces"]["eval_lock_rule"]
+    assert data["cell_run_ids"] == {p.stem: json.loads(p.read_bytes())["run_id"]
+                                    for p in tmp_path.glob("P5-*.json")}
+    assert data["file_hashes"] == row["hashes"] and data["method_hashes"] == row["method_hashes"]
+    assert data["base_commit"] == runner.BASE_COMMIT and data["commit_sha"] == "a" * 40
+    assert data["matrix_digest"] == prereg.CELL_DIGEST and data["hosts"] == {"fixture": 1200}
+    assert data["python"] == row["python"] and data["numpy"] == row["numpy"]
+    for name, suffix in (("preregistration", ""), ("amendment_v1_1", "_AMENDMENT_V1_1")):
+        doc = Path(__file__).parents[1] / "docs" / f"PHASE1_STUDY1_PREREGISTRATION{suffix}.md"
+        assert data[name + "_sha256"] == sha256(doc.read_bytes()).hexdigest()
+    assert len(data["archive_sha256"]) == 303
+    assert data["archive_sha256"] == {p.name: sha256(p.read_bytes()).hexdigest()
+                                      for p in tmp_path.iterdir() if p != manifest}
+    assert analysis.main(args + ["--verify-ledgers"]) == 0
+    assert json.loads(manifest.read_bytes()) == data
+    verify = ["--input-dir", str(tmp_path), "--verify-ledgers"]
+    markdown = tmp_path / "dry_profile.md"
+    markdown.write_bytes(markdown.read_bytes() + b"\n")
+    with pytest.raises(SystemExit):
+        analysis.main(verify)
+    assert json.loads(manifest.read_bytes()) == data
+    (tmp_path / "P5-150.failures.jsonl").write_text("{}\n")
+    with pytest.raises(ValueError, match="unexpected ledger"):
+        analysis.build_manifest(tmp_path)
+    (tmp_path / "P5-150.failures.jsonl").unlink()
+    (tmp_path / "P5-113.jsonl").unlink()
+    with pytest.raises(ValueError, match="Missing"):
+        analysis.analyze(tmp_path, profile_only=True)
+
+
+def test_manifest_checks_historical_deployment_without_imports(tmp_path):
+    deployed = tmp_path / "deployment"
+    src = deployed / "src"
+    src.mkdir(parents=True)
+    source = src / "policy.py"
+    method = "@registered\nclass Policy:\n    pass\n"
+    source.write_text("raise RuntimeError('never execute archived code')\n" + method)
+    commit = "b" * 40
+    (deployed / "DEPLOYED_COMMIT.txt").write_text(commit)
+    row = dict(method_commit=commit, hashes={source.name: sha256(source.read_bytes()).hexdigest()},
+               method_hashes={"Policy": sha256(method.encode()).hexdigest()})
+    files = {}
+    provenance._check_deployment(tmp_path, row, files)
+    assert files["deployment/src/policy.py"] == row["hashes"][source.name]
+    row["method_hashes"]["Policy"] = "0" * 64
+    with pytest.raises(ValueError, match="method hashes"):
+        provenance._check_deployment(tmp_path, row, {})
+    source.write_text("changed")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        provenance._check_deployment(tmp_path, row, {})
+
+
+def test_reject_resealed_bad_ledgers_and_disputed_totals(tmp_path):
+    _fixture(tmp_path, roots=2, all_ledgers=True)
+
+    def corrupt(key, change, error):
+        ledger = tmp_path / (key + ".jsonl")
+        summary = json.loads(ledger.with_suffix(".json").read_bytes())
+        first, second = ledger.read_bytes().splitlines(keepends=True)
+        record = json.loads(second)
+        del record["checksum"]
+        change(record)
+        ledger.write_bytes(first + runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
+        with pytest.raises(ValueError, match=error):
+            provenance._verify_ledger(ledger, summary, False)
+        ledger.write_bytes(first + second)
+
+    for field in ("run_id", "root_id", "namespace", "method_commit", "tuning_id", "base_commit"):
+        corrupt("P5-002", lambda r: r.update({field: "wrong"}), "incompatible")
+    corrupt("P5-113", lambda r: r["methods"].pop("FitOnly"), "roster")
+    corrupt("P5-115", lambda r: r["methods"][runner.V1].update(status="complete"), "analytical")
+    corrupt("P5-113", lambda r: r["methods"][analysis.TILT].update(status="failed"), "sampled")
+    corrupt("P5-085", lambda r: r["methods"][analysis.TILT].update(physical_observations=525),
+            "physical observations")
+    corrupt("P5-085", lambda r: r["methods"][analysis.TILT].pop("risk"), "risk")
+    corrupt("P5-117", lambda r: r["methods"]["panel_e_menu_choice"].update(cost=12), "purchase")
+    corrupt("P5-150", lambda r: r["methods"]["clip"].update(blocks=1), "Panel G")
+    corrupt("P5-129", lambda r: r["methods"][analysis.GUARDS[0]].update(bypassed=False), "branch")
+    corrupt("P5-049", lambda r: r["methods"][runner.V1].update(branch="other"), "branch")
+    corrupt("P5-001", lambda r: r["methods"][analysis.TILT].update(group_visits={"abc": 1}),
+            "observation ledger")
+    corrupt("P5-001", lambda r: r["methods"][analysis.TILT].update(cpu_seconds=0), "differ")
+    path = tmp_path / "P5-150.json"
+    summary = json.loads(path.read_bytes())
+    summary["methods"]["clip"]["totals"]["primary_fwer"] += 1
+    runner._save(path, summary)
+    with pytest.raises(ValueError, match="P5-150.jsonl.*differ"):
+        analysis.build_manifest(tmp_path)
+
+
+def test_analysis_rejects_incomplete_provenance_or_rosters_even_for_profiles(tmp_path):
+    _fixture(tmp_path, roots=2)
+
+    def reject(key, change, match):
+        path = tmp_path / f"{key}.json"
+        raw = path.read_bytes()
+        row = json.loads(raw)
+        change(row)
+        row["run_id"] = runner._digest({k: row[k] for k in provenance._RUN_FIELDS})
+        runner._save(path, row)
+        with pytest.raises(ValueError, match=match):
+            analysis.analyze(tmp_path, profile_only=True)
+        path.write_bytes(raw)
+
+    for commit in ("unavailable", "A" * 40, "f" * 39):
+        reject("P5-001", lambda r: r.update(method_commit=commit), "method_commit")
+    for field in ("hashes", "method_hashes"):
+        reject("P5-001", lambda r: r.update({field: {}}), field)
+        reject("P5-001", lambda r: r[field].popitem(), field)
+        reject("P5-001", lambda r: r[field].update({next(iter(r[field])): "fake"}), field)
+        reject("P5-002", lambda r: r[field].update({next(iter(r[field])): "b" * 64}), field)
+    reject("P5-001", lambda r: r.update(tuning_id=None), "tuning_id")
+    for key in ("P5-002", "P5-085", "P5-105", "P5-117", "P5-129", "P5-147"):
+        reject(key, lambda r: r.update(tuning_id="different"), "tuning_id")
+    reject("P5-011", lambda r: r["methods"].pop("TunedCUSUM"), "roster")
+    reject("P5-001", lambda r: r["methods"].update(extra={}), "roster")
+    reject("P5-113", lambda r: r["methods"].pop("FitOnly"), "roster")
+    reject("P5-115", lambda r: r["methods"]["CleanOnly"].update(status="failed"), "sampled")
+    reject("P5-115", lambda r: r["methods"][analysis.TILT].update(roots=0), "sampled")
+    reject("P5-115", lambda r: r["methods"][runner.V1].update(status="complete"), "analytical")
+
+
+def test_empirical_tail_shift_uses_observed_tilt_counts_and_only_adverse_arm():
+    strata = []
+    for k, other_k in ((2, 4), (1, 3)):
+        strata.append({
+            analysis.TILT: dict(risks=np.arange(8.0), errors=k, fits=8, fit_failures=k),
+            analysis.POOLED: dict(risks=np.full(8, 5000.0), errors=other_k, fits=0, fit_failures=0),
+        })
+    result = analysis._contrast("C1", 64, analysis.POOLED, strata, 31)
+    rare = result["rare_tail"]
+    assert [event["k"] for event in rare["events"]] == [2, 4, 1, 3]
+    for e in rare["events"]:
+        assert e["upper"] == runner._upper(e["k"], 8, Q(1, 320))
+        assert e["fit_failure"] == ({"k": e["k"], "n": 8} if e["method"] == analysis.TILT else None)
+    shift = sum(runner._upper(k, 8, Q(1, 320)) - k / 8 for k in (2, 1)) / 2
+    for case, loss in (("coordinate", 64**2), ("vector", 64**3)):
+        assert rare[case]["allowance"] == shift * loss
+        assert rare[case]["adjusted_upper"] == result["ci"][1] + shift * loss
+    assert rare["coordinate"]["preserves_negative_sign"] is True
+    assert result["sensitivity_preserves_negative_sign"] is False
+    exact = result["exact_tilt"]
+    target = sum(exact_tilt_wald_risk(64, prereg.DELTA, 64**3, flips=k).risk_lower
+                 for k in (0, 1)) / 2
+    assert exact["mean"] == float(target) - 5000
+    assert exact["ci"] == pytest.approx([exact["mean"]] * 2)
