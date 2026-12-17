@@ -249,3 +249,89 @@ def test_direct_and_selective_pooled_races_account_for_each_local_block():
     assert pooled["b"].interval == (-1.0, -1.0)
     assert not pooled["c"].overridden and pooled["c"].action == "change"
     assert len(calls) == len(set(calls)) == sum(d.blocks for d in pooled.values())
+
+
+def test_phase0_pilot_charges_one_block_per_pair_and_reuses_prefix(monkeypatch):
+    from shared_rule_simopt.experiments import run_phase0_des_pilot as pilot
+
+    calls = {}
+    dev = development_contexts()
+    allowed = {c.network for c in (fast_control(), *dev[:3])}
+
+    def record(net, keep, change, seed):
+        assert net in allowed and seed not in calls
+        calls[seed] = des.paired_block(net, keep, change, seed)
+        return calls[seed]
+
+    monkeypatch.setattr(pilot, "paired_block", record)
+    result = pilot.run_phase0_des_pilot(sizes=(1, 3), blocks=3)
+    assert result["total"]["blocks"] == len(calls) == 3 * (1 + 3 * len(INTERVENTIONS))
+    assert result["total"]["events"] == sum(b.events_processed for b in calls.values())
+    assert result["trajectories"] == 2 * len(calls)
+    assert result["max_conservation_error"] == 0
+    assert set(result["timing"]) == {"fast_control", "medium_6store", "large_12store"}
+    for k, name in enumerate(INTERVENTIONS):
+        for i, row in enumerate(result["estimates"][name], start=1):
+            values = [calls[pilot.ROOT_SEED, i, k, j].contrast for j in range(3)]
+            assert row["id"] == dev[i - 1].instance_id
+            assert row["D"] == fmean(values)
+            assert row["SE"] == stdev(values) / sqrt(3)
+        first = result["results"]["1"][name]
+        full = result["results"]["3"][name]
+        assert first["signs"] == full["signs"][:1]
+        assert first["patterns"]["guard"] == full["patterns"]["guard"][:1]
+        assert full["r"] <= full["guard_misses"] <= full["resolved"]
+    assert result["results"]["1"]["priority_allocation"]["signs"] == "?"
+    assert json.loads(json.dumps(result, allow_nan=False))["results"] == result["results"]
+    report = pilot.render_report(result)
+    assert all(name in report for name in INTERVENTIONS)
+    assert "fast_control" in report and "confirm_network_" not in report
+
+
+def test_pilot_refuses_ineligible_catalog_before_drawing(monkeypatch):
+    from shared_rule_simopt.experiments import run_phase0_des_pilot as pilot
+
+    unknown = replace(fast_control(), instance_id="ineligible")
+    monkeypatch.setattr(pilot, "development_contexts", lambda: (unknown,))
+    monkeypatch.setattr(pilot, "paired_block", lambda *args: pytest.fail("Unexpected draw"))
+    with pytest.raises(ValueError, match="development"):
+        pilot.run_phase0_des_pilot(sizes=(1,), blocks=2)
+
+
+def test_fast_control_baselines_consume_complete_crn_contrasts():
+    context = fast_control()
+    for run, race in enumerate((DirectAdaptiveRaceCRN(2, 4), PooledPlusLocalOverride(2, 4))):
+        def draw(name, index):
+            pair = intervention(context, name)
+            seed = (732, run, INTERVENTIONS.index(name), index)
+            return des.paired_block(context.network, *pair, seed).contrast
+
+        decisions = race.run(INTERVENTIONS, draw)
+        assert all(2 <= d.blocks <= 4 for d in decisions.values())
+        assert decisions["priority_allocation"].mean == 0
+        assert decisions["priority_allocation"].interval == (0, 0)
+
+
+def test_pilot_separates_ties_uncertainty_and_material_misses():
+    from shared_rule_simopt.experiments import run_phase0_des_pilot as pilot
+
+    context = fast_control()
+    keep = des.simulate(context.network, context.incumbent, 78)
+
+    def estimate(key, deltas):
+        pairs = [
+            des.PairedBlock(replace(keep, cost=100.0), replace(keep, cost=100.0 - delta), 0, 0)
+            for delta in deltas
+        ]
+        return pilot._estimate(replace(context, instance_id=key), pairs)
+
+    rows = [
+        estimate("tie", (0, 0)), estimate("boundary", (1, 3)),
+        estimate("small", (0.5, 0.5)), estimate("material", (1, 1)),
+    ]
+    assert all(row["rho_CRN"] is None for row in rows)
+    score = pilot._score(rows, {"patterns": {"guard": "----", "change": "++++"}})
+    assert score["signs"] == "??++"
+    assert score["resolved"] == score["guard_misses"] == 2
+    assert score["r"] == 1
+    assert score["material_gaps_by_rule"] == {"guard": {"material": 1.0}, "change": {}}
