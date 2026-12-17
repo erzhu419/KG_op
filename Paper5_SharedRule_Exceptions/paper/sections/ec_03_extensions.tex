@@ -1,0 +1,74 @@
+\section{Theoretical Extensions: Hidden Obstructions, Lifetime Error Control, Coupled Diagnostics, and Reuse}\label{ec:extensions}
+
+To keep the main paper focused on the minimax shared-rule trade-off and the unknown-gap certification barrier, this section collects six complementary theoretical results that delineate adjacent regimes: structural falsification on the binary cube (Proposition~\ref{prop:ec_hidden}), lifetime strong FWER under sequential hypothesis birth and informative failures (Lemma~\ref{lem:ec_lifetime}), coupled multi-context experimental menus (Theorem~\ref{thm:ec_coupled}), covariate-guarded localization with paid presence oracles (Theorem~\ref{thm:ec_guarded}), budgeted negative-transfer protection (Proposition~\ref{prop:ec_budget}), and assumption-independent conditional reuse (Lemma~\ref{lem:ec_reuse}).
+
+\subsection{Hidden Violations on the Binary Cube}\label{ec:hidden}
+
+\begin{proposition}[Hidden-Vertex Obstruction]\label{prop:ec_hidden}
+Let $d \ge 1$, $V = \{0,1\}^d \setminus \{0\}$, and $m = 2^d - 1$. Fix $0 < \Delta < 1/2$, set $f_0(0) = 1/2$ and $f_0(u) = 1/2 + \Delta$ on $V$, and for each $v \in V$ let $f_v$ differ from $f_0$ solely at $f_v(v) = 1/2 - \Delta$. Then $f_0$ is monotone nondecreasing in the coordinatewise product order, whereas every $f_v$ violates monotonicity with unique minimizer $v$. For any level-$\alpha$ sequential test observing single-vertex evaluations (with exact evaluations or identical off-vertex observation kernels and no timing leakage) with query set $Q_n$ through $n$ calls,
+\[
+\frac{1}{m}\sum_{v \in V} \Prob_{f_v}(\text{reject by } n) \le \alpha + \frac{\E_{f_0}[|Q_n \cap V|]}{m} \le \alpha + \frac{n}{2^d - 1}.
+\]
+Moreover, any policy returning an $\epsilon$-optimal vertex ($0 \le \epsilon < \Delta$) with probability at least $1-\delta$ uniformly over $\{f_v : v \in V\}$ requires at least $[(1-\delta)(2^d-1) - 1]_+$ expected distinct queries under $f_0$.
+\end{proposition}
+
+\proof{Proof.}
+Coupling any policy on $f_0$ and $f_v$ via the same random tape keeps all histories, stopping times, and outputs identical until $v$ is first queried. Rejecting by time $n$ under $f_v$ therefore implies rejecting by time $n$ under $f_0$ or $v \in Q_n$; averaging over $v \in V$ yields the testing ceiling. Similarly, $1-\delta \le \Prob_{f_0}(v \in Q_\infty) + \Prob_{f_0}(\hat v = v)$ for every $v \in V$; summing over $v$ and using $\sum_{v \in V} \Prob_{f_0}(\hat v = v) \le 1$ yields the distinct-query lower bound.
+\Halmos
+\endproof
+
+\subsection{Lifetime Strong FWER and Informative Failures}\label{ec:lifetime}
+
+\begin{lemma}[Lifetime Strong FWER Under Sequential Hypothesis Births]\label{lem:ec_lifetime}
+Suppose bounded witness contrasts $|Z_{h,t}| \le L_h$ satisfy $\E[Z_{h,t} \mid \cF_{t-1}] \le 0$ whenever a frozen null hypothesis $H_h$ is true at its stopping-time birth. Assign each hypothesis $h$ a birth-measurable level $\alpha_h > 0$ with $\sum_h \alpha_h \le \alpha_F < 1$ pathwise (without refunds upon retirement or rollback), and update its e-process $E_{h,t}$ by predictable factors $1 + \lambda_{h,t} Z_{h,t}/L_h$ with $\lambda_{h,t} \in [0,1]$ (or calibrated exponential-mixture factors $\exp(\lambda Z_{h,t} - \lambda^2 L_h^2/2)$). If blocks are released strictly in registration order and releases permanently halt upon any incomplete block (so informative timeouts cannot be selectively skipped), then
+\[
+\Prob(\text{ever reject any true null}) \le \E\!\left[\sum_h \Ind\{H_h\text{ true at birth}\}\,\alpha_h\right] \le \alpha_F.
+\]
+Under a persistent pointwise alternative with conditional mean at least $\Delta_w \in (0, L]$ and witness mixture weight $\pi_w > 0$, assuming continued access to complete informative blocks (or evaluating the latent uninterrupted continuation process), the calibrated exponential mixture with $\lambda = \Delta_w / L^2$ crosses $1/\alpha_h$ in expected informative visits at most $\frac{2L^2}{\Delta_w^2}\big[\log(1/(\alpha_h \pi_w)) + \Delta_w/L\big]$.
+\end{lemma}
+
+\proof{Proof.}
+For each true frozen null $H_h$, couple the displayed wealth process to a latent process that applies the full latent block factor on the first failed block (if any) and factor $1$ thereafter. Because the indicator of no prior failure is predictable, the coupled process is a nonnegative supermartingale with initial value $1$ at birth, and permanent halting ensures every visible crossing is a crossing of the coupled process. Ville's inequality bounds the conditional rejection probability given birth by $\alpha_h$; summing over countably indexed births via monotone convergence yields $\Prob(\text{ever reject a true null}) \le \alpha_F$. Under the persistent alternative with continued informative visits (since permanent release failure can otherwise yield infinite visible crossing time), $\log E_{w,t}$ has conditional drift at least $\Delta_w^2/(2L^2)$ and step overshoot at most $\Delta_w/L$; optional stopping on $N_w \wedge k$ and monotone convergence prove the visit bound.
+\Halmos
+\endproof
+
+Notice that unadjusted clipping of heavy-tailed contrasts can invalidate Lemma~\ref{lem:ec_lifetime}: if $Z = 1 - Y_B$ where $Y_B = 100$ with probability $0.01$ and $0$ otherwise ($\E[Z] = 0$), clipping to $[-2, 2]$ raises the mean to $0.97$. Under a known conditional $p$-moment bound $\E[|Z|^p \mid \cF_{t-1}] \le C$ ($p > 1$), subtracting the explicit bias allowance $C / T^{p-1}$ restores supermartingale validity at clipping threshold $T > 0$ (verified empirically in Panel~G of Electronic Companion~\ref{ec:study1_details}).
+
+\subsection{Information Lower Bound for Coupled Multi-Context Menus}\label{ec:coupled}
+
+\begin{theorem}[Coupled Experimental Menu Lower Bound]\label{thm:ec_coupled}
+Suppose a finite menu of experiments $u$ returns fresh joint observations from $P_\theta^u$ at cost $c_u > 0$ with finite directed KL divergences $\KL(P_\theta^u \| P_{\theta'}^u)$. Any adaptive policy achieving uniform correctness at least $1-\delta$ ($\delta \in (0, 1/2)$) at the reference parameter $\theta$ as well as at every alternative $\theta'$ in a finite set requiring disjoint answers from $\theta$ incurs expected cost at $\theta$ bounded below by the linear program
+\[
+\min_{n_u \ge 0} \sum_u c_u n_u \qquad \text{subject to} \qquad \sum_u n_u \,\KL(P_\theta^u \| P_{\theta'}^u) \ge \kl(1-\delta, \delta) \quad \forall \theta'.
+\]
+\end{theorem}
+
+\proof{Proof.}
+If $\sum_u c_u \E_\theta[N_u] = \infty$ the lower bound holds trivially. Otherwise, positive costs and the finite menu imply $\E_\theta[N] < \infty$, and finite KL gives uniform integrability of the log-likelihood increments; the stopped chain rule and data processing on the event of returning a correct answer at $\theta$ (which has probability at least $1-\delta$ under $\theta$ and at most $\delta$ under every separating alternative $\theta'$) yield $\sum_u \E_\theta[N_u]\,\KL(P_\theta^u \| P_{\theta'}^u) \ge \kl(1-\delta, \delta)$ for every $\theta'$. Thus $n_u = \E_\theta[N_u]$ is primal feasible, and weak duality with exact rational rescaling of nonnegative dual multipliers certifies rigorous numerical lower bounds.
+\Halmos
+\endproof
+
+On the independent binary product-law menu over the full sign cube $\{-1,+1\}^M$ where singleton queries cost $1$ and a joint probe observing all $M$ coordinates independently costs $p \in (0, M)$, one-flip alternatives bind every multi-flip constraint, giving LP lower bound $p\,\kl(1-\delta,\delta)/D_{\mathrm{KL}}$ versus $M\,\kl(1-\delta,\delta)/D_{\mathrm{KL}}$ for singles alone. Taking joint probes until every coordinate's log-likelihood ratio leaves $(-b, b)$ with $b = \log(M/\delta)$ and freezing each sign upon exit controls family error at most $\delta$ by Ville's inequality and a union bound. Because each truth-oriented log-likelihood increment is $\pm\ell$ with mean $D_{\mathrm{KL}}$, for any $\varepsilon > 0$ and $n \ge (1+\varepsilon)b/D_{\mathrm{KL}}$, Hoeffding's inequality bounds the survival probability at $n$ by $M\exp[-n(D_{\mathrm{KL}}\varepsilon/(1+\varepsilon))^2/(2\ell^2)]$; summing the geometric tail gives expected joint probes at most $\lceil (1+\varepsilon)b/D_{\mathrm{KL}} \rceil + o(1)$, achieving asymptotic cost ratio $1$ relative to the LP lower bound as $\delta \downarrow 0$ for fixed $(M, \Delta, p)$ (Panel~E of Electronic Companion~\ref{ec:study1_details}). Conversely, factual-only observations with identical observable laws across rivals yield $\KL = 0$ and an infeasible LP.
+
+\subsection{Covariate-Guarded Localization with a Paid Presence Oracle}\label{ec:guarded}
+
+\begin{theorem}[Guarded Group Localization]\label{thm:ec_guarded}
+Retain the $r$-exception class $\Theta_r(\cS)$ of Theorem~\ref{thm:minimax} in the inspection regime $y > 1$, and let $\mathcal{H}_{\mathrm{cov}} = \{C_1, \dots, C_G\}$ be $G \ge 1$ disjoint covariate-defined cells of size at most $s_{\max}$ covering $U = \bigcup_{g=1}^G C_g$. Suppose a paid diagnostic oracle (cost $c$ per block) returns $[-1,1]$ observations with conditional mean at least $\gamma > 0$ on any queried subset containing at least one fitted mismatch and at most $-\gamma$ otherwise. Setting $d_G = \lceil \log_2 G \rceil$, $Q = 2 + 2r d_G + r s_{\max}$, $\rho = 1/(1+x)$ (or $\min\{1/(1+x), \alpha_F/2\}$ when conditional false-change FWER $\le \alpha_F$ is enforced, reserving $\alpha_F/2$ for the fresh fallback sweep), and $n_g = \lceil 2\log(Q/\rho)/\gamma^2 \rceil$, attempt recursive binary-tree search with outside-set verification (halting and discarding all tentative flips for a fresh full sweep upon outside detection, $> r$ proposed flips, or whenever another test is required after $Q$ tests have already been completed—i.e., upon requesting test $Q+1$) whenever Theorem~\ref{thm:minimax}'s preliminary sampling gate passes (its direct linear-plan bound is strictly below $x$) and $\Delta^2 Q n_g \le M\log(1+y)$; if the preliminary sampling gate declines sampling, take zero samples (worst-case scaled risk at most $x$), and if sampling is selected with $\Delta^2 Q n_g > M\log(1+y)$, execute Theorem~\ref{thm:minimax}'s direct sweep directly at full level $\alpha_F$. Whenever both the preliminary sampling gate and the guard condition $\Delta^2 Q n_g \le M\log(1+y)$ hold, aligned total scaled risk is at most $\Delta^2 n + \Delta^2 Q n_g + (\rho + (1+x)^{-1})(MA_{\mathrm{fb}} + x)$ using $O(r\log(2G) + r s_{\max})$ group tests, where $A_{\mathrm{fb}}$ is the fallback sweep's mismatched-coordinate cost at its reserved level (while the zero-sampling branch incurs scaled risk at most $x$ and the skipped-guard branch $\Delta^2 Q n_g > M\log(1+y)$ incurs the direct Theorem~\ref{thm:minimax} sweep risk bound). Under misalignment with valid diagnostic signals and executed sampling, conditional false-change FWER remains at most $\alpha_F$ and expected residual inspection-plus-terminal cost remains $O(M\log(1+y))$ whenever $r\log(M/\alpha_F) = O(M)$ (adding $\Delta^2 n$ for total risk).
+\end{theorem}
+
+\proof{Proof.}
+By conditional Hoeffding concentration, each queried subset of $n_g$ fresh blocks has sign-error probability at most $\exp(-n_g \gamma^2/2) \le \rho/Q$, so a union bound over at most $Q$ queries limits any diagnostic error to $\rho$. When Stage~1 fits the true prototype correctly, all exceptions lie in $U$, and all diagnostic tests succeed, at most $r$ disjoint cells are occupied, so binary recursion visits at most $2 + 2r d_G + r s_{\max} = Q$ sets and identifies every exception exactly (while Stage~1 fitting failure is accounted for by the $(1+x)^{-1}$ term in the aligned risk bound). Outside exceptions or count/exceeded-cap violations (requesting a $(Q+1)$-st test) trigger a fresh Stage~2 sweep at reserved level $\alpha_F/2$ (increasing $A$ by at most $2\log 2$), bounding total conditional false-change probability by $\alpha_F/2 + \alpha_F/2 = \alpha_F$ and misaligned residual inspection-plus-terminal cost by $O(M\log(1+y))$ whenever $r\log(M/\alpha_F) = O(M)$.
+\Halmos
+\endproof
+
+\subsection{Budgeted Negative-Transfer Protection and Conditional Reuse}\label{ec:budget_reuse}
+
+\begin{proposition}[Budget-Displacement Protection]\label{prop:ec_budget}
+Fix an isolated direct reference $D$ funded at reduced budget $B_0 - b$ ($0 \le b \le B_0$), with expected deployment loss $V_D(B')$ at budget $B'$. Let $d_t \le B$ ($B \ge 0$) denote conditional mean excess unit loss over that reference at decision $t$ (counting a nonswitch as $0$), let simultaneous upper bounds $U_t$ cover all considered $d_t$ with probability at least $1-\beta$, let nonnegative predictable exposures satisfy $\sum_t h_t \le H$ pathwise, and let pathwise excess nondeployment spend $S \le \tau$ measure all proposal, simulation, delay, validation, and reference-maintenance charges once relative to the comparison benchmark's nondeployment spend. Admitting switches only when $\sum_{\mathrm{switched}} h_t [U_t]_+ \le \Gamma$ ($\Gamma \ge 0$) guarantees $\E[S + \sum_t h_t d_t] \le \tau + \Gamma + \beta B H$; comparing against the fully funded reference $V_D(B_0)$ adds the exact budget-displacement identity $V_D(B_0 - b) - V_D(B_0)$ (plus any reduced-minus-full nondeployment spend difference if $S$ is measured against the reduced-budget reference).
+\end{proposition}
+
+\begin{lemma}[Assumption-Independent Conditional Reuse]\label{lem:ec_reuse}
+Suppose a nonempty, internally consistent primitive confidence region $C_t$ holds simultaneously over all times and affected contexts with probability at least $1-\xi$ without relying on any revocable rule, and primitive laws remain invariant. If an action $a$ in an updated feasible set $A'_j$ satisfies $\min_{b \in A'_j \setminus \{a\}} \inf_{\vartheta \in C_t} [\mu'_j(b; \vartheta) - \mu'_j(a; \vartheta)] > 0$, then on the simultaneous coverage event $a$ is strictly optimal over $A'_j$ even after data-dependent selection, requiring zero new simulation blocks.
+\end{lemma}
+
+The proofs of Proposition~\ref{prop:ec_budget} and Lemma~\ref{lem:ec_reuse} follow directly from splitting on the simultaneous coverage event (noting that Lemma~\ref{lem:ec_reuse} yields a simultaneous logical implication rather than a generic conditional coverage guarantee given selection, and breaks immediately if primitive laws shift or an unmodeled rival is omitted).

@@ -1,0 +1,95 @@
+\section{Impossibility of Free Adaptation and Finite-Sample Comparisons}\label{sec:adaptation}
+
+Asymptotic rates in Theorem~\ref{thm:minimax} leave three questions that matter directly for operations research practice. First, can a single adaptive policy pay only the clean-world pattern price when $r=0$ while still protecting against a single exception when $r=1$? Second, at realistic portfolio sizes such as $M \in \{16, 32, 64, 128\}$, does a protected shared-rule inspector genuinely outperform the best possible local policy that ignores shared structure? Third, what happens when the assumed gap $\Delta$ overestimates the true local signal? This section answers all three questions sharply.
+
+\subsection{The Price of Adaptation}\label{sec:adaptation_price}
+
+Fix a single policy $\pi$—with the same initial information and randomization law across both clean and exception worlds—and let $R_0$ upper-bound its worst-case scaled risk on the clean library $\Theta_0(\cS)$, while $R_1$ denotes its worst-case scaled risk when exactly one coordinate is flipped from a library rule.
+
+\begin{theorem}[Impossibility of Free Adaptation]\label{thm:adaptation}
+Under the scalar observation model of Theorem~\ref{thm:minimax}, any single policy with worst-case clean scaled risk at most $R_0$ incurs worst-case one-flip scaled risk at least
+\begin{equation}\label{eq:thm2_lb}
+R_1 \ge \frac{1}{M}\left[\frac{x}{2}\exp\!\left(-\frac{\kappa R_0}{M}\right) - R_0\right]_+,
+\end{equation}
+where $\kappa = \Delta^{-1}\log\frac{1+\Delta}{1-\Delta} \in [2, 2\log 3]$. Moreover, any policy required to output the exact true sign vector $\theta$ with probability at least $1-\delta$ ($\delta \in (0,1/2)$) across all worlds in $\Theta_1(\cS)$ and all admissible observation laws satisfies $\E_s[N] \ge M\,\kl(1-\delta,\delta)/D_{\mathrm{KL}}$ on every clean prototype $s \in \cS$ under the binary observation submodel (and hence in the supremum over admissible laws), where $\kl(p,q) = p\log(p/q) + (1-p)\log((1-p)/(1-q))$.
+\end{theorem}
+
+A sharper data-processing inequality tightens the finite-sample constant substantially by avoiding the linear subtraction of $R_0/x$ and directly coupling the clean-world transcript to a uniformly hidden single flip.
+
+\begin{corollary}[Sharper Finite-Sample Price of Adaptation]\label{cor:adaptation_sharp}
+Under Theorem~\ref{thm:adaptation} with $x > 0$ and $z \coloneqq R_0/x \le 1/2$, letting $h_2(u) = -u\log u - (1-u)\log(1-u)$ denote binary entropy in nats, any policy with clean scaled risk at most $R_0$ satisfies
+\begin{equation}\label{eq:cor21_lb}
+R_1 \ge \frac{x}{M}\exp\!\left[-\frac{\kappa R_0/M + h_2(z)}{1 - z}\right].
+\end{equation}
+\end{corollary}
+
+The economic trade-off is sharp. At high exposure $x = M^3$ and $\log K = O(\log M)$, capping clean-world risk at the fit-only order $R_0 = O(\log M)$ drives $\kappa R_0/M \to 0$ and $z \to 0$, forcing $R_1 = \Omega(M^2)$—an order-of-magnitude blowup relative to the $O_\eta(M\log M)$ risk of a policy that budgets for inspection up front. Notice carefully what Corollary~\ref{cor:adaptation_sharp} constrains: the clean-risk cap $R_0$ binds the policy attempting free adaptation, whereas a protected inspector avoids the $R_1$ penalty precisely because it is permitted to spend more when the world turns out to be clean.
+
+\subsection{Exact Coordinatewise Minimax Benchmark}\label{sec:local_minimax}
+
+Rate separation alone does not guarantee that structural sharing beats local decision making at moderate $M$. To create an exact, assumption-free yardstick for finite-sample comparison, we characterize the optimal policy that operates without pooling information across contexts.
+
+\begin{proposition}[Exact Local Minimax Risk]\label{prop:local_minimax}
+Under the scalar observation model of Theorem~\ref{thm:minimax}, define $\ell \coloneqq \log\frac{1+\Delta}{1-\Delta} = \kappa\Delta$. On the full unconstrained sign cube $\{-1,+1\}^M$, the minimax scaled risk over all adaptive policies (even allowing pooling) equals
+\begin{equation}\label{eq:vloc}
+\Vloc \coloneqq \min_{h \in \Z_{\ge 0}} \left[ M \Delta h \tanh\!\left(\frac{\ell h}{2}\right) + \frac{x}{1 + e^{\ell h}} \right].
+\end{equation}
+Furthermore, on any restricted class admitting a prior with fair marginal signs at every coordinate—including two opposite prototypes with any fixed exception mask—$\Vloc$ is the exact minimax scaled risk among all genuinely coordinatewise policies whose stopping time and terminal decision at coordinate $j$ depend only on coordinate $j$'s observations, public inputs, and exogenous randomness.
+\end{proposition}
+
+The optimal local policy is simple: if $h^* = 0$ minimizes~\eqref{eq:vloc}, output independent fair signs with zero sampling; for $h^* \ge 1$, privately randomize each bounded observation $Y_t \in [-1,1]$ into a binary sign $Z_t \in \{-1,+1\}$ with $\Prob(Z_t = 1 \mid Y_t) = (1+Y_t)/2$, run an independent symmetric random walk at each coordinate $j$ until its absolute cumulative sum reaches $h^*$, and output the sign of the exit barrier.
+
+Proposition~\ref{prop:local_minimax} immediately exposes a finite-sample weakness of the linear e-process~\eqref{eq:linear_eproc} used in the proof of Theorem~\ref{thm:minimax}. At $M=64$, $x = 64^3$, $\Delta = 0.20$, and $\alpha_F = 0.05$, exact rational enumeration yields $\Vloc = 316.557$ (at $h^* = 22$). Yet even under deterministic observations $Y = \theta_j/5$, the linear inspector spends $665$ fitting blocks plus $124$ visits per clean coordinate, yielding a clean scaled risk of $344.04 > \Vloc$—and under the binary submodel, exact survivor-mass recursion gives clean and one-flip binary risks of $654.187$ and $662.448$, more than double $\Vloc$. Thus, although the linear inspector achieves the right asymptotic rate in Theorem~\ref{thm:minimax}, its finite-sample constants forfeit the entire benefit of structural sharing at $M=64$.
+
+\subsection{Known-Gap Exponential-Tilt Inspection}\label{sec:tilt}
+
+Why does the linear product~\eqref{eq:linear_eproc} suffer such a steep finite-sample penalty? At $\Delta = 0.20$, the linear log-bet $\log(1 + \Delta u)$ retains only $24.83\%$ ($0.02014$ versus $0.08109$) of the exact binary log-likelihood drift $\ell u$—a $75.17\%$ drift loss that inflates realized binary economic risk to more than triple that of exponential tilting (and more than double $\Vloc$). Replacing linear bets with known-gap exponential tilting eliminates this drift loss while preserving exact finite-sample validity across all bounded observation laws satisfying~\eqref{eq:scalar_obs}.
+
+\begin{theorem}[Exponential-Tilt Two-Stage Inspector]\label{thm:tilt}
+Retain the assumptions, fitting count $n$, and fresh Stage~2 observation streams of Theorem~\ref{thm:minimax}. For $y \le 1$, deploy the fitted rule $\hat s$ directly (or zero sampling if $\Delta^2 n + xr/M + x/(1+x) \ge x$), incurring worst-case scaled risk at most $\min\{x,\, \Delta^2 n + xr/M + x/(1+x)\}$. For $y > 1$, set $a = \min\{r/x, \alpha_F/M\}$ and $b = 1/(2y)$, define $A_{\exp} = (\log(1/a) + \ell)/\kappa$, $B_{\exp} = (\log(1/b) + \ell)/\kappa$, and
+\begin{equation}\label{eq:utilt}
+U_{\mathrm{tilt}} \coloneqq \Delta^2 n + M B_{\exp} + r A_{\exp} + \frac{M A_{\exp}}{1+x} + \frac{x}{M}(M a + r b) + \frac{x}{1+x}.
+\end{equation}
+If $U_{\mathrm{tilt}} \ge x$, select zero sampling before Stage~1; if $U_{\mathrm{tilt}} < x$, execute Stage~1 fitting and on fresh Stage~2 visits $U_{j,i} = \hat s_j Y_{j,i}$ to coordinate $j$, switch to $-\hat s_j$ at the first crossing $\exp(-\ell \sum_{i=1}^t U_{j,i}) \ge 1/a$ or retain $\hat s_j$ at the first crossing $\exp(\ell \sum_{i=1}^t U_{j,i}) \ge 1/b$. Then in the inspection regime $y > 1$:
+\begin{enumerate}
+\item Whenever Stage~2 inspection executes ($U_{\mathrm{tilt}} < x$), conditional on the complete Stage~1 fitting transcript $\cF_{\mathrm{fit}}$ (and hence any fit $\hat s$), the probability of any false change across all correctly fitted coordinates ($\hat s_j = \theta_j$) is at most $M a \le \alpha_F$, and the conditional miss probability at each fitted mismatch ($\hat s_j \ne \theta_j$) is at most $b$. (When $U_{\mathrm{tilt}} \ge x$, the zero-sampling branch takes no observations and retains any initial mismatch without overriding.)
+\item Across both branches ($U_{\mathrm{tilt}} < x$ and $U_{\mathrm{tilt}} \ge x$), the worst-case scaled risk across $\Theta_r(\cS)$ and all bounded laws satisfying~\eqref{eq:scalar_obs} is bounded above by $\min\{x,\, U_{\mathrm{tilt}}\}$.
+\end{enumerate}
+\end{theorem}
+
+The key step in the proof (Electronic Companion~\ref{ec:minimax_proofs}) is convexity of $u \mapsto e^{\ell u}$ on $[-1,1]$: bounding $e^{\ell u}$ above by its chord $\cosh\ell + u\sinh\ell$ shows that under the opposite-sign conditional mean null $\E[U_{j,i} \mid \cF_{i-1}] \le -\Delta$, we have $\E[e^{\ell U_{j,i}} \mid \cF_{i-1}] \le \cosh\ell - \Delta\sinh\ell = 1$ exactly, without assuming binary observations.
+
+Table~\ref{tab:theory_benchmarks} collects the exact finite-sample theoretical quantities at $x = M^3$, $r=1$, $\Delta = 0.20$, $\alpha_F = 0.05$, and two opposite prototypes across $M \in \{16, 32, 64, 128\}$ (with clean caps $R_0$ obtained by rounding the clean fit-only bound $\Delta^2 \lceil 2\log(1+x)/\Delta^2 \rceil + x/(1+x)$ upward to two decimals). Three concrete findings stand out:
+\begin{enumerate}
+\item \emph{Strict finite-sample separation over local minimax at $M \in \{32, 64, 128\}$.} The uniform upper bound $U_{\mathrm{tilt}}$ lies strictly below $\Vloc$ at $M=32$ ($119.06 < 136.27$), $M=64$ ($232.93 < 316.56$), and $M=128$ ($479.17 < 720.93$). Under the binary submodel, exact Wald calculations yield equal-weight risk reductions relative to $\Vloc$ of $37.2\%$ at $M=64$ and $41.8\%$ at $M=128$ (and one-flip reductions of $31.6\%$ and $37.6\%$).
+\item \emph{Sharp finite-sample adaptation separation.} At $M=64$, capping clean risk at $R_0 = 25.96$ forces one-flip risk $R_1 > 1{,}797.83$ (approximately $1{,}797.84$) by Corollary~\ref{cor:adaptation_sharp}, whereas the protected tilt inspector caps worst-case risk at $232.93$ across both regimes.
+\item \emph{Explicit boundary at $M=16$ and its existence corollary.} At $M=16$, the registered tilt inspector has binary one-flip risk $60.20 > \Vloc = 57.11$ (because its conservative $n=544$ fitting allocation alone costs $21.76$ scaled units). However, applying private binary randomization in both stages while shortening Stage~1 fitting to $n=272$ blocks and keeping barriers $(9,21)$ yields worst-orientation risks of $40.54$ (clean) and $49.58$ (one flip), both strictly below $\Vloc = 57.11$ while maintaining conditional false-change FWER $\le 16(2/3)^{21} \le 0.003208 < 0.05$ (Electronic Companion~\ref{ec:minimax_proofs}). Thus structural sharing still beats local minimax at $M=16$ in principle, but conservative fit sizing destroys that advantage in practice.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{Exact Finite-Sample Theoretical Benchmarks ($K=2$ Opposite Prototypes, $r=1$, $x=M^3$, $\Delta=0.20$, $\alpha_F=0.05$)}
+\label{tab:theory_benchmarks}
+\small
+\input{tables/tab2_theory_benchmarks}
+\end{table}
+
+\subsection{Gap Misspecification and the Non-Termination Cliff}\label{sec:misspec}
+
+Both Theorem~\ref{thm:minimax} and Theorem~\ref{thm:tilt} rely critically on knowing the true gap $\Delta$. In operational simulators, true site-level gaps are heterogeneous and unknown, so a natural temptation is to plug a nominal target gap $\Delta$ into either the linear or exponential inspector. Proposition~\ref{prop:nontermination} shows why doing so is hazardous.
+
+\begin{proposition}[Fixed-Bet Non-Termination Cliff vs.\ Misspecified Tilt]\label{prop:nontermination}
+Fix a coordinate with fresh i.i.d.\ binary signs $U_i = \hat s_j Y_i \in \{-1,+1\}$ having true mean $\mu \in (-1,1)$, and run the uncapped two-barrier linear e-process~\eqref{eq:linear_eproc} with nominal bet $\Delta \in (0,1)$ and both barriers exceeding $1+\Delta$. Define the critical gap
+\begin{equation}\label{eq:delta_crit}
+\Delta_{\mathrm{crit}}(\Delta) \coloneqq \frac{-\log(1-\Delta^2)}{\log\frac{1+\Delta}{1-\Delta}}.
+\end{equation}
+Then:
+\begin{enumerate}
+\item Whenever $|\mu| < \Delta_{\mathrm{crit}}(\Delta)$, both log-drifts $g_\pm = \frac{1}{2}[\log(1-\Delta^2) \pm \mu\ell]$ are strictly negative, the linear stopping time is infinite with strictly positive probability, and expected sampling cost and risk are infinite.
+\item Whenever $|\mu| > \Delta_{\mathrm{crit}}(\Delta)$, the linear stopping time has finite expectation.
+\item Whenever $|\mu| = \Delta_{\mathrm{crit}}(\Delta)$, the linear stopping time is finite almost surely yet still has infinite expectation.
+\item By contrast, the exponential-tilt inspector of Theorem~\ref{thm:tilt} terminates almost surely with finite expected sample size whenever the truth-oriented conditional drift satisfies $\E[\theta_j Y_i \mid \cF_{i-1}] \ge \Delta_j > 0$, even under bounded nonbinary observations, but its nominal error-control guarantee no longer holds when $|\mu| < \Delta$ and actual false-change probabilities can substantially exceed the nominal level.
+\end{enumerate}
+\end{proposition}
+
+At nominal $\Delta = 0.20$, the critical threshold is $\Delta_{\mathrm{crit}}(0.20) \approx 0.100679$. Any coordinate whose true gap satisfies $|\mu| < \Delta_{\mathrm{crit}}(0.20)$—for example, a weak coordinate with $\mu = 0.05$—has negative log-drift on \emph{both} linear barriers ($g_+ \approx -0.01027$, $g_- \approx -0.03055$), driving the uncapped linear inspector to non-termination with positive probability. Meanwhile, exponential tilting always terminates on the same weak coordinate, yet its exact binary exit probability at barriers $(12, 31)$ rises to $e \approx 0.0318434$ per weak coordinate—yielding a $1 - (1-e)^{32} \approx 64.50\%$ analytical family false-change probability conditional on $32$ correctly fitted weak coordinates ($63.33\%$ across the remaining $31$ when one weak coordinate is flipped). Finite termination therefore does not imply statistical validity under gap misspecification. That structural failure motivates our shift in Section~\ref{sec:unknown_gaps} to genuinely unknown-gap simulation inference.

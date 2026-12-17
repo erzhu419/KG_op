@@ -1,0 +1,132 @@
+\section{Complete Proofs for Sections~\ref{sec:minimax} and~\ref{sec:adaptation}}\label{ec:minimax_proofs}
+
+This section provides complete proofs of Theorem~\ref{thm:minimax}, Theorem~\ref{thm:adaptation}, Corollary~\ref{cor:adaptation_sharp}, Proposition~\ref{prop:local_minimax}, Theorem~\ref{thm:tilt}, Proposition~\ref{prop:nontermination}, the shortened-fit existence corollary at $M=16$, and the post-evaluation exact pooled-grid calculation. Throughout, all logarithms are natural, and all expectations are taken under admissible adaptive policies with $\E_\theta[N] < \infty$.
+
+\subsection{Auxiliary Inequalities and Stopped-Transcript Identity}\label{ec:aux_lemmas}
+
+Restrict to the admissible binary observation submodel $Y_t \in \{-1,+1\}$ with $\Prob(Y_t = 1 \mid j_t = j) = (1+\Delta\theta_j)/2$. Flipping a single sign $\theta_j$ induces symmetric Kullback--Leibler divergence
+\[
+D_{\mathrm{KL}} \coloneqq \frac{1+\Delta}{2}\log\frac{1+\Delta}{1-\Delta} + \frac{1-\Delta}{2}\log\frac{1-\Delta}{1+\Delta} = \Delta\log\frac{1+\Delta}{1-\Delta} = \kappa\Delta^2,
+\]
+where $\kappa = 2\int_0^1 (1-\Delta^2 t^2)^{-1}\,dt \in [2, 2\log 3]$ on $\Delta \in (0, 1/2]$. Under any adaptive policy whose query, stopping, and terminal action kernels depend only on the observed history and private randomness, the log-likelihood ratio between two sign vectors $\theta$ and $\theta'$ cancels all policy kernels and retains only observation factors on coordinates where $\theta_j \ne \theta'_j$. Since each log-likelihood increment is bounded in absolute value by $\log 3$ and $\E_\theta[N] < \infty$, Fubini's theorem yields the stopped divergence identity
+\begin{equation}\label{eq:ec_stopped_kl}
+\KL(P_\theta \| P_{\theta'}) = D_{\mathrm{KL}} \sum_{j : \theta_j \ne \theta'_j} \E_\theta[N_j].
+\end{equation}
+
+We also use two standard inequalities. First, by the Bretagnolle--Huber inequality \citep[Lemma~2.6, p.~89]{Tsybakov2009}, for any probability measures $P, Q$ and measurable event $A$, $P(A) + Q(A^c) \ge 1 - \TV(P,Q) \ge \frac{1}{2}\exp(-\KL(P\|Q))$. Second, for all $u, t \ge 0$,
+\begin{equation}\label{eq:ec_elem_log}
+\log(1 + t) = u + \log\!\left(e^{-u} + t e^{-u}\right) \le u + \log(1 + t e^{-u}) \le u + t e^{-u}.
+\end{equation}
+
+\subsection{Proof of Theorem~\ref{thm:minimax}}\label{ec:proof_thm1}
+
+\proof{Proof of Theorem~\ref{thm:minimax}.}
+If $x = 0$, taking zero samples yields zero risk and both sides vanish. Assume $x > 0$.
+
+\emph{Part 1: Pattern-price lower bound.} Restrict to clean vectors $\theta \in \cS$ and set $z \coloneqq \Delta^2 \sup_{s \in \cS} \E_s[N]$, so worst-case risk is at least $z$. Decode any terminal output $a$ to a nearest prototype $\hat s(a) \in \cS$ (breaking ties deterministically). Whenever $\hat s(a) \ne s$, the separation~\eqref{eq:separation} and triangle inequality force $d_H(a, s) \ge \eta M/2$, so every decoding mistake incurs scaled deployment loss at least $\eta x/2$.
+
+Under a uniform prior over $S \in \cS$, let $T$ denote the full stopped transcript. Mutual information satisfies
+\[
+I(S; T) = \frac{1}{K}\sum_{s \in \cS} \KL\!\left(P_s \,\middle\|\, \frac{1}{K}\sum_{s' \in \cS} P_{s'}\right) \le \frac{1}{K^2}\sum_{s, s' \in \cS} \KL(P_s \| P_{s'}) \le \sup_{s \in \cS} D_{\mathrm{KL}} \E_s[N] = \kappa z
+\]
+by convexity of $-\log$ and~\eqref{eq:ec_stopped_kl}. Letting $p_e = \Prob(\hat s(a) \ne S)$, Fano's inequality gives $H(S \mid T) \le \log 2 + p_e \log(K-1)$, hence $p_e \ge 1 - (\kappa z + \log 2)/\log K$. For $K \ge 4$, either $z \ge \frac{\log K}{4\kappa}$ or $p_e \ge 1/4$ (giving average deployment loss at least $\eta x/8$), so worst-case risk is at least $\min\!\left\{\frac{\log K}{4\kappa}, \frac{\eta x}{8}\right\} \ge c_1(\eta)\min\{x, \log K\}$.
+
+For every $K \ge 2$, choose any two distinct prototypes $s, s' \in \cS$. Decoding between $\{s, s'\}$ via Bretagnolle--Huber gives $\frac{1}{2}[P_s(\hat s \ne s) + P_{s'}(\hat s \ne s')] \ge \frac{1}{4}\exp(-\kappa z)$, so worst-case risk $R$ satisfies $R \ge \max\{z, (\eta x/8)e^{-\kappa z}\}$. Setting $u = \kappa z$ and $t = x$ in~\eqref{eq:ec_elem_log} gives $\log(1+x) \le \kappa z + x e^{-\kappa z} \le (\kappa + 8/\eta) R$. When $K \in \{2,3\}$, $\log K \le (\log 3/\log 2)\log(1+x)$ for $x \ge 1$ and $\log(1+x) \ge x/2$ for $x \le 1$, so $R = \Omega_\eta(\min\{x, \log K + \log(1+x)\})$. When $K \ge 4$, $\min\{x, \log K + \log(1+x)\} \le \min\{x, \log K\} + \log(1+x)$, and taking the maximum of the two lower bounds proves necessity of the pattern price.
+
+\emph{Part 2: Exception-price lower bound.} For $r = 0$, $M\log(1+y) = 0$. Assume $r \ge 1$ and reveal one fixed prototype $s \in \cS$ to the policy for free. Partition $rm$ coordinates into $r$ disjoint groups of size $m = \lfloor M/r \rfloor \ge M/(2r)$, leaving any remainder fixed at $s$. Independently across groups $g \in \{1,\dots,r\}$, set all coordinates in group $g$ to $s$ with probability $1/2$, or flip one uniformly chosen coordinate $i \in g$ with probability $1/2$; every realization lies in $\Theta_r(\cS)$. Conditioning on all groups other than $g$, let $P_0$ denote the clean-group law and $P_i$ the flip-$i$ law, and let $e_i = \{a_i \ne s_i\}$. Writing $N_g = \sum_{i \in g} N_i$, the conditional expected mistakes inside group $g$ satisfy
+\[
+\frac{1}{2}\sum_{i \in g} P_0(e_i) + \frac{1}{2m}\sum_{i \in g} P_i(e_i^c) \ge \frac{1}{2m}\sum_{i \in g} \big[P_0(e_i) + P_i(e_i^c)\big] \ge \frac{1}{4m}\sum_{i \in g} e^{-D_{\mathrm{KL}}\E_0[N_i]} \ge \frac{1}{4}\exp\!\left(-\frac{D_{\mathrm{KL}}\E_0[N_g]}{m}\right)
+\]
+by Bretagnolle--Huber and Jensen's inequality. Averaging over the other groups and over the $r$ groups via a second Jensen step—noting that $\sum_{g=1}^r \E[N_g \mid g\text{ clean}] = 2\sum_{g=1}^r \E[N_g \Ind\{g\text{ clean}\}] \le 2\E[N]$ under the joint prior—yields prior expected mistakes at least $(r/4)\exp(-2D_{\mathrm{KL}}\E[N]/(rm)) \ge (r/4)\exp(-4D_{\mathrm{KL}}\E[N]/M)$. Writing $z = \Delta^2\E[N]$ (prior mean) and $u = 4\kappa z / M$, the Bayes risk lower-bounds worst-case risk and satisfies
+\[
+z + \frac{xr}{4M}e^{-4\kappa z/M} = \frac{M}{4\kappa}\big(u + \kappa y e^{-u}\big) \ge \frac{M}{4\kappa}\log(1 + \kappa y) \ge \frac{M}{4\kappa}\log(1 + y)
+\]
+by~\eqref{eq:ec_elem_log} (since $\kappa \ge 2 > 1$). Since the worst-case risk of any single policy dominates the maximum of the clean-library and revealed-prototype bounds (and hence half their sum), the lower bound is proved.
+
+\emph{Part 3: Constructive upper bound.} If $x \le 1$, deploy any fixed $s \in \cS$ without sampling for risk at most $x$. Otherwise run Stage~1 with $n$ independent uniform context draws $j_t \in \{1,\dots,M\}$ and select $\hat s \in \arg\max_{s \in \cS} \sum_{t=1}^n s_{j_t} Y_t$. For any rival $s' \ne s(\theta)$, the half-score increment $W_t = \frac{1}{2}(s(\theta)_{j_t} - s'_{j_t}) Y_t \in [-1,1]$ satisfies $\E[W_t \mid \cF_{t-1}] \ge \frac{\Delta}{M}(d_H(s(\theta),s') - 2r) \ge \frac{\eta\Delta}{2}$ because $r < \eta M/4$. By conditional Hoeffding concentration (integrating the tilted log-MGF variance bound $(b-a)^2/4$ twice on $[-1,1]$), $\Prob(\sum_{t=1}^n W_t \le 0) \le \exp(-n\eta^2\Delta^2/8)$. Taking $n = \lceil 8\log((K-1)(1+x))/(\eta^2\Delta^2)\rceil$ yields $\Prob(\hat s \ne s(\theta)) \le 1/(1+x)$ by a union bound. (For $K=2$ opposite prototypes, the aligned score has conditional mean at least $\Delta(1-2r/M)$, tightening $n$ to $\lceil 2\log(1+x)/[\Delta^2(1-2r/M)^2]\rceil$.)
+
+If $y \le 1$, deploy $\hat s$ directly: on fit success, terminal loss is at most $xr/M = My \le 2M\log(1+y)$; unconditional fit-failure terminal loss contributes at most $x/(1+x) \le \log(1+x)$.
+
+If $y > 1$ (so $r \ge 1$ and $x > M^2/r$), set $a_0 = M/(2x)$ and $b_0 = 1/(2y)$, noting $0 < a_0 \le b_0 < 1/2$, and run the fresh Stage~2 linear betting products $E_j^-(t) = \prod_{i=1}^t (1 - \Delta \hat s_j Y_{j,i})$ and $E_j^+(t) = \prod_{i=1}^t (1 + \Delta \hat s_j Y_{j,i})$ at every coordinate $j$, switching on $E_j^-(t) \ge 1/a_0$ and retaining on $E_j^+(t) \ge 1/b_0$. Since $E_j^-(t) E_j^+(t) = \prod_{i=1}^t (1 - \Delta^2 Y_{j,i}^2) \le 1$, simultaneous crossing cannot occur. Under a correct fitted sign, $\E[1 - \Delta \hat s_j Y_{j,i} \mid \cF_{i-1}] = 1 - \Delta^2 < 1$, so $E_j^-$ is a nonnegative supermartingale and Ville's inequality bounds the conditional false-change probability by $a_0$; symmetrically, under an exception, the conditional miss probability is at most $b_0$. For the favorable orientation $U_i = \theta_j Y_{j,i} \in [-1,1]$ with $\E[U_i \mid \cF_{i-1}] = \Delta$, concavity of $\log(1+\Delta u)$ on $[-1,1]$ yields
+\[
+\log(1 + \Delta U_i) \ge \frac{1+U_i}{2}\log(1+\Delta) + \frac{1-U_i}{2}\log(1-\Delta),
+\]
+whose conditional expectation is $g(\Delta) = \frac{1+\Delta}{2}\log(1+\Delta) + \frac{1-\Delta}{2}\log(1-\Delta) \ge \Delta^2/2$ since $g(0)=g'(0)=0$ and $g''(u) = (1-u^2)^{-1} \ge 1$. Up to the truncated exit $\tau_j \wedge k$, the log-overshoot is at most $\log(1+\Delta)$, giving $\frac{\Delta^2}{2}\E[\tau_j \wedge k \mid \hat s] \le \log(1/q) + \log(1+\Delta)$ where $q \in \{b_0, a_0\}$ is the favorable threshold. Monotone convergence as $k \uparrow \infty$ yields $\E[\tau_j \mid \hat s] < \infty$ and scaled inspection costs at most $B = 2[\log(1/b_0) + \log(1+\Delta)]$ on correct entries and $A = 2[\log(1/a_0) + \log(1+\Delta)] = B + 2\log(M/r)$ on mismatched entries.
+
+Combining fit success and failure gives total scaled risk at most
+\[
+\Delta^2 n + M B + r A + \frac{M A + x}{1+x} + \frac{x}{M}(M a_0 + r b_0).
+\]
+Since $r\log(M/r) \le M/e$, $M/(1+x) \le r$ for $y > 1$, $(x/M)(M a_0 + r b_0) \le M$, and $B \le 2\log(3y) = O(\log(1+y))$, the entire inspection and terminal loss is $O(M\log(1+y))$. Taking the cheaper of this policy and zero sampling before Stage~1—using $\min\{x, C(P+E)\} \le C(\min\{x,P\} + E)$ for $C \ge 1$—completes the upper bound. Finally, enforcing conditional false-change FWER $\le \alpha_F$ replaces $a_0$ by $\min\{M/(2x), \alpha_F/M\}$, increasing $A$ by at most $2\log(M/\alpha_F)$ and total cost by at most $2(r + M/(1+x))\log(M/\alpha_F)$, which is absorbed into $O(M\log(1+y))$ whenever $r\log(M/\alpha_F) = O(M)$.
+\Halmos
+\endproof
+
+\emph{Remark on sharper separation dependence and high-exposure constants.} Equation~\eqref{eq:fit_count} treats the half-score difference $W_t \in [-1,1]$ as nonvanishing on every draw, even though $W_t = 0$ outside the disagreement set of fraction $p \ge \eta$. Conditioning on a disagreement (conditional mean at least $m \coloneqq \Delta(1 - 2r/(\eta M))$) and applying the exponential chord bound with $\lambda = \operatorname{atanh}(m)$ gives $\E[e^{-\lambda W_t} \mid \cF_{t-1}] \le 1 - p + p\sqrt{1 - m^2} \le 1 - \eta(1 - \sqrt{1 - m^2})$, improving the sufficient fitting count from $\eta^{-2}$ to $\eta^{-1}$:
+\[
+n = \left\lceil \frac{\log\big((K-1)(1+x)\big)}{-\log\big(1 - \eta(1 - \sqrt{1 - m^2})\big)} \right\rceil.
+\]
+On Panel~B's $M=64, K=16, \eta=1/4, r=1, \Delta=0.20, y=1$ Walsh cell, this cuts $35{,}284$ fitting blocks to $2{,}853$ ($114.12$ scaled units, fit-only upper bound $179.12 < \Vloc = 182.58$). Independently, comparing adjacent Hamming shells of size $k-1$ and $k = \lceil r/\log y \rceil$ via a hidden coordinate suggests that along fixed-$\eta$ high-exposure sequences ($M, y \to \infty$), the leading minimax constant may sharpen to $R_r^* \sim (M/\kappa)\log y$; establishing exact high-exposure constants across general libraries remains an open refinement.
+
+\subsection{Proof of Theorem~\ref{thm:adaptation} and Corollary~\ref{cor:adaptation_sharp}}\label{ec:proof_thm2}
+
+\proof{Proof of Theorem~\ref{thm:adaptation} and Corollary~\ref{cor:adaptation_sharp}.}
+Fix any clean prototype $s \in \cS$ and let $s^{(j)}$ flip only coordinate $j$. Under the binary submodel, Bretagnolle--Huber applied to the event $\{a_j \ne s_j\}$ gives $P_s(a_j \ne s_j) + P_{s^{(j)}}(a_j = s_j) \ge \frac{1}{2}\exp(-D_{\mathrm{KL}} \E_s[N_j])$. Averaging over $j=1,\dots,M$ and applying Jensen's inequality gives
+\[
+\frac{1}{M}\sum_{j=1}^M P_s(a_j \ne s_j) + \frac{1}{M}\sum_{j=1}^M P_{s^{(j)}}(a_j = s_j) \ge \frac{1}{2}\exp\!\left(-\frac{D_{\mathrm{KL}}\E_s[N]}{M}\right) \ge \frac{1}{2}\exp\!\left(-\frac{\kappa R_0}{M}\right).
+\]
+Since clean terminal deployment loss is $\frac{x}{M}\sum_j P_s(a_j \ne s_j) \le R_0$, multiplying the preceding display by $x/M$ and taking the positive part yields $R_1 \ge \frac{1}{M}\big[\frac{x}{2}\exp(-\kappa R_0/M) - R_0\big]_+$, which holds trivially at $x = 0$ (where the right-hand side vanishes while $R_1 \ge 0$). For compulsory exact-vector correctness at level $1-\delta$ under the binary observation submodel (and hence in the supremum over admissible bounded laws), data processing on the event $\{a_j = s_j\}$ yields $D_{\mathrm{KL}}\E_s[N_j] \ge \kl(1-\delta,\delta)$ for every $j$, and summing over $j$ gives $\E_s[N] \ge M\,\kl(1-\delta,\delta)/D_{\mathrm{KL}}$.
+
+For Corollary~\ref{cor:adaptation_sharp}, draw $J \sim \mathrm{Unif}\{1,\dots,M\}$ hidden from the policy and let $P, Q$ denote the joint laws of $(J, T)$ under $s$ and $s^{(J)}$, respectively. Conditioning on $J$ and applying~\eqref{eq:ec_stopped_kl} gives $\KL(P\|Q) = \frac{D_{\mathrm{KL}}}{M}\sum_{j=1}^M \E_s[N_j] \le \kappa R_0/M$. Let $p = P(a_J \ne s_J) \le R_0/x = z \le 1/2$ and $q = Q(a_J = s_J)$. Applying the data-processing inequality to the indicator $\Ind\{a_J \ne s_J\}$ gives
+\[
+\frac{\kappa R_0}{M} \ge \kl(p, 1-q) = -h_2(p) - p\log(1-q) - (1-p)\log q \ge -h_2(p) - (1-p)\log q.
+\]
+Because $h_2$ increases on $[0, 1/2]$ and $1 - p \ge 1 - z > 0$, rearranging yields $\log q \ge -(\kappa R_0/M + h_2(z))/(1-z)$, and since $R_1 \ge \frac{x}{M} q$, inequality~\eqref{eq:cor21_lb} follows.
+\Halmos
+\endproof
+
+\subsection{Proof of Proposition~\ref{prop:local_minimax}}\label{ec:proof_prop1}
+
+\proof{Proof of Proposition~\ref{prop:local_minimax}.}
+\emph{Lower bound.} Under the binary submodel, place an independent uniform prior over $\theta \in \{-1,+1\}^M$. Let $S_j = \sum_{t: j_t=j} Y_t$ at termination and $H_j = |S_j| \in \Z_{\ge 0}$. Because the adaptive policy's kernels cancel in the likelihood ratio, the posterior factors across coordinates with posterior odds $e^{\ell S_j}$ for $\theta_j = +1$. Conditional on the transcript, the Bayes-optimal error at coordinate $j$ is $(1 + e^{\ell H_j})^{-1}$ and $\E[\theta_j \mid T] = \tanh(\ell S_j/2)$. By optional stopping on predictable sampling indicators,
+\[
+\Delta \E[N_j] = \E[\theta_j S_j] = \E\big[H_j \tanh(\ell H_j/2)\big].
+\]
+Summing over $j=1,\dots,M$ shows that for any terminal action rule, the Bayes risk is at least $\E\big[\sum_{j=1}^M \big(\Delta H_j \tanh(\ell H_j/2) + \frac{x/M}{1+e^{\ell H_j}}\big)\big] \ge \Vloc$ (with equality under posterior-optimal actions), proving the lower bound on the full sign cube. On any restricted class admitting a prior with fair marginal signs at every coordinate, apply the identical calculation separately to each coordinate's local transcript under a genuinely coordinatewise policy; linearity of expectation adds the per-coordinate Bayes risks without requiring independence across coordinates.
+
+\emph{Attainment.} For any bounded observation $Y \in [-1,1]$ satisfying~\eqref{eq:scalar_obs}, privately draw $Z \in \{-1,+1\}$ with $\Prob(Z=1 \mid Y) = (1+Y)/2$. Iterated expectation gives $\Prob(Z=1 \mid \cF_{t-1}, j_t=j) = (1+\Delta\theta_j)/2$. For $h^* = 0$, return independent fair signs without sampling; for $h^* \ge 1$, run each coordinate's signed random walk on $Z$ until $|S_j| = h^*$ and output $\operatorname{sign}(S_j)$. Truncating at $k$ gives $\Delta\E[N_j \wedge k] \le h^*$, ensuring finite expectation, exact exit height $H_j = h^*$, and constant risk equal to $\Vloc$ at every $\theta \in \{-1,+1\}^M$.
+\Halmos
+\endproof
+
+\subsection{Proof of Theorem~\ref{thm:tilt} and Shortened-Fit Corollary}\label{ec:proof_thm3}
+
+\proof{Proof of Theorem~\ref{thm:tilt}.}
+For $y \le 1$, Stage~1 fitting followed by direct deployment (without Stage~2 inspection) incurs worst-case scaled risk at most $\Delta^2 n + xr/M + x/(1+x)$ by the Stage~1 Hoeffding fit-error bound of Theorem~\ref{thm:minimax}, and comparing against zero sampling before Stage~1 gives $\min\{x, \Delta^2 n + xr/M + x/(1+x)\}$. Now assume $y > 1$, so $a = \min\{r/x, \alpha_F/M\} \le 1/(2y) = b$ because $2r^2/M^2 < 1$. If $U_{\mathrm{tilt}} \ge x$, the policy selects zero sampling before Stage~1, incurring worst-case scaled risk at most $x$ (while taking no observations and retaining any initial mismatch without overriding). Assume henceforth that $U_{\mathrm{tilt}} < x$, so Stage~1 and Stage~2 execute. The two exponential products $\exp(-\ell \sum_{i=1}^t U_{j,i})$ and $\exp(\ell \sum_{i=1}^t U_{j,i})$ multiply to $1$, excluding simultaneous crossings.
+
+For validity under bounded nonbinary observations, convexity of $u \mapsto e^{\ell u}$ on $[-1,1]$ bounds $e^{\ell u} \le \cosh\ell + u\sinh\ell$. Under the opposite-sign null $\E[U_{j,i} \mid \cF_{i-1}] \le -\Delta$,
+\[
+\E[e^{\ell U_{j,i}} \mid \cF_{i-1}] \le \cosh\ell - \Delta\sinh\ell = \frac{1}{2}\left[(1-\Delta)e^\ell + (1+\Delta)e^{-\ell}\right] = 1,
+\]
+since $e^\ell = (1+\Delta)/(1-\Delta)$. Applying the same bound to $-U_{j,i}$ under the reverse null proves that both stopping processes are nonnegative supermartingales under their respective nulls. Ville's inequality bounds the conditional false-change probability per correct coordinate by $a$ (hence portfolio conditional FWER by $M a \le \alpha_F$) and the conditional miss probability per exception by $b$.
+
+In the favorable direction, the log-process has conditional drift $\ell\Delta = \kappa\Delta^2$ and maximal step overshoot $\ell$. Optional stopping on $\tau_j \wedge k$ gives $\kappa\Delta^2 \E[\tau_j \wedge k \mid \hat s] \le \log(1/q) + \ell$ for the favorable threshold $q \in \{b, a\}$, even if the wrong barrier exits first. Monotone convergence proves finite expected stopping and scaled costs at most $B_{\exp} = (\log(1/b)+\ell)/\kappa$ (correct entry) and $A_{\exp} = (\log(1/a)+\ell)/\kappa$ (wrong entry). Weighting fit success and failure (probability $\le 1/(1+x)$) yields~\eqref{eq:utilt}, and combining the $U_{\mathrm{tilt}} < x$ and $U_{\mathrm{tilt}} \ge x$ branches proves the unconditional bound $\min\{x, U_{\mathrm{tilt}}\}$.
+\Halmos
+\endproof
+
+\emph{Shortened-fit existence corollary at $M=16$.} At $M=16$, $x=4{,}096$, $r=1$, and $\Delta = 0.20$ with two opposite prototypes, apply Proposition~\ref{prop:local_minimax}'s private binary randomization to every bounded observation in \emph{both} Stage~1 and Stage~2 (reproducing the exact binary conditional law across all admissible bounded laws), shorten Stage~1 fitting from $n=544$ to $n=272$ blocks, and retain the Stage~2 integer exit barriers $(u,l)=(9,21)$. Under the worst tie orientation (true prototype second), for $k \in \{0,1\}$ actual flips, the exact fit error is $q_k = \Prob(\mathrm{Bin}(272, 3/5 - k/80) \le 136)$, yielding expected post-fit mismatches $m_k = k + (16 - 2k)q_k$. Evaluating the exact binary Wald exit error $e = (t^l - t^{u+l})/(1 - t^{u+l})$ and expected length $\E[T] = (u(1-e) - l e)/\Delta$ with $t = (1-\Delta)/(1+\Delta) = 2/3$ gives worst-orientation scaled risks $40.536066$ (clean) and $49.584535$ (one flip)—both strictly below $\Vloc = 57.113820$, while keeping conditional false-change FWER at most $16(2/3)^{21} \le 0.003208 < 0.05$.
+
+\emph{Exact post-evaluation pooled-grid sensitivity.} For the fixed registered pooled candidate using full fit $n$, local reuse, and override/retain multipliers $(2, 1/2)$ on the binary anchors ($x=M^3, r=1, \Delta=0.20$, equally likely opposite prototypes), fix $k \in \{0,1\}$ actual flips and tag a coordinate with exception indicator $z \in \{0,1\}$ in a stratum of positive size. Among $n$ uniform fit draws, the coordinate's visit count $V \sim \mathrm{Bin}(n, 1/M)$, its truth-aligned votes $A \mid V \sim \mathrm{Bin}(V, 3/5)$, and the remaining prototype votes $B \mid V \sim \mathrm{Bin}(n-V, 3/5 - (k-z)/(5(M-1)))$ are conditionally independent given $V$. The true prototype wins strictly when $B + (1-z)A + z(V-A) > n/2$, with ties awarded to the first library row (putting half the tie mass on each orientation when averaging over equally likely orientations); the fitted coordinate sign is correct on a prototype win when $z=0$ and on a loss when $z=1$. Let $(u_{\mathrm{ret}}, l_{\mathrm{ov}})$ be the least positive integers satisfying $\ell h \ge \max\{1/4, c\log(1+x/M)\}$ for $c = 1/2$ and $c = 2$, respectively; in truth orientation, set $(u, l) = (u_{\mathrm{ret}}, l_{\mathrm{ov}})$ on a correct fitted entry and reverse to $(u, l) = (l_{\mathrm{ov}}, u_{\mathrm{ret}})$ on a fitted mismatch. Clipping the reused initial walk score $S = 2A - V$ to $s \in [-l, u]$ (so an initial crossing costs zero additional visits) yields exact conditional exit probability $e(s) = ((2/3)^{s+l} - (2/3)^{u+l})/(1 - (2/3)^{u+l})$ and expected remaining visits $\E[T \mid s, u, l] = (u - (u+l)e(s) - s)/\Delta$. Averaging $\Delta^2\E[T \mid s,u,l] + (x/M)e(s)$ over the finite joint law of $(V, A, B)$ and orientation, weighting $z=0$ by $M-k$ and $z=1$ by $k$, and adding the one-time fitting charge $\Delta^2 n$ once produces the exact binary risks reported in the rightmost columns of Table~\ref{tab:theory_benchmarks}. Substituting the development-selected override multiplier $c = 1$ (barriers $(11, 21)$ at $M=64$ and $(12, 24)$ at $M=128$) gives exact equal-weight binary risks of $216.924$ ($192.719$ clean, $241.128$ one-flip) at $M=64$ and $494.588$ ($430.764$ clean, $558.412$ one-flip) at $M=128$.
+
+\emph{Conditional-on-$\sigma(\hat s)$ versus transcript-conditional FWER under binary pooled reuse.} On these binary anchors, fix the fitting schedule, other coordinates' fitting votes, and fixed deterministic (e.g., first-row priority, as in the frozen implementation) or independent tie-breaking. For any candidate rule $s$ correct at coordinate $j$, the event $\{\hat s = s\}$ is increasing in coordinate $j$'s truth-aligned fitting sum $S_j$, whereas the probability of falsely overriding $s_j$ from the clipped score $s \in [-l_{\mathrm{ov}}, u_{\mathrm{ret}}]$ is decreasing in $S_j$. Opposite monotonicity implies nonpositive covariance, so averaging over the conditioning variables and applying Ville's inequality from block~$1$ gives $\Prob(\text{any false change} \mid \hat s = s) \le M e^{-\ell l_{\mathrm{ov}}} \le M/(1+M^2)^2 < 0.05$ for the fixed multiplier-$2$ candidate across all four anchors (and extends to bounded observations via private binary rounding). However, this argument yields neither Theorem~\ref{thm:tilt}'s guarantee \emph{conditional on the complete fitting transcript} $\cF_{\mathrm{fit}}$ (an already crossed reused score forces a false override with conditional probability $1$) nor Theorem~\ref{thm:tilt}'s conditional miss-probability bound.
+
+\subsection{Proof of Proposition~\ref{prop:nontermination}}\label{ec:proof_prop2}
+
+\proof{Proof of Proposition~\ref{prop:nontermination}.}
+For fresh i.i.d.\ signs $U_i \in \{-1,+1\}$ with mean $\mu \in (-1,1)$, the log-increments of $E_t^\pm = \prod_{i=1}^t (1 \pm \Delta U_i)$ have exact means
+\[
+g_\pm = \frac{1+\mu}{2}\log(1\pm\Delta) + \frac{1-\mu}{2}\log(1\mp\Delta) = \frac{1}{2}\big[\log(1-\Delta^2) \pm \mu\ell\big].
+\]
+Thus both $g_+$ and $g_-$ are strictly negative if and only if $|\mu| < -\log(1-\Delta^2)/\ell = \Delta_{\mathrm{crit}}(\Delta)$. In this regime, the strong law of large numbers drives both unstopped products to zero almost surely, so $S = \sup_{t \ge 0} \max(E_t^+, E_t^-) < \infty$ almost surely. Because both barriers exceed $1+\Delta$, starting with $m$ alternating pairs $(+1,-1)$ occurs with strictly positive probability, crosses neither barrier, and scales both products down to $(1-\Delta^2)^m$. Choosing $m$ large enough that $\Prob(S < (1-\Delta^2)^{-m}) > 0$ shows that the intersection event where neither barrier is ever hit has strictly positive probability, yielding infinite expected sample size and risk.
+
+Whenever $|\mu| > \Delta_{\mathrm{crit}}(\Delta)$, the favorable log-drift $g = \max(g_+, g_-) > 0$ and bounded step $\log(1+\Delta)$ give $g\E[\tau \wedge k] \le \log(1/q) + \log(1+\Delta)$ and hence $\E[\tau] < \infty$ by monotone convergence. At the boundary $|\mu| = \Delta_{\mathrm{crit}}(\Delta)$, one nondegenerate log-walk has mean zero and oscillates unboundedly, giving almost sure exit ($\tau < \infty$ a.s.); however, conditioning on $m$ initial alternating pairs $(+1,-1)$ raises both remaining log-thresholds linearly in $m$. Because the opposing negative-drift log-walk admits an exponential moment $\rho < 1$, its exit contribution decays as $O(e^{-cm}\sum_t t\rho^t)$ while the zero-drift exit contributes $\Omega(m)$ with probability approaching $1$, which would contradict optional stopping if $\E[\tau] < \infty$; hence $\E[\tau] = \infty$. Finally, for exponential tilting under any bounded law with conditional drift $\E[\theta_j Y_i \mid \cF_{i-1}] \ge \Delta_j > 0$, the truth-oriented log-increment $\ell\theta_j Y_i$ has conditional mean at least $\ell\Delta_j > 0$ and upper bound $\ell$, yielding almost sure termination and finite expected stopping time—yet without guaranteeing the nominal error level whenever $\Delta_j < \Delta$ (allowing severe error inflation on weak coordinates).
+\Halmos
+\endproof

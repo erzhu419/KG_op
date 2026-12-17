@@ -1,0 +1,72 @@
+\section{Complete Proofs for Section~\ref{sec:unknown_gaps}}\label{ec:inv_proofs}
+
+This section provides complete proofs of Lemmas~\ref{lem:centered}, \ref{lem:tight_bounds}, and~\ref{lem:power_ceiling}, Corollaries~\ref{cor:sharpness} and~\ref{cor:econ_necessity}, and Theorem~\ref{thm:residual_refit}.
+
+\subsection{Proof of Lemma~\ref{lem:centered}}\label{ec:proof_lem1}
+
+\proof{Proof of Lemma~\ref{lem:centered}.}
+Under lost sales with zero terminal credit, total measured-window operating cost under arm $a \in \{k, c\}$ is $C_a(\omega) = K_a(\omega) + \sum_{t,i} p_i(D_{it}(\omega) - F_{it}^a(\omega))$, where $K_a(\omega) \ge 0$ aggregates holding, spoilage, regular shipment, and emergency expediting charges. Subtracting $B_0(\omega) = \sum_{t,i} p_i D_{it}(\omega)$ yields the pathwise identity $C'_a(\omega) = K_a(\omega) - \sum_{t,i} p_i F_{it}^a(\omega)$. Under common exogenous demand paths, $B_0(\omega)$ cancels identically in $D = C_k - C_c = C'_k - C'_c$, and linearity of expectation yields $\E[C'_a + b_0] = \E[C_a]$ with $b_0 = H_{\mathrm{meas}}\sum_i p_i \lambda_i$.
+
+Over the $w$ warm-up and $H_{\mathrm{meas}}$ measured periods, disruptions only reduce normal supplier capacity $c_N$, so the cumulative number of physical units ever available in the network is bounded above by $S = I_0 + (w + H_{\mathrm{meas}})(c_N + \sum_i \bar e_i)$. Every physical unit can be sold at most once, capping the fulfilled-sales credit $\sum_{t,i} p_i F_{it}^a$ at $p_{\max} S$ and proving $C'_a \ge -p_{\max} S$ since $K_a \ge 0$. Under FEFO issuance and age tracking across transit, each physical unit with shelf life $L$ can incur at most $L$ holding charges ($0.35$ per period), at most one expiry charge ($2.65$), at most one regular transport charge ($0.25$), and at most one emergency delivery charge ($7.0$). Summing these conservative unit maxima gives $K_a \le (0.35 L + 2.65 + 0.25 + 7) S$, proving~\eqref{eq:lem_centered_env}. Finally, expanding $\E[Z_s] = \E[-sD - \gamma(C'_k + b_0)] = -s\E[D] - \gamma\E[C_k]$ establishes part~3.
+\Halmos
+\endproof
+
+\subsection{Proof of Lemma~\ref{lem:tight_bounds}}\label{ec:proof_lem2}
+
+\proof{Proof of Lemma~\ref{lem:tight_bounds}.}
+Fix an arm $a$ and note that emergency deliveries occur only during supplier disruption, when regular supply is capped at $c_D = \lfloor 0.35 c_N \rfloor$. Therefore at most $m_a = \max(c_N, c_D + E_a)$ external units enter the network at any period close. Because $w \ge L$, initial pipelines are empty, and all lots age by one period per day (including in transit, retaining age on transfer), every initial unit has either been sold or expired by the opening of the first measured period $w + 1$. Every measured opening therefore holds at most $L m_a$ total units across DC, transit, and store stock, capping total holding charges over $H_{\mathrm{meas}}$ measured periods at $0.35 H_{\mathrm{meas}} L m_a$. Only units present at the first measured opening (at most $L m_a$) or entering during the first $H_{\mathrm{meas}} - 1$ measured closes can be sold or expire before the horizon ends, bounding total measured sales and total spoilage each by $A_a = (L + H_{\mathrm{meas}} - 1) m_a$. All $H_{\mathrm{meas}}$ measured closes can incur outbound transport charges on at most $c_{\mathrm{out}}$ units and rush charges on at most $E_a$ units, giving $K_a \le U_a$ and sales credit at most $p_{\max} A_a$.
+
+For the store-capacity sales bound, write $I_{it}$ and $P_{it}$ for store $i$'s post-aging on-hand stock and regular in-transit pipeline at period $t$'s review. Under the operating law (Electronic Companion~\ref{ec:study2_law}), regular retail replenishment orders $q_{it} = [T_i - I_{it} - P_{it}]_+$ (so incoming regular shipments reduce new orders and the regular pipeline never exceeds $T_i$), and emergency rush during disruption dispatches exactly $e_{it} = \min\{\bar e_i, [\theta_i^{\mathrm{em}} - I_{it}]_+\}$ age-$0$ units at period close (bringing on-hand stock to at most $\max(I_{it}, \theta_i^{\mathrm{em}})$). Without a rush, post-order inventory position cannot exceed $\max(I_{it} + P_{it}, T_i)$; with a rush, on-hand rises at most to $\theta_i^{\mathrm{em}}$ while the regular pipeline stays at most $T_i$. Because both arms initialize at fresh incumbent stock satisfying $I_{i,0} + P_{i,0} = T_i^{\mathrm{inc}} \le T_i^{(a)} \le T_i^{(a)} + \theta_i^{\mathrm{em}}$ (and any higher initial stock would age out during warm-up $w \ge L$), induction gives opening position at most $T_i^{(a)} + \theta_i^{\mathrm{em}}$ on every measured day. Consider any pair of consecutive measured periods $(2q-1, 2q)$ ($q = 1, \dots, H_{\mathrm{meas}}/2$). Because every regular retail transit lead spans at least one full intervening demand period, a regular shipment dispatched at the close of period $2q-1$ cannot arrive before period $2q$'s demand; the only supply beyond the period-$(2q-1)$ opening position capable of serving demand across the two-day pair is a period-$(2q-1)$ close emergency rush of at most $e_i = \min(\theta_i^{\mathrm{em}}, \bar e_i)$ units. Total fulfilled sales at store $i$ over the two-day pair are therefore at most $T_i + \theta_i^{\mathrm{em}} + e_i$. Summing over the $H_{\mathrm{meas}}/2$ disjoint pairs gives total sales credit at most $\frac{H_{\mathrm{meas}}}{2}\sum_i p_i(T_i + \theta_i^{\mathrm{em}} + e_i)$, proving $-R_a \le C'_a \le U_a$. Signed interval arithmetic on $D = C'_k - C'_c$ and $Z_s = (-s - \gamma) C'_k + s C'_c - \gamma b_0$ yields the stated outer endpoints without assuming independence between arms.
+\Halmos
+\endproof
+
+\subsection{Proof of Lemma~\ref{lem:power_ceiling} and Corollaries~\ref{cor:sharpness}--\ref{cor:econ_necessity}}\label{ec:proof_lem3}
+
+\proof{Proof of Lemma~\ref{lem:power_ceiling}.}
+Given any alternative $P$ supported on $[-B, U]$ with mean $g > 0$, define the mixture $Q \coloneqq \frac{B}{B+g} P + \frac{g}{B+g} \delta_{-B}$. Clearly $Q$ is supported on $[-B, U]$ and satisfies $\E_Q[Z] = \frac{Bg - gB}{B+g} = 0$, so $Q$ belongs to the admissible nonpositive-mean null class. Under $Q^{\otimes n}$, the event that all first $n$ i.i.d.\ draws originate from the $P$-component has probability $(B/(B+g))^n = (1 + g/B)^{-n}$, and conditional on this event the joint law of $(Z_1, \dots, Z_n)$ is exactly $P^{\otimes n}$. Hence
+\[
+\alpha \ge Q(\tau \le n) \ge \left(1 + \frac{g}{B}\right)^{-n} P(\tau \le n).
+\]
+Rearranging and capping at $1$ proves~\eqref{eq:power_ceiling}.
+\Halmos
+\endproof
+
+\proof{Proof of Corollary~\ref{cor:sharpness}.}
+Lemma~\ref{lem:power_ceiling} proves the upper bound. For attainability at fixed $(g, n, \alpha)$ with $0 < g \le U$, observe that for any admissible null $Q$ on $[-B, U]$ with $\E_Q[Z] \le 0$,
+\[
+0 \ge \E_Q[Z] \ge g\,Q(Z \ge g) - B\big[1 - Q(Z \ge g)\big] = (B + g)\,Q(Z \ge g) - B,
+\]
+so $Q(Z \ge g) \le B/(B+g) = (1 + g/B)^{-1}$. Consider the randomized test that waits until time $n$ and rejects if and only if $Z_1 \ge g, \dots, Z_n \ge g$ and an independent $\mathrm{Bernoulli}(\rho)$ draw equals $1$, where $\rho = \min\{1, \alpha(1+g/B)^n\}$. Under every admissible i.i.d.\ null $Q$, rejection probability is $\rho\,Q(Z \ge g)^n \le \rho(1+g/B)^{-n} \le \alpha$. Under the point-mass alternative $P = \delta_g$ (which is supported on $[-B, U]$ with mean $g$), $P(Z_1 \ge g, \dots, Z_n \ge g) = 1$, attaining exact rejection probability $\rho$.
+\Halmos
+\endproof
+
+\proof{Proof of Corollary~\ref{cor:econ_necessity}.}
+If $p = 0$ (with $0\cdot\log 0 \coloneqq 0$), $0 < p \le \alpha$, or $\E_P[N] = \infty$, the expected sample-size bound~\eqref{eq:cor_en} holds trivially. Assume $p > \alpha$ and $\E_P[N] < \infty$, set $c \coloneqq \log(1 + g/B) > 0$ (with $e^{-c\infty} \coloneqq 0$), and construct the same mean-zero null $Q = \frac{B}{B+g} P + \frac{g}{B+g} \delta_{-B}$ as in Lemma~\ref{lem:power_ceiling}. Because $A \cap \{\tau < \infty\} = \bigsqcup_{t=0}^\infty (A \cap \{\tau = t\})$ with $E_t \coloneqq A \cap \{\tau = t\} \in \cF_t$, for every finite integer $t \ge 0$ the event that the first $t$ draws from $Q$ all originate from the $P$-component and fall in $E_t$ has $Q$-probability $e^{-c t} P(E_t)$. Summing over finite $t \ge 0$ and using the pathwise inequality $N \ge \tau$ (which accommodates complete-batch dispatch without requiring $N$ to be a stopping time) yields
+\[
+\alpha \ge Q(A) \ge \sum_{t=0}^\infty Q(E_t) \ge \sum_{t=0}^\infty e^{-c t} P(E_t) = \E_P\!\left[\Ind_{A \cap \{\tau < \infty\}} e^{-c\tau}\right] = \E_P\!\left[\Ind_A e^{-c\tau}\right] \ge \E_P\!\left[\Ind_A e^{-c N}\right].
+\]
+Dividing by $p = P(A) > 0$ and applying Jensen's inequality to the convex map $u \mapsto e^{-c u}$ under $P(\cdot \mid A)$ gives
+\[
+\frac{\alpha}{p} \ge \E_P\!\left[e^{-c N} \,\middle|\, A\right] \ge \exp\!\big(-c\,\E_P[N \mid A]\big).
+\]
+Taking logarithms yields $\E_P[N \mid A] \ge \log(p/\alpha)/c$, and multiplying by $p$ (using $\E_P[N] \ge p\,\E_P[N \mid A]$) establishes~\eqref{eq:cor_en}. Substituting~\eqref{eq:cor_en} into $p F_H d - c_j \E_P[N] > 0$ and dividing by $p > 0$ proves~\eqref{eq:econ_necessity}.
+\Halmos
+\endproof
+
+\subsection{Proof of Theorem~\ref{thm:residual_refit}}\label{ec:proof_thm4}
+
+\proof{Proof of Theorem~\ref{thm:residual_refit}.}
+Let $C_{\mathrm{opt}} \coloneqq F_H \sum_{j=1}^M \min(\E[C_{k,j}], \E[C_{c,j}])$ denote the oracle optimal expected operating cost on the catalog. For any static rule with site-$j$ error probability $q_j = \Prob(s_j \ne \theta_j)$, expected operating cost equals $C_{\mathrm{opt}} + \sum_{j=1}^M q_j v_j$, since an incorrect action at site $j$ adds expected deployment loss $v_j = F_H |\E[D_j]|$. Subtracting $C(T)$ from $C(F)$ and adding the incremental fitting spend $C_f$ gives $C(F) - C(T) = C_f + \sum_{j=1}^M \delta_j v_j$, proving part~1.
+
+Under the matched local inspector acting on fresh post-fit streams independently across contexts and depending on the locked fallback rule solely through $s_j$, condition on whether $s_j = \theta_j$ or $s_j \ne \theta_j$:
+\begin{itemize}
+\item If $s_j = \theta_j$ (probability $1 - q_j$), site $j$ incurs expected inspection cost $c_j m_j^C$ and expected deployment excess $\alpha_j^I v_j$ (from a false switch).
+\item If $s_j \ne \theta_j$ (probability $q_j$), site $j$ incurs expected inspection cost $c_j m_j^W$ and expected deployment excess $\beta_j^I v_j$ (from failing to override).
+\end{itemize}
+Summing across $j = 1, \dots, M$ yields expected total cost $C_{\mathrm{opt}} + \sum_{j=1}^M L_j^C + \sum_{j=1}^M q_j w_j$ plus any fitting spend, where $L_j^C = v_j \alpha_j^I + c_j m_j^C$, $L_j^W = v_j \beta_j^I + c_j m_j^W$, and $w_j = L_j^W - L_j^C = v_j(\beta_j^I - \alpha_j^I) + c_j(m_j^W - m_j^C)$. Taking $C(FI) - C(TI)$ cancels the common baseline $C_{\mathrm{opt}} + \sum_j L_j^C$, yielding~\eqref{eq:residual_refit} and hence $J = (C(FI)-C(TI)) - (C(F)-C(T)) = \sum_j \delta_j (w_j - v_j) = \sum_j (-\delta_j)[v_j(1 - \beta_j^I + \alpha_j^I) - c_j(m_j^W - m_j^C)]$.
+
+For part~3, a two-site example with $v = (2,1)$, $\delta = (1,-1)$, and $w = (0,1)$ satisfies $\sum_j \delta_j v_j = 1 > 0$ (no gross operating benefit from static refitting) yet $\sum_j \delta_j w_j = -1 < 0$, so even $\sum_j \delta_j v_j \ge 0$ does not imply $C(FI) - C(TI) \ge C_f$ in general (whenever $C_f < 1$, inspected refitting strictly improves on inspected transfer). Conversely, if $\sum_j \delta_j v_j \ge 0$ and $w_j = \lambda v_j$ for a common $\lambda \ge 0$, then $\sum_j \delta_j w_j = \lambda \sum_j \delta_j v_j \ge 0$; similarly, if $\delta_j \ge 0$ and $w_j \ge 0$ coordinatewise, each summand is nonnegative, so $C(FI) - C(TI) \ge C_f$.
+
+For part~4, on a wrong fallback under level-$\alpha_j$ support-bounded certification with switching power $p_j = 1 - \beta_j^I$, Corollary~\ref{cor:econ_necessity} gives $m_j^W \ge p_j [\log(p_j/\alpha_j)]_+/\log(1 + g_j/B_{s,j})$ when $g_j > 0$, proving the stated lower bound on $L_j^W = v_j \beta_j^I + c_j m_j^W$ (and when $g_j \le 0$, level-$\alpha_j$ validity under the composite nonpositive-mean null forces $p_j \le \alpha_j$). When certification declines a wrong fallback without sampling ($p_j = 0, m_j^W = 0$), $L_j^W = v_j$ and hence $w_j = v_j - L_j^C$, which equals $v_j$ if and only if $L_j^C = 0$ (for example, under bilateral abstention $m_j^C = \alpha_j^I = 0$). Under active inspection where neither orientation switches ($\beta_j^I = 1, \alpha_j^I = 0$), both orientations still incur sampling costs and $w_j = v_j + c_j(m_j^W - m_j^C)$.
+\Halmos
+\endproof

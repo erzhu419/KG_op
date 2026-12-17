@@ -1,0 +1,68 @@
+\section{Economic Decisions with Shared Structure}\label{sec:model}
+
+We formalize a portfolio decision problem in which a decision maker manages $M \ge 2$ distinct operating contexts indexed by $j \in \{1,\dots,M\}$. Each context presents a binary choice between an incumbent operating policy ($a_j = -1$) and a candidate intervention ($a_j = +1$). Let $\theta = (\theta_1,\dots,\theta_M) \in \{-1, +1\}^M$ denote the unknown vector of economically superior actions, where $\theta_j = +1$ means the candidate intervention reduces expected operating cost relative to the incumbent at context $j$, and $\theta_j = -1$ means the incumbent is superior.
+
+\subsection{Public Rule Libraries and Sparse Exceptions}\label{sec:model_library}
+
+Before collecting any paid simulation data on the target portfolio, the decision maker has access to a finite public library $\cS = \{s^{(1)},\dots,s^{(K)}\} \subset \{-1,+1\}^M$ of $K \ge 2$ candidate shared decision rules. In operational applications, each $s^{(k)}$ arises by evaluating an interpretable covariate-based rule—such as a threshold on spoilage exposure, expediting fee ratio, or demand imbalance—on the known public attributes of the $M$ contexts. We assume the library has normalized minimum pairwise Hamming separation $\eta \in (0,1]$:
+\begin{equation}\label{eq:separation}
+d_H\!\left(s^{(k)}, s^{(k')}\right) \ge \eta M \qquad \text{for all } k \ne k',
+\end{equation}
+where $d_H(u,v) = \sum_{j=1}^M \Ind\{u_j \ne v_j\}$.
+
+The true sign vector $\theta$ is not required to match any library rule exactly. Instead, for an integer exception budget $r$ satisfying $0 \le r < \eta M / 4$, we define the $r$-exception structural class
+\begin{equation}\label{eq:exception_class}
+\Theta_r(\cS) \coloneqq \left\{\theta \in \{-1,+1\}^M : \min_{s \in \cS} d_H(\theta, s) \le r\right\}.
+\end{equation}
+Because $r < \eta M/4$, the triangle inequality guarantees that every $\theta \in \Theta_r(\cS)$ has a unique nearest prototype $s(\theta) \in \cS$; the coordinates $\{j : \theta_j \ne s_j(\theta)\}$ are its \emph{local exceptions}. When $r = 0$, the portfolio is \emph{clean} and coincides exactly with one of the $K$ public rules.
+
+\subsection{Paid Sequential Observation Model and Scaled Economic Risk}\label{sec:model_obs}
+
+We first specify the stylized scalar observation model used in Sections~\ref{sec:minimax}--\ref{sec:study1}, then contrast it with the unknown-gap discrete-event simulation model of Sections~\ref{sec:unknown_gaps}--\ref{sec:study2}.
+
+At each sequential step $t = 1, 2, \dots$, an adaptive policy chooses whether to stop or to purchase one paired observation at a single context $j_t \in \{1,\dots,M\}$ at fixed unit simulation cost $c > 0$. Conditional on the prior history $\cF_{t-1}$ and the selected context $j_t$, the simulator returns a bounded scalar contrast $Y_t \in [-1,1]$ representing the cost of action $-1$ minus the cost of action $+1$, with known gap magnitude $\Delta \in (0,1/2]$:
+\begin{equation}\label{eq:scalar_obs}
+\E[Y_t \mid \cF_{t-1}, j_t = j] = \Delta \theta_j, \qquad |Y_t| \le 1.
+\end{equation}
+No free side information is available from random seeds, computation duration, proposals, or uncharged archives. Upon stopping after $N$ total paid observations (with $\E[N] < \infty$), the policy outputs a terminal action vector $a \in \{-1,+1\}^M$ and receives no post-deployment feedback.
+
+Deployment over an equivalent finite exposure $H \ge 0$ incurs equal expected weight $H/M$ per context conditional on the terminal actions, so each incorrect coordinate ($a_j \ne \theta_j$) adds expected opportunity loss $H\Delta / M$. Total expected economic cost (sampling expenditure plus deployment opportunity loss) is therefore
+\[
+c\,\E[N] + \frac{H\Delta}{M}\,\E\big[d_H(a,\theta)\big].
+\]
+Dividing by the natural sampling scale $c/\Delta^2$ yields the dimensionless \emph{effective exposure} $x \coloneqq H\Delta^3/c$, the \emph{exception-exposure parameter} $y \coloneqq xr/M^2$, and the \emph{scaled economic risk}
+\begin{equation}\label{eq:scaled_risk}
+R(\pi; \theta, P) \coloneqq \Delta^2 \E_{\theta,P}[N] + \frac{x}{M}\,\E_{\theta,P}\big[d_H(a,\theta)\big].
+\end{equation}
+The minimax scaled risk over the $r$-exception class is $R_r^* \coloneqq \inf_\pi \sup_{\theta \in \Theta_r(\cS),\, P} R(\pi;\theta,P)$, where the supremum runs over all admissible conditional observation laws satisfying~\eqref{eq:scalar_obs}.
+
+\subsection{Information Rights and Decision Regimes}\label{sec:model_rights}
+
+A recurring source of confusion in simulation optimization is conflating an \emph{economic recommendation} with a \emph{statistical certificate}. An economic recommendation minimizes combined sampling and deployment cost and explicitly permits terminal decision mistakes when eliminating them would cost more than the resulting deployment savings. A certified exception claim, by contrast, requires formal finite-sample familywise error rate (FWER) control—ensuring that the probability of falsely overriding a correct fallback action across the inspected family is at most $\alpha_F \in (0,1)$. Post-fit FWER can be defined at three distinct information levels: \emph{unconditionally} before fitting begins, \emph{conditional on the selected rule} $\sigma(\hat s)$, or \emph{conditional on the complete fitting transcript} $\cF_{\mathrm{fit}}$ (including every fitting observation and decision). Separating these three conditioning scopes is essential when comparing fresh-data inspectors against procedures that reuse fitting observations.
+
+Table~\ref{tab:info_rights} summarizes the information rights, fixed inputs, operational targets, and error-control regimes contrasted throughout the paper. Sections~\ref{sec:minimax}--\ref{sec:study1} operate in the known-gap scalar setting (rows 1--3), where exact minimax rates and finite-sample separations are sharp. Sections~\ref{sec:unknown_gaps}--\ref{sec:study2} relax known gaps, common scales, and certified sparsity in a realistic discrete-event simulator (rows 4--6), where the economic gap between practical heuristics and support-bounded certified testing becomes the dominant phenomenon.
+
+\begin{table}[t]
+\centering
+\caption{Decision Model and Information-Rights Matrix Across Theoretical and Applied Regimes}
+\label{tab:info_rights}
+\fontsize{8.5}{10}\selectfont
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.85cm} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{2.95cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{4.05cm} @{}}
+\toprule
+Regime & Fixed Public Inputs & Paid Observation Law & Operational Target & Formal Protection Scope \\
+\midrule
+Scalar Minimax (\mbox{Sec.~\ref{sec:minimax}--\ref{sec:study1}}) & Library $\cS$, $\eta$, $r$, $\Delta$, $H$, $c$ & Single-context bounded $Y \in [-1,1]$, mean $\Delta\theta_j$ & Scaled economic risk $R(\pi;\theta,P)$ & Optional false-change FWER $\le \alpha_F$ conditional on full fitting transcript $\cF_{\mathrm{fit}}$ \\
+\addlinespace[3pt]
+Exact Local Minimax (Sec.~\ref{sec:adaptation}) & $M$, $\Delta$, $H$, $c$ (no sharing) & Coordinatewise local stream $Y \in [-1,1]$ & Worst-case risk on $\{-1,+1\}^M$ & None (exact coordinatewise minimax $\Vloc$) \\
+\addlinespace[3pt]
+Gap Misspecification (Sec.~\ref{sec:adaptation}, \ref{sec:study1}) & Nominal $\Delta$ vs.\ true $\Delta_j < \Delta$ & Bounded binary $Y$, mean $\Delta_j \theta_j$ & Termination and false-change rate & Nominal guarantees can fail (linear non-termination for $|\mu|<\Delta_{\mathrm{crit}}$; uncertified tilt) \\
+\addlinespace[3pt]
+DES Certified Inspection (\mbox{Sec.~\ref{sec:unknown_gaps}--\ref{sec:study2}}) & Rule library, covariates, $F_H$, $c_j$, Lemma~\ref{lem:tight_bounds} bounds & CRN paired DES blocks $(C'_k, C'_c)$, batch $b$ & $1\%$ materiality contrast $\E[Z_s] > 0$ & Finite-sample anytime-valid FWER $\le 0.05$ (cond.\ on fit, or uncond.\ under simultaneous reuse) \\
+\addlinespace[3pt]
+DES Practical VA (Sec.~\ref{sec:study2}) & Same + dev-tuned $v_0$ and threshold $t$ & Same CRN paired DES blocks & $1\%$ materiality contrast $\E[Z_s] > 0$ & None (regularized studentized economic heuristic) \\
+\addlinespace[3pt]
+DES Raw-Gain Benchmarks (Sec.~\ref{sec:study2}) & Covariates + dev-tuned hyperparameters & Same CRN paired DES blocks & Unhurdled raw gain $\E[D]$ or $-s\E[D]$ & Local Betting: FWER $\le 0.05$ across $m_e$ sites ($\alpha_j = 0.05/m_e$) on raw $D$; others: none \\
+\bottomrule
+\end{tabular}
+\end{table}

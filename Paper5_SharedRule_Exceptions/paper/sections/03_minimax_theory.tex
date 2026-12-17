@@ -1,0 +1,34 @@
+\section{The Minimax Price of Finding Exceptions}\label{sec:minimax}
+
+We now characterize the minimax scaled economic risk $R_r^*$ for the scalar shared-rule portfolio of Section~\ref{sec:model}. Throughout, all logarithms are natural, and $A \asymp_\eta B$ denotes that $c_1(\eta) B \le A \le c_2(\eta) B$ for strictly positive constants $c_1(\eta), c_2(\eta)$ depending only on the separation parameter $\eta$.
+
+\begin{theorem}[Finite-Exposure Minimax Risk]\label{thm:minimax}
+Let $\cS \subset \{-1,+1\}^M$ contain $K \ge 2$ shared rules satisfying pairwise Hamming separation $d_H(s,s') \ge \eta M$ for $\eta \in (0,1]$, and let $0 \le r < \eta M/4$ be an integer exception bound. Under the bounded single-context observation model~\eqref{eq:scalar_obs} with known $c > 0$, $H \ge 0$, $\Delta \in (0,1/2]$, $x = H\Delta^3/c$, and $y = xr/M^2$, the minimax scaled economic risk satisfies
+\begin{equation}\label{eq:thm1_rate}
+R_r^* \coloneqq \inf_{\pi} \sup_{\theta \in \Theta_r(\cS),\, P} \left\{\Delta^2 \E_{\theta,P}[N] + \frac{x}{M}\,\E_{\theta,P}\big[d_H(a,\theta)\big]\right\} \asymp_\eta \min\{x,\, \log K + \log(1+x)\} + M\log(1+y).
+\end{equation}
+Furthermore, if strong conditional false-change control at level $\alpha_F \in (0,1)$ is additionally required during exception inspection, the upper bound remains of the same order whenever $r\log(M/\alpha_F) = O(M)$ in the inspection regime $y > 1$.
+\end{theorem}
+
+Theorem~\ref{thm:minimax} reveals a crisp additive decomposition of the economic cost of structural sharing. The first term, $\min\{x, \log K + \log(1+x)\}$, is the \emph{pattern price}: at small effective exposure $x$, zero-sample deployment already achieves the minimax rate order $x$; once $x$ grows, learning which of the $K$ public rules governs the portfolio requires only logarithmic sampling in $K$ and $x$, independent of the portfolio dimension $M$. The second term, $M\log(1+y)$, is the \emph{exception price}, whose rate-optimal construction transitions at $y = xr/M^2 = H\Delta^3 r / (c M^2)$:
+\begin{itemize}
+\item \emph{Fit-only rate regime ($y \le 1$, including $r=0$):} Here $M\log(1+y) \asymp My = xr/M$, matching the worst-case deployment loss of leaving up to $r$ exceptions uninspected; skipping local inspection achieves the minimax order, even though finite-sample inspection can occasionally reduce constants near $y = 1$.
+\item \emph{Exception-inspection rate regime ($y > 1$):} Once exposure per exception $x/M$ exceeds $M/r$, leaving exceptions unchecked grows linearly in $y$, whereas local inspection lowers the minimax risk to $\Theta(M\log(1+y))$—paying a per-context inspection cost that scales logarithmically with $1+y$ rather than linearly with $x/M$.
+\end{itemize}
+Two scope boundaries deserve emphasis beside the theorem. First, the model excludes the offline cost of constructing or enumerating the library $\cS$ and allows terminal decision mistakes whenever eliminating them is uneconomic. Second, the threshold $y = 1$ in the constructive upper bound marks the rate transition, not an exact finite-sample indifference point between fitting alone and inspecting.
+
+\subsection{Proof Architecture}\label{sec:minimax_lb}
+
+Complete proofs appear in Electronic Companion~\ref{ec:minimax_proofs}; we outline the lower- and upper-bound mechanisms because they directly drive the finite-sample constructions below.
+
+\emph{Lower bound.} Restrict to the admissible binary submodel $Y_t \in \{-1,+1\}$ with $\Prob(Y_t = 1 \mid j_t = j) = (1 + \Delta\theta_j)/2$. Flipping a single coordinate $\theta_j$ induces symmetric Kullback--Leibler divergence $D_{\mathrm{KL}} \coloneqq \Delta\log\frac{1+\Delta}{1-\Delta} = \kappa\Delta^2$, where \mbox{$\kappa = 2\int_0^1 (1-\Delta^2 t^2)^{-1}\,dt \in [2, 2\log 3]$}. For any adaptive policy with $\E_\theta[N] < \infty$, the sequential likelihood ratio cancels policy kernels, giving $\KL(P_\theta \| P_{\theta'}) = D_{\mathrm{KL}} \sum_{j : \theta_j \ne \theta'_j} \E_\theta[N_j]$. On clean prototypes $\theta \in \cS$ (with $z \coloneqq \Delta^2 \sup_{s \in \cS} \E_s[N]$), nearest-prototype decoding forces $d_H(a,s) \ge \eta M/2$ on every error; Fano's inequality yields $\Omega_\eta(\min\{x,\log K\})$ for $K \ge 4$, while two-prototype Bretagnolle--Huber testing \citep[Lemma~2.6, p.~89]{Tsybakov2009} yields $\Omega_\eta(\log(1+x))$ for all $K \ge 2$. For the exception price ($r \ge 1$), revealing one prototype $s \in \cS$ for free and partitioning $r\lfloor M/r\rfloor$ coordinates into $r$ disjoint blocks of size $m = \lfloor M/r \rfloor \ge M/(2r)$ (each clean or carrying one uniform flip with probability $1/2$) applies Bretagnolle--Huber and Jensen twice to lower-bound Bayes risk by $z_{\mathrm{prior}} + \frac{xr}{4M}\exp(-4\kappa z_{\mathrm{prior}}/M) \ge \frac{M}{4\kappa}\log(1+y)$, where $z_{\mathrm{prior}} \coloneqq \Delta^2\E_{\mathrm{prior}}[N]$.
+
+\emph{Constructive upper bound.} A two-stage policy separates fitting from fresh inspection (taking zero samples if $x \le 1$ or the proved bound exceeds $x$). In Stage~1, draw $n$ contexts uniformly at random and pick $\hat s \in \arg\max_{s \in \cS} \sum_{t=1}^n s_{j_t} Y_t$. Conditional Hoeffding concentration guarantees $\Prob(\hat s \ne s(\theta)) \le 1/(1+x)$ for
+\begin{equation}\label{eq:fit_count}
+n = \left\lceil \frac{8 \log\big((K-1)(1+x)\big)}{\eta^2 \Delta^2} \right\rceil
+\end{equation}
+(tightened to $\lceil 2\log(1+x)/[\Delta^2(1-2r/M)^2]\rceil$ for $K=2$ opposite prototypes; Electronic Companion~\ref{ec:minimax_proofs} also derives a disagreement-conditioned exponential-chord bound improving separation dependence from $\eta^{-2}$ to $\eta^{-1}$). For $y \le 1$, deploying $\hat s$ incurs at most $xr/M = My \le 2M\log(1+y)$ on fit success and unconditional fit-failure loss at most $x/(1+x) \le \log(1+x)$. For $y > 1$, conditional on the complete Stage~1 transcript $\cF_{\mathrm{fit}}$, run fresh asymmetric linear betting products at every coordinate $j$:
+\begin{equation}\label{eq:linear_eproc}
+E_j^-(t) = \prod_{i=1}^t (1 - \Delta \hat s_j Y_{j,i}), \qquad E_j^+(t) = \prod_{i=1}^t (1 + \Delta \hat s_j Y_{j,i}),
+\end{equation}
+flipping at $E_j^-(t) \ge 1/a_0$ ($a_0 = M/(2x)$, or $\min\{M/(2x), \alpha_F/M\}$ under FWER $\le \alpha_F$) and retaining at $E_j^+(t) \ge 1/b_0$ ($b_0 = 1/(2y)$). Because $E_j^- E_j^+ \le 1$, simultaneous crossing is impossible; Ville's inequality caps false-change and miss probabilities at $a_0$ and $b_0$ (terminal loss $\le M$ on fit success), while favorable log-wealth drift $\ge \Delta^2/2$ keeps scaled inspection cost to $O(M\log(1+y))$ (preserving the order under FWER control whenever $r\log(M/\alpha_F) = O(M)$). The asymmetry between $a_0$ and $b_0$ is economically central: confirming clean sites costs only $O(\log(1+y))$ per site, reserving the stricter $O(\log(x/M))$ confirmation threshold for the rare coordinates pointing against the shared rule.

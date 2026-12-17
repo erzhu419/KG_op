@@ -1,0 +1,69 @@
+{
+  "job_id": "528b5d88aa3145c2",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622400514,
+  "thread_url": "https://chatgpt.com/c/6b245fe2-99c0-83e8-9ae8-153c5e1205ca",
+  "client_id": "prof-mxohhf20-38qtzbp1",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-paper5-blind-referee-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622400514,
+    "client_id": "prof-mxohhf20-38qtzbp1",
+    "thread_url": "https://chatgpt.com/c/6b245fe2-99c0-83e8-9ae8-153c5e1205ca",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/paper_full_textonly.txt",
+    "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/references.bib"
+  ],
+  "downloaded_attachments": [],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/audits/09_round4_track_b3_chatgpt_final.md",
+  "response_chars": 19693,
+  "response_sha256": "8db49313d7182081ee92fad2d19f41b37b1ddbf787d85c9ea524c6f6179793e5",
+  "duration_sec": 311.0,
+  "captured_at": "2026-12-18T07:16:37+0800",
+  "assistant_turns_count": 2,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 0,
+        "directCount": 0,
+        "hookedCount": 0,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    }
+  ]
+}

@@ -1355,3 +1355,41 @@ and tightened negative support magnitudes for $Z_{+1}$ are approximately
 $68{,}464.46$ and $15{,}734.81$, giving ceilings of **0.32%** and
 **3.59%**. These plug-in calculations concern a planning signal only.
 They establish neither the true gap nor power on confirmation networks.
+
+## Corollary 3B.1. Pointwise sharpness of the support-based power ceiling
+
+Under the setting of Lemma 3B, fix $0 < g \le U$, an integer horizon $n \ge 1$, and a level $\alpha \in (0, 1]$. Among all randomized tests valid at level $\alpha$ under every i.i.d. distribution supported on $[-B, U]$ with nonpositive mean, the maximum attainable rejection probability by time $n$ over alternatives supported on $[-B, U]$ with mean $g$ is exactly
+$$
+\min\{1,\, \alpha (1 + g/B)^n\}.
+$$
+
+**Proof.** Lemma 3B gives the upper bound. For attainability, let $Q$ be any distribution on $[-B, U]$ with $\mathbb{E}_Q[Z] \le 0$. Then
+$$
+0 \ge \mathbb{E}_Q[Z] \ge g\,Q(Z \ge g) - B\,[1 - Q(Z \ge g)] = (B+g)\,Q(Z \ge g) - B,
+$$
+so $Q(Z \ge g) \le B/(B+g) = (1+g/B)^{-1}$. Consider the randomized test that waits until observation $n$ and rejects if and only if $Z_1 \ge g, \dots, Z_n \ge g$ and an independent Bernoulli($\rho$) draw equals $1$, where $\rho = \min\{1, \alpha(1+g/B)^n\}$. Under any admissible i.i.d. null $Q$, the rejection probability is $\rho\,Q(Z \ge g)^n \le \rho(1+g/B)^{-n} \le \alpha$. Under the degenerate alternative $P = \delta_g$, all $n$ observations equal $g$ almost surely, so the rejection probability equals $\rho$. $\square$
+
+This establishes pointwise sharpness at each prespecified $(g, n, \alpha)$ over the distribution-free support-bounded experiment. The achieving test depends on $(g, n)$ and uses the extremal point mass $\delta_g$; the corollary does not assert simultaneous optimality across unknown signals or nondegenerate simulation laws.
+
+## Corollary 3B.2. Economic necessity under support-bounded local certification
+
+Condition on a locked fit and let $Z_1, Z_2, \dots \in [-B, U]$ ($B > 0$) be a fresh i.i.d. local materiality stream with positive mean $g = \mathbb{E}_P[Z_1] > 0$, independent of post-decision deployment outcomes conditional on the selected action. Let $\tau$ be a stopping time with respect to the local filtration $\{\mathcal{F}_t\}_{t \ge 0}$, let $N \ge \tau$ denote total paid local paired observations (accommodating complete-batch dispatch), and let $A \in \mathcal{F}_\tau$ be a certified switch event satisfying $Q(A) \le \alpha$ for every i.i.d. law $Q$ on $[-B, U]$ with nonpositive mean. Writing $p = P(A)$, we have
+$$
+\mathbb{E}_P[N] \ge \frac{p\,[\log(p/\alpha)]_+}{\log(1 + g/B)}.
+$$
+Moreover, let $F_H > 0$ be the equivalent deployment exposure multiplier, $d = -s\mathbb{E}[D]$ the expected raw operating gain per measured window from reversing the fallback action, and $c_j > 0$ the charge per paid paired observation. For any certified switching power $p > \alpha$, strictly positive expected incremental economic value relative to retaining the locked fallback action ($p F_H d - c_j \mathbb{E}_P[N] > 0$) requires
+$$
+F_H d > c_j\,\frac{\log(p/\alpha)}{\log(1 + g/B)}.
+$$
+
+**Proof.** If $p \le \alpha$, the expected sample bound is $0 \le \mathbb{E}_P[N]$. Assume $p > \alpha$ and define the admissible mean-zero null $Q = \frac{B}{B+g}P + \frac{g}{B+g}\delta_{-B}$. Decompose $A = \bigsqcup_{t=0}^{\infty} E_t$ with $E_t = A \cap \{\tau = t\} \in \mathcal{F}_t$. For each $t \ge 0$, the event that the first $t$ draws from $Q$ all come from the $P$-component and fall in $E_t$ has $Q$-probability $(1+g/B)^{-t}P(E_t)$. Summing over $t \ge 0$ and using $N \ge \tau$ gives
+$$
+\alpha \ge Q(A) = \sum_{t=0}^{\infty} Q(E_t) \ge \sum_{t=0}^{\infty} (1+g/B)^{-t} P(E_t) = \mathbb{E}_P\!\left[\mathbf{1}_A (1+g/B)^{-\tau}\right] \ge \mathbb{E}_P\!\left[\mathbf{1}_A (1+g/B)^{-N}\right].
+$$
+Dividing by $p > 0$ and applying Jensen's inequality to the convex map $u \mapsto \exp(-u\log(1+g/B))$ under $P(\cdot \mid A)$ yields
+$$
+\frac{\alpha}{p} \ge \mathbb{E}_P\!\left[\exp\!\big(-N\log(1+g/B)\big) \mid A\right] \ge \exp\!\big(-\log(1+g/B)\,\mathbb{E}_P[N \mid A]\big).
+$$
+Taking logarithms and using $\mathbb{E}_P[N] \ge p\,\mathbb{E}_P[N \mid A]$ establishes $\mathbb{E}_P[N] \ge p\log(p/\alpha)/\log(1+g/B)$. Substituting this lower bound into $p F_H d - c_j \mathbb{E}_P[N] > 0$ and dividing by $p > 0$ yields the economic necessity inequality. $\square$
+
+Notice that raw operating gain $d$ and excess materiality $g$ play distinct roles: a stricter materiality threshold reduces $g$ without raising $d$, tightening the required exposure-to-price ratio. The corollary applies to fresh post-fit local certification over the broad bounded mean-null class; it does not directly govern unscreened, unconditionally funded fit-reuse procedures.

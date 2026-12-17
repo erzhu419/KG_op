@@ -1,0 +1,26 @@
+\begingroup
+\linespread{1}\fontsize{9}{11}\selectfont
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+\multicolumn{6}{@{}l@{}}{\textbf{A. Tilt Inspector minus empirical comparator, equally weighted strata}} \\
+ID & Comparator & Paired mean & 98.75\% CI & Exact Tilt diff. & 98.75\% CI \\
+\midrule
+C1 & Pooled Override & $-24.832$ & $[-47.809,\,-2.967]$ & $-22.035$ & $[-45.971,\,-0.515]$ \\
+C2 & Contextual R\&S & $-139.220$ & $[-152.615,\,-125.949]$ & $-136.423$ & $[-146.855,\,-127.918]$ \\
+C3 & Pooled Override & $-109.368$ & $[-177.616,\,-45.324]$ & $-124.652$ & $[-201.100,\,-52.480]$ \\
+C4 & Contextual R\&S & $-267.840$ & $[-307.949,\,-224.045]$ & $-283.124$ & $[-311.142,\,-263.000]$ \\
+\midrule
+\multicolumn{6}{@{}l@{}}{\textbf{B. Roots with any mistake (clean / one flip) and tail-adjusted upper endpoints}} \\
+ID & $M$ & Tilt Inspector & Comparator & $x/M$ loss & $x$ loss \\
+\midrule
+C1 & 64 & 0 / 14 & 24 / 53 & $+16.443$ & $+1{,}239.332$ \\
+C2 & 64 & 0 / 14 & 4 / 10 & $-106.538$ & $+1{,}116.350$ \\
+C3 & 128 & 1 / 10 & 13 / 46 & $+31.078$ & $+9{,}734.184$ \\
+C4 & 128 & 1 / 10 & 0 / 6 & $-147.642$ & $+9{,}555.464$ \\
+\midrule
+\multicolumn{6}{@{}l@{}}{2,048 roots per stratum. The full-vector sensitivity criterion was met in \textbf{0/4} contrasts.} \\
+\bottomrule
+\end{tabular}
+\endgroup%

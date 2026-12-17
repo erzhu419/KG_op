@@ -1,0 +1,22 @@
+\begingroup
+\linespread{1}\fontsize{9}{11}\selectfont
+\setlength{\tabcolsep}{6.5pt}
+\renewcommand{\arraystretch}{1}
+\setbox0=\hbox{%
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Library & Portfolio & $F-T$ & $FI-F$ & $TI-T$ & $FI-TI$ & $J$ \\
+\midrule
+Expanded & B & $+1{,}534$ & $-27{,}335$ & $-27{,}135$ & $+1{,}334$ & $-200$ \\
+Expanded & E & $+784$ & $+2{,}199$ & $+2{,}199$ & $+784$ & $0$ \\
+Expanded & P & $-621{,}848$ & $-180{,}544$ & $-798{,}371$ & $-4{,}022$ & $+617{,}827$ \\
+\addlinespace
+Original & B & $+784$ & $-27{,}135$ & $-27{,}135$ & $+784$ & $0$ \\
+Original & E & $+3{,}137$ & $-481{,}084$ & $-481{,}084$ & $+3{,}137$ & $0$ \\
+Original & P & $+1{,}612$ & $-180{,}544$ & $-180{,}544$ & $+1{,}612$ & $0$ \\
+\bottomrule
+\end{tabular}
+}%
+\dimen0=\wd0
+\leavevmode\hbox{\vbox{\box0\vskip3pt\hbox{\parbox{\dimen0}{\linespread{1}\fontsize{8.5}{10.5}\selectfont\raggedright Note: $J=(FI-TI)-(F-T)$ at $b=4$ and $H=3{,}650$ periods. Differences use unrounded means.}}}}
+\endgroup%

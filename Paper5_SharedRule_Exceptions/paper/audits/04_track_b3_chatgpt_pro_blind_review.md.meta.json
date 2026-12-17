@@ -1,0 +1,98 @@
+{
+  "job_id": "5e8667af48994b69",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622400514,
+  "thread_url": "https://chatgpt.com/c/6b245fe2-99c0-83e8-9ae8-153c5e1205ca",
+  "client_id": "prof-mxohhf20-38qtzbp1",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "KG_op-paper5-blind-referee-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622400514,
+    "client_id": "prof-mxohhf20-38qtzbp1",
+    "thread_url": "https://chatgpt.com/",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/paper_full_textonly.txt",
+    "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/references.bib"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "OR_Blind_Referee_Report.pdf",
+      "path": "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/audits/04_track_b3_attachments/OR_Blind_Referee_Report.pdf",
+      "size_bytes": 172394,
+      "sha256": "d30d0c2992d069805ebb66f4a238d4b6dc52629f16d5be71c1d1deffc599bb37",
+      "mime": "application/pdf"
+    },
+    {
+      "name": "OR_Blind_Referee_Report.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/audits/04_track_b3_attachments/OR_Blind_Referee_Report.md",
+      "size_bytes": 45183,
+      "sha256": "dd471bd62ba58ccfd42c323916a68fda810fe2c04af2fab497f2ad7ed2f38027",
+      "mime": "text/markdown"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper5-shared-rule-exceptions/Paper5_SharedRule_Exceptions/paper/audits/04_track_b3_chatgpt_pro_blind_review.md",
+  "response_chars": 27921,
+  "response_sha256": "8bac1d5b31db6afe807b70c1b73e46feedc5f66f73ea54d0d91b7a0a29e3ba45",
+  "duration_sec": 1058.3,
+  "captured_at": "2026-12-18T06:36:53+0800",
+  "assistant_turns_count": 1,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/f4460c1f-6ee7-401e-aae8-6828edecf6b3",
+      "attempts": [
+        "tab(include):ok:172394B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/de3c699d-568a-4431-92b0-ac6631ff43e7",
+      "attempts": [
+        "tab(include):ok:45183B"
+      ]
+    }
+  ]
+}

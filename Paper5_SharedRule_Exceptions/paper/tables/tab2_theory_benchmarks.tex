@@ -1,0 +1,21 @@
+\begingroup
+\linespread{1}\fontsize{9}{11}\selectfont
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1}
+\setbox0=\hbox{%
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\multicolumn{5}{@{}l@{}}{Bounds and Local Minimax at $x=M^3$} & \multicolumn{2}{@{}c@{}}{Tilt Inspector} & \multicolumn{2}{@{}c@{}}{Linear Inspector} & \multicolumn{2}{@{}c@{}}{Pooled Override} \\
+\cmidrule(lr){1-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(l){10-11}
+$M$ & $R_0$ cap & Cor. 1 & $V_{\mathrm{loc}}$ & Tilt bound & Clean & 1 flip & Clean & 1 flip & Clean & 1 flip \\
+\midrule
+16 & $17.64$ & $26.38$ & $57.11$ & $66.63$ & $51.34$ & $60.20$ & $134.54$ & $140.05$ & $29.54$ & $42.98$ \\
+32 & $21.80$ & $255.67$ & $136.27$ & $119.06$ & $94.93$ & $109.66$ & $293.32$ & $300.21$ & $59.09$ & $89.31$ \\
+64 & $25.96$ & $1{,}797.84$ & $316.56$ & $232.93$ & $181.10$ & $216.39$ & $654.19$ & $662.45$ & $140.86$ & $194.24$ \\
+128 & $30.12$ & $10{,}166.20$ & $720.93$ & $479.17$ & $389.44$ & $449.92$ & $1{,}461.06$ & $1{,}470.70$ & $307.21$ & $440.59$ \\
+\bottomrule
+\end{tabular}
+}%
+\dimen0=\wd0
+\leavevmode\hbox{\vbox{\box0\vskip3pt\hbox{\parbox{\dimen0}{\linespread{1}\fontsize{8.5}{10.5}\selectfont\raggedright Note: Corollary 1 gives a one-flip lower bound at the clean cap (displayed entries rounded to nearest); the Tilt upper bound is uniform. Binary risks use a fixed analytical grid member for Pooled Override. Shortening the fit at $M=16$ from 544 to 272 blocks gives worst-orientation Tilt risks of $40.536$ and $49.585$.}}}}
+\endgroup%

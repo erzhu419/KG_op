@@ -1,0 +1,92 @@
+\pdfminorversion=7
+\documentclass[opre,dblanonrev]{informs4}
+
+\RequirePackage{newtxtext}
+\RequirePackage{newtxmath}
+\RequirePackage{bm}
+\RequirePackage{endnotes}
+
+\OneAndAHalfSpacedXI
+
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{natbib}
+\bibpunct[, ]{(}{)}{,}{a}{}{,}
+\def\bibfont{\small}
+\def\bibsep{1.8pt}
+\def\bibhang{24pt}
+\def\newblock{\ }
+\def\BIBand{and}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+
+\EquationsNumberedThrough
+\TheoremsNumberedThrough
+\ECRepeatTheorems
+
+\setlength{\emergencystretch}{2em}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\kl}{\operatorname{kl}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\Ind}{\mathbf{1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\cF}{\mathcal{F}}
+\newcommand{\cG}{\mathcal{G}}
+\newcommand{\cS}{\mathcal{S}}
+\newcommand{\Vloc}{V_{\mathrm{loc}}}
+
+\makeatletter
+\setlength{\@fptop}{0pt}
+\makeatother
+
+\begin{document}
+
+\RUNAUTHOR{Anonymous}
+\RUNTITLE{The Price of Finding Exceptions to Shared Decision Rules}
+\TITLE{The Price of Finding Exceptions to Shared Decision Rules in Simulation Optimization}
+
+\ARTICLEAUTHORS{%
+\AUTHOR{Anonymous Authors}
+\AFF{Affiliation withheld for double-blind review}
+}
+
+\ABSTRACT{%
+Operational portfolios frequently rely on shared decision rules that perform well across most contexts yet fail on a few costly exceptions. We study how much paid simulation effort should be invested to identify a shared rule and detect local exceptions when both sampling and incorrect deployment incur finite-exposure costs. For a finite library of separated binary rules with sparse exceptions, we characterize the minimax economic risk up to separation-dependent constants, decomposing it into the price of identifying the shared rule and the price of protecting against local departures. We prove that free adaptation is impossible—capping clean-world expenditure forces a steep single-exception penalty—construct an exact coordinatewise minimax benchmark isolating finite-sample gains from structural sharing, and show how gap overestimation induces non-termination or loss of nominal error control. Moving to unknown simulation gaps, we derive exact finite-horizon inventory support bounds, a pointwise-sharp support-based ceiling on local certification power with a necessary economic profitability condition, and an exact residual-value theorem characterizing when matched local inspection substitutes for refitting a transferred rule. Controlled experiments map favorable regimes alongside explicit reversals against pooled and contextual benchmarks. In a multi-echelon perishable inventory study, local variance-adaptive inspection lowers estimated cost relative to static transfer and refitting alone on the primary safety-buffer portfolio, yet inspecting the transferred rule directly is cheaper than refitting and inspecting—leaving the prespecified combined economic claim unmet—while on a secondary priority-allocation portfolio with rule mismatch, matched inspection absorbs 99.35\% of apparent static refitting savings in point estimates. Together, these results separate the economic value of shared structure, local inspection, and formal statistical certification.
+}
+
+\KEYWORDS{simulation optimization; ranking and selection; economics of selection; sequential testing; e-processes; perishable inventory}
+\HISTORY{Submitted for double-blind review.}
+
+\maketitle
+
+\input{sections/01_introduction}
+\input{sections/02_model}
+\input{sections/03_minimax_theory}
+\input{sections/04_adaptation_finite}
+\input{sections/05_study1_controlled}
+\input{sections/06_unknown_gaps_certification}
+\input{sections/07_study2_inventory}
+\input{sections/08_discussion}
+
+\bibliographystyle{informs2014}
+\bibliography{references}
+
+\ECSwitch
+\ECHead{Electronic Companion to ``The Price of Finding Exceptions to Shared Decision Rules in Simulation Optimization''}
+
+\input{sections/ec_01_minimax_proofs}
+\input{sections/ec_02_inventory_proofs}
+\input{sections/ec_03_extensions}
+\input{sections/ec_04_study1_details}
+\input{sections/ec_05_study2_details}
+
+\end{document}
