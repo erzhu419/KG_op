@@ -1,0 +1,25 @@
+# Gate P0-G — Verified Closest-Literature Priority & Novelty Boundary Matrix
+
+**Verification Date**: 2026-12-17 (live web search cross-check against `GPT63_PRE_PHASE0_REVIEW_20261217.md`)
+
+## 1. Verified External Works Constraining Novelty Claims
+
+| Work | Venue / ID (Verified) | Core Contribution | Exact Overlap with v2.0 (Retired) | Clean Separation for Paper 5 v3.0 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Waudby-Smith & Ramdas (2024)** | JRSS-B (`arXiv:2010.09686`) | Betting-based anytime-valid confidence sequences for bounded means | Bounded-mean betting e-process foundation | Used strictly as standard building block inside Lemma 1; zero novelty claimed on betting supermartingale itself |
+| **Xu & Ramdas (2024)** | AISTATS 2024 (`PMLR v238`) | Online multiple testing with e-values (e-LOND / online e-BH) | Online e-FDR claims | e-FDR dropped; Paper 5 uses simple pathwise summable FWER strictly as a validity lemma |
+| **POPPER** (Huang, Jin, Li, Li, Candès, Leskovec, 2025) | ICML 2025 | Agentic sequential falsification of LLM hypotheses with Type-I error control | "Sequential falsification of LLM hypotheses" | Paper 5 is a Zero-LLM OR economics paper on shared decision rules & exception-search complexity |
+| **Harding & Kandasamy (2025)** | NeurIPS 2025 (DBCARE) | Balancing sampling costs and terminal performance in Best Arm Identification | Generic sampling-cost + terminal-loss objective | DBCARE studies single-problem BAI without shared multi-context structural prototypes, sparse local exceptions, or adaptation impossibility across clean vs. exception classes |
+| **Keslin, Nelson, Pagnoncelli, Plumlee, Rahimian (2025)** | *Operations Research* 73(5) | Ranking and Contextual Selection: offline covariate-to-decision classifier + post-experiment optimality-gap assessment | Cross-context simulation sharing | Studies contextual R&S classification without minimax economic complexity of structural-rule discovery vs. hidden-exception localization or non-adaptivity impossibility |
+| **SERPANT** (Gu et al., 2026) | ICML 2026 | Sequential e-value ranking & pruning via pairwise adaptive null testing | Pairwise e-processes + FWER + early stopping | Focuses on LLM pairwise preference ranking, not multi-context simulation decision rules with local exceptions and finite-exposure economic crossover |
+| **CALIPER** (Chen, Ban, Fu, 2026) | `arXiv:2606.01730` | Evidence-gated LLM priors with counterfactual gate for multi-objective BO | "Hallucination-proof evidence-gated LLM BO" | Retired from Paper 5 core; Paper 5 core is 100% Zero-LLM |
+| **Lin, Ma, Ren, Wei (2026)** | `arXiv:2609.26651` | Sample-efficient multiple testing with adaptive data collection (e-PS) | Adaptive sampling + e-value FDR | Targets pure multiple hypothesis testing, not joint prototype learning + sparse decision-exception economics under exposure $H$ |
+| **EvidenceTree** (Bacon, Taboga, Larouche, 2026) | `arXiv:2612.02770` (NeurIPS 2026 Workshop) | Auditable confirmation harness for adaptive scientific agents using locked e-value tests & append-only ledgers | "First auditable e-value confirmation harness for scientific agents" | Retired completely as a novelty claim; Paper 5 treats ledger/e-value validity as supporting engineering infrastructure |
+| **LIMBO** (Hou, Zhai, Zhang et al., 2026) | `arXiv:2612.06880` | LLM-guided interpretable mechanism-calibrated BO with basis functions | "LLM structural basis + live feedback BO" | Retired from Paper 5 core |
+
+*(Additional classical anchors to cross-check during Phase 0 proof writeup: Malloy & Nowak 2014 sequential sparse recovery, Castro 2014 adaptive sensing lower bounds, Réda et al. 2021 NeurIPS fixed-confidence linear bandit misspecification §3.1, Jian & Henderson 2017 sequential noisy convexity testing, Wang et al. 2024 JMLR multistream sparse recovery, Wu et al. 2025 cost-aware pairwise exploration, Li et al. 2025 EJOR contextual simulation allocation.)*
+
+## 2. Defensible Core Novelty Claim of Paper 5 v3.0
+1. **Joint Finite-Exposure Economic Complexity (Theorem 1)**: Exact minimax rate separating the price of identifying a shared structural decision pattern ($\min\{x, \log K + \log(1+x)\}$) from the price of locating unknown decision-changing exceptions ($M\log(1 + xr/M^2)$) with endogenous inspection threshold $xr/M^2 \approx 1$.
+2. **Impossibility of Free Adaptation to Unknown Structural Reliability (Theorem 2)**: Explicit non-asymptotic tradeoff $R_1 \ge \frac{x}{M}[\frac{1}{2}e^{-\kappa R_0/M} - R_0/x]_+$ showing that clean-regime efficiency $O(\log M)$ mathematically forces $\Omega(M^2)$ worst-case exposure to a single hidden exception (versus $O(M\log M)$ for exception-aware inspection).
+3. **OR Simulation Extensions (Theorem 3A/3B)**: Coupled multi-context diagnostic LP lower bound for shared DES experiments and covariate-localized guarded exception repair bridging $O(M)$ unstructured search and $O(r\log G_{\text{cov}})$ localized search under operational validation on an independently specified multi-echelon perishable inventory DES.
