@@ -1,5 +1,7 @@
 """Phase 0 adversarial contracts. All paths are fixed or enumerated exactly."""
 
+import sqlite3
+from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
 from hashlib import sha256
@@ -7,6 +9,7 @@ from itertools import product
 from math import exp, fsum, log, nextafter, sqrt
 from statistics import fmean
 
+import numpy as np
 import pytest
 from scipy.stats import binom
 
@@ -15,6 +18,7 @@ from shared_rule_simopt.contracts.rule_contract import (
     GlobalRuleRegistry,
     RuleLifecycle,
     StructuralRuleContract,
+    exact_number,
 )
 from shared_rule_simopt.decision_risk.gates_and_reuse import (
     BudgetedNegativeTransferGuard,
@@ -47,6 +51,7 @@ from shared_rule_simopt.structural_rules.grammar import (
     diagnose_patterns,
 )
 from shared_rule_simopt.theory.certificates import (
+    _exact,
     clopper_pearson_upper,
     finite_certificate,
     stochastic_sanity,
@@ -960,6 +965,103 @@ def test_exact_linear_crossing_at_nonterminating_ratio():
         process.plan(1)
         process.update(z)
     assert process.value == 2 and process.rejected
+
+
+@pytest.mark.parametrize("convert", [exact_number, _exact])
+def test_exact_converters_unwrap_both_components_and_int_subclasses(convert):
+    class WrappedInt(int):
+        @property
+        def numerator(self):
+            return np.int8(self)
+
+    for value, expected in ((Fraction(np.int8(-1), np.int8(7)), Fraction(-1, 7)),
+                            (WrappedInt(3), Fraction(3))):
+        result = convert(value)
+        assert result == expected
+        assert type(result.numerator) is type(result.denominator) is int
+    with pytest.raises(ValueError):
+        convert(True)
+
+
+@pytest.mark.parametrize("observation, bound, factor", [
+    (Fraction(np.int8(-1)), 7, Fraction(6, 7)),
+    (Fraction(np.int64(2**59 + 1)), 2**60, 1 + Fraction(2**59 + 1, 2**60)),
+])
+def test_numpy_backed_fraction_betting_stays_exact(observation, bound, factor):
+    process = BoundedBetting(bound, Fraction(1, 20))
+    for step in range(1, 4):
+        process.plan(1)
+        assert process.update(observation) == factor
+        assert process.value == factor**step > 0
+
+
+def test_numpy_backed_fraction_validation_exceeds_int64_without_wrapping(tmp_path):
+    ledger = ValidationLedger(GlobalRuleRegistry(tmp_path / "exact.sqlite"), alpha_V=0.05)
+    large = 2**59 + 1
+    panel = {str(i): Fraction(np.int64(large)) for i in range(16)}
+    panel["negative"] = Fraction(np.int8(-1))
+    ledger.register(ValidationDesign("exact", {"x": 1}, "patch", "ref", frozenset(), "law",
+                                     {"x": len(panel)}, large, 0, 0.05))
+    ledger.reserve("exact", {"x": tuple(panel)})
+    result = ledger.validate("exact", panel)
+    assert result.mean == Fraction(16 * large - 1, 17)
+    assert 0 < result.lower < result.mean < result.upper
+    assert result.mean - result.lower == result.upper - result.mean
+    assert result.decision == "INFERIOR"
+
+
+@pytest.mark.parametrize("failure", ["commit", "evaluation", "storage"])
+def test_complete_panel_failure_is_durable_and_cannot_be_redrawn(tmp_path, monkeypatch, failure):
+    path = tmp_path / "failed.sqlite"
+    registry = GlobalRuleRegistry(path)
+    ledger = ValidationLedger(registry, alpha_V=0.1)
+    design = ValidationDesign("failed", {"x": 1}, "patch", "ref", frozenset(), "law",
+                              {"x": 2}, 1, 0, 0.05)
+    ledger.register(design)
+    ids = {"x": ("first", "second")}
+    ledger.reserve("failed", ids)
+    if failure == "commit":
+        transaction = registry.transaction
+
+        @contextmanager
+        def fail_first_commit():
+            monkeypatch.setattr(registry, "transaction", transaction)
+            with transaction() as db:
+                yield db
+                raise sqlite3.OperationalError("simulated commit failure")
+
+        monkeypatch.setattr(registry, "transaction", fail_first_commit)
+        error = sqlite3.OperationalError
+    elif failure == "evaluation":
+        def fail_evaluation(design, totals):
+            raise ArithmeticError("simulated evaluation failure")
+
+        monkeypatch.setattr("shared_rule_simopt.decision_risk.gates_and_reuse._evaluate_panel",
+                            fail_evaluation)
+        error = ArithmeticError
+    else:
+        with registry.transaction() as db:
+            db.execute("""
+                CREATE TRIGGER fail_write BEFORE UPDATE OF paired_difference ON g2_receipts
+                WHEN OLD.receipt_id = 'second'
+                BEGIN SELECT RAISE(ROLLBACK, 'simulated storage failure'); END
+            """)
+        error = sqlite3.IntegrityError
+
+    with pytest.raises(error, match=f"simulated {failure} failure"):
+        ledger.validate("failed", {"first": 1, "second": 1})
+    restarted = ValidationLedger(GlobalRuleRegistry(path), alpha_V=0.1)
+    with registry.transaction() as db:
+        assert db.execute("SELECT state FROM g2_designs").fetchone() == ("INVALID",)
+        assert db.execute("SELECT paired_difference FROM g2_receipts").fetchall() == [(None,), (None,)]
+    assert restarted.spent == design.allocated_validation_alpha
+    with pytest.raises(ValueError, match="RESERVED"):
+        restarted.validate("failed", {"first": -1, "second": -1})
+    with pytest.raises(ValueError, match="REGISTERED"):
+        restarted.reserve("failed", {"x": ("fresh-1", "fresh-2")})
+    restarted.register(replace(design, design_id="other"))
+    with pytest.raises(ValueError, match="fresh"):
+        restarted.reserve("other", ids)
 
 
 def test_outward_mixture_near_one_and_conventional_thirteenth_visit():

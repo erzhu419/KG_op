@@ -278,36 +278,48 @@ class ValidationLedger:
                     raise ValueError("Cannot recycle a discovery block for validation")
             db.execute("UPDATE g2_designs SET state='RESERVED' WHERE design_id=?", (design_id,))
 
+    def _consume_panel(
+        self, design_id: str, paired_differences: Mapping[str, Number],
+    ) -> tuple[ValidationDesign, dict[str, str]]:
+        """Commit INVALID before reading any values so a failed panel cannot be redrawn."""
+        invalidate = "UPDATE g2_designs SET state='INVALID' WHERE design_id=? AND state='RESERVED'"
+        complete = False
+        try:
+            with self._registry.transaction() as db:
+                design = self._load(db, design_id, "RESERVED")
+                panel = dict(db.execute("SELECT receipt_id, stratum FROM g2_receipts "
+                                        "WHERE design_id=? AND paired_difference IS NULL", (design_id,)))
+                if not isinstance(paired_differences, Mapping):
+                    raise ValueError("Submit a mapping with exactly one difference per receipt")
+                if paired_differences.keys() != panel.keys():
+                    raise ValueError("Require every reserved paired receipt of this design exactly once")
+                complete = True
+                db.execute(invalidate, (design_id,))
+        except BaseException:
+            # If the invalidation itself rolled back, retry only that write.
+            if complete:
+                with self._registry.transaction() as db:
+                    db.execute(invalidate, (design_id,))
+            raise
+        return design, panel
+
     def validate(self, design_id: str, paired_differences: Mapping[str, Number]) -> Validation:
-        """Consume exactly the reserved panel once, in a single transaction."""
+        """Consume the panel once, then publish its differences and decision atomically."""
+        design, panel = self._consume_panel(design_id, paired_differences)
+        totals = {j: Fraction() for j in design.fixed_stratum_counts}
+        differences = {}
+        for key, j in panel.items():
+            difference = exact_number(paired_differences[key])
+            if abs(difference) > design.bound_L:
+                raise ValueError("A paired loss violates its registered envelope")
+            totals[j] += difference
+            differences[key] = difference
+        result = _evaluate_panel(design, totals)
         with self._registry.transaction() as db:
-            design = self._load(db, design_id, "RESERVED")
-            panel = dict(db.execute("SELECT receipt_id, stratum FROM g2_receipts "
-                                    "WHERE design_id=? AND paired_difference IS NULL", (design_id,)))
-            if not isinstance(paired_differences, Mapping):
-                raise ValueError("Submit a mapping with exactly one difference per receipt")
-            differences = dict(paired_differences)
-            if differences.keys() != panel.keys():
-                raise ValueError("Require every reserved paired receipt of this design exactly once")
-            totals = {j: Fraction() for j in design.fixed_stratum_counts}
-            try:
-                for key, j in panel.items():
-                    difference = exact_number(differences[key])
-                    if abs(difference) > design.bound_L:
-                        raise ValueError("A paired loss violates its registered envelope")
-                    totals[j] += difference
-                    differences[key] = difference
-            except ValueError as exc:
-                # A complete panel with a failed measurement cannot be redrawn.
-                db.execute("UPDATE g2_designs SET state='INVALID' WHERE design_id=?", (design_id,))
-                failure = exc
-            else:
-                result = _evaluate_panel(design, totals)
-                db.executemany("UPDATE g2_receipts SET paired_difference=? WHERE receipt_id=?",
-                               ((str(d), key) for key, d in differences.items()))
-                db.execute("UPDATE g2_designs SET state=? WHERE design_id=?", (result.decision, design_id))
-                return result
-        raise failure
+            db.executemany("UPDATE g2_receipts SET paired_difference=? WHERE receipt_id=?",
+                           ((str(d), key) for key, d in differences.items()))
+            db.execute("UPDATE g2_designs SET state=? WHERE design_id=?", (result.decision, design_id))
+        return result
 
     @staticmethod
     def require_certified(db, design_id: str, complete_policy_id: str, law_version: str,

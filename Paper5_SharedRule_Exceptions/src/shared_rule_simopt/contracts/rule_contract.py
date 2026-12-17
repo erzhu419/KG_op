@@ -23,6 +23,11 @@ def exact_number(x: Number) -> Fraction:
     if isinstance(x, bool) or not isinstance(x, (int, float, Fraction, Decimal)):
         raise ValueError("Expected an integer, binary float, Fraction or Decimal")
     try:
+        # Fraction(x) can retain fixed-width components from a Rational.
+        if isinstance(x, Fraction):
+            return Fraction(int(x.numerator), int(x.denominator))
+        if isinstance(x, int):
+            return Fraction(int(x))
         return Fraction(x)
     except (ValueError, OverflowError) as exc:
         raise ValueError("Expected a finite quantity") from exc

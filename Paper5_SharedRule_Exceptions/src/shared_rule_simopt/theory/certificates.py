@@ -12,6 +12,7 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.stats import beta
 
+from shared_rule_simopt.contracts.rule_contract import Number, exact_number
 from shared_rule_simopt.discovery.two_stage_solver import TwoStageExceptionSolver
 
 
@@ -153,9 +154,8 @@ class InformationBound:
         return abs(self.primal_estimate - self.certified_lower_bound)
 
 
-def _exact(value: float) -> Fraction:
-    # Convert NumPy scalars first so all rational numerators are Python ints.
-    return Fraction(value.item() if isinstance(value, np.generic) else value)
+def _exact(value: Number | np.generic) -> Fraction:
+    return exact_number(value.item() if isinstance(value, np.generic) else value)
 
 
 def _kl_lower(error: float) -> Fraction:
