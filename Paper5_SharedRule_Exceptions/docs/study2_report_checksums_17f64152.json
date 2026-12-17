@@ -1,0 +1,85 @@
+{
+  "archive_files": {
+    "confirm/decision_manifest.json": {
+      "bytes": 233466,
+      "sha256": "28f55f16aafb9cdb1aa9dc40579801ba8ab5c2650c711c2a997c1c0d9cd195f1"
+    },
+    "confirm/study2_confirm_report.json": {
+      "bytes": 7884882,
+      "sha256": "1a3a8bbe38957f03742e83566f2875dc94b4331e7e02214dc348b5e86bfcc4e0"
+    },
+    "confirm/study2_confirm_report.md": {
+      "bytes": 90351,
+      "sha256": "7bce95f1bd1a5e0976cbea3acaed4a224f66a63fd1ad94809ee5d4107bed3c4f"
+    },
+    "confirm/study2_enriched_report.json": {
+      "bytes": 696068,
+      "sha256": "670fd79801ba67db78bfb32a232a7ce2acc80f4240878d71ceb0374b74b496a6"
+    },
+    "confirm/study2_enriched_report.md": {
+      "bytes": 6939,
+      "sha256": "e1c57a31987b607fe408da3c8aff1b3aeac49053887d77de8eaa329f8f9fc202"
+    },
+    "confirm/study2_fast_control.json": {
+      "bytes": 27919,
+      "sha256": "a27ed833e565b9e6607f6bdeb82d1244b26ba24e7f31e2702bd6e52fc34f6335"
+    },
+    "confirm/study2_nfs_replay_verification.json": {
+      "bytes": 1939,
+      "sha256": "c992f19494f96c687f4ba7945608ba8ec61a8a23c462792a04691ea1bb34222d"
+    },
+    "confirm/study2_provenance_manifest.json": {
+      "bytes": 10592,
+      "sha256": "b0e6a804f433847015dd56dc8b41a55fac05321e3e3622eadbfa7dbd0a6d7cb7"
+    },
+    "dev/study2_dev_freeze_manifest.json": {
+      "bytes": 12335386,
+      "sha256": "61a72d75c938c21b67837ddc6954643307b821fc176790e49e7db60d8e543bb9"
+    },
+    "dev/study2_dev_power_audit_17f64152.json": {
+      "bytes": 117962,
+      "sha256": "1f2585ebde57a1970d460d8752e005f81bd783bb639c7f908fa4f971f6226288"
+    }
+  },
+  "decision_digest": "7cc92447c718facda4f5adc3d7f98b174c35b22d2800447aea698a013dc06fcf",
+  "dev_freeze_digest": "87a48eccc063d718359cb596d3b0edaa7012d7ddbfc4b5d38de0de0c57defc93",
+  "frozen_deployment_commit": "17f6415256e95506bbe75556fb34994c1694c907",
+  "frozen_source_sha256": "6b78d9c7e9fd6e9c30de22eed870a48e9ef2348317d94b04586275b87f661360",
+  "immutable_nfs_campaign_dir": "/home/zhengliang01/scheduleurm_work/paper5_runs/study2_prod_17f64152",
+  "nfs_replay_task_id": "t235130",
+  "repo_files": {
+    "docs/PHASE2_DES_PREREGISTRATION_AMENDMENT_V1_1.md": {
+      "bytes": 24282,
+      "sha256": "7286c927aceac212ccb4c3375b527e7901de903bc6d31f7f4d52fc60572c023a"
+    },
+    "docs/PHASE2_DES_PREREGISTRATION_CLARIFICATION_V1_2.md": {
+      "bytes": 5494,
+      "sha256": "93db79b4e78824e39c61959dc6e6d1919285b95e97e421ea145532489e058ef6"
+    },
+    "docs/STUDY2_CONFIRMATION_RESULTS_20261218.md": {
+      "bytes": 26298,
+      "sha256": "d8d5b52242ac96ab2e34c6b8d4131b9357b6a774fef7d1957828dc6306eafd51"
+    },
+    "docs/STUDY2_DEV_POWER_AUDIT_17f64152.md": {
+      "bytes": 10515,
+      "sha256": "c646a955c87d7a67a06493e620b4c00bbf24d71f48b9597a50e4485ee8294032"
+    },
+    "docs/figures/study2_dev_power_ceilings_17f64152.pdf": {
+      "bytes": 43335,
+      "sha256": "cc7e0f7558b4cbbef343169e09a786a9441d67989a0b18fc65b03f7df62f8a62"
+    },
+    "docs/figures/study2_dev_power_ceilings_17f64152.png": {
+      "bytes": 181319,
+      "sha256": "89385f0f568cace3b25cace3cb3f2d1d801b01e5c6f3381018f926214938840e"
+    },
+    "scripts/study2_enriched_report.py": {
+      "bytes": 18376,
+      "sha256": "933896a267331c013bcee63d08354b7434b74e8f60abf0f664597db088d8a555"
+    },
+    "scripts/verify_study2_nfs_replay.py": {
+      "bytes": 7313,
+      "sha256": "8720c8baf1c015636234ab0c8420dd6437a7a25aa36ed2c75538e9b65e2f076d"
+    }
+  },
+  "schema_version": 1
+}
