@@ -4,14 +4,28 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 from typing import Iterator
+
+
+Number = int | float | Fraction | Decimal
+
+
+def exact_number(x: Number) -> Fraction:
+    """Preserve the supplied value, including every bit of a binary float."""
+    if isinstance(x, bool) or not isinstance(x, (int, float, Fraction, Decimal)):
+        raise ValueError("Expected an integer, binary float, Fraction or Decimal")
+    try:
+        return Fraction(x)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Expected a finite quantity") from exc
 
 
 class RuleLifecycle(str, Enum):
@@ -50,11 +64,11 @@ class StructuralRuleContract:
     estimand: str
     guard: tuple[str, ...]
     witness_set: tuple[tuple[str, ...], ...]
-    tolerance: float
+    tolerance: Number
     sampling_law: str
     noise_envelope: str
     birth_time: int
-    test_budget: float
+    test_budget: Number
     decision_projection: str
     influence_scope: tuple[str, ...]
     fallback: str
@@ -70,21 +84,22 @@ class StructuralRuleContract:
         if not isinstance(self.witness_set, (list, tuple)) or not self.witness_set:
             raise ValueError("the complete set of oriented witnesses is required")
         witnesses = {_tokens(w, ordered=True) for w in self.witness_set}
+        if any(not set(w).issubset(self.guard) for w in witnesses):
+            raise ValueError("each witness must lie entirely within the guard")
         object.__setattr__(self, "witness_set", tuple(sorted(witnesses)))
         if type(self.birth_time) is not int or self.birth_time < 0:
             raise ValueError("birth_time must be a nonnegative integer")
-        if not math.isfinite(self.tolerance) or self.tolerance < 0:
+        object.__setattr__(self, "tolerance", exact_number(self.tolerance))
+        object.__setattr__(self, "test_budget", exact_number(self.test_budget))
+        if self.tolerance < 0:
             raise ValueError("tolerance must be finite and nonnegative")
         if not 0 < self.test_budget < 1:
             raise ValueError("test_budget must lie strictly between zero and one")
-        # Canonicalize signed zero and integer-valued tolerances before hashing.
-        object.__setattr__(self, "tolerance", float(self.tolerance) or 0.0)
-        object.__setattr__(self, "test_budget", float(self.test_budget))
 
     @property
     def canonical_key(self) -> str:
         """Identify the null independently of protocol, budget and consequences."""
-        claim = (self.law_version, self.estimand, self.guard, self.witness_set, self.tolerance)
+        claim = (self.law_version, self.estimand, self.guard, self.witness_set, str(self.tolerance))
         return hashlib.sha256(json.dumps(claim, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -107,6 +122,7 @@ class GlobalRuleRegistry:
         connection = sqlite3.connect(self.path)
         try:
             with connection:
+                connection.execute("PRAGMA foreign_keys=ON")
                 connection.execute("BEGIN IMMEDIATE")
                 yield connection
         finally:
@@ -114,24 +130,45 @@ class GlobalRuleRegistry:
 
     def register(self, contract: StructuralRuleContract, *,
                  connection: sqlite3.Connection | None = None) -> None:
-        """An existing transaction lets G3 record the associated charge atomically."""
-        if connection is None:
-            with self.transaction() as conn:
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='g3_limits'").fetchone():
-                    raise ValueError("use the lifecycle controller to register a managed rule")
-                self.register(contract, connection=conn)
-            return
+        """Catalog an unmanaged claim. A supplied transaction grants no privileges."""
+        if connection is not None:
+            raise ValueError("external registration transactions are forbidden")
+        with self.transaction() as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='g3_limits'").fetchone():
+                raise ValueError("use the lifecycle controller to register a managed rule")
+            self._insert(conn, contract)
+
+    @staticmethod
+    def _insert(connection: sqlite3.Connection, contract: StructuralRuleContract) -> None:
+        body = asdict(contract)
+        for field in ("test_budget", "tolerance"):
+            body[field] = str(body[field])
         try:
             connection.execute(
                 "INSERT INTO rules(contract_id, canonical_key, body) VALUES (?, ?, ?)",
                 (contract.contract_id, contract.canonical_key,
-                 json.dumps(asdict(contract), allow_nan=False)),
+                 json.dumps(body, allow_nan=False)),
             )
         except sqlite3.IntegrityError as exc:
             raise ValueError("duplicate contract ID or semantic alias of a registered null") from exc
+
+    @staticmethod
+    def _decode(body: str) -> StructuralRuleContract:
+        fields = json.loads(body)
+        for name in ("test_budget", "tolerance"):
+            fields[name] = Fraction(fields[name])
+        return StructuralRuleContract(**fields)
+
+    @staticmethod
+    def _contract(db: sqlite3.Connection, node_id: str) -> StructuralRuleContract:
+        normalize_token(node_id)
+        row = db.execute("SELECT body FROM rules WHERE contract_id=?", (node_id,)).fetchone()
+        if row is None:
+            raise ValueError("unknown contract ID")
+        return GlobalRuleRegistry._decode(row[0])
 
     @property
     def contracts(self) -> tuple[StructuralRuleContract, ...]:
         with self.transaction() as conn:
             rows = conn.execute("SELECT body FROM rules ORDER BY rowid")
-            return tuple(StructuralRuleContract(**json.loads(body)) for (body,) in rows)
+            return tuple(self._decode(body) for (body,) in rows)

@@ -1,8 +1,10 @@
 """Finite-exposure economic recommendations using fresh paid observations."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import combinations
 from math import ceil, isfinite, log, log1p
+from numbers import Integral
 from random import Random
 from typing import Callable, Sequence
 
@@ -11,18 +13,26 @@ Pattern = tuple[int, ...]
 GroupProbe = Callable[[tuple[int, ...], Pattern], float]
 
 
-def _bounded(value: float) -> float:
+def _rational(value: float) -> Fraction:
+    # Keep fixed-width integer scalars out of all products and numerators.
+    if isinstance(value, Integral):
+        return Fraction(int(value))
+    numerator, denominator = value.as_integer_ratio()
+    return Fraction(int(numerator), int(denominator))
+
+
+def _bounded(value: float) -> Fraction:
     if not -1 <= value <= 1:
         raise ValueError("A fresh block must return a finite contrast in [-1, 1]")
-    return float(value)
+    return _rational(value)
 
 
 @dataclass(frozen=True)
 class SweepPlan:
     """Conditional error budgets and scaled per-sign cost bounds."""
 
-    a0: float
-    b0: float
+    a0: Fraction
+    b0: Fraction
     A: float
     B: float
 
@@ -30,7 +40,7 @@ class SweepPlan:
 @dataclass(frozen=True)
 class EconomicPlan:
     fit_blocks: int
-    y: float
+    y: Fraction
     sweep: SweepPlan | None
     staged_bound: float
     sample: bool
@@ -174,6 +184,8 @@ class TwoStageExceptionSolver:
         if any(len(row) != self.M or any(s not in (-1, 1) for s in row)
                for row in self.prototypes):
             raise ValueError("Require equal-length patterns of signs")
+        # A sign supplied as 1.0 would otherwise coerce rational bets to float.
+        self.prototypes = tuple(tuple(map(int, row)) for row in self.prototypes)
         distance = min(sum(a != b for a, b in zip(s, t))
                        for s, t in combinations(self.prototypes, 2))
         self.eta = distance / self.M if eta is None else eta
@@ -188,12 +200,15 @@ class TwoStageExceptionSolver:
         self.delta, self.r, self.x, self.alpha_f = delta, r, x, alpha_f
         self.plan = self._economic_plan(distance)
 
-    def _sweep_plan(self, y: float, alpha: float | None) -> SweepPlan:
-        a = self.M / (2 * self.x)
+    def _sweep_plan(self, y: Fraction, alpha: Fraction | float | None) -> SweepPlan:
+        a = self.M / (2 * _rational(self.x))
         b = 1 / (2 * y)
         if alpha is not None:
-            a = min(a, alpha / self.M)
-        A, B = (2 * (-log(p) + log1p(self.delta)) for p in (a, b))
+            a = min(a, _rational(alpha) / self.M)
+        # Logarithms enter the economic cost estimate only. Taking the logs
+        # separately also avoids rounding a positive level to float zero.
+        A, B = (2 * (log(p.denominator) - log(p.numerator) + log1p(self.delta))
+                for p in (a, b))
         return SweepPlan(a, b, A, B)
 
     def _economic_plan(self, distance: int) -> EconomicPlan:
@@ -203,7 +218,7 @@ class TwoStageExceptionSolver:
             n = ceil(2 * log1p(x) / ((1 - 2 * r / M)**2 * d**2))
         else:
             n = ceil(8 * (log(K - 1) + log1p(x)) / (self.eta**2 * d**2))
-        y = x * r / M**2
+        y = _rational(x) * r / M**2
         bound = d**2 * n + x / (1 + x)
         sweep = None
         if y <= 1:
@@ -228,7 +243,7 @@ class TwoStageExceptionSolver:
         if not self.plan.sample:
             return SolveResult(None, self.prototypes[0], empty, empty, None)
 
-        totals = [0.0] * self.M
+        totals = [Fraction(0)] * self.M
         visits = [0] * self.M
         for _ in range(self.plan.fit_blocks):
             j = rng.randrange(self.M)
@@ -248,18 +263,19 @@ class TwoStageExceptionSolver:
                     actions[j] *= -1
                 return SolveResult(fitted, tuple(actions), tuple(visits), empty, report)
             if report.plan.admissible and self.alpha_f is not None:
-                sweep = self._sweep_plan(self.plan.y, self.alpha_f / 2)
+                sweep = self._sweep_plan(self.plan.y, _rational(self.alpha_f) / 2)
 
         inspections = [0] * self.M
-        flip_at, keep_at = -log(sweep.a0), -log(sweep.b0)
+        delta = _rational(self.delta)
         for j, sign in enumerate(fitted):
-            minus = plus = 0.0
-            while minus < flip_at and plus < keep_at:
+            # Store a0 * E^- and b0 * E^+ exactly, including equality at one.
+            minus, plus = sweep.a0, sweep.b0
+            while minus < 1 and plus < 1:
                 # The same fresh block updates both directions, costing one visit.
-                bet = self.delta * sign * _bounded(observe(j))
+                bet = delta * sign * _bounded(observe(j))
                 inspections[j] += 1
-                minus += log1p(-bet)
-                plus += log1p(bet)
-            if minus >= flip_at:
+                minus *= 1 - bet
+                plus *= 1 + bet
+            if minus >= 1:
                 actions[j] *= -1
         return SolveResult(fitted, tuple(actions), tuple(visits), tuple(inspections), report)

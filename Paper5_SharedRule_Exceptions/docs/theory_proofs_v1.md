@@ -66,9 +66,21 @@ registration order. Even for jobs dispatched earlier, conditional on all precedi
 releases the next unrevealed stream still has its assigned law by independence. Thus
 precommitted factors remain valid after enlarging the history by these releases.
 A timing leak or a mate revealed before arm selection destroys this argument.
-If a block cannot be completed, freeze that evidential sequence or supply a valid
-missingness model. Merely skipping expensive trajectories can select on the sign.
+If a block cannot be completed, permanently halt releases from that position
+onward. Merely skipping expensive trajectories can select on the sign.
 Charge physical blocks, arms, trajectories and batches even on failure.
+
+In the funded implementation a birth owns one persistent linear process.
+The simulator adapter reserves each fresh seed together with all readers,
+ordered witnesses, coefficients, eligible arms, bets and levels before recording
+any arm. A scalar witness uses its own value and an ordered pair uses the first
+value minus the second. Both subtract the contract tolerance. Release computes
+every increment from the sealed block and commits the increments, wealth and
+any dependent revocations together. Standalone arithmetic traces cannot change
+this record. A separately funded single-witness marginal registered on the
+same block can support its own scoped claim. It grants no new increment to a
+later birth. This protocol assumes the adapter uses the declared streams and
+the controller cannot read the underlying storage outside the release API.
 
 ### Validity
 
@@ -77,11 +89,32 @@ $1+\lambda_t Z/L$ lies in $[0,2]$ and has conditional mean at most one under the
 null. Start at one at birth, multiply only on subsequent eligible visits and use one
 elsewhere. Taking iterated conditional expectations proves the nonnegative
 supermartingale property in the global filtration. A factor zero is absorbing.
-The linear-bet implementation rounds nonnegative wealth downward and compares
+The linear-bet implementation keeps exact rational wealth and compares
 $\alpha_h E_{h,t}$ to one directly. Summing rounded logarithms can otherwise
 miss an exact crossing or declare a crossing at the next smaller representable level.
 Shared blocks can update several preregistered marginals. For a fair common sign $Z$,
 $E(1+Z)^2=2$, so multiplying the two dependent factors would already fail in one step.
+
+**Informative failure.** Let every scheduled block have a latent full outcome
+under the registered law, even if completion fails. Assume the conditional null
+for that full draw given the history before either its outcome or failure is
+revealed. Failure may then depend arbitrarily on the draw. A fair sign with a
+unit bet illustrates the danger of retaining visible wealth on timeout. If
+exactly $Z=-1$ times out, the displayed next wealth starting at one has mean
+$(2+1)/2=1.5$. The displayed process need not be a supermartingale.
+
+Couple to a proof process that uses the latent full increment **including**
+the first failed block and then uses one forever. The indicator of no earlier
+failure is predictable. Before failure the conditional mean of the full factor
+is at most one, and thereafter the factor is one, so this process is a
+nonnegative supermartingale. Every released wealth up to the failure agrees
+with the coupled process at the corresponding time. Permanent abstention from
+the failed position onward makes each reported crossing a crossing on that
+latent path. Thus the stopping argument below applies to the coupled process
+and bounds the visible crossing event. Retrying after a sign-dependent skip
+would destroy this inclusion. Without a latent law one can instead multiply
+by zero at failure and halt, provided the conditional mean of the resulting
+factor is bounded by one under the specified observation model.
 
 Assign a birth-measurable $\alpha_h>0$ with $\sum_h\alpha_h\le\alpha_F<1$
 on **every path**. Zero allocation means no test. The $i$th harmonic allocation
@@ -125,7 +158,12 @@ At visits to $w$ multiply its component by
 $\exp(\lambda Z-\lambda^2 L^2/2)$, using $\lambda=\Delta_w/L^2$ for a prespecified
 $0<\Delta_w\le L$. The preceding bound and the null give mean factor at most one.
 Idle components stay fixed, so the mixture is valid without independence across
-witnesses. On a persistent alternative with conditional drift at least $\Delta_w$,
+witnesses. The implementation sums component exponents as exact rationals,
+encloses the weighted exponentials with outward high-precision arithmetic and
+refines the enclosure near one. Only a lower bound of at least one on
+$\alpha_h E_{h,t}$ permits a rejection. The following power calculation
+concerns exact crossings with continued access to complete blocks.
+On a persistent alternative with conditional drift at least $\Delta_w$,
 log growth per visit has conditional mean at least $g=\Delta_w^2/(2L^2)$
 and is at most $\Delta_w/L$. Let $N_w$ be the first component crossing in log
 space of $u=\log(1/(\alpha_h\pi_w))$. It suffices for mixture rejection.
@@ -318,6 +356,10 @@ is $\prod(1-\Delta^2Y^2)\le1$. Under a correct fitted sign the minus factor
 has conditional mean $1-\Delta^2$, and under an incorrect sign the plus factor
 has that mean. The crossing bound from Lemma 1 gives conditional error probabilities
 at most $a_0$ and $b_0$, respectively.
+The solver represents each supplied binary float by its exact rational value,
+forms both levels by exact division, and multiplies the scaled products
+$a_0 E_j^-$ and $b_0 E_j^+$ exactly. Equality with one counts as a crossing.
+The logarithms in the cost analysis play no role in these stopping decisions.
 
 For the correct direction put $U=\theta_jY$. Then $E[U\mid\mathrm{past}]=\Delta$.
 Since $1-\Delta>0$, concavity gives the pointwise chord
@@ -462,6 +504,22 @@ with rows indexed by alternatives, using the negated inequalities for linprog.
 A zero row makes correctness infeasible. In general a feasible allocation alone
 does not supply a stopping rule.
 
+For a numerical lower certificate let $D$ be this joint KL matrix and $y$ the
+nonnegative part of the numerical multipliers in the original units. Set
+$$
+s=\max\left(1,\max_u \frac{\sum_j D_{ju}y_j}{c_u}\right),\qquad
+\widetilde y=y/s.
+$$
+Exact rational arithmetic on the supplied coefficients gives
+$D^\top\widetilde y\le c$ componentwise. Weak duality therefore certifies
+$\mathrm{kl}(1-\delta,\delta)\sum_j\widetilde y_j$ as a lower bound.
+For its reported value, divide $(1-\delta)/\delta$ downward, take the
+predecessor of the correctly rounded decimal logarithm and multiply by
+$1-2\delta$ and the multiplier sum exactly. Round the final binary display
+downward. The primal estimate and absolute numerical gap are diagnostics.
+The guarantee concerns the supplied matrix and costs. Approximating a
+physical experiment's KLs requires separate conservative input bounds.
+
 **Positive example.** Take the full sign cube with $M=32$, $\Delta=0.2$,
 $\delta=0.05$. A single binary coordinate costs one. One joint experiment
 observes all coordinates independently at price $p=1.5$. Consequently a change
@@ -507,8 +565,10 @@ that specifies the extra information, resolution and cost of misalignment.
 
 Let $\mathcal H_{\rm cov}$ contain $G=G_{\rm cov}\ge1$ ordered, disjoint,
 nonempty cells defined by public covariates, each of size at most $s_{\max}$.
-An aligned instance has its exceptions in an unknown cell or, more generally,
-in at most $r$ cells. Misaligned exceptions may occur outside their union.
+Retain Theorem 1's coordinate sparsity bound $d_H(\theta,s)\le r$ relative
+to the true prototype $s$ throughout, including under misalignment. Alignment
+also requires every exceptional coordinate to belong to the union of at most
+$r$ cells. Misaligned exceptions may occur outside that union.
 Allow paid queries of a cell, a union in its balanced binary partition tree,
 a singleton within a cell, and the entire outside set if nonempty. Given a fitted
 pattern and queried set, a fresh $[-1,1]$ diagnostic has conditional mean at
@@ -540,6 +600,14 @@ member individually (a singleton needs no repeat). Flip exactly the identified
 members. A positive subtree with no identified member, more than $r$ proposed
 flips, or a request beyond the $Q$-test cap triggers a fresh full sweep, discarding
 every tentative flip. All diagnostic work stays charged.
+
+Cell occupancy alone cannot replace coordinate sparsity. For $M=64,r=1$
+and one cell $\{0,1\}$ with both coordinates flipped, a correct fit and truthful
+diagnostics yield one occupied cell but two proposed flips. This exceeds the
+coordinate cap and forces the full sweep. For opposite prototypes, $x=64^3$,
+$\Delta=0.2$, $\alpha_F=0.05$ and deterministic $Y=\Delta\theta_j$, that
+sweep takes $2\cdot230+62\cdot124=8{,}148$ visits. Such an instance lies
+outside the theorem's class.
 
 Conditional on each requested test and its history, the sign error probability is
 at most $\exp(-n_g\gamma^2/2)\le\rho/Q$ by the conditional Hoeffding bound,
@@ -625,11 +693,26 @@ diagnostic cap alone leaves a possible loss of order $BH$.
   Require every upper endpoint below or equal to the margin. Missing data or
   intervals straddling the margin cannot establish safety. Repeated proposals require
   fresh tests with their own levels or simultaneous coverage.
+  The validation ledger spends its separate level at design registration
+  and reserves all paired receipt IDs by stratum before collection. A complete
+  panel is consumed once. A failed envelope check invalidates the panel permanently.
+  The implementation rounds the confidence radius outward, applying the exact
+  loss scale last to preserve small positive differences.
 * G3 records all births and dispatches permanently. Count width across lifetime
   births at each depth, reserve capacity and charge computation for residual
   models, and account separately for fallback. Rollback removes staged structure
   only. A known zero exposure warrants no dispatch. Forecast-based admission
   carries a forecast label and supplies no deterministic future-exposure guarantee.
+  Screening checks G1 against the frozen root. A provisional candidate fixes the
+  patch and fallback. Publication requires a matching G2 certificate. Deployment
+  additionally requires a recorded transition to decision certification.
+  Falsification or retirement removes the published structure and revokes descendants.
+
+For these gates and the signed gaps below, binary floating-point inputs mean
+their exact binary rational values. Supply decimal or rational inputs for exact
+base-ten quantities. Near-unit reference measures are normalized once by their
+exact total before freezing. All threshold comparisons use the resulting rational
+weights without a coverage tolerance.
 
 ## Lemma 2. Assumption-independent conditional reuse
 

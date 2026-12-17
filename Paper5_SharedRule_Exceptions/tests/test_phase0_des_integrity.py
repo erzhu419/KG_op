@@ -8,6 +8,7 @@ from math import exp, factorial, fsum, sqrt
 from pathlib import Path
 from statistics import correlation, fmean, stdev, variance
 
+import numpy as np
 import pytest
 
 from shared_rule_simopt.baselines.simple_baselines import (
@@ -155,6 +156,21 @@ def test_disruption_precedes_dispatch_and_emergency_service_is_prospective():
     assert result.cost == 30 + 51 - 0.5 * (3 + 6 + 2 + 2)
 
 
+def test_disruption_uses_exact_capacity_floor_and_preserves_development_catalog():
+    assert int(180 * 0.35) == 62
+    net = des.Network(
+        (0.0,), (1.0,), 3, 1, supplier_capacity=180, disruption_probability=1,
+        disrupted_fraction=0.35, initial_stock=((0,) * 3,) * 2,
+    )
+    result = des.simulate(net, des.Policy((0,), dc_target=180), trace=True)
+    assert result.trace[0].disrupted
+    assert result.trace[0].produced == (180 * 35) // 100 == 63
+    assert result.conservation_error == 0
+    for context in (fast_control(), *development_contexts()):
+        capacity = context.network.supplier_capacity
+        assert context.network.disrupted_capacity == (capacity * 35) // 100 == int(capacity * 0.35)
+
+
 def test_priority_rations_a_binding_dc_with_equal_penalties_as_a_control():
     net = des.Network(
         (0.0, 0.0), (2.0, 9.0), 3, 1, dc_capacity=3, initial_stock=((0,) * 3,) * 3,
@@ -214,6 +230,29 @@ def test_crn_replay_and_variance_reduction_vs_independent_seeds():
           f"independent variance={variance(independent):.6f}")
     assert correlation(x, y) > 0
     assert paired_variance < variance(independent)
+
+
+def test_scalar_and_tuple_seed_namespaces_and_frozen_streams():
+    net = fast_control().network
+    for root in (0, 1, des.PILOT_ROOT_SEED):
+        block = (root, 0, 0, 0)
+        assert np.array_equal(np.random.SeedSequence(root).generate_state(4),
+                              np.random.SeedSequence(block).generate_state(4))
+        assert des.sample_path(net, root) != des.sample_path(net, block)
+    for bad in (-1, True, 2**32, (), (1,), (0, 2**32, 1, 0), (1, 0, 0, 0, 0)):
+        with pytest.raises(ValueError, match="uint32"):
+            des.sample_path(net, bad)
+    states = set()
+    for index in range(33):
+        for arm in range(len(INTERVENTIONS) if index else 1):
+            for draw in range(16):
+                seed = (des.PILOT_ROOT_SEED, index, arm, draw)
+                expected = np.random.SeedSequence(seed).spawn(4)
+                for before, after in zip(expected, des._block_sequence(seed).spawn(4)):
+                    state = after.generate_state(4).tobytes()
+                    assert state == before.generate_state(4).tobytes()
+                    states.add(state)
+    assert len(states) == 6208
 
 
 def test_no_delay_calls_or_spin_loops_in_simulation_package():
@@ -288,11 +327,13 @@ def test_phase0_pilot_charges_one_block_per_pair_and_reuses_prefix(monkeypatch):
     assert "fast_control" in report and "confirm_network_" not in report
 
 
-def test_pilot_refuses_ineligible_catalog_before_drawing(monkeypatch):
+@pytest.mark.parametrize("label", ["ineligible", "dev_foreign", "dev_network_01"])
+def test_pilot_refuses_ineligible_catalog_before_drawing(monkeypatch, label):
     from shared_rule_simopt.experiments import run_phase0_des_pilot as pilot
 
-    unknown = replace(fast_control(), instance_id="ineligible")
-    monkeypatch.setattr(pilot, "development_contexts", lambda: (unknown,))
+    catalog = development_contexts()
+    unknown = replace(fast_control(), instance_id=label)
+    monkeypatch.setattr(pilot, "development_contexts", lambda: (unknown, *catalog[1:]))
     monkeypatch.setattr(pilot, "paired_block", lambda *args: pytest.fail("Unexpected draw"))
     with pytest.raises(ValueError, match="development"):
         pilot.run_phase0_des_pilot(sizes=(1,), blocks=2)

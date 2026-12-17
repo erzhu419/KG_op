@@ -1,7 +1,9 @@
 """Small, reproducible checks of the Phase 0 proofs and their information rights."""
 
 from dataclasses import dataclass
-from math import atanh, ceil, exp, inf, isfinite, log, log1p
+from decimal import Context, Decimal, ROUND_FLOOR, localcontext
+from fractions import Fraction
+from math import atanh, ceil, exp, inf, isfinite, log, log1p, nextafter
 from random import Random
 from statistics import fmean
 from typing import Sequence
@@ -133,9 +135,62 @@ def stochastic_sanity(amplitude: float = 0.5) -> SanityPanel:
 @dataclass(frozen=True)
 class InformationBound:
     feasible: bool
-    cost: float
+    certified_lower_bound: float
     allocation: tuple[float, ...] | None
-    dual_weights: tuple[float, ...] | None
+    dual_weights: tuple[Fraction, ...] | None
+    primal_estimate: float
+
+    @property
+    def cost(self) -> float:
+        """The public information bound for existing callers."""
+        return self.certified_lower_bound
+
+    @property
+    def duality_gap(self) -> float | None:
+        """Absolute numerical discrepancy. The primal estimate is approximate."""
+        if not self.feasible:
+            return None
+        return abs(self.primal_estimate - self.certified_lower_bound)
+
+
+def _exact(value: float) -> Fraction:
+    # Convert NumPy scalars first so all rational numerators are Python ints.
+    return Fraction(value.item() if isinstance(value, np.generic) else value)
+
+
+def _kl_lower(error: float) -> Fraction:
+    """Enclose kl(1-error, error) from below for the supplied error."""
+    p = _exact(error)
+    odds = (1 - p) / p
+    with localcontext(Context(prec=80, rounding=ROUND_FLOOR)):
+        odds_lo = Decimal(odds.numerator) / Decimal(odds.denominator)
+        if odds_lo <= 1:
+            return Fraction(0)
+        # Decimal.ln uses correctly rounded half-even even in a floor context.
+        # Its predecessor bounds the true logarithm of the rounded-down odds.
+        log_lo = odds_lo.ln().next_minus()
+    return (1 - 2 * p) * Fraction(log_lo)
+
+
+def _certify_dual(
+    costs: Sequence[float],
+    matrix: Sequence[Sequence[float]],
+    dual: Sequence[float],
+    error: float,
+) -> tuple[tuple[Fraction, ...], float]:
+    """Rescale against the original inputs before rounding the bound down."""
+    clean = tuple(max(Fraction(0), _exact(y)) for y in dual)
+    ratios = [
+        sum(y * _exact(row[u]) for y, row in zip(clean, matrix)) / _exact(c)
+        for u, c in enumerate(costs)
+    ]
+    scale = max(1, max(ratios))
+    weights = tuple(y / scale for y in clean)
+    bound = _kl_lower(error) * sum(weights)
+    display = float(bound)
+    if display > bound:
+        display = nextafter(display, 0.0)
+    return weights, display
 
 
 def solve_information_lp(
@@ -147,6 +202,8 @@ def solve_information_lp(
 
     Each row represents one decision-changing alternative and each column one
     experiment. This finite LP assumes strictly positive costs and finite KL.
+    Only the exactly feasible dual supplies the certified lower bound. The
+    primal allocation and its objective are numerical diagnostics.
     """
     target = correctness_kl(error)
     c = np.asarray(costs, dtype=float)
@@ -162,7 +219,9 @@ def solve_information_lp(
     # to the solver. One scaled unit purchases target / scale experiments.
     peak = D.max(axis=1)
     if np.any(peak == 0):
-        return InformationBound(False, inf, None, None)
+        if any(all(_exact(v) == 0 for v in row) for row in kl_by_alternative):
+            return InformationBound(False, inf, None, None, inf)
+        raise ArithmeticError("A positive KL row underflowed in the LP solver")
     scale = peak.min()
     result = linprog(c, A_ub=-D / peak[:, None], b_ub=-scale / peak,
                      bounds=(0, None), method="highs")
@@ -170,13 +229,12 @@ def solve_information_lp(
         raise ArithmeticError(result.message)
     counts = result.x * (target / scale)
     dual = -result.ineqlin.marginals / peak
-    cost = float(c @ counts)
-    if (not isfinite(cost) or np.any(counts < 0) or np.any(dual < 0)
-            or np.any(D @ counts < target * (1 - 1e-8))
-            or np.any(D.T @ dual > c * (1 + 1e-8))
-            or not np.isclose(cost, target * dual.sum(), rtol=1e-8, atol=0)):
-        raise ArithmeticError("LP solution failed the primal or dual residual check")
-    return InformationBound(True, cost, tuple(map(float, counts)), tuple(map(float, dual)))
+    primal = float(c @ counts)
+    if (not isfinite(primal) or np.any(counts < 0) or not np.isfinite(dual).all()
+            or np.any(D @ counts < target * (1 - 1e-8))):
+        raise ArithmeticError("LP solution failed the numerical primal or finiteness check")
+    weights, lower = _certify_dual(costs, kl_by_alternative, dual, error)
+    return InformationBound(True, lower, tuple(map(float, counts)), weights, primal)
 
 
 @dataclass(frozen=True)

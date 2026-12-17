@@ -1,6 +1,9 @@
 """Deterministic mathematical checks and traces of the actual discovery policy."""
 
-from math import ceil, e, exp, inf, log, log1p
+from decimal import Decimal, localcontext
+from fractions import Fraction
+from itertools import product
+from math import ceil, e, exp, inf, log, log1p, nextafter
 from random import Random
 
 import pytest
@@ -24,6 +27,38 @@ from shared_rule_simopt.theory.certificates import (
 
 def opposite_patterns(M):
     return ((1,) * M, (-1,) * M)
+
+
+def test_informative_timeout_must_halt_before_the_hidden_block():
+    # A timeout on precisely the losing outcome makes a skipped update biased.
+    increments = tuple(1 + z for z in (-1, 1))
+    visible = tuple(z > 0 for z in (-1, 1))
+    skipped = [factor if seen else 1 for factor, seen in zip(increments, visible)]
+    assert Fraction(sum(skipped), 2) == Fraction(3, 2)
+    assert Fraction(sum(increments), 2) == 1
+    # A halt preserves crossing inclusion even on paths such as (+, -, +)
+    # where a retry after the timeout would reach the threshold of four.
+    reported, latent, retried = set(), set(), set()
+    for path in product((-1, 1), repeat=3):
+        full = displayed = skip = 1
+        failed = False
+        for sign in path:
+            full *= 1 + sign
+            if full >= 4:
+                latent.add(path)
+            if sign < 0:
+                failed = True
+                continue
+            skip *= 1 + sign
+            if skip >= 4:
+                retried.add(path)
+            if not failed:
+                displayed *= 1 + sign
+                if displayed >= 4:
+                    reported.add(path)
+    assert reported <= latent < retried
+    assert len(reported) == len(latent) == 2 and len(retried) == 4
+    assert (1, -1, 1) in retried - latent
 
 
 def test_clopper_pearson_edges_and_tail_inversion():
@@ -134,14 +169,62 @@ def test_threshold_and_fresh_asymmetric_crossings(alpha):
         if x <= M**2:
             assert result.blocks == n and result.actions == result.fitted
             continue
-        a = M / (2 * x) if alpha is None else alpha / M
-        b = M**2 / (2 * x)
+        a = Fraction(M, 2 * x) if alpha is None else Fraction(alpha) / M
+        b = Fraction(M**2, 2 * x)
         assert (solver.plan.sweep.a0, solver.plan.sweep.b0) == (a, b)
         flip, keep = (ceil(-log(p) / log1p(d**2)) for p in (a, b))
         assert result.sweep_visits == (flip,) + (keep,) * (M - 1)
         assert result.actions == truth
         for p, t in ((a, flip), (b, keep)):
             assert 0 <= t * log1p(d**2) + log(p) <= log1p(d)
+
+
+def test_inspection_cannot_flip_on_visit_23_below_the_boundary():
+    x = 677.6263578034404
+    solver = TwoStageExceptionSolver(opposite_patterns(8), 0.5, 1, x, 0.05)
+    a = 4 / Fraction(x)
+    assert solver.plan.sweep.a0 == a
+    scaled = a * Fraction(5, 4)**23
+    # The audit used the rounded level 4/x. Exact division is stricter here.
+    audited = Fraction(4 / x) * Fraction(5, 4)**23
+    assert audited == Fraction(5070602400912916660308837890625,
+                               5070602400912917605986812821504)
+    assert scaled == Fraction(11920928955078125, 11920928955078128)
+    assert scaled < audited < 1 <= scaled * Fraction(5, 4)
+    result = solver.solve(lambda j: -0.5 if j == 0 else 0.5, rng=Random(1))
+    assert result.sweep_visits[0] == 24
+    assert result.actions == (-1,) + (1,) * 7
+
+
+@pytest.mark.parametrize("sign", [1, 1.0])
+def test_inspection_x65_premature_keep_would_reverse_the_decision(sign):
+    solver = TwoStageExceptionSolver(((sign,) * 8, (-sign,) * 8), 0.5, 1, 65, 0.05)
+    z = nextafter(0.08, 0)
+    b = Fraction(32, 65)
+    assert solver.plan.sweep.b0 == b
+    assert b * Fraction(5, 4)**3 * (1 + Fraction(z) / 2) < 1
+    # The old log-space check kept coordinate zero at this point.
+    assert 3 * log1p(0.25) + log1p(z / 2) >= -log(float(b))
+    path = iter([0.5] * solver.plan.fit_blocks + [0.5] * 3 + [z])
+
+    def draw(j):
+        return next(path, -1 if j == 0 else 0.5)
+
+    a = Fraction(0.05) / 8
+    scaled = a * Fraction(3, 4)**3 * (1 - Fraction(z) / 2)
+    assert scaled * Fraction(3, 2)**14 < 1 <= scaled * Fraction(3, 2)**15
+    result = solver.solve(draw, rng=Random(1))
+    assert result.sweep_visits == (19,) + (4,) * 7
+    assert result.actions == (-1,) + (1,) * 7
+
+
+@pytest.mark.parametrize("x, visits", [(nextafter(72, 0), 2), (72, 2), (nextafter(72, inf), 3)])
+def test_exact_inspection_equality_and_adjacent_levels(x, visits):
+    solver = TwoStageExceptionSolver(opposite_patterns(8), 0.5, 1, x, 0.05)
+    assert solver.plan.sweep.b0 == 32 / Fraction(x)
+    result = solver.solve(lambda _: 1, rng=Random(1))
+    assert result.sweep_visits == (visits,) * 8
+    assert result.actions == (1,) * 8
 
 
 def test_reject_invalid_statistical_experiment():
@@ -172,6 +255,45 @@ def test_joint_information_improvement_including_achievable_cost():
     assert example.joint_blocks == 324
     assert 32 * exp(-example.joint_blocks * 0.2**2 / 2) <= 0.05
     assert example.coupled.cost < example.achievable_cost == 486 < example.singles.cost
+
+
+def test_lp_near_equal_costs_require_exact_dual_repair():
+    costs = [1.000000001, 1]
+    result = solve_information_lp(costs, [[1, 1]])
+    assert result.feasible and result.dual_weights == (Fraction(1),)
+    for cost in costs:
+        assert 0 <= result.dual_weights[0] <= Fraction(cost)
+    assert result.cost == result.certified_lower_bound <= correctness_kl(0.05)
+    with localcontext() as ctx:
+        ctx.prec = 110
+        p = Decimal.from_float(0.05)
+        target = (1 - 2 * p) * ((1 - p).ln() - p.ln())
+        assert Decimal.from_float(result.certified_lower_bound) < target
+    assert result.primal_estimate == sum(c * n for c, n in zip(costs, result.allocation))
+    assert result.duality_gap == result.primal_estimate - result.certified_lower_bound
+
+
+def test_lp_exact_feasibility_uses_original_coefficients_and_all_rows():
+    # This perturbation disappears when the solver casts its matrix to float.
+    costs = [1, 2, 1]
+    matrix = [[Fraction(1) + Fraction(1, 2**60), 1, 0], [0, 1, 1]]
+    result = solve_information_lp(costs, matrix)
+    weights = result.dual_weights
+    assert all(isinstance(y, Fraction) and y >= 0 for y in weights)
+    for cost, column in zip(costs, zip(*matrix)):
+        assert sum(y * d for y, d in zip(weights, column)) <= cost
+    assert result.certified_lower_bound == pytest.approx(2 * correctness_kl(0.05))
+
+
+def test_lp_display_rounds_down_when_nearest_float_rounds_up():
+    result = solve_information_lp([3], [[1]])
+    with localcontext() as ctx:
+        ctx.prec = 110
+        p = Decimal.from_float(0.05)
+        target = 3 * (1 - 2 * p) * ((1 - p).ln() - p.ln())
+        assert Decimal.from_float(float(target)) > target
+        assert result.certified_lower_bound == nextafter(float(target), 0)
+        assert Decimal.from_float(result.certified_lower_bound) < target
 
 
 def test_correlated_diagnostics_without_identification():
@@ -246,3 +368,21 @@ def test_guard_invalid_overlap_weak_signal_and_contradictory_paths():
     assert exhausted.guard.status == "TEST_CAP"
     assert exhausted.guard.tests == exhausted.guard.plan.max_tests
     assert exhausted.guard.plan.rho == 0.5e-6
+
+
+def test_one_occupied_cell_does_not_imply_coordinate_sparsity():
+    M = 64
+    truth = (-1, -1) + (1,) * (M - 2)
+    solver = TwoStageExceptionSolver(opposite_patterns(M), 0.2, 1, M**3, alpha_f=0.05)
+    localizer = CovariateGuardLocalizer([(0, 1)], gamma=0.8)
+
+    def probe(indices, fitted):
+        return 0.8 if any(truth[j] != fitted[j] for j in indices) else -0.8
+
+    result = solver.solve(lambda j: 0.2 * truth[j], rng=Random(1),
+                          localizer=localizer, group_probe=probe)
+    assert result.fitted == (1,) * M and result.actions == truth
+    assert result.guard.status == "INCONSISTENT" and result.guard.flips is None
+    assert result.guard.tests == result.guard.plan.max_tests == 4
+    assert result.sweep_visits == (230, 230) + (124,) * 62
+    assert sum(result.sweep_visits) == 8148

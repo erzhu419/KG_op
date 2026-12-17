@@ -1,5 +1,6 @@
 """Single-process development pilot. Run from the package root with PYTHONPATH=src."""
 
+import argparse
 import hashlib
 import json
 import platform
@@ -13,6 +14,7 @@ from time import perf_counter, process_time
 
 import numpy as np
 
+from ..audit.archive import DEFAULT_ARCHIVE, mirror_artifact, publish_phase0_archive, sha256_file
 from ..simulation.inventory_contexts import (
     INTERVENTIONS,
     LAW_VERSION,
@@ -20,9 +22,11 @@ from ..simulation.inventory_contexts import (
     fast_control,
     intervention,
 )
-from ..simulation.perishable_inventory_des import paired_block
+from ..simulation.perishable_inventory_des import PILOT_ROOT_SEED, paired_block
 
-ROOT_SEED = 20261217
+ROOT_SEED = PILOT_ROOT_SEED
+DEV_NETWORK_IDS = tuple(f"dev_network_{i:02d}" for i in range(1, 33))
+DEV_DESIGN_SHA256 = "69e7d24d0915319908800262c340460ea176aee9255a4ec709f5a6ee57636553"
 MATERIAL_SHARE = 0.01
 RULES = {
     "raise_safety_buffer": "Mean penalty ≥ 2 × (holding + spoilage) and shelf life ≥ 6",
@@ -117,11 +121,16 @@ def run_phase0_des_pilot(*, sizes=(16, 32), blocks=16):
     catalog = development_contexts()
     if blocks < 2 or not sizes or any(m < 1 or m > len(catalog) for m in sizes):
         raise ValueError("Require at least two pairs and valid development sizes")
-    contexts = catalog[:max(sizes)]
     control = fast_control()
-    if any(not c.instance_id.startswith("dev_") for c in (control, *contexts)):
-        raise ValueError("Only development contexts are eligible for Phase 0")
-    design = json.dumps([asdict(c) for c in (control, *contexts)], sort_keys=True)
+    if (control.instance_id != "dev_fast_control"
+            or tuple(c.instance_id for c in catalog) != DEV_NETWORK_IDS):
+        raise ValueError("Only the frozen development catalog is eligible for Phase 0")
+    # A borrowed development ID cannot authorize a different physical network.
+    designs = [asdict(c) for c in (control, *catalog)]
+    if hashlib.sha256(json.dumps(designs, sort_keys=True).encode()).hexdigest() != DEV_DESIGN_SHA256:
+        raise ValueError("Changed development network, policy or fast control")
+    contexts = catalog[:max(sizes)]
+    design = json.dumps(designs[:len(contexts) + 1], sort_keys=True)
     rule_start = perf_counter()
     families = {str(m): {name: _patterns(contexts[:m], name) for name in INTERVENTIONS}
                 for m in sizes}
@@ -381,15 +390,29 @@ zero-based block index), with network zero reserved for the control. Timings and
 """
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive-dir", type=Path, default=DEFAULT_ARCHIVE)
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parents[3] / "docs")
+    args = parser.parse_args(argv)
     result = run_phase0_des_pilot()
     report = render_report(result)
     summary = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    docs = Path(__file__).resolve().parents[3] / "docs"
-    (docs / "phase0_des_pilot_summary.json").write_text(summary + "\n", encoding="utf-8")
-    (docs / "PHASE0_DES_OBSERVABILITY_REPORT.md").write_text(report, encoding="utf-8")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = args.output_dir / "phase0_des_pilot_summary.json"
+    report_path = args.output_dir / "PHASE0_DES_OBSERVABILITY_REPORT.md"
+    summary_path.write_text(summary + "\n", encoding="utf-8")
+    report_path.write_text(report, encoding="utf-8")
+    # New timings and RSS belong to the replay, never to the immutable Git snapshot.
+    bundle = publish_phase0_archive(args.archive_dir)
+    replay = args.archive_dir / "pilot_replays" / sha256_file(summary_path)
+    for source in (summary_path, report_path):
+        destination = mirror_artifact(source, replay)
+        if sha256_file(destination) != sha256_file(source):
+            raise OSError(f"Replay verification failed for {source.name}")
     print(f"{result['total']['blocks']} blocks in {result['elapsed_sec']:.3f} s")
     print(_diagnostics(result))
+    print(f"Verified committed archive at {bundle} and replay at {replay}")
 
 
 if __name__ == "__main__":

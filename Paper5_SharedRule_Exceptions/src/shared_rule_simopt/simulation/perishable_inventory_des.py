@@ -14,6 +14,8 @@ The receiving node owns goods from dispatch, including any transit spoilage.
 """
 
 from dataclasses import dataclass
+from fractions import Fraction
+from functools import cached_property
 from math import isfinite
 from time import perf_counter, process_time
 
@@ -22,7 +24,8 @@ from scipy.stats import poisson
 
 Cohorts = tuple[int, ...]  # youngest first
 Shipment = tuple[int, int, int]  # arrival period, age, units
-Seed = int | tuple[int, ...]
+Seed = int | tuple[int, int, int, int]
+PILOT_ROOT_SEED = 20261217
 
 
 def _counts(values):
@@ -89,6 +92,15 @@ class Network:
     def periods(self):
         return self.warmup + self.horizon
 
+    @cached_property
+    def disrupted_capacity(self) -> int | None:
+        """Floor the configured decimal share, e.g. 35/100 in the frozen law."""
+        if self.supplier_capacity is None:
+            return None
+        rate = self.disrupted_fraction
+        share = Fraction(repr(rate)) if type(rate) is float else Fraction(rate)
+        return (self.supplier_capacity * share.numerator) // share.denominator
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -114,10 +126,30 @@ class Path:
     retail_leads: tuple[tuple[int, ...], ...]
 
 
+def _block_sequence(seed: Seed) -> np.random.SeedSequence:
+    """Separate scalar seeds from (root, network, intervention, draw) tuples.
+
+    NumPy zero-pads short entropy inputs. Keep the legacy space for the frozen
+    pilot tuples and all other scalar roots. The opposite uses of each root
+    get a separate spawn-key namespace. Fixed uint32 fields prevent splitting
+    an oversized field into the same words as multiple smaller fields.
+    """
+    scalar = type(seed) is int
+    words = (seed,) if scalar else seed
+    if (type(words) is not tuple or len(words) != (1 if scalar else 4)
+            or any(type(x) is not int or not 0 <= x < 2**32 for x in words)):
+        raise ValueError("Require a uint32 seed or a tuple of four uint32 fields")
+    if scalar:
+        namespace = (1,) if seed == PILOT_ROOT_SEED else ()
+    else:
+        namespace = () if words[0] == PILOT_ROOT_SEED else (2,)
+    return np.random.SeedSequence(seed, spawn_key=namespace)
+
+
 def sample_path(net: Network, block_seed: Seed) -> Path:
     """Draw all exogenous events, even for routes a policy will leave idle."""
     demand, state, supplier, retail = map(
-        np.random.default_rng, np.random.SeedSequence(block_seed).spawn(4)
+        np.random.default_rng, _block_sequence(block_seed).spawn(4)
     )
     shape = net.periods, net.stores
     shared = min(net.demand_means) * net.common_fraction
@@ -344,7 +376,7 @@ def _replenish(net, policy, priorities, dc, stores, t, disrupted, lead, routes):
     if capacity is None:
         capacity = policy.dc_target + sum(orders)
     elif disrupted:
-        capacity = int(capacity * net.disrupted_fraction)
+        capacity = net.disrupted_capacity
     # The supplier quotes its lead at review. Actual truck delays are unknown
     # at loading. Exclude lots that cannot survive even the fastest route.
     minimum = min(net.retail_leads)
