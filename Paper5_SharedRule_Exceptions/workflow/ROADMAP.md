@@ -20,7 +20,7 @@
 ---
 
 ## 2. Theory Hierarchy (Target for Phase 0 Proof Verification)
-1. **Proposition 1 (Mandatory High-D Hidden-Violation Obstruction)**: Binary cube $\{0,1\}^d$ noiseless single-vertex flip forces $\Pr_{f_v}(\text{reject by }n)\le \alpha + n/(2^d-1)$ and uniform $\epsilon$-optimality forces $\mathbb{E}_{f_0}[N_{\text{distinct}}] \ge (1-\delta)(2^d-1)-1$.
+1. **Proposition 1 (Mandatory High-D Hidden-Violation Obstruction)**: Binary cube $\{0,1\}^d$ noiseless single-vertex flip forces, for each evaluation budget $n$, **some** hidden vertex $v \in \{0,1\}^d \setminus \{0\}$ with $\Pr_{f_v}(\text{reject by }n)\le \alpha + n/(2^d-1)$, and uniform $\epsilon$-optimality ($\epsilon < \Delta$) forces $\mathbb{E}_{f_0}[N_{\text{distinct}}] \ge (1-\delta)(2^d-1)-1$.
 2. **Lemma 1 (Lifetime Strong FWER of Registered Structural Falsification E-Processes)**: Predictable oriented witness contrasts $Z_{w,t} = a_w^\top Y_t - b_w$ ($|Z|\le L$), bounded betting supermartingales, pathwise summable birth allocations $\sum_h \alpha_h \le \alpha_F$, sealed-block CRN filtration audit, and conditional-on-access power bound $O(L^2/(q_w \Delta_w^2)\log(1/(\alpha_h\pi_w)))$. (e-FDR intentionally omitted.)
 3. **Theorem 1 (Main Economic Theorem — Price of Shared Rules & Sparse Exceptions)**: Over $M$ contexts, $K \ge 2$ prototypes ($\ge \eta M$ Hamming separation), $\le r < \eta M/4$ unknown exceptions, block cost $c$, exposure $H$, $x = H\Delta^3/c$:
    $$R_r^* \asymp_\eta \min\{x, \log K + \log(1+x)\} + M\log\!\left(1 + \frac{xr}{M^2}\right),$$
