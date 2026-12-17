@@ -1,30 +1,109 @@
-"""Small, reproducible checks of the Phase 0 proofs and their information rights."""
+"""Reproducible analytical checks of the proofs and their information rights."""
 
 from dataclasses import dataclass
+from decimal import MAX_EMAX, MIN_EMIN, ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from fractions import Fraction
 from math import atanh, ceil, exp, inf, isfinite, log, log1p, nextafter
+from numbers import Integral
 from operator import index
 from random import Random
 from statistics import fmean
+from struct import pack, unpack
 from typing import Sequence
 
 import numpy as np
 from scipy.optimize import linprog
-from scipy.stats import beta
+from scipy.special import betainccinv, betaincinv
 
 from shared_rule_simopt.contracts.rule_contract import Number, exact_number
-from shared_rule_simopt.discovery._bounds import ceil_scaled_log, log_interval
-from shared_rule_simopt.discovery.two_stage_solver import TwoStageExceptionSolver
+from shared_rule_simopt.discovery._bounds import ceil_scaled_log, log_interval, upper_float
+from shared_rule_simopt.discovery.two_stage_solver import (
+    DirectBinaryMinimax,
+    TwoStageExceptionSolver,
+    TwoStageGapTilt,
+)
+from shared_rule_simopt.theory._binary_risks import BinaryRisk, _binary_risk
 
 
-def clopper_pearson_upper(k: int, n: int, error: Number = 0.05) -> float:
-    """One-sided (1 - error) upper limit for k events in n independent roots."""
+def _binomial_tail_reached(p: float, k: int, n: int, alpha: Fraction) -> bool:
+    """Check P_p(X <= k) <= alpha exactly, summing the shorter tail."""
+    m, d = p.as_integer_ratio()
+    v = d - m
+    reflect = n - k - 1 < k
+    if reflect:
+        m, v, k, alpha = v, m, n - k - 1, 1 - alpha
+    # Horner evaluation of sum_{j<=k} binom(n,j) m^j v^(n-j).
+    coefficient = total = 1
+    for j in range(1, k + 1):
+        coefficient = coefficient * (n - j + 1) * m // j
+        total = total * v + coefficient
+    lhs = total * v**(n - k) * alpha.denominator
+    rhs = alpha.numerator * d**n
+    return lhs >= rhs if reflect else lhs <= rhs
+
+
+def clopper_pearson_upper(
+    k: int, n: int, error: Number = 0.05, *, alpha: Number | None = None
+) -> float:
+    """Least binary64 upper endpoint for k events in n independent roots.
+
+    The historical third argument is the one-sided tail probability. The
+    inverse beta function supplies a guess only. Integer arithmetic certifies
+    both the endpoint and the failure of its predecessor.
+    """
     if type(k) is not int or type(n) is not int or n < 1 or not 0 <= k <= n:
         raise ValueError("Require integer counts 0 <= k <= n with n positive")
-    error = exact_number(error)
-    if not 0 < error < 1:
+    if alpha is not None and error != 0.05:
+        raise ValueError("Supply only one tail probability")
+    alpha = exact_number(error if alpha is None else alpha)
+    if not 0 < alpha < 1:
         raise ValueError("The tail probability must lie in (0, 1)")
-    return 1.0 if k == n else float(beta.isf(float(error), k + 1, n - k))
+    if k == n:
+        return 1.0
+    complement = 1 - alpha
+    if k == n - 1:
+        ctx = Context(prec=100, rounding=ROUND_CEILING, Emin=MIN_EMIN, Emax=MAX_EMAX)
+        q = ctx.divide(complement.numerator, complement.denominator)
+        # Decimal ln and exp round to nearest regardless of rounding mode.
+        exponent = ctx.divide(ctx.next_plus(ctx.ln(q)), n)
+        guess = float(ctx.next_plus(ctx.exp(exponent)))
+    elif float(min(alpha, complement)) == 0:
+        # An underflowed beta tail can still have a large interior quantile.
+        guess = 0.0
+    elif alpha > complement:
+        guess = float(betaincinv(k + 1, n - k, float(complement)))
+    else:
+        guess = float(betainccinv(k + 1, n - k, float(alpha)))
+
+    # Positive binary64 bit patterns are ordered even through subnormals.
+    # Bracket a numerical guess in exponentially increasing ULP steps.
+    # On underflow bisect the whole interval. Zero fails and one passes.
+    def bits(p: float) -> int:
+        return unpack(">Q", pack(">d", p))[0]
+
+    def value(i: int) -> float:
+        return unpack(">d", pack(">Q", i))[0]
+
+    lo, hi = 0, bits(1.0)
+    if 0 < guess < 1:
+        probe, step = bits(guess), 1
+        while lo < probe < hi:
+            if _binomial_tail_reached(value(probe), k, n, alpha):
+                hi = probe
+                probe -= step
+            else:
+                lo = probe
+                probe += step
+            step *= 2
+    elif guess == 1 and not _binomial_tail_reached(value(hi - 1), k, n, alpha):
+        return 1.0
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _binomial_tail_reached(value(mid), k, n, alpha):
+            hi = mid
+        else:
+            lo = mid
+    return value(hi)
 
 
 def binary_kl(delta: Number) -> float:
@@ -94,6 +173,135 @@ def finite_certificate(M: int = 64) -> FiniteCertificate:
 
 def sensitivity_table() -> tuple[FiniteCertificate, ...]:
     return tuple(finite_certificate(M) for M in (16, 32, 64, 128))
+
+
+@dataclass(frozen=True)
+class DirectBinaryCertificate:
+    h: int
+    v_loc_exact: Fraction
+
+    @property
+    def v_loc_decimal(self) -> Decimal:
+        value = self.v_loc_exact
+        return Context(prec=100).divide(value.numerator, value.denominator)
+
+    @property
+    def v_loc(self) -> float:
+        return float(self.v_loc_exact)
+
+
+def direct_binary_minimax_certificate(M: int, delta: Number, x: Number) -> DirectBinaryCertificate:
+    """Exact enumeration, including the independent fair-sign option at h=0."""
+    policy = DirectBinaryMinimax(M, delta, x)
+    return DirectBinaryCertificate(policy.h, policy.v_loc_exact)
+
+
+def _economic_inputs(M: int, delta: Number, x: Number) -> tuple[int, Fraction, Fraction]:
+    if not isinstance(M, Integral) or isinstance(M, bool) or M < 1:
+        raise ValueError("Require a positive integer context count")
+    d, x = exact_number(delta), exact_number(x)
+    if not 0 < d <= Fraction(1, 2) or x < 0:
+        raise ValueError("Require 0 < delta <= 1/2 and finite x >= 0")
+    return index(M), d, x
+
+
+def sharper_adaptation_lower_bound(
+    M: int, delta: Number, x: Number, clean_cap: Number
+) -> Decimal:
+    """Round Corollary 2.1 downward, with entropy in nats and z <= 1/2."""
+    M, d, x = _economic_inputs(M, delta, x)
+    cap = exact_number(clean_cap)
+    if not 0 <= cap <= x / 2:
+        raise ValueError("Require a clean risk cap between zero and x/2")
+    ctx = Context(prec=100, rounding=ROUND_FLOOR, Emin=MIN_EMIN, Emax=MAX_EMAX)
+    scale = ctx.divide(x.numerator, M * x.denominator)
+    if cap == 0:
+        return scale
+    z = cap / x
+    kappa_hi = log_interval((1 + d) / (1 - d), 120)[1] / d
+    entropy_hi = sum(p * log_interval(1 / p, 120)[1] for p in (z, 1 - z))
+    exponent = -(kappa_hi * cap / M + entropy_hi) / (1 - z)
+    lo = ctx.divide(exponent.numerator, exponent.denominator)
+    # exp rounds to nearest in every Decimal context. Take its predecessor
+    # before the final directed multiplication, clipping underflow at zero.
+    factor = max(Decimal(0), ctx.next_minus(ctx.exp(lo)))
+    return ctx.multiply(scale, factor)
+
+
+@dataclass(frozen=True)
+class GapTiltCertificate:
+    """Exact levels and outward bounds on the staged cost before the gate."""
+
+    n_fit: int
+    a: Fraction | None
+    b: Fraction | None
+    A_exp: Fraction | None
+    B_exp: Fraction | None
+    staged_bound: Fraction
+    sample: bool
+
+    @property
+    def upper_bound_decimal(self) -> Decimal:
+        ctx = Context(prec=100, rounding=ROUND_CEILING, Emin=MIN_EMIN, Emax=MAX_EMAX)
+        return ctx.divide(self.staged_bound.numerator, self.staged_bound.denominator)
+
+    @property
+    def upper_bound(self) -> float:
+        return upper_float(self.staged_bound)
+
+
+def gap_tilt_certificate(
+    M: int, delta: Number, x: Number, r: int = 1,
+    alpha_f: Number = Fraction(1, 20), opposite_two: bool = True,
+) -> GapTiltCertificate:
+    """Theorem 1B for two opposite rows, optionally using the generic K=2, eta=1 fit."""
+    M, d, x = _economic_inputs(M, delta, x)
+    alpha_f = exact_number(alpha_f)
+    if not isinstance(r, Integral) or isinstance(r, bool) or not 0 <= 4 * index(r) < M:
+        raise ValueError("Require integer 0 <= r < M/4")
+    if not 0 < alpha_f < 1 or type(opposite_two) is not bool:
+        raise ValueError("Require a valid false-change budget and boolean fit choice")
+    r = index(r)
+    scale = 2 / (d * (1 - Fraction(2 * r, M)))**2 if opposite_two else 8 / d**2
+    n = ceil_scaled_log(1 + x, scale)
+    y = x * r / M**2
+    bound = d**2 * n + x / (1 + x)
+    if y <= 1:
+        bound += x * r / M
+        return GapTiltCertificate(n, None, None, None, None, bound, bound < x)
+    a, b = min(r / x, alpha_f / M), 1 / (2 * y)
+    base = (1 + d) / (1 - d)
+    precision = 120
+    ell_lo = log_interval(base, precision)[0]
+    while ell_lo <= 0:
+        precision *= 2
+        ell_lo = log_interval(base, precision)[0]
+    A, B = (d * log_interval(base / p, precision)[1] / ell_lo for p in (a, b))
+    bound += M * B + r * A + M * A / (1 + x) + x / M * (M * a + r * b)
+    return GapTiltCertificate(n, a, b, A, B, bound, bound < x)
+
+
+def exact_v1_survivor_risk(
+    M: int, delta: Number, x: Number, r: int = 1, flips: int = 0,
+    alpha_f: Number = Fraction(1, 20), tol: Number = 1e-5,
+) -> BinaryRisk:
+    """Uniform opposite prototypes and exact v1 first exits through truncation."""
+    tol = exact_number(tol)
+    if tol <= 0:
+        raise ValueError("Require a positive scaled risk tolerance")
+    M, delta, x = _economic_inputs(M, delta, x)
+    solver = TwoStageExceptionSolver(((1,) * M, (-1,) * M), delta, r, x, alpha_f)
+    return _binary_risk(solver, flips, tol)
+
+
+def exact_tilt_wald_risk(
+    M: int, delta: Number, x: Number, r: int = 1, flips: int = 0,
+    alpha_f: Number = Fraction(1, 20),
+) -> BinaryRisk:
+    """Uniform opposite prototypes and exact two-sided tilted absorption."""
+    M, delta, x = _economic_inputs(M, delta, x)
+    solver = TwoStageGapTilt(((1,) * M, (-1,) * M), delta, r, x, alpha_f)
+    return _binary_risk(solver, flips, None)
 
 
 @dataclass(frozen=True)

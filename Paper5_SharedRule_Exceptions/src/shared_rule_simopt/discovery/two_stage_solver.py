@@ -280,3 +280,216 @@ class TwoStageExceptionSolver:
             if minus >= 1:
                 actions[j] *= -1
         return SolveResult(fitted, tuple(actions), tuple(visits), tuple(inspections), report)
+
+
+@dataclass(frozen=True)
+class EconomicLoss:
+    """Exact path costs in the equal-gap experiment, evaluated after solving."""
+
+    sampling_cost: Fraction
+    terminal_loss: Fraction
+
+    @property
+    def risk(self) -> Fraction:
+        return self.sampling_cost + self.terminal_loss
+
+
+class DirectBinaryMinimax:
+    """Optimal local rule on the full cube under bounded equal-gap observations."""
+
+    def __init__(self, M: int, delta: Number, x: Number):
+        if not isinstance(M, Integral) or isinstance(M, bool) or M < 1:
+            raise ValueError("Require a positive integer context count")
+        self.M = index(M)
+        self.delta, self.x = exact_number(delta), exact_number(x)
+        if not 0 < self.delta <= Fraction(1, 2) or self.x < 0:
+            raise ValueError("Require 0 < delta <= 1/2 and finite x >= 0")
+        self.h, self.v_loc_exact = self._minimum()
+
+    def _minimum(self) -> tuple[int, Fraction]:
+        # t is exp(-ell*h). The sampling term increases to infinity,
+        # and strict improvement retains the smallest minimizing integer.
+        ratio = (1 - self.delta) / (1 + self.delta)
+        best_h, best = 0, self.x / 2
+        h, t = 1, ratio
+        while True:
+            cost = self.M * self.delta * h * (1 - t) / (1 + t)
+            if cost >= best:
+                return best_h, best
+            value = cost + self.x * t / (1 + t)
+            if value < best:
+                best_h, best = h, value
+            h += 1
+            t *= ratio
+
+    @staticmethod
+    def binarize(y: Number, *, rng: Random) -> int:
+        """Use an exact private Bernoulli draw, consuming no randomness at +/-1."""
+        y = _bounded(y)
+        if abs(y) == 1:
+            return int(y)
+        p = (1 + y) / 2
+        return 1 if rng.randrange(p.denominator) < p.numerator else -1
+
+    def solve(self, observe: Callable[[int], Number], *, rng: Random) -> SolveResult:
+        visits = [0] * self.M
+        actions = []
+        for j in range(self.M):
+            if self.h == 0:
+                actions.append(2 * rng.randrange(2) - 1)
+                continue
+            total = 0
+            while abs(total) < self.h:
+                total += self.binarize(observe(j), rng=rng)
+                visits[j] += 1
+            actions.append(1 if total > 0 else -1)
+        return SolveResult(None, tuple(actions), (0,) * self.M, tuple(visits), None)
+
+    def score(self, result: SolveResult, theta: Sequence[int]) -> EconomicLoss:
+        """Score a sealed result. The solver never observes the true vector."""
+        if len(theta) != self.M or any(exact_number(s) not in (-1, 1) for s in theta):
+            raise ValueError("Require one true sign per context")
+        errors = sum(a != t for a, t in zip(result.actions, theta, strict=True))
+        return EconomicLoss(self.delta**2 * result.blocks, self.x / self.M * errors)
+
+
+@dataclass(frozen=True)
+class _PowerBoundary:
+    """Compare base**sum to a rational target without rounding a crossing."""
+
+    base: Fraction
+    target: Fraction
+    lower: Fraction
+    upper: Fraction
+
+    @classmethod
+    def enclose(cls, base: Fraction, target: Fraction, precision: int = 100) -> "_PowerBoundary":
+        lo, hi = log_interval(base, precision)
+        while lo <= 0:
+            precision *= 2
+            lo, hi = log_interval(base, precision)
+        left, right = log_interval(target, precision)
+        return cls(base, target, left / hi, right / lo)
+
+    def crossed(self, total: Fraction) -> bool:
+        if total < self.lower:
+            return False
+        if total >= self.upper:
+            return True
+        m, n = total.as_integer_ratio()
+        # Clear the denominator for small powers and every possible tie.
+        # For coprime m,n equality requires base's numerator to be an
+        # n-th power and target's numerator to be an m-th power.
+        if (max(m, n) <= 128 or (n < self.base.numerator.bit_length()
+                                 and m < self.target.numerator.bit_length())):
+            return self.base**m >= self.target**n
+        # A binary float can give an enormous denominator. Equality has
+        # been excluded, so refining outward log bounds must terminate.
+        precision = 200
+        while True:
+            refined = self.enclose(self.base, self.target, precision)
+            if total < refined.lower or total >= refined.upper:
+                return total >= refined.upper
+            precision *= 2
+
+
+@dataclass(frozen=True)
+class _ExponentialSweep(SweepPlan):
+    change: _PowerBoundary
+    keep: _PowerBoundary
+
+
+class TwoStageGapTilt(TwoStageExceptionSolver):
+    """Known-gap inspection with separate level and evidence controls.
+
+    The default uses the frozen fitting and cost gate with new inspection
+    terms. Forced branches are auxiliary comparisons and bypass the gate.
+    Only scalar observations are available to this procedure.
+    """
+
+    def __init__(
+        self,
+        prototypes: Sequence[Sequence[int]],
+        delta: Number,
+        r: int,
+        x: Number,
+        alpha_f: Number | None = Fraction(1, 20),
+        eta: Number | None = None,
+        *,
+        level_scheme: str = "tilt",
+        evidence_scheme: str = "exponential",
+        force_mode: str | None = None,
+    ):
+        if level_scheme not in ("tilt", "v1"):
+            raise ValueError("Unknown inspection level scheme")
+        if evidence_scheme not in ("exponential", "linear"):
+            raise ValueError("Unknown inspection evidence scheme")
+        if force_mode not in (None, "fit_only", "inspect"):
+            raise ValueError("Unknown forced comparison")
+        self.level_scheme, self.evidence_scheme = level_scheme, evidence_scheme
+        self.force_mode = force_mode
+        self.auxiliary = force_mode is not None
+        super().__init__(prototypes, delta, r, x, alpha_f, eta)
+
+    def _sweep_plan(self, y: Fraction, alpha: Fraction | None) -> SweepPlan:
+        if y <= 0:
+            raise ValueError("Forced inspection requires positive exposure and radius")
+        a = self.r / self.x if self.level_scheme == "tilt" else self.M / (2 * self.x)
+        if alpha is not None:
+            a = min(a, alpha / self.M)
+        b = min(Fraction(19, 20), 1 / (2 * y))
+        if a >= 1:
+            raise ValueError("Inspection requires a change level below one")
+        if self.evidence_scheme == "linear":
+            A, B = (2 * log_interval((1 + self.delta) / p)[1] for p in (a, b))
+            return SweepPlan(a, b, A, B)
+
+        base = (1 + self.delta) / (1 - self.delta)
+        change, keep = (_PowerBoundary.enclose(base, 1 / level) for level in (a, b))
+        A, B = (self.delta * (1 + boundary.upper) for boundary in (change, keep))
+        return _ExponentialSweep(a, b, A, B, change, keep)
+
+    def _economic_plan(self, distance: int) -> EconomicPlan:
+        # v1 calls self._sweep_plan for y > 1, so its original cost gate
+        # uses both the new levels and the associated overshoot bounds.
+        plan = super()._economic_plan(distance)
+        if not self.auxiliary:
+            return plan
+        n, y, x = plan.fit_blocks, plan.y, self.x
+        bound = self.delta**2 * n + x / (1 + x)
+        sweep = None
+        if self.force_mode == "fit_only":
+            bound += x * self.r / self.M
+        else:
+            sweep = plan.sweep or self._sweep_plan(y, self.alpha_f)
+            bound += self.M * sweep.B + self.r * sweep.A
+            bound += self.M * max(sweep.A, sweep.B) / (1 + x)
+            bound += x / self.M * (self.M * sweep.a0 + self.r * sweep.b0)
+        return EconomicPlan(n, y, sweep, upper_float(bound), True)
+
+    def solve(self, observe: Callable[[int], Number], *, rng: Random) -> SolveResult:
+        sweep = self.plan.sweep
+        if not self.plan.sample or not isinstance(sweep, _ExponentialSweep):
+            return super().solve(observe, rng=rng)
+
+        totals = [Fraction(0)] * self.M
+        visits = [0] * self.M
+        for _ in range(self.plan.fit_blocks):
+            j = rng.randrange(self.M)
+            totals[j] += _bounded(observe(j))
+            visits[j] += 1
+        fitted = max(self.prototypes, key=lambda s: sum(a * b for a, b in zip(s, totals)))
+
+        actions = list(fitted)
+        inspections = [0] * self.M
+        for j, sign in enumerate(fitted):
+            total = Fraction(0)
+            while True:
+                total += sign * _bounded(observe(j))
+                inspections[j] += 1
+                if sweep.change.crossed(-total):
+                    actions[j] *= -1
+                    break
+                if sweep.keep.crossed(total):
+                    break
+        return SolveResult(fitted, tuple(actions), tuple(visits), tuple(inspections), None)
