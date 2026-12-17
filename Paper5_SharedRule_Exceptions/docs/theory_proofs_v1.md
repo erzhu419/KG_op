@@ -1,6 +1,6 @@
 # The price of finding exceptions to shared decision rules
 
-## Phase 0 proof audit, version 1
+## Phase 0 proofs and Phase 1 finite comparisons
 
 All logarithms are natural. Costs are minimized. A structural rejection, a local diagnosis,
 an economic recommendation and an action certificate answer different questions. Separate
@@ -41,23 +41,37 @@ $$
 For a negative right side use zero. At $\epsilon=\Delta$ always returning zero
 suffices. A list of guesses or a probe revealing additional vertices changes the argument.
 
-## Lemma 1. Lifetime strong FWER and power conditional on access
+## Lemma 1. Lifetime strong FWER and power of the calibrated exponential mixture
+
+The lifetime error bound applies to the implemented linear process as well as
+to the exponential mixture below. The expected informative-visit bound assumes
+the calibrated mixture, weights fixed at birth and continued access to complete
+blocks. It gives no power guarantee for arbitrary linear bets (a zero bet never
+grows), interrupted streams, a finite horizon or retrospectively chosen weights.
+A positive access floor is needed for the stated conversion to rounds.
 
 ### Filtration and registration
 
 At a stopping-time birth, freeze the oriented eligible tuples $W_h$, the coefficients
-(including the tolerance), the law and the consequences of rejection. The test concerns
-the intersection, over eligible $w$, of
-$$
-E[Z_{w,t}\mid\mathcal F_{t-1},\text{design}_t]\le0,\qquad
-Z_{w,t}=a_w^\top Y_t-b_w .
-$$
-Here design includes the chosen witness, arms, weights, betting fractions and any
-randomized routing **before** observing the block. Include all visible earlier results,
-proposals, running jobs, failures and timing signals in the filtration. For a population
-average null, sample its reference law or justify the weighting and bound anew. A
-conditional inequality for an adaptively chosen subpopulation need not follow from
-a population inequality.
+(including the tolerance), the law and the consequences of rejection. Include all
+visible earlier results, proposals, jobs, failures, timing signals and predictable
+design choices in $\mathcal F_{t-1}$. Distinguish two nulls.
+
+* A **pointwise witness null** requires, for each eligible witness on its visits,
+  $$
+  E[Z_{w,t}\mid\mathcal F_{t-1},w_t=w]\le0,\qquad Z_{w,t}=a_w^\top Y_t-b_w .
+  $$
+  Arms and bets may be fixed conditional on the selected witness before observing
+  the response. The intersection permits adaptive routing among those witnesses.
+* A **population-average null** uses a predictable registered sampling law $Q_t$
+  and requires
+  $$
+  E[Z_t\mid\mathcal F_{t-1},Q_t]\le0 .
+  $$
+  Integrate over the fresh context draw. Fix the bet and scale before that draw.
+  Conditioning on its realization or betting only on selected contexts would
+  generally require a stronger null. Sample the reference law or justify the
+  conditional mean and range of a reweighted contrast for that law.
 
 One sufficient implementation draws fresh streams independent of all earlier visible
 data, with the block contents determined by the precommitted design and those streams.
@@ -142,7 +156,7 @@ The target is the probability of **any** false rejection. An e-FDR procedure con
 an expected proportion and does not by itself supply that guarantee. No e-FDR
 recycling assumption enters the proof.
 
-### Power, clipping and a finite boundary check
+### Exponential-mixture power, clipping and a finite boundary check
 
 For a variable in $[a,b]$, the second derivative of the conditional log moment
 generating function under exponential tilting is the tilted variance. It is at most
@@ -151,9 +165,10 @@ from zero bounds the centered log moment generating function by
 $\lambda^2(b-a)^2/8$. This also proves the conditional Hoeffding inequality used
 below by iteration and exponential Markov optimization.
 
-Condition throughout this power calculation on the birth record, so the allocated
-level and the positive weights $\pi_w$ summing to one are fixed. For an unconditional
-bound, average the resulting right side over that record. Mix witness-specific products.
+For the pointwise null, condition throughout this power calculation on the
+birth record, so the allocated level and the positive weights $\pi_w$ summing
+to one are fixed. For an unconditional bound, average the resulting right side
+over that record. Mix witness-specific products.
 At visits to $w$ multiply its component by
 $\exp(\lambda Z-\lambda^2 L^2/2)$, using $\lambda=\Delta_w/L^2$ for a prespecified
 $0<\Delta_w\le L$. The preceding bound and the null give mean factor at most one.
@@ -201,7 +216,14 @@ $k<n$ failures solves $P_p(\mathrm{Bin}(n,p)\le k)=0.05$ and equals one at $k=n$
 Inverting the lower tail gives undercoverage at most $0.05$ by monotonicity.
 The fixture enumerates all sign strings and checks the independent-root binomial
 calculation separately. For a hypothetical independent panel with $k=3,n=128$
-the endpoint is $0.05945880939140505$. Exhaustive paths are not an i.i.d. sample.
+the outward-rounded endpoint is $0.05945880939140506$. Exhaustive paths are not an i.i.d. sample.
+For a general one-sided tail $\alpha$ retain $1-\alpha$ exactly before numerical
+inversion. For $k<n$ a conservative endpoint $u$ must satisfy
+$P_u(\mathrm{Bin}(n,u)\le k)\le\alpha$. Evaluate the shorter binomial tail
+exactly at the proposed binary64 rational and its predecessor, bracketing
+and bisecting if needed. For $k=n-1$ this reduces to
+$u^n\ge 1-\alpha$, giving $2^{-60/128}$ before outward rounding at
+$n=128,\ \alpha=1-2^{-60}$.
 
 ## Theorem 1. Finite-exposure minimax risk
 
@@ -401,6 +423,218 @@ Do not assert absorption for arbitrary dense $r$ or vanishing levels. Split fund
 with any other structural tests. Missed exceptions and erroneous fits left in
 place remain possible.
 
+## Proposition 3. DirectBinaryMinimax and exact local minimax risk
+
+Use Theorem 1's scalar experiment, loss and integrability condition. Define
+$\ell=\log((1+\Delta)/(1-\Delta))$ so that $\kappa=\ell/\Delta$.
+On the full sign cube the minimax risk, even allowing adaptive allocation
+and pooled decisions, equals
+$$
+V_{\rm loc}=\min_{h\in\mathbb Z_{\ge0}}
+\left[M\Delta h\tanh(\ell h/2)+\frac{x}{1+e^{\ell h}}\right].
+$$
+On a restricted class admitting a prior with fair marginal signs, this is the
+minimax risk among **genuinely coordinatewise** policies. Each coordinate's
+sample count and action must be functions only of its own sequential data,
+public inputs and exogenous randomness. Allocation, order, time, termination
+and budget depletion cannot convey information from other coordinates.
+Two opposite prototypes with a common fixed exception mask admit such a prior
+by choosing the prototype uniformly. This restricted-class lower bound leaves
+open the performance of unrestricted pooling.
+
+**Lower bound.** In the binary submodel put the independent fair prior on the
+full cube. Write $S_j=\sum_{t:j_t=j}Y_t$ at termination and $H_j=|S_j|$.
+Given the transcript, the likelihood factors by coordinate because the
+strategy's randomization, selection, stopping and action kernels cancel as in
+Theorem 1. The posterior odds for plus at $j$ are $e^{\ell S_j}$. Thus the
+conditional error is at least $1/(1+e^{\ell H_j})$ and the posterior mean
+of $\theta_j$ is $\tanh(\ell S_j/2)$. Summing the true-oriented conditional
+means on predictable sampling events, then conditioning on the transcript, gives
+$$
+\Delta E N_j=E[\theta_j S_j]=E[H_j\tanh(\ell H_j/2)] .
+$$
+Bounded increments and finite expected counts justify this summation. Hence the
+Bayes risk dominates the average over $j$ of the expected objective in the
+displayed minimum evaluated at $H_j$. Each $H_j$ is a nonnegative integer,
+so this average is at least $V_{\rm loc}$. For a genuinely local policy under
+the restricted prior, apply the same argument separately to each **local**
+transcript. The marginal prior is fair and each local likelihood uses only
+that sign. The risks add even when the signs are dependent.
+
+**Attainment.** For $h>0$ stop each walk on first reaching absolute sum $h$
+and report its sign. Truncating its length at $k$ gives
+$\Delta E(N_j\wedge k)\le h$ by the stopped-sum calculation, so the exit has
+finite mean. Unit steps give $H_j=h$ exactly and the decision minimizes posterior
+error. Sign symmetry makes the attained risk the same at every vector. At $h=0$
+return independent fair signs without sampling. For any admitted bounded law,
+privately generate $Z\in\{-1,1\}$ with $P(Z=1\mid Y)=(1+Y)/2$, using $Z=Y$
+at the endpoints. Conditional on the past and $j$ the plus probability is
+$(1+\Delta\theta_j)/2$ by iteration. Discard $Y$ and use only $Z$ in the walk.
+This reproduces the binary law at one paid block per step. Minimizing over $h$
+proves both equalities.
+
+**Exact enumeration.** At $\Delta=1/5$ use $t=(2/3)^h$ and evaluate
+$[M\Delta h(1-t)+xt]/(1+t)$ by rational arithmetic starting at zero. Retain
+only strict improvements, breaking ties toward smaller $h$. The first term
+$M\Delta h(1-t)/(1+t)$ increases to infinity, so once it reaches the incumbent
+all remaining integers are excluded. For $x=M^3$ this gives
+
+| $M$ | minimizing $h$ | exact $V_{\rm loc}$ | rounded $V_{\rm loc}$ |
+|---:|---:|---:|---:|
+| 16 | 15 | $32855696/575267$ | 57.113820 |
+| 32 | 19 | $792235550752/5813928775$ | 136.265094 |
+| 64 | 22 | $764248992128/2414250301$ | 316.557480 |
+| 128 | 26 | $1832558716031232/2541932937193$ | 720.931182 |
+
+**Finite counterexample for frozen v1.** Take $M=64$, $x=64^3$, opposite
+prototypes, $r=1$, $\alpha_F=1/20$, and deterministic $Y=\theta_j/5$.
+The protected v1 plan fits with 665 blocks and inspects all coordinates.
+The favorable factor is $26/25$ and the opposing factor is $24/25$.
+For a correct fitted entry the first crossing takes
+$\lceil\log128/\log(26/25)\rceil=124$ visits, and for a wrong one
+$\lceil\log8192/\log(26/25)\rceil=230$. A clean world always fits correctly,
+hence costs $(665+64\cdot124)/25=344.04$ for 8,601 blocks. A one-flip path
+with correct fit takes $665+63\cdot124+230=8{,}707$ blocks and costs $348.28$.
+Both inspections finish without terminal errors. Already the clean loss gives
+a worst-case lower bound $344.04>316.56>V_{\rm loc}$ for v1. This finite
+comparison is compatible with its rate in Theorem 1.
+
+## Theorem 1B. TwoStageGapTilt with known-gap exponential inspection
+
+Keep Theorem 1's assumptions, fit count and fresh observations. For $y\le1$
+retain its policy. For $y>1$ define the change and keep levels
+$$
+a=\min\{r/x,\alpha_F/M\},\qquad b=1/(2y).
+$$
+Here $a\le b$ because $2r^2/M^2<1$. Given the fit, write
+$U_i=\hat s_jY_i$ on successive fresh visits to coordinate $j$. Change at
+the first crossing of $1/a$ by $\exp(-\ell\sum_i U_i)$ or keep at the first
+crossing of $1/b$ by $\exp(\ell\sum_i U_i)$, whichever comes first. Their
+product is one, excluding simultaneous crossings. For a rational oriented
+sum $m/d\ge0$ and level $q$, crossing is equivalent to
+$((1+\Delta)/(1-\Delta))^m q^d\ge1$. Equality counts, including for half steps.
+The implementation encloses the log threshold by directed division of
+outward logarithm bounds. For ambiguous sums it compares rational powers
+or refines the bounds after excluding equality. Indeed for coprime $m,d$
+an equality of powers forces the reduced base numerator to be a $d$th
+power and the reduced target numerator to be an $m$th power, by prime
+factorization. Their bit lengths bound the exponents at any possible tie.
+
+Under the opposite-sign null $E[U_i\mid\mathcal F_{i-1}]\le-\Delta$,
+convexity on $[-1,1]$ bounds $e^{\ell u}$ above by its chord
+$\cosh\ell+u\sinh\ell$. Therefore
+$$
+E[e^{\ell U_i}\mid\mathcal F_{i-1}]
+\le\cosh\ell-\Delta\sinh\ell
+=\tfrac12[(1-\Delta)e^\ell+(1+\Delta)e^{-\ell}]=1.
+$$
+Apply the same argument to $-U_i$ for the reverse null. Thus the conditional
+probability of a false change is at most $a$ per correct entry and that of a
+miss is at most $b$ per incorrect entry. The union bound gives false-change
+probability at most $Ma\le\alpha_F$ even given a bad fit.
+
+The log process oriented to truth has conditional drift
+$\ell\Delta=\kappa\Delta^2$ and overshoot at most $\ell$. If $T$ is the
+earlier crossing and $q$ is the level for the true direction, its expected log
+value at $T\wedge k$ equals $\ell\Delta E(T\wedge k)$ and is bounded above
+by $\log(1/q)+\ell$ even when the wrong direction exits first. Monotone
+convergence proves finite expected length and bounds scaled cost per incorrect
+and correct entry respectively by
+$$
+A_{\exp}=\frac{\log(1/a)+\ell}{\kappa},\qquad
+B_{\exp}=\frac{\log(1/b)+\ell}{\kappa}.
+$$
+On fit success at most $r$ entries are wrong, giving inspection cost at most
+$MB_{\exp}+rA_{\exp}$ and terminal loss at most $(x/M)(Ma+rb)$ in expectation.
+Fit failure has probability at most $1/(1+x)$ and costs at most
+$MA_{\exp}+x$ in conditional expectation since $A_{\exp}\ge B_{\exp}$.
+Including the fit gives the staged bound
+$$
+U_{\rm tilt}=\Delta^2 n+MB_{\exp}+rA_{\exp}
++\frac{MA_{\exp}}{1+x}+\frac{x}{M}(Ma+rb)+\frac{x}{1+x}.
+$$
+Before paying for fitting, use the first prototype without sampling if this
+bound is at least $x$. Forced inspection and fit-only forks are auxiliary
+comparisons outside this choice rule.
+
+With two opposite prototypes, $r=1$, $\Delta=1/5$, $\alpha_F=1/20$ and
+$x=M^3$, $a=1/x$, $b=1/(2M)$. Substitution gives these six-decimal displays.
+
+| $M$ | fit blocks | $U_{\rm tilt}$ | $V_{\rm loc}$ |
+|---:|---:|---:|---:|
+| 16 | 544 | 66.631567 | 57.113820 |
+| 32 | 592 | 119.058940 | 136.265094 |
+| 64 | 665 | 232.928000 | 316.557480 |
+| 128 | 752 | 479.168310 | 720.931182 |
+
+The inequalities $119.058940<136.265094$, $232.928000<316.557480$ and
+$479.168310<720.931182$ persist before rounding. Thus the protected policy
+strictly improves worst-case risk over the entire local class at these three
+sizes. The $M=16$ comparison remains open.
+
+**Scope.** The known gap is essential. A fair sign under the mean-null
+$E[U]\le0$ gives expected factor $\cosh\ell>1$, and by continuity the
+violation persists for binary means just below zero. A bounded DES contrast
+alone cannot justify this test. It requires independent verification of the
+conditional gap assumptions.
+
+### Checking both inspections under binary observations
+
+With equally likely opposite prototypes and $k$ actual flips, each uniform
+fit draw agrees with the true prototype with probability
+$p_f=[1+\Delta(1-2k/M)]/2$. For $F\sim\mathrm{Bin}(n,p_f)$ the fit error
+is $f=P(2F<n)+P(2F=n)/2$, since the first row wins ties. The expected
+number of mismatches entering inspection is $m=(1-f)k+f(M-k)$. Index the
+conditional mean visits and wrong-exit probabilities by $c$ for a correct
+fit entry and $w$ for a wrong one. Fresh binary observations give risk
+$$
+\Delta^2[n+(M-m)E T_c+m E T_w]
++\frac{x}{M}[(M-m)e_c+m e_w].
+$$
+
+Orient the binary steps to truth. For exponential evidence let $u,-l$ be
+the integer exit barriers, using the smallest positive integer power of
+$e^\ell$ reaching the reciprocal of each level. The upper level is $b$
+for a correct entry and $a$ for a wrong one, with the lower levels reversed.
+For $t=(1-\Delta)/(1+\Delta)$ and oriented walk $S$, the martingale
+$t^{S_{i\wedge T}}$ is bounded by $t^{-l}$. At exit,
+$1=(1-e)t^u+e t^{-l}$. The stopped sum gives $\Delta E T=E S_T$, hence
+$$
+e=\frac{t^l-t^{u+l}}{1-t^{u+l}},\qquad
+E T=\frac{u(1-e)-le}{\Delta}.
+$$
+
+For linear v1 start survivor mass one at $(i,d)=(0,0)$, indexing visits and
+truth-favorable steps. Send fractions $(1+\Delta)/2$ and $(1-\Delta)/2$ to
+$(i+1,d+1)$ and $(i+1,d)$. At each new state remove both kinds of first exits
+using products $(1+\Delta)^d(1-\Delta)^{i-d}$ and the same with $d,i-d$
+interchanged. The surviving counts form a contiguous interval. Only its two
+new extremes can cross because every interior state can be reached by a
+decreasing step for each respective product. The integer recursion therefore
+updates path counts by Pascal's rule and checks just the two edges, with
+all path probabilities sharing a denominator at a given time.
+Sum wrong exits for $e$ and survival probabilities
+$S_i=P(T>i)$ for $E T$. After processing exits through $L$, with visits
+summed for $0\le i<L$, the error remainder is at most $S_L$. On survival
+the true log wealth is at least $L\log(1-\Delta)$. Restarting the truncated
+drift argument of Theorem 1 there gives a visit remainder at most
+$$
+S_L\,\frac{\log(1/q)+\log(1+\Delta)-L\log(1-\Delta)}{\Delta^2/2},
+$$
+where $q$ is the true-direction level. Weight both remainders in the risk
+formula and continue until the combined scaled uncertainty is below $10^{-5}$.
+For the $M=64$ row, tilt has barriers $(u,l)=(12,31)$ for a correct entry
+and $(31,12)$ for a wrong one. The table uses a tighter v1 remainder below
+$10^{-12}$ to verify the displayed digits. The scaled expectations are rounded
+separately. These are model calculations independent of the fixed-seed checks.
+
+| Policy | Actual flips | Sampling cost | Terminal loss | Total risk |
+|---|---:|---:|---:|---:|
+| Frozen v1 | 0 | 654.187421 | $2.98\times10^{-7}$ | 654.187421 |
+| Frozen v1 | 1 | 662.446368 | 0.001341 | 662.447709 |
+| TwoStageGapTilt | 0 | 180.198123 | 0.904568 | 181.102691 |
+| TwoStageGapTilt | 1 | 183.931900 | 32.459872 | 216.391773 |
+
 ## Theorem 2. Adaptation has a price
 
 Use the **same** strategy, including its initial information and randomization law,
@@ -471,6 +705,44 @@ losses are $380.91,384.37$ for $v=0.5$ and $646.53,655.68$ for $v=1$.
 No terminal mistakes occurred in this small unit check. It cannot estimate rare
 losses reliably or establish a worst-case guarantee.
 
+## Corollary 2.1. A sharper price of adaptation
+
+Under Theorem 2 take $x>0$ and $z=R_0/x\le1/2$. Draw a uniform coordinate
+$J$ hidden from the policy. Let $P,Q$ be the laws of $(J,T)$ for the clean
+prototype $s$ and the prototype flipped at $J$, respectively, with $T$ the
+full transcript including the terminal vector. Conditioning on $J$ and using
+the stopped KL identity of Theorem 1 gives
+$$
+{\rm KL}(P\Vert Q)=\frac{D}{M}\sum_j E_s N_j\le\kappa R_0/M .
+$$
+Let $p=P(a_J\ne s_J)$ and $q=Q(a_J=s_J)$. Data processing through the
+indicator of $a_J\ne s_J$ gives, with binary entropy $h_2$ in nats,
+$$
+\frac{\kappa R_0}{M}\ge\operatorname{kl}(p,1-q)
+=-h_2(p)-p\log(1-q)-(1-p)\log q
+\ge-h_2(p)-(1-p)\log q .
+$$
+Take endpoint values by continuity. Clean terminal loss gives $p\le z$.
+As $h_2$ increases on $[0,1/2]$ and $1-p\ge1-z>0$, we obtain
+$$
+R_1\ge\frac{x}{M}q\ge\frac{x}{M}
+\exp\left[-\frac{\kappa R_0/M+h_2(z)}{1-z}\right].
+$$
+The first inequality keeps just the flipped-coordinate loss and averages over
+the flip location. For $R_0=O(\log M)$ and $x=M^3$ the exponential tends
+to one. Using the same upward-rounded clean caps as Theorem 2 gives
+
+| $M$ | $R_0$ | sharper one-flip lower bound, rounded |
+|---:|---:|---:|
+| 16 | 17.64 | 26.377339 |
+| 32 | 21.80 | 255.673527 |
+| 64 | 25.96 | 1797.835310 |
+| 128 | 30.12 | 10166.203517 |
+
+At $M=32,64,128$ these lower bounds exceed the respective protected tilt
+upper bounds. The clean cap constrains the policy in the corollary. The
+protected policy is free to spend more in clean worlds.
+
 ## Theorem 3A. Information in coupled experiments
 
 Suppose a finite menu of experiments $u$ returns a fresh **joint** law
@@ -517,8 +789,12 @@ For its reported value, divide $(1-\delta)/\delta$ downward, take the
 predecessor of the correctly rounded decimal logarithm and multiply by
 $1-2\delta$ and the multiplier sum exactly. Round the final binary display
 downward. The primal estimate and absolute numerical gap are diagnostics.
-The guarantee concerns the supplied matrix and costs. Approximating a
-physical experiment's KLs requires separate conservative input bounds.
+The guarantee concerns the supplied matrix and costs. For a physical
+experiment, use **upper** bounds on directed KL coefficients, **lower** bounds
+on costs and a **lower** bound on the required binary KL target. These choices
+relax the primal constraints and decrease its objective for each allocation,
+so a dual lower bound remains valid. Underestimating a KL can inflate the
+claimed cost. Justify all input bounds separately.
 
 **Positive example.** Take the full sign cube with $M=32$, $\Delta=0.2$,
 $\delta=0.05$. A single binary coordinate costs one. One joint experiment
@@ -532,9 +808,11 @@ $\lceil2\log(M/\delta)/\Delta^2\rceil=324$ joint draws and sign-of-sum
 decisions give family error at most $M\exp(-324\Delta^2/2)\le\delta$.
 Their cost $486$ is strictly below the singles-only lower bound.
 
-There is even asymptotic matching for this menu with fixed $M,\Delta,p$ as
-$\delta\downarrow0$. Use joint draws until each coordinate's log likelihood
-ratio for plus versus minus has first left $(-b,b)$, $b=\log(M/\delta)$.
+Asymptotic matching here is restricted to this binary product-law menu with
+fixed $(M,\Delta,p)$, $0<p<M$, as $\delta\downarrow0$. The general coupled
+LP gives only a necessary information bound. Use joint draws until each
+coordinate's log likelihood ratio for plus versus minus has first left
+$(-b,b)$, $b=\log(M/\delta)$.
 Freeze each sign on its own exit. Under each true sign the likelihood ratio
 favoring the wrong sign is a mean-one martingale. Crossing and union bounds
 give error at most $\delta$. The log ratio oriented to the truth has i.i.d.
@@ -566,23 +844,28 @@ that specifies the extra information, resolution and cost of misalignment.
 Let $\mathcal H_{\rm cov}$ contain $G=G_{\rm cov}\ge1$ ordered, disjoint,
 nonempty cells defined by public covariates, each of size at most $s_{\max}$.
 Retain Theorem 1's coordinate sparsity bound $d_H(\theta,s)\le r$ relative
-to the true prototype $s$ throughout, including under misalignment. Alignment
-also requires every exceptional coordinate to belong to the union of at most
-$r$ cells. Misaligned exceptions may occur outside that union.
+to the true prototype $s$ throughout, including under misalignment. Write
+$U=\bigcup_{g=1}^G C_g$. Alignment means
+$\{j:\theta_j\ne s_j\}\subseteq U$. Disjointness and coordinate sparsity then
+give at most $r$ occupied cells. With full coverage $U=[M]$, alignment is
+automatic and outside misalignment cannot be tested. An outside-fallback
+experiment requires partial coverage and a valid test on $[M]\setminus U$.
 Allow paid queries of a cell, a union in its balanced binary partition tree,
 a singleton within a cell, and the entire outside set if nonempty. Given a fitted
 pattern and queried set, a fresh $[-1,1]$ diagnostic has conditional mean at
 least $\gamma>0$ if **any** fitted sign there is wrong, and at most $-\gamma$
 otherwise. This must hold even for a bad fit or an outside exception. Assume
-known $\gamma\le1$ and price $c$ per diagnostic block. A diluted average over a
+known $\gamma\le1$ and price $c$ per diagnostic block. This paid presence oracle
+is a strong diagnostic assumption. A diluted average over a
 large group generally fails this assumption. If the signal floor decreases with
 group size, the cost below must use the actual floor. Without a validated
 diagnostic or outside check, use Theorem 1 directly.
 
 ### Algorithm and proof
 
-After the ordinary fit, only consider localization when the sampling plan is
-cheaper than no sampling and $y>1$. Define
+Decide whether to sample **before** paying for the fit. Consider localization
+after fitting only when the sampling plan is cheaper than no sampling and
+$y>1$. Define
 $$
 d_G=\lceil\log_2 G\rceil,\quad Q=2+2r d_G+r s_{\max},\quad
 \rho=1/(1+x),\qquad n_g=\left\lceil 2\log(Q/\rho)/\gamma^2\right\rceil .
@@ -698,6 +981,13 @@ diagnostic cap alone leaves a possible loss of order $BH$.
   panel is consumed once. A failed envelope check invalidates the panel permanently.
   The implementation rounds the confidence radius outward, applying the exact
   loss scale last to preserve small positive differences.
+  **Do not deploy selectively on the strength of a portfolio-average G2
+  certificate.** For two equally weighted contexts with excess losses $-1,+0.5$ the
+  portfolio excess is $-0.25$, yet switching only in the second context
+  incurs $+0.5$ there. Deploy the entire validated policy under its registered
+  exposure law or obtain simultaneous context-specific bounds covering the
+  actual selection procedure. If actions affect subsequent states or exposure,
+  validate complete policy trajectories.
 * G3 records all births and dispatches permanently. Count width across lifetime
   births at each depth, reserve capacity and charge computation for residual
   models, and account separately for fallback. Rollback removes staged structure
@@ -724,8 +1014,13 @@ $$
 \min_{b\in A'_j\setminus\{a\}}\inf_{\vartheta\in C_t}
 [\mu'_j(b;\vartheta)-\mu'_j(a;\vartheta)]>0.
 $$
-An empty rival set has infimum $+\infty$. For infinite sets use an infimum over
-rivals as well. On the simultaneous event, substitution
+First check that $C_t$ is nonempty and internally consistent. An empty or
+inconsistent primitive confidence region, including a box with any lower
+endpoint above its upper endpoint, requires abstention or an integrity error.
+Verify updated feasibility and the primitive-to-cost mappings for all actions
+under consideration. With these checks satisfied, an empty **rival set** has
+infimum $+\infty$. For infinite sets use an infimum over rivals as well.
+On the simultaneous event, substitution
 of the true primitive vector proves strict superiority to **each** rival, even
 after data-dependent selection. This is a simultaneous implication. It gives
 no generic conditional coverage probability given selection. A missing new rival,
@@ -759,3 +1054,54 @@ measurable before its reveal has conditional mismatch probability $1/2$ even
 given the entire past and private randomization. Unit mismatch loss yields
 expected regret $T/2$ against an informed zero-loss oracle by iterated expectation.
 This obstruction concerns changes outside the stationary model of Theorem 1.
+
+## Lemma 3. Bounded centered costs for the frozen lost-sales DES
+
+Fix a network and the operating law in the [Phase 0 observability
+report](PHASE0_DES_OBSERVABILITY_REPORT.md#operating-law-and-checks). Use
+the same exogenous demand path in the keep and change arms. Write $D_{it}$
+for store demand, $F^a_{it}$ for fulfilled units under action $a$, $p_i$ for
+the unit shortage penalty and $p_{\max}=\max_i p_i$. Over the **measured**
+periods define
+$$
+B(\omega)=\sum_{t,i}p_iD_{it}(\omega),\qquad C'_a=C_a-B(\omega).
+$$
+Lost sales cost $p_i(D_{it}-F^a_{it})$ and terminal credit is zero. Writing
+$K_a$ for all nonshortage charges gives the pathwise identities
+$$
+C'_a=K_a-\sum_{t,i}p_i F^a_{it},\qquad
+D_j^{\rm obs}=C_{\rm keep}-C_{\rm change}
+=C'_{\rm keep}-C'_{\rm change}.
+$$
+This cancels unbounded Poisson demand exactly even with common demand shocks.
+
+Let $I_0$ bound total initial stock with empty pipelines, $c_{\rm sup}$ the
+daily normal supply cap and $e_i$ the daily emergency cap at store $i$.
+A common bound on externally introduced units in either arm is
+$S=I_0+70(c_{\rm sup}+\sum_i e_i)$. Include all 14 warm-up days because
+their supplies can survive into the 56 measured days. Disruptions only reduce
+the regular cap. The same bound covers the shorter control with its own
+network parameters. A physical unit can be sold at most once, so the sales
+credit is at most $p_{\max}S$. Under FEFO and age tracking through transit
+a unit with shelf life $L$ incurs at most $L$ holding charges of $0.35$,
+one expiry charge of $2.65$, one regular shipment charge of $0.25$ and one
+emergency charge of $7$. Summing these separate maxima is conservative even
+when the charges are mutually exclusive. Since $K_a\ge0$, this proves
+$$
+-p_{\max}S\le C'_a\le(0.35L+2.65+0.25+7)S .
+$$
+
+For a public sign $s_j$ with $+1$ recommending change, its adverse mean
+contrast less one percent of expected incumbent cost is
+$$
+-s_j E[D_j^{\rm obs}]-0.01 E[C_{\rm keep}]
+=E[-s_j D_j^{\rm obs}-0.01 C'_{\rm keep}]-0.01 E[B].
+$$
+If $[l,u]$ is the centered-cost interval, the absolute value of the random
+contrast inside the expectation is at most $u-l+0.01\max(|l|,|u|)$, and
+$E[B]=\sum_{t,i}p_i E[D_{it}]$ is known from the demand law. Thus materiality
+can be tested using a bounded contrast and a fixed offset without estimating
+a noisy denominator. The envelope can
+be loose and establishes neither a common gap nor a sparse exception count.
+Backlogging, different terminal credits or changed supply and transit rules
+require a new analysis.

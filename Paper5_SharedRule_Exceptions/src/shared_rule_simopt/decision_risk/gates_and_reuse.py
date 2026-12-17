@@ -698,14 +698,21 @@ class GapDecision:
 
 
 def _decision(lower: Fraction, upper: Fraction) -> GapDecision:
+    if lower > upper:
+        raise ValueError("Inconsistent signed gap bounds")
     action = "RETAIN" if lower > 0 else "SWITCH" if upper < 0 else "UNRESOLVED"
     return GapDecision(action, lower, upper)
 
 
+def _require_region(box: Sequence[tuple[Fraction, Fraction]]) -> None:
+    """An empty primitive region can never certify even a sole feasible action."""
+    if not box or any(not lo <= hi for lo, hi in box):
+        raise ValueError("Empty or inconsistent primitive confidence region")
+
+
 def _box(intervals: Sequence[tuple[Number, Number]]) -> tuple:
     box = tuple((exact_number(lo), exact_number(hi)) for lo, hi in intervals)
-    if not box or any(lo > hi for lo, hi in box):
-        raise ValueError("Require nonempty, ordered simultaneous intervals")
+    _require_region(box)
     return box
 
 
@@ -731,6 +738,7 @@ class SimultaneousConfidenceReuse:
                    for c, (lo, hi) in zip(coefficients, self._box, strict=True))
 
     def certify(self, incumbent: Hashable, actions: Mapping[Hashable, Sequence[Number]]) -> bool:
+        _require_region(self._box)
         if incumbent not in actions:
             return False
         vectors = {a: tuple(map(exact_number, coeffs)) for a, coeffs in actions.items()}
@@ -744,6 +752,7 @@ class SimultaneousConfidenceReuse:
         return True
 
     def weight_shift(self, w: Number) -> GapDecision:
+        _require_region(self._box)
         weight = exact_number(w)
         if not 0 <= weight <= 1 or len(self._box) != 2:
             raise ValueError("Expected two paired gaps and a weight in [0, 1]")
@@ -777,6 +786,7 @@ class SimultaneousConfidenceReuse:
         return affected
 
     def is_certified(self, decision_id: str) -> bool:
+        _require_region(self._box)
         if decision_id not in self._dependencies:
             raise ValueError("Unknown decision")
         return decision_id not in self._stale and self._certified[decision_id]
@@ -800,6 +810,7 @@ class FlatSignedExactRecomputer:
         self._box = _box(intervals)
 
     def weight_shift(self, w: Number) -> GapDecision:
+        _require_region(self._box)
         weight = exact_number(w)
         if not 0 <= weight <= 1 or len(self._box) != 2:
             raise ValueError("Expected two paired gaps and a weight in [0, 1]")
