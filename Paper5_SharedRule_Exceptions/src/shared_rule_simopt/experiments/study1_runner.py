@@ -1,8 +1,9 @@
 """Single-worker Study 1 runner. Use scheduleurm for campaigns.
 
-Use --mode dev to freeze one selector file per public design. Supply the
-same --tuning-dir to evaluation with --unlock-eval. Dry runs can exercise
-the arms with explicitly marked defaults before development is complete.
+Use --mode dev to freeze one selector file per public design. Run study1_cluster
+verify-dev --write-manifest before evaluation with the same --tuning-dir
+and --unlock-eval. Dry runs can exercise the arms with explicitly marked
+defaults before development is complete.
 One process owns a cell at a time. A larger root limit extends its ledger.
 """
 
@@ -45,6 +46,7 @@ from shared_rule_simopt.theory.certificates import linear_bet_drift_enclosure
 
 BASE_COMMIT = "2c12781512fbaa117dd7d416bd930e8d6141415d"
 NAMESPACES = {"dev": DEV_NAMESPACE, "dry": DRY_NAMESPACE, "eval": EVAL_NAMESPACE}
+FREEZE_MANIFEST = "dev_freeze_manifest.json"
 V1 = "TwoStageExceptionSolver-v1"
 ANALYTICAL_STATUS = "analytically_nonterminating"
 ANALYTICAL_FIELDS = ("status", "analytical_expected_risk", "reason", "delta_nominal",
@@ -146,6 +148,50 @@ def tuning_cells(cell):
     return rows
 
 
+def _dev_sources():
+    """Map each development owner to its ordered strata, including transfers."""
+    sources = {}
+    for cell in generate_study1_cells():
+        source = tuning_cells(cell)
+        if bool(source) != (cell["panel"] in "ABCDF"):
+            raise ValueError(f"Unexpected tuning coverage for {cell['id']}")
+        if source:
+            owner = source[0]["id"]
+            if sources.setdefault(owner, source) != source:
+                raise ValueError(f"Conflicting development strata for {owner}")
+    if len(sources) != 43:
+        raise ValueError(f"Expected 43 development designs, found {len(sources)}")
+    return sources
+
+
+class FreezeError(ValueError):
+    """The evaluation inputs do not match a verified development freeze."""
+
+
+def _freeze_digest(owners, hashes):
+    return _digest([sorted(owners.items()), CELL_DIGEST, hashes])
+
+
+def _read_freeze_manifest(path, hashes):
+    try:
+        manifest = json.loads(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise FreezeError(f"Cannot read development freeze manifest {path}: {exc}") from exc
+    if (not isinstance(manifest, dict) or manifest.get("matrix_digest") != CELL_DIGEST
+            or manifest.get("hashes") != hashes):
+        raise FreezeError(f"Development freeze matrix or hashes mismatch in {path}")
+    owners = manifest.get("owners")
+    if (not isinstance(owners, dict) or type(manifest.get("count")) is not int
+            or manifest["count"] != len(owners) or owners.keys() != _dev_sources().keys()
+            or manifest.get("owner_ids", owners) != owners
+            or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                   for v in owners.values())):
+        raise FreezeError(f"Invalid development freeze owners in {path}")
+    if manifest.get("freeze_digest") != _freeze_digest(owners, hashes):
+        raise FreezeError(f"Invalid freeze_digest in {path}")
+    return manifest
+
+
 def _dev_stratum(cell):
     # Stream roots individually, including the large near-collision fit.
     for i in range(64):
@@ -231,16 +277,18 @@ def _read_tuning(path, key):
     return saved
 
 
-def _configuration(cell, mode, directory, hashes):
+def _configuration(cell, mode, directory, hashes, *, freeze=None):
     source = tuning_cells(cell)
     if not source:
         return {}, None
     path, key = _tuning_target(source, directory, hashes)
     if path.exists():
         saved = _read_tuning(path, key)
+        if freeze is not None and saved["id"] != freeze["owners"][source[0]["id"]]:
+            raise FreezeError(f"Development freeze mismatch for {source[0]['id']} in {path}")
         return saved["configs"], saved["id"]
     if mode == "eval":
-        raise ValueError(f"Missing frozen development choices {path}")
+        raise FreezeError(f"Missing frozen development choices {path}")
     if mode == "dry":
         configs, _ = _tune(source, dry=True)
         return configs, "dry-defaults-" + _digest(configs)
@@ -256,6 +304,15 @@ def _configuration(cell, mode, directory, hashes):
         _validate_tuning(path, key, saved)
         _save(path, saved)
         return configs, identifier
+
+
+def _eval_selections(cells, directory, hashes, freeze_manifest):
+    """Check the whole selection before dispatch or access to any evaluation seed."""
+    freeze = None
+    if any(c["panel"] in "ABCDF" for c in cells):
+        freeze = _read_freeze_manifest(freeze_manifest or directory / FREEZE_MANIFEST, hashes)
+    locked = {c["id"]: _configuration(c, "eval", directory, hashes, freeze=freeze) for c in cells}
+    return locked, freeze["freeze_digest"] if freeze else None
 
 
 def _optional_solvers():
@@ -649,6 +706,8 @@ def _run_cell(cell, args, provenance, extra, selection):
     configs, tuning_id = selection
     manifest = dict(cell=cell, namespace=args.namespace, mode=args.mode, tuning_id=tuning_id,
                     configs=configs, **provenance)
+    if args.mode == "eval":
+        manifest["freeze_digest"] = args.freeze_digest if tuning_id is not None else None
     run_id = _digest(manifest)
     summary_file = output / f"{key}.json"
     failures = output / f"{key}.failures.jsonl"
@@ -701,6 +760,7 @@ def main(argv=None):
     parser.add_argument("--unlock-eval", action="store_true")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--tuning-dir", type=Path, help="Shared directory of dev selections")
+    parser.add_argument("--freeze-manifest", type=Path, help="Verified development freeze for evaluation")
     args = parser.parse_args(argv)
     if args.mode == "eval" and not args.unlock_eval:
         parser.error("The evaluation namespace is locked. Explicit --unlock-eval required")
@@ -726,17 +786,16 @@ def main(argv=None):
     ):
         parser.error("Economic evaluation requires DirectBinaryMinimax and TwoStageGapTilt")
     verify_branch_counts()
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     args.tuning_dir = args.tuning_dir or args.output_dir
     provenance = _provenance(extra)
-    # Freeze every selected design before the first evaluation world is drawn.
-    # In dev mode persist each choice as soon as it has been fitted.
-    def select(cell):
-        return _configuration(cell, args.mode, args.tuning_dir, provenance["hashes"])
-
-    locked = {c["id"]: select(c) for c in selected} if args.mode == "eval" else {}
+    locked = {}
+    if args.mode == "eval":
+        locked, args.freeze_digest = _eval_selections(
+            selected, args.tuning_dir, provenance["hashes"], args.freeze_manifest)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
     for cell in selected:
-        selection = locked[cell["id"]] if locked else select(cell)
+        selection = locked[cell["id"]] if locked else _configuration(
+            cell, args.mode, args.tuning_dir, provenance["hashes"])
         _run_cell(cell, args, provenance, extra, selection)
     return 0
 

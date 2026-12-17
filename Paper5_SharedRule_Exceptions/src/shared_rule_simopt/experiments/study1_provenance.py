@@ -81,7 +81,7 @@ def _check_arms(row: dict) -> bool:
     return legacy
 
 
-def _check_provenance(row, reference, owners):
+def _check_provenance(row, reference, owners, freeze):
     key = row["cell"]["id"]
     if (not isinstance(row.get("method_commit"), str)
             or not re.fullmatch("[0-9a-f]{40}", row["method_commit"])):
@@ -97,21 +97,29 @@ def _check_provenance(row, reference, owners):
             or any(not host or type(n) is not int or n < 1 for host, n in hosts.items())
             or any(not isinstance(row.get(f), str) or not row[f].strip() for f in ("python", "numpy"))):
         raise ValueError(f"{key}: invalid environment or host counts")
-    if not set(_RUN_FIELDS) <= row.keys() or not isinstance(row.get("configs"), dict):
+    fields = _RUN_FIELDS + (("freeze_digest",) if row["mode"] == "eval" else ())
+    if not set(fields) <= row.keys() or not isinstance(row.get("configs"), dict):
         raise ValueError(f"{key}: missing run provenance")
     source = runner.tuning_cells(row["cell"])
     token = row["tuning_id"]
     if source:
         owner = source[0]["id"]
+        if row["configs"].keys() != {cls.__name__ for cls in runner._tunable_classes(source)}:
+            raise ValueError(f"{key}: incorrect selector roster for {owner}")
+        if freeze is not None:
+            if token != freeze["owners"][owner]:
+                raise ValueError(f"{key}: tuning_id differs from development freeze for {owner}")
+            if row.get("freeze_digest") != freeze["freeze_digest"]:
+                raise ValueError(f"{key}: incorrect freeze_digest")
         selection = token, row["configs"]
         if (not isinstance(token, str) or not token.strip()
                 or owners.setdefault(owner, selection) != selection
                 or (token.startswith("dry-defaults-") and (
                     row["mode"] != "dry" or token != "dry-defaults-" + runner._digest(row["configs"])))):
             raise ValueError(f"{key}: missing or inconsistent tuning_id for {owner}")
-    elif token is not None or row["configs"]:
-        raise ValueError(f"{key}: unexpected tuning_id or configurations")
-    if row.get("run_id") != runner._digest({k: row[k] for k in _RUN_FIELDS}):
+    elif token is not None or row["configs"] or row.get("freeze_digest") is not None:
+        raise ValueError(f"{key}: unexpected tuning_id, configurations or freeze_digest")
+    if row.get("run_id") != runner._digest({k: row[k] for k in fields}):
         raise ValueError(f"{key}: run_id does not bind the campaign inputs")
 
 
@@ -228,9 +236,10 @@ def _verify_ledger(path, row, legacy):
     return observed, digest.hexdigest()
 
 
-def read_campaign(directory: Path, verify_ledgers: bool = False):
+def read_campaign(directory: Path, verify_ledgers: bool = False, *, freeze_manifest: Path | None = None):
     """Read the locked matrix and, on request, reconcile every ledger."""
     rows, owners, hashes = [], {}, {}
+    freeze = None
     files, policies = runner._provenance_sources(runner._optional_solvers())
     reference = dict(hashes={p.name for p in files}, method_hashes={p.__name__ for p in policies})
     legacy = set()
@@ -256,7 +265,10 @@ def read_campaign(directory: Path, verify_ledgers: bool = False):
                     raise ValueError(f"{path}: inconsistent {field}")
             if mode == "dry" and n != rows[0]["roots"]:
                 raise ValueError(f"{path}: dry root override must be uniform")
-        _check_provenance(row, reference, owners)
+        elif mode == "eval" or freeze_manifest is not None:
+            freeze = runner._read_freeze_manifest(
+                freeze_manifest or directory / runner.FREEZE_MANIFEST, row.get("hashes"))
+        _check_provenance(row, reference, owners, freeze)
         if _check_arms(row):
             legacy.add(key)
         rows.append(row)
@@ -278,8 +290,11 @@ def read_campaign(directory: Path, verify_ledgers: bool = False):
         observed = {p: tuple(counts[p][k] for k in labels) for p, labels in runner.BRANCHES.items()}
         if observed != design:
             raise ValueError("Observed ledger branches differ from the frozen design")
-    return rows, dict(archive_sha256=hashes, ledgers_verified=observed is not None,
-                      branch_counts_verified=dict(design=design, observed=observed))
+    evidence = dict(archive_sha256=hashes, ledgers_verified=observed is not None,
+                    branch_counts_verified=dict(design=design, observed=observed))
+    if freeze is not None:
+        evidence["dev_freeze_digest"] = freeze["freeze_digest"]
+    return rows, evidence
 
 
 def _check_deployment(directory, row, files):
@@ -331,7 +346,7 @@ def provenance_manifest(directory: Path, rows: list[dict], evidence: dict) -> di
     hosts = Counter()
     for row in rows:
         hosts.update(row["hosts"])
-    return dict(
+    manifest = dict(
         commit_sha=first["method_commit"], base_commit=first["base_commit"],
         matrix_digest=CELL_DIGEST, mode=first["mode"], namespace=first["namespace"],
         seed_namespaces=dict(**runner.NAMESPACES, bootstrap=BOOTSTRAP_NAMESPACE,
@@ -347,3 +362,6 @@ def provenance_manifest(directory: Path, rows: list[dict], evidence: dict) -> di
         ledgers_verified=evidence["ledgers_verified"],
         branch_counts_verified=evidence["branch_counts_verified"], archive_sha256=files,
     )
+    if "dev_freeze_digest" in evidence:
+        manifest["dev_freeze_digest"] = evidence["dev_freeze_digest"]
+    return manifest

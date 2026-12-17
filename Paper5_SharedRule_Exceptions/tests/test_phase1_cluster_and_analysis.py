@@ -1,5 +1,6 @@
 """Deterministic Study 1 deployment, dispatch, and analysis contracts."""
 
+from dataclasses import asdict
 from fractions import Fraction as Q
 from hashlib import sha256
 import json
@@ -280,8 +281,9 @@ def _fixture(directory, roots=8, *, all_ledgers=False):
         key = cell["id"]
         source = runner.tuning_cells(cell)
         tuning_id = runner._digest(source[0]["id"]) if source else None
+        configs = {cls.__name__: asdict(cls()) for cls in runner._tunable_classes(source)} if source else {}
         manifest = dict(inputs, method_commit="a" * 40, namespace=prereg.DRY_NAMESPACE,
-                        cell=cell, configs={}, tuning_id=tuning_id, mode="dry")
+                        cell=cell, configs=configs, tuning_id=tuning_id, mode="dry")
         common = dict(method_commit=manifest["method_commit"], namespace=prereg.DRY_NAMESPACE,
                       base_commit=runner.BASE_COMMIT, tuning_id=tuning_id, run_id=runner._digest(manifest))
         names, branch = provenance.expected_arms(cell), runner.design_branch(cell)
@@ -448,11 +450,19 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
     # Repeat two fixed records at the registered allocation. This never
     # opens evaluation seed channels or simulates validation experiments.
     _fixture(tmp_path, roots=2)
+    owners = {owner: runner._digest(owner) for owner in cluster.unique_dev_cells()}
+    hashes = json.loads((tmp_path / "P5-001.json").read_bytes())["hashes"]
+    digest = runner._digest([sorted(owners.items()), prereg.CELL_DIGEST, hashes])
+    freeze = tmp_path / "verified.json"
+    runner._save(freeze, dict(owners=owners, count=43, matrix_digest=prereg.CELL_DIGEST,
+                              hashes=hashes, freeze_digest=digest))
+    fields = (*provenance._RUN_FIELDS, "freeze_digest")
     for cell in CELLS:
         path = tmp_path / (cell["id"] + ".json")
         summary = json.loads(path.read_bytes())
         summary.update(mode="eval", namespace=prereg.EVAL_NAMESPACE, roots=cell["roots"])
-        summary["run_id"] = runner._digest({k: summary[k] for k in provenance._RUN_FIELDS})
+        summary["freeze_digest"] = digest if summary["tuning_id"] else None
+        summary["run_id"] = runner._digest({k: summary[k] for k in fields})
         scale = cell["roots"] // 2
         summary["minimum_ties"] *= scale
         summary["hosts"]["fixture"] *= scale
@@ -484,16 +494,32 @@ def test_registered_allocation_and_screen_without_scipy(tmp_path):
                     record = dict(pair[i % 2], root_id=i, replay=[prereg.EVAL_NAMESPACE, cell["id"], i])
                     stream.write(runner._encode(dict(record, checksum=runner._digest(record))) + b"\n")
     target = tmp_path / "eval.json"
+    manifest = tmp_path / "provenance_manifest.json"
     command = ("import sys; sys.modules['scipy'] = None; "
                "from shared_rule_simopt.experiments.study1_analysis import main; "
                "raise SystemExit(main())")
     subprocess.run([sys.executable, "-W", "error", "-c", command, "--input-dir", str(tmp_path),
+                    "--freeze-manifest", str(freeze), "--manifest-out", str(manifest),
                     "--output-json", str(target), "--bootstrap-reps", "31"], check=True)
+    assert json.loads(manifest.read_bytes())["dev_freeze_digest"] == digest
     report = json.loads(target.read_bytes())
     assert report["roots"] == 125_952 and report["bootstrap"]["reps"] == 31
     screens = report["panels"]["G"]["cells"]
     assert [(s["k"], s["n"], s["screen_pass"]) for s in screens[:2]] == [
         (443, 8192, True), (444, 8192, False)]
+    with pytest.raises(ValueError, match="freeze manifest"):
+        analysis.analyze(tmp_path, profile_only=True)
+    freeze.rename(tmp_path / "dev_freeze_manifest.json")
+    transfer = tmp_path / "P5-113.json"
+    original = transfer.read_bytes()
+    for field in ("tuning_id", "freeze_digest"):
+        row = json.loads(original)
+        row[field] = owners["P5-001"]
+        row["run_id"] = runner._digest({k: row[k] for k in fields})
+        runner._save(transfer, row)
+        with pytest.raises(ValueError, match=f"P5-113: .*{field}"):
+            analysis.build_manifest(tmp_path, verify_ledgers=False)
+    transfer.write_bytes(original)
     summary["roots"] -= 1
     path.write_bytes(runner._encode(summary))
     with pytest.raises(ValueError, match="root count"):
@@ -643,6 +669,34 @@ def test_reject_resealed_bad_ledgers_and_disputed_totals(tmp_path):
         analysis.build_manifest(tmp_path)
 
 
+def test_reject_whole_owner_substitution_with_resealed_ledgers(tmp_path):
+    _fixture(tmp_path, all_ledgers=True)
+    replacement = json.loads((tmp_path / "P5-001.json").read_bytes())
+    assert "TunedCUSUM" not in replacement["configs"]
+    targets = [cell["id"] for cell in CELLS if (source := runner.tuning_cells(cell))
+               and source[0]["id"] == "P5-035"]
+    assert len(targets) == 26 and {"P5-113", "P5-115"} <= set(targets)
+    for key in targets:
+        path = tmp_path / f"{key}.json"
+        row = json.loads(path.read_bytes())
+        assert "TunedCUSUM" in row["configs"]
+        row.update(configs=replacement["configs"], tuning_id=replacement["tuning_id"])
+        row["run_id"] = runner._digest({k: row[k] for k in provenance._RUN_FIELDS})
+        runner._save(path, row)
+        ledger = path.with_suffix(".jsonl")
+        records = [json.loads(line) for line in ledger.read_bytes().splitlines()]
+        with ledger.open("wb") as stream:
+            for record in records:
+                del record["checksum"]
+                record.update(tuning_id=row["tuning_id"], run_id=row["run_id"])
+                for arm in record["methods"].values():
+                    arm["tuning_id"] = row["tuning_id"]
+                runner._append_record(stream, record)
+        provenance._verify_ledger(ledger, row, False)
+    with pytest.raises(ValueError, match="P5-035: incorrect selector roster"):
+        analysis.build_manifest(tmp_path)
+
+
 def test_analysis_rejects_incomplete_provenance_or_rosters_even_for_profiles(tmp_path):
     _fixture(tmp_path, roots=2)
 
@@ -665,6 +719,7 @@ def test_analysis_rejects_incomplete_provenance_or_rosters_even_for_profiles(tmp
         reject("P5-001", lambda r: r[field].update({next(iter(r[field])): "fake"}), field)
         reject("P5-002", lambda r: r[field].update({next(iter(r[field])): "b" * 64}), field)
     reject("P5-001", lambda r: r.update(tuning_id=None), "tuning_id")
+    reject("P5-001", lambda r: r["configs"].update(TunedCUSUM={}), "selector roster")
     for key in ("P5-002", "P5-085", "P5-105", "P5-117", "P5-129", "P5-147"):
         reject(key, lambda r: r.update(tuning_id="different"), "tuning_id")
     reject("P5-011", lambda r: r["methods"].pop("TunedCUSUM"), "roster")

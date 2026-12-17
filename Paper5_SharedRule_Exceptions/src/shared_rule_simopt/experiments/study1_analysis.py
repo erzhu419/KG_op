@@ -4,6 +4,7 @@ Use --manifest-out PATH --verify-ledgers to reconcile a complete archive.
 Store the original staged package under deployment/ to check the source files,
 method definitions and commit marker and hash the historical documents.
 With no output paths, --verify-ledgers checks an existing provenance_manifest.json.
+Evaluation requires --freeze-manifest or dev_freeze_manifest.json in the input directory.
 Ordinary analysis reads four primary ledgers. Older campaigns without arm
 completion counts require full ledger verification, even for a profile.
 """
@@ -352,9 +353,9 @@ def _panels(rows: list[dict], anchors: list[dict]) -> dict:
 
 
 def analyze(input_dir: Path, *, profile_only: bool = False, bootstrap_reps: int = 20_000,
-            cores: int = 30, verify_ledgers: bool = False) -> dict:
+            cores: int = 30, verify_ledgers: bool = False, freeze_manifest: Path | None = None) -> dict:
     """Read a complete dry or evaluation campaign without changing its files."""
-    rows, evidence = read_campaign(input_dir, verify_ledgers)
+    rows, evidence = read_campaign(input_dir, verify_ledgers, freeze_manifest=freeze_manifest)
     return _report(input_dir, rows, evidence, profile_only, bootstrap_reps, cores)
 
 
@@ -556,14 +557,16 @@ def _manifest(input_dir, rows, evidence):
     return provenance_manifest(input_dir, rows, evidence)
 
 
-def build_manifest(input_dir: Path, *, verify_ledgers: bool = True) -> dict:
+def build_manifest(input_dir: Path, *, verify_ledgers: bool = True,
+                   freeze_manifest: Path | None = None) -> dict:
     """Reconcile archived results without bootstrapping or opening seed channels."""
-    return _manifest(input_dir, *read_campaign(input_dir, verify_ledgers))
+    return _manifest(input_dir, *read_campaign(input_dir, verify_ledgers, freeze_manifest=freeze_manifest))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, required=True)
+    parser.add_argument("--freeze-manifest", type=Path, help="Verified development freeze for evaluation")
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--manifest-out", type=Path, help="Write the campaign provenance JSON")
     parser.add_argument("--verify-ledgers", action="store_true",
@@ -581,7 +584,7 @@ def main(argv=None):
     if len({p.resolve() for p in outputs}) != len(outputs):
         parser.error("Output paths must be distinct")
     try:
-        rows, evidence = read_campaign(args.input_dir, args.verify_ledgers)
+        rows, evidence = read_campaign(args.input_dir, args.verify_ledgers, freeze_manifest=args.freeze_manifest)
         if args.manifest_out and rows[0]["mode"] == "dry" and not args.verify_ledgers:
             raise ValueError("A dry preflight manifest requires --verify-ledgers")
         archive = args.input_dir / "provenance_manifest.json"
@@ -595,6 +598,8 @@ def main(argv=None):
             return 0
         inputs = {(args.input_dir / k).resolve() for k in evidence["archive_sha256"]}
         inputs.update(p.resolve() for p in args.input_dir.glob("*.jsonl"))
+        if "dev_freeze_digest" in evidence:
+            inputs.add((args.freeze_manifest or args.input_dir / runner.FREEZE_MANIFEST).resolve())
         for path in outputs:
             if path.resolve() in inputs:
                 raise ValueError(f"Refusing to overwrite campaign input {path}")

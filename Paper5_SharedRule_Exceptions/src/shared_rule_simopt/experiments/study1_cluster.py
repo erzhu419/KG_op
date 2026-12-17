@@ -16,26 +16,10 @@ from time import perf_counter
 
 from shared_rule_simopt.experiments import study1_runner as runner
 from shared_rule_simopt.experiments.study1_prereg import generate_study1_cells
+from shared_rule_simopt.experiments.study1_runner import _dev_sources
 
 
 _HOSTS = {f"node{i:03d}" for i in range(1, 7)}
-
-
-def _dev_sources():
-    # Only dev writes tuning files. Each matched pair and all its transfer
-    # cells must refer to the same ordered strata under a single owner.
-    sources = {}
-    for cell in generate_study1_cells():
-        source = runner.tuning_cells(cell)
-        if bool(source) != (cell["panel"] in "ABCDF"):
-            raise ValueError(f"Unexpected tuning coverage for {cell['id']}")
-        if source:
-            owner = source[0]["id"]
-            if sources.setdefault(owner, source) != source:
-                raise ValueError(f"Conflicting development strata for {owner}")
-    if len(sources) != 43:
-        raise ValueError(f"Expected 43 development designs, found {len(sources)}")
-    return sources
 
 
 def unique_dev_cells() -> tuple[str, ...]:
@@ -83,12 +67,12 @@ def verify_dev(tuning_dir: Path, *, write_manifest: Path | bool = False) -> dict
             blocks += spent
             cpu += elapsed
             winners[method][report["winner"]] += 1
-    digest = runner._digest([sorted(owner_ids.items()), runner.CELL_DIGEST, hashes])
+    digest = runner._freeze_digest(owner_ids, hashes)
     result = dict(count=len(sources), offline_blocks=blocks, cpu_seconds=cpu, winners=winners,
-                  freeze_digest=digest, owner_ids=owner_ids, matrix_digest=runner.CELL_DIGEST,
-                  hashes=hashes)
+                  freeze_digest=digest, owners=owner_ids, owner_ids=owner_ids,
+                  matrix_digest=runner.CELL_DIGEST, hashes=hashes)
     if write_manifest:
-        target = tuning_dir / "dev_freeze_manifest.json" if write_manifest is True else write_manifest
+        target = tuning_dir / runner.FREEZE_MANIFEST if write_manifest is True else write_manifest
         target.parent.mkdir(parents=True, exist_ok=True)
         runner._save(target, result)
     return result
@@ -108,6 +92,10 @@ def _worker(args, items):
         raise ValueError("The evaluation namespace requires --unlock-eval")
 
     ids = items[args.start:args.end]
+    if args.stage == "eval":
+        selected = [c for c in generate_study1_cells() if c["id"] in ids]
+        hashes = runner._provenance(runner._optional_solvers())["hashes"]
+        runner._eval_selections(selected, args.tuning_dir or args.output_dir, hashes, args.freeze_manifest)
     directory = args.output_dir / "shards"
     directory.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
@@ -117,6 +105,8 @@ def _worker(args, items):
            "--output-dir", str(args.output_dir)]
     if args.tuning_dir is not None:
         cmd.extend(("--tuning-dir", str(args.tuning_dir)))
+    if args.freeze_manifest is not None:
+        cmd.extend(("--freeze-manifest", str(args.freeze_manifest)))
     if args.roots_override is not None:
         cmd.extend(("--roots-override", str(args.roots_override)))
     if args.unlock_eval:
@@ -154,6 +144,7 @@ def main(argv=None):
         worker.add_argument(option, type=int, required=True)
     worker.add_argument("--output-dir", type=Path, required=True)
     worker.add_argument("--tuning-dir", type=Path)
+    worker.add_argument("--freeze-manifest", type=Path)
     worker.add_argument("--roots-override", type=int)
     worker.add_argument("--unlock-eval", action="store_true")
     worker.add_argument("--allow-local-test", action="store_true")
@@ -172,6 +163,8 @@ def main(argv=None):
                 result = dict(stage=args.stage, count=len(items), cell_ids=items)
             else:
                 result = _worker(args, items)
+    except runner.FreezeError:
+        raise
     except (OSError, ValueError, TypeError, KeyError) as exc:
         parser.error(str(exc))
     print(runner._encode(result).decode())
