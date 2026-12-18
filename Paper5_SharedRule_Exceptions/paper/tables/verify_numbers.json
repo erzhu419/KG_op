@@ -707,560 +707,6 @@
       }
     }
   },
-  "study1_primary": {
-    "confidence": 0.9875,
-    "full_vector_passes": 0,
-    "contrasts": {
-      "C1": {
-        "M": 64,
-        "arms": {
-          "PooledPlusLocalOverride": {
-            "clean": 190.9407421875,
-            "mean": 220.781806640625,
-            "one_flip": 250.62287109375,
-            "worst": 250.62287109375
-          },
-          "TwoStageGapTilt": {
-            "clean": 180.1370703125,
-            "mean": 195.94968749999998,
-            "one_flip": 211.7623046875,
-            "worst": 211.7623046875
-          }
-        },
-        "ci": [
-          -47.808938232421866,
-          -2.967445739746012
-        ],
-        "clean": -10.803671875,
-        "comparator": "PooledPlusLocalOverride",
-        "exact_tilt": {
-          "ci": [
-            -45.970942589584986,
-            -0.5152840202485192
-          ],
-          "empirical_comp_avg": 220.781806640625,
-          "exact_tilt_avg": 198.7472319099267,
-          "mean": -22.034574730698296,
-          "preserves_negative_sign": true
-        },
-        "mean": -24.832119140625,
-        "method": "TwoStageGapTilt",
-        "one_flip": -38.86056640625,
-        "rare_tail": {
-          "coordinate": {
-            "adjusted_upper": 16.443486383647866,
-            "allowance": 19.410932123393877,
-            "preserves_negative_sign": false
-          },
-          "coordinate_loss": 4096,
-          "events": [
-            {
-              "excess_probability": 0.0028126001940574907,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 0,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 11.520410394859482,
-              "unseen_vector_loss": 737.3062652710069,
-              "upper": 0.0028126001940574907
-            },
-            {
-              "excess_probability": 0.008135342576776394,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 24,
-              "method": "PooledPlusLocalOverride",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 33.32236319447611,
-              "unseen_vector_loss": 2132.631244446471,
-              "upper": 0.019854092576776394
-            },
-            {
-              "excess_probability": 0.006665394006818426,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 14,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 27.301453851928272,
-              "unseen_vector_loss": 1747.2930465234094,
-              "upper": 0.013501331506818426
-            },
-            {
-              "excess_probability": 0.01114206644775928,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 53,
-              "method": "PooledPlusLocalOverride",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 45.63790417002201,
-              "unseen_vector_loss": 2920.8258668814087,
-              "upper": 0.03702097269775928
-            }
-          ],
-          "indicator": "any_mistake = mistakes > 0",
-          "tail": "1/320",
-          "vector": {
-            "adjusted_upper": 1239.3322101574622,
-            "allowance": 1242.2996558972081,
-            "preserves_negative_sign": false
-          },
-          "vector_loss": 262144
-        },
-        "sensitivity_preserves_negative_sign": false,
-        "worst": -10.803671875,
-        "x": 262144
-      },
-      "C2": {
-        "M": 64,
-        "arms": {
-          "ContextualRS": {
-            "clean": 327.40830078125,
-            "mean": 335.170146484375,
-            "one_flip": 342.9319921875,
-            "worst": 342.9319921875
-          },
-          "TwoStageGapTilt": {
-            "clean": 180.1370703125,
-            "mean": 195.94968749999998,
-            "one_flip": 211.7623046875,
-            "worst": 211.7623046875
-          }
-        },
-        "ci": [
-          -152.61472338867188,
-          -125.94932147216794
-        ],
-        "clean": -147.27123046875,
-        "comparator": "ContextualRS",
-        "exact_tilt": {
-          "ci": [
-            -146.85498799974124,
-            -127.91758217698734
-          ],
-          "empirical_comp_avg": 335.170146484375,
-          "exact_tilt_avg": 198.7472319099267,
-          "mean": -136.42291457444827,
-          "preserves_negative_sign": true
-        },
-        "mean": -139.220458984375,
-        "method": "TwoStageGapTilt",
-        "one_flip": -131.1696875,
-        "rare_tail": {
-          "coordinate": {
-            "adjusted_upper": -106.53838934877406,
-            "allowance": 19.410932123393877,
-            "preserves_negative_sign": true
-          },
-          "coordinate_loss": 4096,
-          "events": [
-            {
-              "excess_probability": 0.0028126001940574907,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 0,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 11.520410394859482,
-              "unseen_vector_loss": 737.3062652710069,
-              "upper": 0.0028126001940574907
-            },
-            {
-              "excess_probability": 0.004501541734944103,
-              "fit_failure": null,
-              "k": 4,
-              "method": "ContextualRS",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 18.438314946331047,
-              "unseen_vector_loss": 1180.052156565187,
-              "upper": 0.006454666734944103
-            },
-            {
-              "excess_probability": 0.006665394006818426,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 14,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 27.301453851928272,
-              "unseen_vector_loss": 1747.2930465234094,
-              "upper": 0.013501331506818426
-            },
-            {
-              "excess_probability": 0.005934028582604389,
-              "fit_failure": null,
-              "k": 10,
-              "method": "ContextualRS",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 24.30578107434758,
-              "unseen_vector_loss": 1555.569988758245,
-              "upper": 0.01081684108260439
-            }
-          ],
-          "indicator": "any_mistake = mistakes > 0",
-          "tail": "1/320",
-          "vector": {
-            "adjusted_upper": 1116.3503344250403,
-            "allowance": 1242.2996558972081,
-            "preserves_negative_sign": false
-          },
-          "vector_loss": 262144
-        },
-        "sensitivity_preserves_negative_sign": false,
-        "worst": -131.1696875,
-        "x": 262144
-      },
-      "C3": {
-        "M": 128,
-        "arms": {
-          "PooledPlusLocalOverride": {
-            "clean": 410.75078125,
-            "mean": 544.328876953125,
-            "one_flip": 677.90697265625,
-            "worst": 677.90697265625
-          },
-          "TwoStageGapTilt": {
-            "clean": 396.7449609375,
-            "mean": 434.96103515625,
-            "one_flip": 473.177109375,
-            "worst": 473.177109375
-          }
-        },
-        "ci": [
-          -177.61627301025393,
-          -45.32427374267577
-        ],
-        "clean": -14.005820312500006,
-        "comparator": "PooledPlusLocalOverride",
-        "exact_tilt": {
-          "ci": [
-            -201.09970315097323,
-            -52.480011683688026
-          ],
-          "empirical_comp_avg": 544.328876953125,
-          "exact_tilt_avg": 419.6771607406284,
-          "mean": -124.65171621249664,
-          "preserves_negative_sign": true
-        },
-        "mean": -109.36784179687501,
-        "method": "TwoStageGapTilt",
-        "one_flip": -204.72986328125,
-        "rare_tail": {
-          "coordinate": {
-            "adjusted_upper": 31.078135890000837,
-            "allowance": 76.40240963267661,
-            "preserves_negative_sign": false
-          },
-          "coordinate_loss": 16384,
-          "events": [
-            {
-              "excess_probability": 0.0033924374370094545,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 1,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 55.5816949679629,
-              "unseen_vector_loss": 7114.456955899252,
-              "upper": 0.0038807186870094545
-            },
-            {
-              "excess_probability": 0.006493097304384965,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 13,
-              "method": "PooledPlusLocalOverride",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 106.38290623504327,
-              "unseen_vector_loss": 13617.011998085538,
-              "upper": 0.012840753554384965
-            },
-            {
-              "excess_probability": 0.005934028582604389,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 10,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 97.22312429739031,
-              "unseen_vector_loss": 12444.55991006596,
-              "upper": 0.01081684108260439
-            },
-            {
-              "excess_probability": 0.010518208591386413,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 46,
-              "method": "PooledPlusLocalOverride",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 172.330329561275,
-              "unseen_vector_loss": 22058.2821838432,
-              "upper": 0.03297914609138641
-            }
-          ],
-          "indicator": "any_mistake = mistakes > 0",
-          "tail": "1/320",
-          "vector": {
-            "adjusted_upper": 9734.18415923993,
-            "allowance": 9779.508432982606,
-            "preserves_negative_sign": false
-          },
-          "vector_loss": 2097152
-        },
-        "sensitivity_preserves_negative_sign": false,
-        "worst": -14.005820312500006,
-        "x": 2097152
-      },
-      "C4": {
-        "M": 128,
-        "arms": {
-          "ContextualRS": {
-            "clean": 676.40015625,
-            "mean": 702.800732421875,
-            "one_flip": 729.20130859375,
-            "worst": 729.20130859375
-          },
-          "TwoStageGapTilt": {
-            "clean": 396.7449609375,
-            "mean": 434.96103515625,
-            "one_flip": 473.177109375,
-            "worst": 473.177109375
-          }
-        },
-        "ci": [
-          -307.94923437499995,
-          -224.04486895751947
-        ],
-        "clean": -279.6551953125,
-        "comparator": "ContextualRS",
-        "exact_tilt": {
-          "ci": [
-            -311.1423727066372,
-            -262.9995149185513
-          ],
-          "empirical_comp_avg": 702.800732421875,
-          "exact_tilt_avg": 419.6771607406284,
-          "mean": -283.1235716812466,
-          "preserves_negative_sign": true
-        },
-        "mean": -267.839697265625,
-        "method": "TwoStageGapTilt",
-        "one_flip": -256.02419921875,
-        "rare_tail": {
-          "coordinate": {
-            "adjusted_upper": -147.64245932484286,
-            "allowance": 76.40240963267661,
-            "preserves_negative_sign": true
-          },
-          "coordinate_loss": 16384,
-          "events": [
-            {
-              "excess_probability": 0.0033924374370094545,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 1,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 55.5816949679629,
-              "unseen_vector_loss": 7114.456955899252,
-              "upper": 0.0038807186870094545
-            },
-            {
-              "excess_probability": 0.0028126001940574907,
-              "fit_failure": null,
-              "k": 0,
-              "method": "ContextualRS",
-              "n": 2048,
-              "stratum": "clean",
-              "unseen_coordinate_loss": 46.08164157943793,
-              "unseen_vector_loss": 5898.450122168055,
-              "upper": 0.0028126001940574907
-            },
-            {
-              "excess_probability": 0.005934028582604389,
-              "fit_failure": {
-                "k": 0,
-                "n": 2048
-              },
-              "k": 10,
-              "method": "TwoStageGapTilt",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 97.22312429739031,
-              "unseen_vector_loss": 12444.55991006596,
-              "upper": 0.01081684108260439
-            },
-            {
-              "excess_probability": 0.00504683019658303,
-              "fit_failure": null,
-              "k": 6,
-              "method": "ContextualRS",
-              "n": 2048,
-              "stratum": "one_flip",
-              "unseen_coordinate_loss": 82.68726594081636,
-              "unseen_vector_loss": 10583.970040424494,
-              "upper": 0.00797651769658303
-            }
-          ],
-          "indicator": "any_mistake = mistakes > 0",
-          "tail": "1/320",
-          "vector": {
-            "adjusted_upper": 9555.463564025087,
-            "allowance": 9779.508432982606,
-            "preserves_negative_sign": false
-          },
-          "vector_loss": 2097152
-        },
-        "sensitivity_preserves_negative_sign": false,
-        "worst": -256.02419921875,
-        "x": 2097152
-      }
-    }
-  },
-  "study2_primary": {
-    "combined_claim_supported": false,
-    "contrasts": {
-      "Transfer": {
-        "V_plan": 148364.0054475522,
-        "bootstrap_variance": 148580.4923334102,
-        "claim_supported": true,
-        "cost_scale_stress": 33962.18895655357,
-        "delta_hat": -25800.83436800247,
-        "dev_precision_passed": true,
-        "evaluation_blocks": 43842.19261947948,
-        "influential_network": 19,
-        "influential_root": 27,
-        "loo_max": -25787.08261740927,
-        "loo_min": -26050.442322044062,
-        "nominal_ci": [
-          -26486.651371274613,
-          -24975.07446971391
-        ],
-        "one_extra_root_cost_stress": 11604.256651571819,
-        "optimization_roots": 104521.81282807271,
-        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
-        "rare_disagreement_upper_95": 0.045729702330762456,
-        "reps": 50000,
-        "roots_with_disagreement": 64,
-        "simultaneous_ci": [
-          -26610.952437734908,
-          -24760.745832151908
-        ],
-        "simultaneous_level": 0.9833333333333333,
-        "statistical_status": "approximate_crossed_paired_bootstrap"
-      },
-      "Transfer + VA": {
-        "V_plan": 106058.26580351309,
-        "bootstrap_variance": 105194.24820538309,
-        "claim_supported": false,
-        "cost_scale_stress": 33962.18895655357,
-        "delta_hat": 1333.7894703133836,
-        "dev_precision_passed": true,
-        "evaluation_blocks": 66.72600906112595,
-        "influential_network": 9,
-        "influential_root": 27,
-        "loo_max": 1342.5131562681702,
-        "loo_min": 1082.963111349414,
-        "nominal_ci": [
-          784.1972551618303,
-          2057.9749197224633
-        ],
-        "one_extra_root_cost_stress": 11604.256651571819,
-        "optimization_roots": 105991.53979445196,
-        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
-        "rare_disagreement_upper_95": 0.045729702330762456,
-        "reps": 50000,
-        "roots_with_disagreement": 3,
-        "simultaneous_ci": [
-          784.1972551618303,
-          2263.9113016788024
-        ],
-        "simultaneous_level": 0.9833333333333333,
-        "statistical_status": "approximate_crossed_paired_bootstrap"
-      },
-      "Refit Only": {
-        "V_plan": 62645.59612106293,
-        "bootstrap_variance": 61972.86012643485,
-        "claim_supported": true,
-        "cost_scale_stress": 33962.18895655357,
-        "delta_hat": -27334.500620881205,
-        "dev_precision_passed": true,
-        "evaluation_blocks": 39828.4325044736,
-        "influential_network": 19,
-        "influential_root": 31,
-        "loo_max": -27215.45270598007,
-        "loo_min": -27346.709869138394,
-        "nominal_ci": [
-          -27832.245520955017,
-          -26860.090818935285
-        ],
-        "one_extra_root_cost_stress": 11604.256651571819,
-        "optimization_roots": 22817.163616589325,
-        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
-        "rare_disagreement_upper_95": 0.045729702330762456,
-        "reps": 50000,
-        "roots_with_disagreement": 64,
-        "simultaneous_ci": [
-          -27940.290599330605,
-          -26757.94333746273
-        ],
-        "simultaneous_level": 0.9833333333333333,
-        "statistical_status": "approximate_crossed_paired_bootstrap"
-      }
-    },
-    "FI_minus_TI_decomposition": {
-      "fit_fee": 784.1972551618302,
-      "extra_inspection": 175.8994473611673,
-      "operating_disadvantage": 373.6927678063512
-    },
-    "bootstrap_probability_omit_all_disagreements": 0.046301078337838045,
-    "savings_vs_transfer_bps": 6.435724806891021,
-    "tranche_savings_vs_transfer": [
-      1359.0251295566559,
-      24441.809238445014
-    ],
-    "tranche_two_share": 0.9473263108406061,
-    "retuned_short_exposure": {
-      "H": 365,
-      "FI_minus_pooled": 59.21644743811339
-    }
-  },
   "study2_comparators": {
     "Transfer": {
       "alpha_j": null,
@@ -1933,6 +1379,560 @@
         "SUPPORTED": 0,
         "UNRESOLVED": 0
       }
+    }
+  },
+  "study1_primary": {
+    "confidence": 0.9875,
+    "full_vector_passes": 0,
+    "contrasts": {
+      "C1": {
+        "M": 64,
+        "arms": {
+          "PooledPlusLocalOverride": {
+            "clean": 190.9407421875,
+            "mean": 220.781806640625,
+            "one_flip": 250.62287109375,
+            "worst": 250.62287109375
+          },
+          "TwoStageGapTilt": {
+            "clean": 180.1370703125,
+            "mean": 195.94968749999998,
+            "one_flip": 211.7623046875,
+            "worst": 211.7623046875
+          }
+        },
+        "ci": [
+          -47.808938232421866,
+          -2.967445739746012
+        ],
+        "clean": -10.803671875,
+        "comparator": "PooledPlusLocalOverride",
+        "exact_tilt": {
+          "ci": [
+            -45.970942589584986,
+            -0.5152840202485192
+          ],
+          "empirical_comp_avg": 220.781806640625,
+          "exact_tilt_avg": 198.7472319099267,
+          "mean": -22.034574730698296,
+          "preserves_negative_sign": true
+        },
+        "mean": -24.832119140625,
+        "method": "TwoStageGapTilt",
+        "one_flip": -38.86056640625,
+        "rare_tail": {
+          "coordinate": {
+            "adjusted_upper": 16.443486383647866,
+            "allowance": 19.410932123393877,
+            "preserves_negative_sign": false
+          },
+          "coordinate_loss": 4096,
+          "events": [
+            {
+              "excess_probability": 0.0028126001940574907,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 0,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 11.520410394859482,
+              "unseen_vector_loss": 737.3062652710069,
+              "upper": 0.0028126001940574907
+            },
+            {
+              "excess_probability": 0.008135342576776394,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 24,
+              "method": "PooledPlusLocalOverride",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 33.32236319447611,
+              "unseen_vector_loss": 2132.631244446471,
+              "upper": 0.019854092576776394
+            },
+            {
+              "excess_probability": 0.006665394006818426,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 14,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 27.301453851928272,
+              "unseen_vector_loss": 1747.2930465234094,
+              "upper": 0.013501331506818426
+            },
+            {
+              "excess_probability": 0.01114206644775928,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 53,
+              "method": "PooledPlusLocalOverride",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 45.63790417002201,
+              "unseen_vector_loss": 2920.8258668814087,
+              "upper": 0.03702097269775928
+            }
+          ],
+          "indicator": "any_mistake = mistakes > 0",
+          "tail": "1/320",
+          "vector": {
+            "adjusted_upper": 1239.3322101574622,
+            "allowance": 1242.2996558972081,
+            "preserves_negative_sign": false
+          },
+          "vector_loss": 262144
+        },
+        "sensitivity_preserves_negative_sign": false,
+        "worst": -10.803671875,
+        "x": 262144
+      },
+      "C2": {
+        "M": 64,
+        "arms": {
+          "ContextualRS": {
+            "clean": 327.40830078125,
+            "mean": 335.170146484375,
+            "one_flip": 342.9319921875,
+            "worst": 342.9319921875
+          },
+          "TwoStageGapTilt": {
+            "clean": 180.1370703125,
+            "mean": 195.94968749999998,
+            "one_flip": 211.7623046875,
+            "worst": 211.7623046875
+          }
+        },
+        "ci": [
+          -152.61472338867188,
+          -125.94932147216794
+        ],
+        "clean": -147.27123046875,
+        "comparator": "ContextualRS",
+        "exact_tilt": {
+          "ci": [
+            -146.85498799974124,
+            -127.91758217698734
+          ],
+          "empirical_comp_avg": 335.170146484375,
+          "exact_tilt_avg": 198.7472319099267,
+          "mean": -136.42291457444827,
+          "preserves_negative_sign": true
+        },
+        "mean": -139.220458984375,
+        "method": "TwoStageGapTilt",
+        "one_flip": -131.1696875,
+        "rare_tail": {
+          "coordinate": {
+            "adjusted_upper": -106.53838934877406,
+            "allowance": 19.410932123393877,
+            "preserves_negative_sign": true
+          },
+          "coordinate_loss": 4096,
+          "events": [
+            {
+              "excess_probability": 0.0028126001940574907,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 0,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 11.520410394859482,
+              "unseen_vector_loss": 737.3062652710069,
+              "upper": 0.0028126001940574907
+            },
+            {
+              "excess_probability": 0.004501541734944103,
+              "fit_failure": null,
+              "k": 4,
+              "method": "ContextualRS",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 18.438314946331047,
+              "unseen_vector_loss": 1180.052156565187,
+              "upper": 0.006454666734944103
+            },
+            {
+              "excess_probability": 0.006665394006818426,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 14,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 27.301453851928272,
+              "unseen_vector_loss": 1747.2930465234094,
+              "upper": 0.013501331506818426
+            },
+            {
+              "excess_probability": 0.005934028582604389,
+              "fit_failure": null,
+              "k": 10,
+              "method": "ContextualRS",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 24.30578107434758,
+              "unseen_vector_loss": 1555.569988758245,
+              "upper": 0.01081684108260439
+            }
+          ],
+          "indicator": "any_mistake = mistakes > 0",
+          "tail": "1/320",
+          "vector": {
+            "adjusted_upper": 1116.3503344250403,
+            "allowance": 1242.2996558972081,
+            "preserves_negative_sign": false
+          },
+          "vector_loss": 262144
+        },
+        "sensitivity_preserves_negative_sign": false,
+        "worst": -131.1696875,
+        "x": 262144
+      },
+      "C3": {
+        "M": 128,
+        "arms": {
+          "PooledPlusLocalOverride": {
+            "clean": 410.75078125,
+            "mean": 544.328876953125,
+            "one_flip": 677.90697265625,
+            "worst": 677.90697265625
+          },
+          "TwoStageGapTilt": {
+            "clean": 396.7449609375,
+            "mean": 434.96103515625,
+            "one_flip": 473.177109375,
+            "worst": 473.177109375
+          }
+        },
+        "ci": [
+          -177.61627301025393,
+          -45.32427374267577
+        ],
+        "clean": -14.005820312500006,
+        "comparator": "PooledPlusLocalOverride",
+        "exact_tilt": {
+          "ci": [
+            -201.09970315097323,
+            -52.480011683688026
+          ],
+          "empirical_comp_avg": 544.328876953125,
+          "exact_tilt_avg": 419.6771607406284,
+          "mean": -124.65171621249664,
+          "preserves_negative_sign": true
+        },
+        "mean": -109.36784179687501,
+        "method": "TwoStageGapTilt",
+        "one_flip": -204.72986328125,
+        "rare_tail": {
+          "coordinate": {
+            "adjusted_upper": 31.078135890000837,
+            "allowance": 76.40240963267661,
+            "preserves_negative_sign": false
+          },
+          "coordinate_loss": 16384,
+          "events": [
+            {
+              "excess_probability": 0.0033924374370094545,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 1,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 55.5816949679629,
+              "unseen_vector_loss": 7114.456955899252,
+              "upper": 0.0038807186870094545
+            },
+            {
+              "excess_probability": 0.006493097304384965,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 13,
+              "method": "PooledPlusLocalOverride",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 106.38290623504327,
+              "unseen_vector_loss": 13617.011998085538,
+              "upper": 0.012840753554384965
+            },
+            {
+              "excess_probability": 0.005934028582604389,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 10,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 97.22312429739031,
+              "unseen_vector_loss": 12444.55991006596,
+              "upper": 0.01081684108260439
+            },
+            {
+              "excess_probability": 0.010518208591386413,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 46,
+              "method": "PooledPlusLocalOverride",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 172.330329561275,
+              "unseen_vector_loss": 22058.2821838432,
+              "upper": 0.03297914609138641
+            }
+          ],
+          "indicator": "any_mistake = mistakes > 0",
+          "tail": "1/320",
+          "vector": {
+            "adjusted_upper": 9734.18415923993,
+            "allowance": 9779.508432982606,
+            "preserves_negative_sign": false
+          },
+          "vector_loss": 2097152
+        },
+        "sensitivity_preserves_negative_sign": false,
+        "worst": -14.005820312500006,
+        "x": 2097152
+      },
+      "C4": {
+        "M": 128,
+        "arms": {
+          "ContextualRS": {
+            "clean": 676.40015625,
+            "mean": 702.800732421875,
+            "one_flip": 729.20130859375,
+            "worst": 729.20130859375
+          },
+          "TwoStageGapTilt": {
+            "clean": 396.7449609375,
+            "mean": 434.96103515625,
+            "one_flip": 473.177109375,
+            "worst": 473.177109375
+          }
+        },
+        "ci": [
+          -307.94923437499995,
+          -224.04486895751947
+        ],
+        "clean": -279.6551953125,
+        "comparator": "ContextualRS",
+        "exact_tilt": {
+          "ci": [
+            -311.1423727066372,
+            -262.9995149185513
+          ],
+          "empirical_comp_avg": 702.800732421875,
+          "exact_tilt_avg": 419.6771607406284,
+          "mean": -283.1235716812466,
+          "preserves_negative_sign": true
+        },
+        "mean": -267.839697265625,
+        "method": "TwoStageGapTilt",
+        "one_flip": -256.02419921875,
+        "rare_tail": {
+          "coordinate": {
+            "adjusted_upper": -147.64245932484286,
+            "allowance": 76.40240963267661,
+            "preserves_negative_sign": true
+          },
+          "coordinate_loss": 16384,
+          "events": [
+            {
+              "excess_probability": 0.0033924374370094545,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 1,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 55.5816949679629,
+              "unseen_vector_loss": 7114.456955899252,
+              "upper": 0.0038807186870094545
+            },
+            {
+              "excess_probability": 0.0028126001940574907,
+              "fit_failure": null,
+              "k": 0,
+              "method": "ContextualRS",
+              "n": 2048,
+              "stratum": "clean",
+              "unseen_coordinate_loss": 46.08164157943793,
+              "unseen_vector_loss": 5898.450122168055,
+              "upper": 0.0028126001940574907
+            },
+            {
+              "excess_probability": 0.005934028582604389,
+              "fit_failure": {
+                "k": 0,
+                "n": 2048
+              },
+              "k": 10,
+              "method": "TwoStageGapTilt",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 97.22312429739031,
+              "unseen_vector_loss": 12444.55991006596,
+              "upper": 0.01081684108260439
+            },
+            {
+              "excess_probability": 0.00504683019658303,
+              "fit_failure": null,
+              "k": 6,
+              "method": "ContextualRS",
+              "n": 2048,
+              "stratum": "one_flip",
+              "unseen_coordinate_loss": 82.68726594081636,
+              "unseen_vector_loss": 10583.970040424494,
+              "upper": 0.00797651769658303
+            }
+          ],
+          "indicator": "any_mistake = mistakes > 0",
+          "tail": "1/320",
+          "vector": {
+            "adjusted_upper": 9555.463564025087,
+            "allowance": 9779.508432982606,
+            "preserves_negative_sign": false
+          },
+          "vector_loss": 2097152
+        },
+        "sensitivity_preserves_negative_sign": false,
+        "worst": -256.02419921875,
+        "x": 2097152
+      }
+    }
+  },
+  "study2_primary": {
+    "combined_claim_supported": false,
+    "contrasts": {
+      "Transfer": {
+        "V_plan": 148364.0054475522,
+        "bootstrap_variance": 148580.4923334102,
+        "claim_supported": true,
+        "cost_scale_stress": 33962.18895655357,
+        "delta_hat": -25800.83436800247,
+        "dev_precision_passed": true,
+        "evaluation_blocks": 43842.19261947948,
+        "influential_network": 19,
+        "influential_root": 27,
+        "loo_max": -25787.08261740927,
+        "loo_min": -26050.442322044062,
+        "nominal_ci": [
+          -26486.651371274613,
+          -24975.07446971391
+        ],
+        "one_extra_root_cost_stress": 11604.256651571819,
+        "optimization_roots": 104521.81282807271,
+        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
+        "rare_disagreement_upper_95": 0.045729702330762456,
+        "reps": 50000,
+        "roots_with_disagreement": 64,
+        "simultaneous_ci": [
+          -26610.952437734908,
+          -24760.745832151908
+        ],
+        "simultaneous_level": 0.9833333333333333,
+        "statistical_status": "approximate_crossed_paired_bootstrap"
+      },
+      "Transfer + VA": {
+        "V_plan": 106058.26580351309,
+        "bootstrap_variance": 105194.24820538309,
+        "claim_supported": false,
+        "cost_scale_stress": 33962.18895655357,
+        "delta_hat": 1333.7894703133836,
+        "dev_precision_passed": true,
+        "evaluation_blocks": 66.72600906112595,
+        "influential_network": 9,
+        "influential_root": 27,
+        "loo_max": 1342.5131562681702,
+        "loo_min": 1082.963111349414,
+        "nominal_ci": [
+          784.1972551618303,
+          2057.9749197224633
+        ],
+        "one_extra_root_cost_stress": 11604.256651571819,
+        "optimization_roots": 105991.53979445196,
+        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
+        "rare_disagreement_upper_95": 0.045729702330762456,
+        "reps": 50000,
+        "roots_with_disagreement": 3,
+        "simultaneous_ci": [
+          784.1972551618303,
+          2263.9113016788024
+        ],
+        "simultaneous_level": 0.9833333333333333,
+        "statistical_status": "approximate_crossed_paired_bootstrap"
+      },
+      "Refit Only": {
+        "V_plan": 62645.59612106293,
+        "bootstrap_variance": 61972.86012643485,
+        "claim_supported": true,
+        "cost_scale_stress": 33962.18895655357,
+        "delta_hat": -27334.500620881205,
+        "dev_precision_passed": true,
+        "evaluation_blocks": 39828.4325044736,
+        "influential_network": 19,
+        "influential_root": 31,
+        "loo_max": -27215.45270598007,
+        "loo_min": -27346.709869138394,
+        "nominal_ci": [
+          -27832.245520955017,
+          -26860.090818935285
+        ],
+        "one_extra_root_cost_stress": 11604.256651571819,
+        "optimization_roots": 22817.163616589325,
+        "rare_disagreement_scope": "zero_occurrences_in_independent_roots",
+        "rare_disagreement_upper_95": 0.045729702330762456,
+        "reps": 50000,
+        "roots_with_disagreement": 64,
+        "simultaneous_ci": [
+          -27940.290599330605,
+          -26757.94333746273
+        ],
+        "simultaneous_level": 0.9833333333333333,
+        "statistical_status": "approximate_crossed_paired_bootstrap"
+      }
+    },
+    "FI_minus_TI_decomposition": {
+      "fit_fee": 784.1972551618302,
+      "extra_inspection": 175.8994473611673,
+      "operating_disadvantage": 373.6927678063512
+    },
+    "bootstrap_probability_omit_all_disagreements": 0.046301078337838045,
+    "savings_vs_transfer_bps": 6.435724806891021,
+    "tranche_savings_vs_transfer": [
+      1359.0251295566559,
+      24441.809238445014
+    ],
+    "tranche_two_share": 0.9473263108406061,
+    "retuned_short_exposure": {
+      "H": 365,
+      "FI_minus_pooled": 59.21644743811339
     }
   },
   "study1_panels": {

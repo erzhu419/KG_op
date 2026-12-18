@@ -285,15 +285,24 @@ def interaction_table(costs):
 
 
 def comparator_table(primary_cell, scopes, data):
+    """Build compact unified main-text Table 6 (11 core policies) and full 18-policy Table EC.4."""
     methods = primary_cell["methods"]
     prices = ("mean_total_cost", "mean_all_in_cost", "mean_measured_cpu_cost")
-    selected = (
+    selected_full = (
         T, F, TI, FI, CONTEXT + "-DES", POOL + "-DES", "DirectLocal-VA", "DirectLocal-Betting",
         "DirectLocal-VA-DevFallback", "DirectLocal-Betting-DevFallback", CERT, EB,
         "BestDevRule-Inspect-Certified", "BestDevRule-Inspect-EB-CS",
         CERT + "-Ungated", CERT + "-OrigBound", EB + "-Ungated", REUSE,
     )
-    lines = [
+    selected_main = (
+        T, F, TI, FI, CONTEXT + "-DES", POOL + "-DES", "DirectLocal-VA", "DirectLocal-Betting",
+        CERT, EB, CERT + "-Ungated",
+    )
+    main_lines = [
+        row("Policy", "Target", "Protection", "Pairs", "$G_a$", "Paid cost", "Diff. total", "Diff. CPU"),
+        r"\midrule",
+    ]
+    full_lines = [
         heading(6, "A. Targets, protection, mean paid pairs, gross operating savings and simulation charges"),
         row("Policy", "Target", "Protection", "Pairs", "$G_a$", "Paid cost"),
         r"\midrule",
@@ -303,7 +312,7 @@ def comparator_table(primary_cell, scopes, data):
         row("Policy", "Total", "All-in", "Measured CPU", "Diff. total", "Diff. CPU"), r"\midrule",
     ]
     results = {}
-    for method in selected:
+    for method in selected_full:
         a, stats = methods[method], scopes[method]
         gain = methods[T]["mean_operating_cost"] - a["mean_operating_cost"]
         differences = {k: methods[FI][k] - a[k] for k in prices}
@@ -314,17 +323,33 @@ def comparator_table(primary_cell, scopes, data):
             "patch_counts": a["patch_accounting"]["root_patch_counts"] if stats["patch_accounting_applicable"] else None,
         }
         if method in (CONTEXT + "-DES", CERT, CERT + "-Ungated"):
-            lines.append(r"\addlinespace[2pt]")
+            full_lines.append(r"\addlinespace[2pt]")
             repricing.append(r"\addlinespace[2pt]")
-        lines.append(row(label(method), TARGET[stats["operational_target"]], SCOPE[stats["protection_scope"]],
-                         number(a["mean_paid_blocks"], 2), number(gain), number(a["mean_paid_cost"])))
+        full_lines.append(row(label(method), TARGET[stats["operational_target"]], SCOPE[stats["protection_scope"]],
+                              number(a["mean_paid_blocks"], 2), number(gain), number(a["mean_paid_cost"])))
         repricing.append(row(label(method), *(number(a[k]) for k in prices),
                              *(number(differences[k], 0, True) for k in (prices[0], prices[-1]))))
-    lines.extend([r"\midrule", *repricing, r"\midrule",
-                  row(span(6, "Gross savings use Transfer as baseline. Conditional protection fixes the fallback rule.")),
-                  row(span(6, "All-in adds controller CPU. Measured CPU reprices both simulation and control with policies fixed."))])
+        if method in selected_main:
+            if method in (CONTEXT + "-DES", CERT):
+                main_lines.append(r"\addlinespace[2pt]")
+            main_lines.append(row(
+                label(method), TARGET[stats["operational_target"]], SCOPE[stats["protection_scope"]],
+                number(a["mean_paid_blocks"], 2), number(gain), number(a["mean_paid_cost"]),
+                *(number(differences[k], 0, True) for k in (prices[0], prices[-1])),
+            ))
+    main_notes = [
+        "Note: Gross savings $G_a$ use static Transfer ($40{,}090{,}021$ total cost) as baseline. "
+        "Diff. total and Diff. CPU report Refit + VA minus each policy under normalized charges and "
+        "fixed-policy measured simulation-plus-controller CPU repricing (negative favors Refit + VA). "
+        "Full 18-policy totals, all-in CPU costs, and diagnostic variants appear in Electronic Companion Table EC.4.",
+    ]
+    full_lines.extend([r"\midrule", *repricing, r"\midrule",
+                       row(span(6, "Gross savings use Transfer as baseline. Conditional protection fixes the fallback rule.")),
+                       row(span(6, "All-in adds controller CPU. Measured CPU reprices both simulation and control with policies fixed."))])
     data["study2_comparators"] = results
-    return tabular("lrrrrr", lines, 4, 10.5)
+    main_tab = tabular("lrrrrrrr", main_lines, padding=3.4, leading=10.0, notes=main_notes, fontsize=8.5)
+    full_tab = tabular("lrrrrr", full_lines, 4, 10.5)
+    return main_tab, full_tab
 
 
 def panel_a(panel, data):
@@ -783,16 +808,18 @@ def build_tables(args):
 
     figs = figure_data(args)
     data = {"input_sha256": hashes, "figures": figs}
+    comp_main, comp_full = comparator_table(
+        cells[key], enriched["cells"][key]["arm_statistical_scopes"], data)
     tables = {
         "tab2_theory_benchmarks": theory_table(figs),
         "tab3_study1_primary": study1_primary(s1, data),
         "tab4_study2_primary": study2_primary(confirm, data),
         "tab5_study2_interaction": interaction_table(costs),
-        "tab6_study2_comparators": comparator_table(
-            cells[key], enriched["cells"][key]["arm_statistical_scopes"], data),
+        "tab6_study2_comparators": comp_main,
         "ec_tab_study1_panels": study1_companion(s1, data),
         "ec_tab_study2_summary": study2_companion(costs, confirm, enriched, fast, data),
         "ec_tab_study2_decomposition": study2_decomposition(confirm, data),
+        "ec_tab_study2_comparators_full": comp_full,
     }
     return tables, data
 

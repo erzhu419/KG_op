@@ -1,6 +1,6 @@
 \section{Unknown Simulation Gaps and the Cost of Certification}\label{sec:unknown_gaps}
 
-Operational discrete-event simulators violate every convenient regularity of the stylized scalar model: true site-level cost differences are unknown and heterogeneous, demand shocks (such as Poisson arrivals) have unbounded support, shared rules may not satisfy a small exception radius $r < \eta M/4$, and common random numbers (CRN) couple the incumbent and candidate trajectories. In this section we formulate a realistic multi-echelon perishable inventory simulation law, construct exact bounded centered contrasts that cancel unbounded demand without truncation bias, prove a sharp support-dependent ceiling on distribution-free local certification power together with a necessary economic condition for profitable certified switching, and organize our unknown-gap policies into three sharply delineated statistical classes.
+Operational discrete-event simulators violate the regularity of the scalar model: true site gaps are unknown and heterogeneous, Poisson demand shocks have unbounded support, shared rules need not satisfy $r < \eta M/4$, and common random numbers (CRN) couple incumbent and candidate paths. Below we formulate a multi-echelon perishable inventory law, construct exact bounded centered contrasts, prove a sharp support-based certification ceiling and economic necessity condition, classify three unknown-gap paradigms, and derive the exact residual value of refitting under matched inspection.
 
 \subsection{Multi-Echelon Perishable Inventory Simulator and Centered Contrasts}\label{sec:des_law}
 
@@ -72,8 +72,8 @@ Figure~\ref{fig:des_support} illustrates the practical magnitude of Lemmas~\ref{
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.92\textwidth]{figures/fig3_des_support_power.pdf}
-\caption{Development support-scale tightening and support-bounded certification ceilings across all $80$ eligible inventory sites ($32$ safety buffer, $32$ expediting, $16$ priority; $4{,}096$ paired blocks per site). Panel~(a) compares the ratio of proved paired-contrast support radius $W = \max(|D_{\min}|, |D_{\max}|)$ to empirical paired standard deviation $\hat\sigma_D$ under Lemma~\ref{lem:centered} versus arm-specific Lemma~\ref{lem:tight_bounds}, reducing intervention medians by $61.6\%$--$75.4\%$ to $112$--$588$ standard deviations. Panel~(b) plots the larger directional Lemma~\ref{lem:power_ceiling} planning power ceiling per site against equivalent deployment exposure $H$ at batch size $b=4$, together with the $50\%$ feasibility threshold (dashed line).}
+\includegraphics[width=0.84\textwidth]{figures/fig3_des_support_power.pdf}
+\caption{Development support tightening and certification ceilings across all $80$ eligible inventory sites ($32$ buffer, $32$ expediting, $16$ priority; $4{,}096$ blocks/site). Panel~(a) compares support radius $W = \max(|D_{\min}|, |D_{\max}|)$ divided by empirical paired SD $\hat\sigma_D$ under Lemma~\ref{lem:centered} versus Lemma~\ref{lem:tight_bounds} (cutting medians by $61.6\%$--$75.4\%$ to $112$--$588$ SDs). Panel~(b) plots the larger directional Lemma~\ref{lem:power_ceiling} ceiling per site against exposure $H$ at $b=4$ with the $50\%$ screen (dashed line).}
 \label{fig:des_support}
 \end{figure}
 
@@ -86,7 +86,7 @@ Because exact-gap exponential tilting lacks validity under unknown heterogeneous
 \item \emph{Unhurdled Raw-Gain Benchmarks.} Optimizing raw gains ($\E[D]$ or $-s\E[D]$), we include \emph{Contextual R\&S} (empirical-Bayes contextual posterior), \emph{Pooled Override} (fit-or-transfer studentized override up to $2{,}080$ pairs/site; dev tuning selects zero-fit B1 on primary B and skips overrides at $H=365$), \emph{Local VA} (direct local racing), and \emph{Local Betting} (per-site bounded betting across $m_e$ sites at $\alpha_j = 0.05/m_e$ on raw $D$).
 \end{enumerate}
 
-Separating these three paradigms cleanly prevents conflating whether local inspection pays off economically, whether refitting adds value beyond transferring a strong rule, and whether distribution-free certification is feasible under a specified cap.
+Separating these three paradigms prevents conflating inspection profitability, incremental refitting value, and cap-constrained certification feasibility.
 
 \subsection{Residual Economic Value of Refitting Under Matched Inspection}\label{sec:residual_refit}
 

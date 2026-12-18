@@ -46,22 +46,22 @@ Table~\ref{tab:info_rights} summarizes the information rights, fixed inputs, ope
 \centering
 \caption{Decision Model and Information-Rights Matrix Across Theoretical and Applied Regimes}
 \label{tab:info_rights}
-\fontsize{8.5}{10}\selectfont
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.85cm} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{2.95cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{4.05cm} @{}}
+\fontsize{8}{9.5}\selectfont
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.75cm} >{\raggedright\arraybackslash}p{2.65cm} >{\raggedright\arraybackslash}p{2.85cm} >{\raggedright\arraybackslash}p{2.55cm} >{\raggedright\arraybackslash}p{4.2cm} @{}}
 \toprule
 Regime & Fixed Public Inputs & Paid Observation Law & Operational Target & Formal Protection Scope \\
 \midrule
 Scalar Minimax (\mbox{Sec.~\ref{sec:minimax}--\ref{sec:study1}}) & Library $\cS$, $\eta$, $r$, $\Delta$, $H$, $c$ & Single-context bounded $Y \in [-1,1]$, mean $\Delta\theta_j$ & Scaled economic risk $R(\pi;\theta,P)$ & Optional false-change FWER $\le \alpha_F$ conditional on full fitting transcript $\cF_{\mathrm{fit}}$ \\
-\addlinespace[3pt]
+\addlinespace[2pt]
 Exact Local Minimax (Sec.~\ref{sec:adaptation}) & $M$, $\Delta$, $H$, $c$ (no sharing) & Coordinatewise local stream $Y \in [-1,1]$ & Worst-case risk on $\{-1,+1\}^M$ & None (exact coordinatewise minimax $\Vloc$) \\
-\addlinespace[3pt]
+\addlinespace[2pt]
 Gap Misspecification (Sec.~\ref{sec:adaptation}, \ref{sec:study1}) & Nominal $\Delta$ vs.\ true $\Delta_j < \Delta$ & Bounded binary $Y$, mean $\Delta_j \theta_j$ & Termination and false-change rate & Nominal guarantees can fail (linear non-termination for $|\mu|<\Delta_{\mathrm{crit}}$; uncertified tilt) \\
-\addlinespace[3pt]
+\addlinespace[2pt]
 DES Certified Inspection (\mbox{Sec.~\ref{sec:unknown_gaps}--\ref{sec:study2}}) & Rule library, covariates, $F_H$, $c_j$, Lemma~\ref{lem:tight_bounds} bounds & CRN paired DES blocks $(C'_k, C'_c)$, batch $b$ & $1\%$ materiality contrast $\E[Z_s] > 0$ & Finite-sample anytime-valid FWER $\le 0.05$ (cond.\ on fit, or uncond.\ under simultaneous reuse) \\
-\addlinespace[3pt]
+\addlinespace[2pt]
 DES Practical VA (Sec.~\ref{sec:study2}) & Same + dev-tuned $v_0$ and threshold $t$ & Same CRN paired DES blocks & $1\%$ materiality contrast $\E[Z_s] > 0$ & None (regularized studentized economic heuristic) \\
-\addlinespace[3pt]
+\addlinespace[2pt]
 DES Raw-Gain Benchmarks (Sec.~\ref{sec:study2}) & Covariates + dev-tuned hyperparameters & Same CRN paired DES blocks & Unhurdled raw gain $\E[D]$ or $-s\E[D]$ & Local Betting: FWER $\le 0.05$ across $m_e$ sites ($\alpha_j = 0.05/m_e$) on raw $D$; others: none \\
 \bottomrule
 \end{tabular}

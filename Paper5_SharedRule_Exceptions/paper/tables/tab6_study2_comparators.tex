@@ -1,61 +1,28 @@
 \begingroup
-\linespread{1}\fontsize{9}{10.5}\selectfont
-\setlength{\tabcolsep}{4pt}
+\linespread{1}\fontsize{8.5}{10.0}\selectfont
+\setlength{\tabcolsep}{3.4pt}
 \renewcommand{\arraystretch}{1}
-\begin{tabular}{@{}lrrrrr@{}}
+\setbox0=\hbox{%
+\begin{tabular}{@{}lrrrrrrr@{}}
 \toprule
-\multicolumn{6}{@{}l@{}}{\textbf{A. Targets, protection, mean paid pairs, gross operating savings and simulation charges}} \\
-Policy & Target & Protection & Pairs & $G_a$ & Paid cost \\
+Policy & Target & Protection & Pairs & $G_a$ & Paid cost & Diff. total & Diff. CPU \\
 \midrule
-Transfer & None & None & $0.00$ & $0$ & $0$ \\
-Refit Only & None & None & $128.00$ & $-749$ & $784$ \\
-Transfer + VA & $\mathbb{E}[Z_s]>0$ & None & $347.50$ & $29{,}229$ & $2{,}094$ \\
-Refit + VA & $\mathbb{E}[Z_s]>0$ & None & $510.12$ & $28{,}855$ & $3{,}054$ \\
+Transfer & None & None & $0.00$ & $0$ & $0$ & $-25{,}801$ & $-19{,}343$ \\
+Refit Only & None & None & $128.00$ & $-749$ & $784$ & $-27{,}335$ & $-22{,}517$ \\
+Transfer + VA & $\mathbb{E}[Z_s]>0$ & None & $347.50$ & $29{,}229$ & $2{,}094$ & $+1{,}334$ & $+3{,}285$ \\
+Refit + VA & $\mathbb{E}[Z_s]>0$ & None & $510.12$ & $28{,}855$ & $3{,}054$ & $0$ & $0$ \\
 \addlinespace[2pt]
-Contextual R\&S & Posterior $D$ & None & $590.75$ & $50{,}049$ & $3{,}105$ \\
-Pooled Override & $\mathbb{E}[-sD]>0$ & None & $3{,}071.94$ & $52{,}409$ & $18{,}236$ \\
-Local VA & $\mathbb{E}[D]>0$ & None & $4{,}796.62$ & $53{,}112$ & $26{,}963$ \\
-Local Betting & $\mathbb{E}[D]>0$ & Local family ($m_e$) & $54{,}842.56$ & $-13{,}408$ & $334{,}898$ \\
-Local VA (transfer) & $\mathbb{E}[-sD]>0$ & None & $4{,}796.62$ & $52{,}972$ & $26{,}963$ \\
-Local Betting (transfer) & $\mathbb{E}[-sD]>0$ & Local family ($m_e$) & $66{,}559.56$ & $650$ & $407{,}779$ \\
+Contextual R\&S & Posterior $D$ & None & $590.75$ & $50{,}049$ & $3{,}105$ & $+21{,}143$ & $+19{,}578$ \\
+Pooled Override & $\mathbb{E}[-sD]>0$ & None & $3{,}071.94$ & $52{,}409$ & $18{,}236$ & $+8{,}371$ & $-25{,}887$ \\
+Local VA & $\mathbb{E}[D]>0$ & None & $4{,}796.62$ & $53{,}112$ & $26{,}963$ & $+348$ & $-55{,}430$ \\
+Local Betting & $\mathbb{E}[D]>0$ & Local family ($m_e$) & $54{,}842.56$ & $-13{,}408$ & $334{,}898$ & $-374{,}107$ & $-1{,}071{,}119$ \\
 \addlinespace[2pt]
-Certified Betting & $\mathbb{E}[Z_s]>0$ & Conditional & $128.00$ & $-749$ & $784$ \\
-Certified EB-CS & $\mathbb{E}[Z_s]>0$ & Conditional & $128.00$ & $-749$ & $784$ \\
-Transfer + betting & $\mathbb{E}[Z_s]>0$ & Conditional & $0.00$ & $0$ & $0$ \\
-Transfer + EB-CS & $\mathbb{E}[Z_s]>0$ & Conditional & $0.00$ & $0$ & $0$ \\
-\addlinespace[2pt]
-Ungated Certified & $\mathbb{E}[Z_s]>0$ & Conditional & $32{,}576.00$ & $-749$ & $199{,}842$ \\
-Orig.-Bound Certified & $\mathbb{E}[Z_s]>0$ & Conditional & $32{,}576.00$ & $-749$ & $199{,}842$ \\
-Ungated EB-CS & $\mathbb{E}[Z_s]>0$ & Conditional & $32{,}576.00$ & $-749$ & $199{,}842$ \\
-Simultaneous Reuse & $\mathbb{E}[Z_{\pm 1}]>0$ & Unconditional & $32{,}576.00$ & $-749$ & $199{,}842$ \\
-\midrule
-\multicolumn{6}{@{}l@{}}{\textbf{B. Mean economic costs and differences (Refit + VA minus policy)}} \\
-Policy & Total & All-in & Measured CPU & Diff. total & Diff. CPU \\
-\midrule
-Transfer & $40{,}090{,}021$ & $40{,}090{,}021$ & $40{,}090{,}021$ & $-25{,}801$ & $-19{,}343$ \\
-Refit Only & $40{,}091{,}555$ & $40{,}091{,}556$ & $40{,}093{,}195$ & $-27{,}335$ & $-22{,}517$ \\
-Transfer + VA & $40{,}062{,}887$ & $40{,}062{,}938$ & $40{,}067{,}393$ & $+1{,}334$ & $+3{,}285$ \\
-Refit + VA & $40{,}064{,}220$ & $40{,}064{,}279$ & $40{,}070{,}678$ & $0$ & $0$ \\
-\addlinespace[2pt]
-Contextual R\&S & $40{,}043{,}077$ & $40{,}043{,}744$ & $40{,}051{,}100$ & $+21{,}143$ & $+19{,}578$ \\
-Pooled Override & $40{,}055{,}849$ & $40{,}056{,}156$ & $40{,}096{,}565$ & $+8{,}371$ & $-25{,}887$ \\
-Local VA & $40{,}063{,}873$ & $40{,}064{,}480$ & $40{,}126{,}108$ & $+348$ & $-55{,}430$ \\
-Local Betting & $40{,}438{,}327$ & $40{,}446{,}739$ & $41{,}141{,}797$ & $-374{,}107$ & $-1{,}071{,}119$ \\
-Local VA (transfer) & $40{,}064{,}012$ & $40{,}064{,}619$ & $40{,}126{,}247$ & $+208$ & $-55{,}569$ \\
-Local Betting (transfer) & $40{,}497{,}150$ & $40{,}506{,}675$ & $41{,}353{,}585$ & $-432{,}930$ & $-1{,}282{,}907$ \\
-\addlinespace[2pt]
-Certified Betting & $40{,}091{,}555$ & $40{,}091{,}562$ & $40{,}093{,}201$ & $-27{,}335$ & $-22{,}523$ \\
-Certified EB-CS & $40{,}091{,}555$ & $40{,}091{,}562$ & $40{,}093{,}201$ & $-27{,}335$ & $-22{,}523$ \\
-Transfer + betting & $40{,}090{,}021$ & $40{,}090{,}027$ & $40{,}090{,}027$ & $-25{,}801$ & $-19{,}349$ \\
-Transfer + EB-CS & $40{,}090{,}021$ & $40{,}090{,}027$ & $40{,}090{,}027$ & $-25{,}801$ & $-19{,}349$ \\
-\addlinespace[2pt]
-Ungated Certified & $40{,}290{,}613$ & $40{,}295{,}216$ & $40{,}712{,}187$ & $-226{,}392$ & $-641{,}509$ \\
-Orig.-Bound Certified & $40{,}290{,}613$ & $40{,}295{,}092$ & $40{,}712{,}063$ & $-226{,}392$ & $-641{,}385$ \\
-Ungated EB-CS & $40{,}290{,}613$ & $40{,}299{,}470$ & $40{,}716{,}442$ & $-226{,}392$ & $-645{,}763$ \\
-Simultaneous Reuse & $40{,}290{,}613$ & $40{,}295{,}509$ & $40{,}712{,}480$ & $-226{,}392$ & $-641{,}802$ \\
-\midrule
-\multicolumn{6}{@{}l@{}}{Gross savings use Transfer as baseline. Conditional protection fixes the fallback rule.} \\
-\multicolumn{6}{@{}l@{}}{All-in adds controller CPU. Measured CPU reprices both simulation and control with policies fixed.} \\
+Certified Betting & $\mathbb{E}[Z_s]>0$ & Conditional & $128.00$ & $-749$ & $784$ & $-27{,}335$ & $-22{,}523$ \\
+Certified EB-CS & $\mathbb{E}[Z_s]>0$ & Conditional & $128.00$ & $-749$ & $784$ & $-27{,}335$ & $-22{,}523$ \\
+Ungated Certified & $\mathbb{E}[Z_s]>0$ & Conditional & $32{,}576.00$ & $-749$ & $199{,}842$ & $-226{,}392$ & $-641{,}509$ \\
 \bottomrule
 \end{tabular}
+}%
+\dimen0=\wd0
+\leavevmode\hbox{\vbox{\box0\vskip3pt\hbox{\parbox{\dimen0}{\linespread{1}\fontsize{8}{9.5}\selectfont\raggedright Note: Gross savings $G_a$ use static Transfer ($40{,}090{,}021$ total cost) as baseline. Diff. total and Diff. CPU report Refit + VA minus each policy under normalized charges and fixed-policy measured simulation-plus-controller CPU repricing (negative favors Refit + VA). Full 18-policy totals, all-in CPU costs, and diagnostic variants appear in Electronic Companion Table EC.4.}}}}
 \endgroup%

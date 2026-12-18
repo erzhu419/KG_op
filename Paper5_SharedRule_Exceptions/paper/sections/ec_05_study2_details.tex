@@ -26,7 +26,7 @@ Hyperparameters were calibrated by two-fold whole-tranche validation across the 
 
 \subsection{Complete 54-Cell Confirmation Results, Materiality Audit, and Fast Control}\label{ec:study2_tables}
 
-Table~\ref{tab:ec_study2} reports all $54$ confirmation cells ($FI - T$, $FI - F$, and $FI - TI$ under normalized reference charges across all three portfolios, both libraries, all three batch sizes, and all three exposures), together with the $160$-way simultaneous materiality adjudication, row-verified Simultaneous Reuse overshoot decomposition across all $3{,}456$ sealed decision rows, and development-only fast-control price sensitivity. Table~\ref{tab:ec_study2_decomp} supplies the complete component-level decomposition of Theorem~\ref{thm:residual_refit} ($C_f$, $F - T$, incremental inspection cost $\Delta\mathrm{Insp}$, incremental operating cost $\Delta\mathrm{Op}$, $FI - TI$ with archived nominal $95\%$ CIs, and $J$, accompanied by five selected interval-arithmetic sensitivity ranges: an approximate $95\%$ simultaneous Bonferroni range $[-2{,}395, +2{,}117]$ for primary B from archived $98.333\%$ intervals and four descriptive $95\%$-based ranges for expanded P without claimed $95\%$ simultaneous coverage) across all $27$ expanded cells and summarizes the $27$ original cells, isolating the operating-cost versus inspection-cost drivers of the expanded-P batching shift ($94.59\%$ operating from $b=4$ to $b=16$ at $H=3{,}650$; $98.76\%$ at $H=36{,}500$).
+Table~\ref{tab:ec_study2} reports all $54$ confirmation cells ($FI - T$, $FI - F$, and $FI - TI$ under normalized reference charges across all three portfolios, both libraries, all three batch sizes, and all three exposures), together with the $160$-way simultaneous materiality adjudication, row-verified Simultaneous Reuse overshoot decomposition across all $3{,}456$ sealed decision rows, and development-only fast-control price sensitivity. Table~\ref{tab:ec_study2_decomp} supplies the complete component-level decomposition of Theorem~\ref{thm:residual_refit} ($C_f$, $F - T$, incremental inspection cost $\Delta\mathrm{Insp}$, incremental operating cost $\Delta\mathrm{Op}$, $FI - TI$ with archived nominal $95\%$ CIs, and $J$, accompanied by five selected interval-arithmetic sensitivity ranges: an approximate $95\%$ simultaneous Bonferroni range $[-2{,}395, +2{,}117]$ for primary B from archived $98.333\%$ intervals and four descriptive $95\%$-based ranges for expanded P without claimed $95\%$ simultaneous coverage) across all $27$ expanded cells and summarizes the $27$ original cells, isolating the operating-cost versus inspection-cost drivers of the expanded-P batching shift ($94.59\%$ operating from $b=4$ to $b=16$ at $H=3{,}650$; $98.76\%$ at $H=36{,}500$). Table~\ref{tab:ec_study2_comp_full} reports the complete $18$-policy primary-portfolio comparator and pricing-convention breakdown (expanding main-text Table~\ref{tab:study2_comparators} with all-in CPU costs, measured-CPU totals, transfer-fallback variants, ungated certified diagnostics, and Simultaneous Reuse).
 
 \begin{table}[t]
 \centering
@@ -42,6 +42,14 @@ Table~\ref{tab:ec_study2} reports all $54$ confirmation cells ($FI - T$, $FI - F
 \label{tab:ec_study2_decomp}
 \small
 \input{tables/ec_tab_study2_decomposition}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Full 18-Policy Primary Portfolio Comparator Breakdown, Gross Operating Savings, and Pricing-Convention Sensitivity (Safety Buffer, Expanded Library, $b=4$, $H=3{,}650$)}
+\label{tab:ec_study2_comp_full}
+\small
+\input{tables/ec_tab_study2_comparators_full}
 \end{table}
 
 \emph{Independent $160$-way materiality audit.} For each of the $80$ eligible confirmation sites and both orientations $s \in \{-1,+1\}$, we construct two-sided simultaneous intervals at level $1 - 0.05/160$ from the $4{,}096$ independent evaluation pairs by intersecting a finite-sample Hoeffding bound and the terminal evaluation of the time-uniform empirical-Bernstein bound of \citet[Theorem~2]{WaudbySmithRamdas2024} (allocating $0.05/320$ to each construction on the proved Lemma~\ref{lem:tight_bounds} support endpoints). A hypothesis is \emph{supported} if its lower endpoint exceeds zero, \emph{contradicted} if its upper endpoint is at most zero, and \emph{unresolved} otherwise. Across all $160$ orientations, $24$ are supported, $34$ contradicted, and $102$ ($63.75\%$) unresolved. Across the $148{,}809$ repeated patch events issued across all methods and all $54$ cells, only $7$ contradicted entries occur—originating from $2$ distinct oriented sites ($1$ for Pooled Override on original E at $b=1, H=365$; $4$ for Local VA and $2$ for transfer-fallback Local VA on matched streams of P at $b=1, H \in \{365, 3{,}650\}$).
