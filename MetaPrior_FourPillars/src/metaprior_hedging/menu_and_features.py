@@ -187,8 +187,8 @@ def build_menu(history, reference):
     """Apply the frozen dictionary. Fail closed if it loses rank at an origin."""
     proxy = projected_tracking_proxy(history, reference.baskets)
     policies = _generate(proxy)
-    scores = proxy.score(policies)
-    if scores.argmin() != 0:
+    scores_bp = proxy.score(policies)
+    if not np.isfinite(scores_bp).all() or scores_bp.argmin() != 0:
         raise ArithmeticError("Menu beats the projected tracking minimum")
     raw = _raw(policies, proxy, reference.pairs, reference.parent_coefficients)
     ids = list(reference.keep)
@@ -209,6 +209,7 @@ def build_menu(history, reference):
     anchors = tuple(names.index(key) for key in ANCHORS)
     metadata = {
         "menu_seed": MENU_SEED, "strata": dict.fromkeys(STRATA, STRATUM_SIZE),
+        "proxy_units": "60-session CVaR in bp of initial NAV",
         "reference_sha256": reference.digest, "feature_names": names,
         "raw_columns": len(all_names), "rank": len(ids),
         "dropped": [name for name in all_names if name not in names],
@@ -218,4 +219,4 @@ def build_menu(history, reference):
         "max_leverage": float((q * q).sum(axis=1).max() + 1 / len(q)),
         "min_relative_residual": float((residual / norms).min()),
     }
-    return Menu(policies, features, names, anchors, scores, 0, 3 * STRATUM_SIZE, metadata)
+    return Menu(policies, features, names, anchors, scores_bp, 0, 3 * STRATUM_SIZE, metadata)

@@ -9,7 +9,9 @@ from scipy.stats import t
 
 from metaprior_sivar.metrics import holm, joint_power, paired_bootstrap, student_limits
 from metaprior_sivar.phase0 import _summarize
-from metaprior_sivar.protocol import DIRECT, ProtocolManifest, SECONDARY, secondary_names
+from metaprior_sivar.protocol import (DIRECT, HEDGING_TIMED_EXTRA, ProtocolManifest, SECONDARY,
+                                      check_values, decision_schedule, panel_gains, secondary_names,
+                                      verify_purchases)
 from metaprior_sivar.streams import Stream
 from .planning import ARCHIVE, BUDGETS, HORIZONS, H0
 
@@ -28,7 +30,7 @@ def _required_cells():
             curve.update(f"H{h}/{budget}/{m}" for m in methods)
             if h in (H0, 64, np.inf):
                 gates.update(f"{access}/{budget}/{m}" for m in methods)
-                gates.update(f"timed_{access}/{budget}/{m}" for m in (*methods, "batched"))
+                gates.update(f"timed_{access}/{budget}/{m}" for m in (*methods, *HEDGING_TIMED_EXTRA))
     return frozenset(gates), frozenset(curve)
 
 
@@ -50,12 +52,46 @@ def protocol_manifest(origins, high_origins, *, synthetic=False, depths=()):
     if ids != tuple(sorted(set(ids))) or high != tuple(o for o in ids if o in high):
         raise ValueError("invalid development calendar or stress subset")
     return ProtocolManifest("hedging", synthetic, ids, high, G1, frozenset(G2_MARGINS),
-                            G3, frozenset(map(str, BUDGETS)), CURVE, secondary_names(depths))
+                            G3, frozenset(map(str, BUDGETS)), CURVE, secondary_names(depths),
+                            tuple(decision_schedule("hedging", synthetic, depths)),
+                            16 if synthetic else 4096)
 
 
 def _finite_pair(pair):
     return (isinstance(pair, (list, tuple)) and len(pair) == 2
             and all(type(v) in (float, int) and np.isfinite(v) for v in pair))
+
+
+def _verify_gains(row, actions):
+    base = row["panel_risks"]["base"]
+    for key, pair in row["g1"].items():
+        access, budget, _ = key.split("/")
+        buyer = ("timed_" if access.startswith("timed_") else "") + "primary/" + budget
+        check_values(pair, panel_gains(base, actions[buyer], actions[key]), key)
+    for key, pair in row["g2"].items():
+        if key == "challenger":
+            left, right = "primary/256/nominee", "random/nominee"
+        else:
+            left, right = "primary/256", "delayed/256/cold" if key == "cold" else key
+        check_values(pair, panel_gains(base, actions[left], actions[right]), key)
+    for key, pair in row["horizon"].items():
+        horizon, budget, method = key.split("/")
+        access = "delayed" if horizon == "Hinf" else "advance_"+horizon
+        left, right = actions["primary/"+budget], actions[f"{access}/{budget}/{method}"]
+        check_values(pair, panel_gains(base, left, right), key)
+        check_values(row["horizon_risks"][key],
+                     (base[str(left)]["within"], base[str(right)]["within"]), key)
+    for key, cell in row["g3"].items():
+        _, stress = key.split("/")
+        law = stress if stress in ("double_cost", "maint_25") else "base"
+        panel = row["panel_risks"][law]
+        idx = actions["G3/"+key]
+        if type(cell.get("policy_idx")) is not int or cell["policy_idx"] != idx:
+            raise ValueError("invalid G3 decision")
+        minus, ordinary = panel_gains(panel, idx, 0)
+        net = panel["0"]["mean_pnl_bp"] - panel[str(idx)]["mean_pnl_bp"]
+        check_values((cell["harm_bp"], cell["ordinary_harm_bp"], cell["net_return_harm_bp"]),
+                     (-minus, -ordinary, net), key)
 
 
 def validate_checkpoint(result, manifest):
@@ -76,6 +112,7 @@ def validate_checkpoint(result, manifest):
         battery[key] = dict(eligible=list(ids), drawn_origin=str(rng.choice(ids)) if ids else None)
     if result.get("battery") != battery:
         raise ValueError("Incomplete hedging stress battery")
+    actions = verify_purchases(result, manifest)
     families = dict(g1=manifest.expected_g1_contrasts,
                     g2=manifest.expected_g2_contrasts.union(manifest.secondary),
                     horizon=manifest.horizons, horizon_risks=manifest.horizons)
@@ -99,8 +136,7 @@ def validate_checkpoint(result, manifest):
             hit = battery[key]["drawn_origin"] == origin and cell["harm_bp"] > 50
             if cell.get("catastrophe") is not hit:
                 raise ValueError("Invalid G3 event")
-        if any(type(row.get(k)) is not int or row[k] < 0 for k in ("truth_calls", "online_calls")):
-            raise ValueError("Incomplete research ledger")
+        _verify_gains(row, actions[origin])
     reduced = dict(origins={o: result["origins"][o] for o in manifest.expected_origins},
                    battery=battery)
     _summarize(reduced)

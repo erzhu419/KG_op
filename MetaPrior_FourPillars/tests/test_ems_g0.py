@@ -431,7 +431,8 @@ def test_checkpoint_identity_resume_and_planned_look(mini, tmp_path, monkeypatch
         phase0.run_stage(model, "futility16", tmp_path)
     phase0._publish(tmp_path/"g0.json", dict(code_hash=phase0.code_hash(),
                     source_vintage=model.audit["source_vintage"], synthetic=True, passed=False,
-                    load_q75=model.high_load_threshold))
+                    load_q75=model.high_load_threshold,
+                    canary=dict(p95_seconds={"128": 1., "256": 1.})))
     with pytest.raises(PermissionError):
         phase0.run_stage(model, "dev80", tmp_path)
     called = []
@@ -460,18 +461,66 @@ def test_checkpoint_identity_resume_and_planned_look(mini, tmp_path, monkeypatch
         phase0.run_stage(model, "dev80", tmp_path, num_shards=2)
 
 
+def _ems_purchase(spec):
+    name, calls = spec.name, spec.calls
+    idx = int("/primary" in name or name.startswith("G3/"))
+    stages = []
+
+    def purchase(role, ids, rows):
+        count = len(ids)*rows
+        stages.append(dict(role=role, indices=ids, rows=rows, requested_calls=count,
+                           calls=count, status="completed"))
+
+    if name.endswith("/opt_design"):
+        n = min(128, calls//16)
+        depth = calls//(4*n)
+        for r in range(2):
+            purchase(f"design:{r}", list(range(1, n+1)), depth)
+        purchase("duel", [0, 1], (calls-2*n*depth)//2)
+    elif name.endswith("/batched"):
+        purchase("timed-0", list(range(8)), 4)
+    elif calls:
+        purchase("duel", [0, 1], calls//2)
+    d = dict(policy_idx=idx, calls_charged=calls, unused_calls=0, wall_seconds=.5,
+             fallback=None, log=dict(stages=stages))
+    if name in ("256/primary", "random"):
+        d["challenger_idx"] = 1 if idx else 2
+    if spec.clock_budget is not None:
+        d.update(allowance_seconds=1., total_seconds=.5)
+        if not name.endswith("/primary/clock"):
+            d["unused_calls"] = None
+    return d
+
+
 def _ems_replay(manifest, replay):
     from metaprior_ems.inference import expected_battery, required_margins
+    from metaprior_sivar.protocol import reused_decision
     battery = expected_battery(manifest, replay)
     g = 30. + replay % 3
     result = dict(replay_id=replay, synthetic=manifest.synthetic,
                   protocol_sha256=manifest.sha256, battery=battery,
-                  margins=required_margins(manifest), origins={})
+                  margins=required_margins(manifest), origins={}, archive_calls=6144,
+                  research_archive_calls=0, depth_archives={}, truth_rows=manifest.truth_rows,
+                  archive_cpu_seconds=0., clock_caps={"128": 1., "256": 1.})
+    purchases = {d.name: _ems_purchase(d) for d in manifest.expected_decisions if not d.reuse}
+    online = sum(d["calls_charged"] for d in purchases.values())
+
+    def risk(value):
+        return dict(within=value, crossed=value, ordinary_delay=value, disagreement=0.)
+
     for origin in manifest.expected_origins:
         cells = set(result["margins"]).union(manifest.horizons, manifest.secondary)
         if origin not in manifest.high_origins:
             cells = {k for k in cells if "/high_load" not in k}
+        decisions = purchases.copy()
+        if origin in manifest.high_origins:
+            for b in (128, 256):
+                decisions[f"G3/{b}/high_load"] = reused_decision(decisions, f"{b}/primary")
+        panels = {law: {"0": risk(100+g), "1": risk(100.)} for law in ("base", "fleet", "offload")}
+        panels["base"]["2"] = risk(100+g)
         result["origins"][origin] = dict(
+            setup_seconds=0., decisions=decisions, panel_risks=panels, online_calls=online,
+            truth_calls=7*2*manifest.truth_rows, ordinary_calls=6*manifest.truth_rows,
             contrasts=dict.fromkeys(cells, [g, g]), catastrophe=False,
             timeouts=dict.fromkeys(manifest.expected_timeout_keys, False))
     return result
@@ -502,3 +551,111 @@ def test_ems_manifest_rejects_incomplete_calendar_and_contrasts():
     row["contrasts"] = {"G1/test": [30., 30.]}
     with pytest.raises(ValueError):
         inference.summarize([record]*80, manifest=manifest, futility=False)
+
+
+@pytest.mark.parametrize("attack", ["zero_work", "opt_design", "budget", "stage", "truth",
+                                    "panel", "timeout", "alias", "archive"])
+def test_ems_checkpoint_rejects_forged_execution(attack):
+    from metaprior_ems import inference
+    from metaprior_sivar.protocol import verify_smoke_calls
+    manifest = inference.protocol_manifest(data.origin_ids("dev")[:3], synthetic=attack != "zero_work")
+    record = _ems_replay(manifest, 0)
+    inference.validate_checkpoint(record, manifest)
+    row = record["origins"][manifest.expected_origins[0]]
+    decisions = row["decisions"]
+    if attack == "zero_work":
+        record["archive_calls"] = 0
+        for cell in record["origins"].values():
+            cell.update(decisions={}, panel_risks={}, truth_calls=0, online_calls=0, ordinary_calls=0)
+    elif attack == "opt_design":
+        row["online_calls"] -= decisions.pop("128/delayed/opt_design")["calls_charged"]
+    elif attack == "budget":
+        decision = decisions["128/primary"]
+        decision["log"]["stages"][0].update(calls=126, rows=63, requested_calls=126)
+        decision["calls_charged"] = 126
+        row["online_calls"] -= 2
+    elif attack == "stage":
+        decisions["256/clock/H64/opt_design"]["log"]["stages"][0]["rows"] += 1
+    elif attack == "truth":
+        row["truth_calls"] -= 2*manifest.truth_rows
+    elif attack == "panel":
+        row["panel_risks"]["base"]["3"] = row["panel_risks"]["base"]["1"]
+        row["truth_calls"] += 2*manifest.truth_rows
+    elif attack == "timeout":
+        decisions["128/primary/clock"]["fallback"] = "TimeoutError"
+    elif attack == "alias":
+        decisions["G3/256/high_load"]["policy_idx"] = 0
+    else:
+        record["archive_calls"] -= 1
+    with pytest.raises(ValueError):
+        inference.validate_checkpoint(record, manifest)
+    with pytest.raises(ValueError):
+        verify_smoke_calls(record, manifest)
+
+
+@pytest.mark.parametrize("label", ["G1/128/delayed/opt_design", "G1/256/clock/H64/persistent",
+                                   "G2/challenger", "G3/128/high_load", "G3/256/fleet/delay",
+                                   "G3/128/permuted", "secondary/mean_score", "horizon/128/H1/saa"])
+def test_ems_reconstructs_gains_for_every_family(label):
+    from metaprior_ems import inference
+    manifest = inference.protocol_manifest(data.origin_ids("dev")[:3])
+    record = _ems_replay(manifest, 0)
+    row = record["origins"][manifest.expected_origins[0]]
+    row["contrasts"][label] = [30., 30.000000002]
+    with pytest.raises(ValueError, match="disagree"):
+        inference.validate_checkpoint(record, manifest)
+
+
+def test_ems_high_load_reuses_primary_and_permuted_shares_base_panels(monkeypatch):
+    from types import SimpleNamespace
+    from metaprior_ems import phase0
+    from metaprior_sivar.metrics import PanelRisk
+    from metaprior_sivar.sivar_race import RaceResult
+    from metaprior_sivar.streams import Stream
+
+    c = SimpleNamespace(origin_id="2023-01-12", incumbent_idx=0)
+    base = object()
+    actions = {"128/primary": 768, "256/primary": 4}
+    row = dict(decisions={key: dict(policy_idx=idx) for key, idx in actions.items()},
+               contrasts={}, truth_calls=0, ordinary_calls=0, catastrophe=False)
+    supports = {"primary": (13, 22, 46, 50), "permuted": (0, 1, 2, 3)}
+    battery = {s: {"eligible": [c.origin_id], "128": c.origin_id, "256": c.origin_id}
+               for s in ("high_load", "permuted", "fleet", "offload")}
+    base_runs, panels, ordinary = [], [], []
+
+    def select(self, context, evaluator, budget, *, replay_id, study_id):
+        if evaluator is base:
+            base_runs.append((budget, self.support, study_id))
+            idx = 768 if budget == 128 else 6  # one cached policy, one new policy
+        else:
+            idx = 4
+        return RaceResult(idx, budget, 0, None, 1., 0., None, {})
+
+    def truth(context, evaluator, ids, replay, rows, *, study_id):
+        panels.append((evaluator, set(ids), study_id))
+        return {i: PanelRisk(float(i), float(i+1), 0.) for i in ids}, len(ids)*2*rows
+
+    def uniform(self, evaluator, context, ids, keys, *, mode):
+        assert mode == "uniform"
+        if evaluator is base:
+            ordinary.append((ids, keys))
+        calls = len(ids)*len(keys)
+        self.calls += calls
+        return SimpleNamespace(calls_charged=calls, aux_metrics={
+            "ordinary_delay": np.zeros((len(ids), len(keys)))})
+
+    monkeypatch.setattr(SIVARRace, "run", select)
+    monkeypatch.setattr(phase0, "truth_panels", truth)
+    monkeypatch.setattr(phase0.decoder.ResearchLedger, "buy", uniform)
+    phase0._score(c, base, 1, row, {}, supports, battery, 16, actions,
+                  {"base": ("128/primary", "256/primary")})
+    assert base_runs == [(b, supports["permuted"], "p4v2") for b in (128, 256)]
+    assert len(panels) == 3 and panels[0] == (base, {0, 4, 6, 768}, "p4v2")
+    assert ordinary == [([0, 4, 6, 768], Stream("p4v2", "ems", c.origin_id, 1, "ordinary").keys(16))]
+    for b in (128, 256):
+        decision = row["decisions"][f"G3/{b}/high_load"]
+        idx = actions[f"{b}/primary"]
+        assert decision["policy_idx"] == idx and decision["calls_charged"] == 0
+        assert row["contrasts"][f"G3/{b}/high_load"] == [-idx-1, -idx]
+    assert row["contrasts"]["G3/128/permuted"] == row["contrasts"]["G3/128/high_load"]
+    assert row["truth_calls"] == 2*16*(4+2+2) and row["ordinary_calls"] == 16*(4+2+2)

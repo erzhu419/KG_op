@@ -4,12 +4,13 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from metaprior_hedging import data_custodian as data, phase0
+from metaprior_hedging import data_custodian as data, phase0, simulator, whitebox_controls
 from metaprior_hedging.adapter import TrackEvaluator
 from metaprior_sivar import EvalBatchResult, baselines, phase0 as shared
 from metaprior_sivar.protocol import DEPTHS, freeze_permutation, permuted_support, verify_smoke_calls
@@ -86,6 +87,12 @@ def test_smoke_archive_budgets_panels_stresses_and_resume(tmp_path, monkeypatch)
                 assert timed["unused_calls"] is None
                 assert timed["allowance_seconds"] == pytest.approx(
                     1e-9 + result["archive_cpu_seconds"] / h)
+                history = f"timed_{access}/{budget}/hist_enum"
+                assert history in manifest.expected_g1_contrasts and history in row["g1"]
+                assert decisions[history]["allowance_seconds"] == timed["allowance_seconds"]
+                assert decisions[history]["unused_calls"] is None
+                assert decisions[history]["wall_seconds"] >= 0
+                assert f"{access}/{budget}/hist_enum" not in decisions
         for stress in ("high_vol", "permuted", "double_cost", "maint_25"):
             key = f"{budget}/{stress}"
             assert result["battery"][key] == dict(eligible=[origin], drawn_origin=origin)
@@ -108,6 +115,85 @@ def test_smoke_archive_budgets_panels_stresses_and_resume(tmp_path, monkeypatch)
         del partial[family][cell]
         with pytest.raises(ValueError, match="Incomplete"):
             phase0._validated_gains(partial, manifest)
+
+
+def test_timed_historical_enumeration_complete_and_interrupted(monkeypatch):
+    panel = data.synthetic_panel()
+    ev = TrackEvaluator(panel)
+    origin = data.origins(panel, "source")[0]
+    c = ev.context(origin)
+    past = data.history(panel, origin)
+    run = ev.historical_enumeration().run
+    native = simulator.simulate_batch
+    losses = []
+
+    def measured(policies, paths, baskets, **options):
+        assert options["deadline_ns"] > 0
+        np.testing.assert_array_equal(policies, c.policy_metadata["policies"])
+        np.testing.assert_array_equal(paths, past.reshape(21, 60, 55))
+        np.testing.assert_array_equal(options["initial_rf"], np.r_[0., past[59:-1:60, -1]])
+        out = native(policies, paths, baskets, **options)
+        losses.append(out["loss_bp"])
+        return out
+
+    monkeypatch.setattr(simulator, "simulate_batch", measured)
+    result = run(c, ev, sys.maxsize, track="hedging", timeout=30.)
+    assert result.fallback is None and len(losses) == 1
+    assert result.policy_idx == whitebox_controls.empirical_cvar(losses[0]).argmin()
+    assert result.calls_charged == 2048 * 21 and 0 < result.wall_seconds < 30.
+    stage, = result.log["stages"]
+    assert stage["role"] == "hist_enum" and stage["indices"] == list(range(2048))
+    assert stage["rows"] == 21 and stage["calls"] == result.calls_charged
+
+    def interrupted(*args, **kwargs):
+        error = TimeoutError("injected historical clock expiry")
+        error.completed_calls = 2049
+        raise error
+
+    monkeypatch.setattr(simulator, "simulate_batch", interrupted)
+    partial = run(c, ev, sys.maxsize, track="hedging", timeout=30.)
+    assert partial.policy_idx == c.incumbent_idx and partial.fallback.startswith("Timeout")
+    assert partial.calls_charged == partial.log["stages"][0]["calls"] == 2049
+    assert partial.log["stages"][0]["status"] == "failed"
+
+
+def test_hedging_proxy_and_residual_offsets_are_in_basis_points(monkeypatch):
+    panel = data.synthetic_panel()
+    ev = TrackEvaluator(panel, replay=8)
+    origin = data.origins(panel, "source")[1]
+    c = ev.context(origin)
+    past = data.history(panel, origin)
+    basket = whitebox_controls.basket_returns(past, ev.baskets)
+    book = past[:, :49].mean(axis=1)
+    assert 100 < c.proxy_scores.min() < c.proxy_scores.max() < 1000
+    for i in (0, 600, 1500, 2047):
+        w, band, reset = np.split(c.policy_metadata["policies"][i, :36], 3)
+        tracking = book - basket @ w
+        mean_loss = -60 * (tracking.mean() + w.sum() * past[:, -1].mean())
+        order = band * reset
+        hits = 60 * basket.var(axis=0, ddof=1) * (w / band)**2
+        fees = (2 * (.00001 + .0005 * w + .001 * w**2).sum()
+                + 60 * .005 / 252 * (.15 + w.sum())
+                + hits @ (.00001 + .0005 * order + .001 * order**2))
+        tail = 2.0627 * np.sqrt(60 * tracking.var(ddof=1))
+        assert c.proxy_scores[i] == pytest.approx((mean_loss + tail + fees) * 10000.)
+
+    # Hold the realized calibration data and site selection fixed, varying only
+    # the residual offset used by the registered cross-fitted comparator.
+    crossfit = baselines.crossfit_risk
+    differences = {}
+
+    def measure(context, x, sites, batch, model):
+        fitted = crossfit(context, x, sites, batch, model)
+        zeroed = replace(context, proxy_scores=np.zeros(context.menu_size))
+        differences[model] = np.max(abs(fitted - crossfit(zeroed, x, sites, batch, model)))
+        return fitted
+
+    monkeypatch.setattr(baselines, "crossfit_risk", measure)
+    for model in ("es", "mean_scale"):
+        race = baselines.NominalSeededResidualRiskRace(.25, model)
+        out = race.run(c, ev, 256, track="hedging", replay_id=8)
+        assert out.fallback is None and differences[model] > 1.
 
 
 def test_truth_deduplication_crn_and_replay_isolation():
@@ -265,7 +351,7 @@ def test_finance_measures_setup_per_replay(monkeypatch, tmp_path):
     panel = data.synthetic_panel()
     panel.metadata["archives"] = {}
     ev = TrackEvaluator(panel)
-    manifest = dict(data={"archives": {}}, trailing_vol_q75=.01,
+    manifest = dict(data={"archives": {}}, trailing_vol_q75=.01, clock={},
                     reference_sha256=ev.reference.digest)
     monkeypatch.setattr(phase0, "require_g0", lambda _: dict(
         manifest_sha256="fixture", manifest=manifest))
@@ -280,7 +366,8 @@ def test_finance_measures_setup_per_replay(monkeypatch, tmp_path):
         assert len(kwargs["dev_contexts"]) == 28 and len(kwargs["source_contexts"]) == 24
         return {}
 
-    def shard(root, stage, index, total, run_id, callback, *, manifest):
+    def shard(root, stage, index, total, run_id, callback, *, manifest, clock=None):
+        assert clock == {}
         for i in (0, 1):
             result = callback(i)
             assert result["protocol_sha256"] == manifest.sha256

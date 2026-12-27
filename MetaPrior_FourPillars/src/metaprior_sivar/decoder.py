@@ -55,24 +55,52 @@ def archive_draws(stream, menu_size, depth):
     return indices, keys, digest
 
 
+class ResearchLedger:
+    """Carry completed purchases through an exception, including nested purchases."""
+    def __init__(self):
+        self.calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        if exc is not None:
+            # completed_calls belongs to the last native batch. Keep it intact.
+            partial = getattr(exc, "calls_charged", getattr(exc, "completed_calls", 0))
+            exc.calls_charged = self.calls + partial
+
+    def buy(self, evaluator, context, ids, keys, **kwargs):
+        expected = len(ids) * len(keys)
+        try:
+            batch = evaluator.eval_batch(context, ids, keys, **kwargs)
+        except Exception as exc:
+            count = getattr(exc, "calls_charged", getattr(exc, "completed_calls", 0))
+            if not isinstance(count, (int, np.integer)) or not 0 <= count <= expected:
+                raise RuntimeError("invalid partial path count") from exc
+            raise
+        self.calls += batch.calls_charged
+        if batch.calls_charged != expected or batch.scalar_losses.shape != (len(ids), len(keys)):
+            raise RuntimeError("research batch call mismatch")
+        return batch
+
+
 def buy_archive(contexts, evaluator, replay_id, *, depth=8, study_id="p4v2", track="ems"):
     """Independent sites with replacement. Duplicate actions still buy fresh draws."""
     if depth not in (2, 4, 8, 16, 32):
         raise ValueError("unregistered source replication depth")
     archive = []
-    for c in contexts:
-        if c.split != "source":
-            raise PermissionError("archive restricted to source")
-        seed = Stream(study_id, track, c.origin_id, replay_id, f"archive:{depth}")
-        indices, keys, digest = archive_draws(seed, c.menu_size, depth)
-        observations = []
-        for idx, row in zip(indices, keys):
-            result = evaluator.eval_batch(c, [int(idx)], row.tolist())
-            if result.calls_charged != depth or result.scalar_losses.shape != (1, depth):
-                raise ValueError("source call accounting")
-            observations.append(result.scalar_losses[0])
-        archive.append(SourceTask(c, indices, np.array(observations), study_id, track,
-                                  replay_id, depth, digest))
+    with ResearchLedger() as ledger:
+        for c in contexts:
+            if c.split != "source":
+                raise PermissionError("archive restricted to source")
+            seed = Stream(study_id, track, c.origin_id, replay_id, f"archive:{depth}")
+            indices, keys, digest = archive_draws(seed, c.menu_size, depth)
+            observations = []
+            for idx, row in zip(indices, keys):
+                result = ledger.buy(evaluator, c, [int(idx)], row.tolist())
+                observations.append(result.scalar_losses[0])
+            archive.append(SourceTask(c, indices, np.array(observations), study_id, track,
+                                      replay_id, depth, digest))
     return tuple(archive)
 
 
@@ -221,16 +249,18 @@ def archive_controls(tasks, primary, evaluator, replay, track, permutation, dept
     signs = np.sign(primary.projections.mean((0, 1))[list(selected)]).astype(int).tolist()
     diagnostics = sign_replication(primary, Stream("p4v2", track, "portfolio", replay, "sign-null"))
     research = {}
-    for depth in sorted(depths):
-        tick = process_time()
-        extra = buy_archive([task.context for task in tasks], evaluator, replay,
-                            depth=depth, track=track)
-        name = f"depth_{depth}"
-        supports[name] = decode(extra).support()
-        research[name] = dict(calls=sum(t.losses.size for t in extra),
-                              cpu_seconds=process_time()-tick,
-                              scenario_keys_sha256=[t.scenario_keys_sha256 for t in extra])
+    with ResearchLedger() as ledger:
+        for depth in sorted(depths):
+            tick = process_time()
+            extra = buy_archive([task.context for task in tasks], evaluator, replay,
+                                depth=depth, track=track)
+            calls = sum(t.losses.size for t in extra)
+            ledger.calls += calls
+            name = f"depth_{depth}"
+            supports[name] = decode(extra).support()
+            research[name] = dict(calls=calls, cpu_seconds=process_time()-tick,
+                                  scenario_keys_sha256=[t.scenario_keys_sha256 for t in extra])
     return dict(supports=supports, frozen_sign=signs, sign_replication=diagnostics,
                 permutation_sha256=permutation["sha256"], aliases={"common_scale": "unnormalized"},
                 research_decode_seconds=process_time()-start, depth_archives=research,
-                research_archive_calls=sum(item["calls"] for item in research.values()))
+                research_archive_calls=ledger.calls)

@@ -11,7 +11,7 @@ import numpy as np
 
 from metaprior_sivar import baselines as b, decoder
 from metaprior_sivar.metrics import paired_gains
-from metaprior_sivar.protocol import hardware_metadata, verify_smoke_calls
+from metaprior_sivar.protocol import hardware_metadata, reused_decision, verify_smoke_calls
 from metaprior_sivar.sivar_race import SIVARRace
 from metaprior_sivar.streams import Stream
 
@@ -40,34 +40,57 @@ def _gains(risk, left, right):
     return list(paired_gains(risk[left], risk[right], identical=left == right))
 
 
-def _stress(c, replay, row, margins, supports, battery, name, evaluator, rows):
-    study = "p4v2-stress-"+name
-    support = supports["permuted" if name == "permuted" else "primary"]
-    actions = {}
-    for budget in (128, 256):
-        key = f"G3/{budget}/{name}"
-        margins[key] = margins[key+"/delay"] = -30.
-        if c.origin_id not in battery[name]["eligible"]:
-            continue
-        result = SIVARRace(support).run(c, evaluator, budget, replay_id=replay, study_id=study)
-        row["decisions"][key] = asdict(result)
-        actions[budget] = result.policy_idx
-    if not actions:
-        return
-    distinct = sorted(set(actions.values()) | {c.incumbent_idx})
-    risk, calls = truth_panels(c, evaluator, distinct, replay, rows, study_id=study)
-    keys = Stream(study, "ems", c.origin_id, replay, "ordinary").keys(rows)
-    ordinary = evaluator.eval_batch(c, distinct, keys, mode="uniform")
-    means = dict(zip(distinct, ordinary.aux_metrics["ordinary_delay"].mean(axis=1)))
-    row["truth_calls"] += calls
-    row["ordinary_calls"] += ordinary.calls_charged
-    for budget, idx in actions.items():
-        key = f"G3/{budget}/{name}"
-        gain = _gains(risk, idx, c.incumbent_idx)
-        delay = float(means[c.incumbent_idx]-means[idx])
-        row["contrasts"][key] = gain
-        row["contrasts"][key+"/delay"] = [delay, delay]
-        row["catastrophe"] |= battery[name][str(budget)] == c.origin_id and gain[0] < -120
+def _score(c, ev, replay, row, margins, supports, battery, rows, actions, comparisons):
+    """Complete selection first. Each generator buys one pair per distinct policy."""
+    evaluators = {"base": ev, "fleet": EMSEvaluator(fleet_factor=.9),
+                  "offload": EMSEvaluator(offload_mean=40)}
+    stress_actions = {law: {} for law in evaluators}
+    for stress in ("high_load", "permuted", "fleet", "offload"):
+        law = stress if stress in evaluators else "base"
+        for budget in (128, 256):
+            key = f"G3/{budget}/{stress}"
+            margins[key] = margins[key+"/delay"] = -30.
+            if c.origin_id not in battery[stress]["eligible"]:
+                continue
+            if stress == "high_load":
+                decision = reused_decision(row["decisions"], f"{budget}/primary")
+            else:
+                support = supports["permuted" if stress == "permuted" else "primary"]
+                decision = asdict(SIVARRace(support).run(
+                    c, evaluators[law], budget, replay_id=replay, study_id="p4v2"))
+            row["decisions"][key] = decision
+            stress_actions[law][key] = decision["policy_idx"]
+
+    inc = c.incumbent_idx
+    row["panel_risks"] = {}
+    with decoder.ResearchLedger() as ledger:
+        for law, cells in stress_actions.items():
+            ordinary_ids = sorted({inc, *cells.values()})
+            distinct = set(ordinary_ids)
+            if law == "base":
+                distinct.update(actions.values())
+            evaluator = evaluators[law]
+            study = "p4v2" if law == "base" else "p4v2-stress-"+law
+            risk, calls = truth_panels(c, evaluator, distinct, replay, rows, study_id=study)
+            ledger.calls += calls
+            row["truth_calls"] += calls
+            panels = row["panel_risks"][law] = {str(i): asdict(r) for i, r in risk.items()}
+            keys = Stream(study, "ems", c.origin_id, replay, "ordinary").keys(rows)
+            ordinary = ledger.buy(evaluator, c, ordinary_ids, keys, mode="uniform")
+            row["ordinary_calls"] += ordinary.calls_charged
+            means = dict(zip(ordinary_ids, ordinary.aux_metrics["ordinary_delay"].mean(axis=1)))
+            for idx, mean in means.items():
+                panels[str(idx)]["ordinary_delay"] = float(mean)
+            if law == "base":
+                for label, (left, right) in comparisons.items():
+                    row["contrasts"][label] = _gains(risk, actions[left], actions[right])
+            for key, idx in cells.items():
+                _, budget, stress = key.split("/")
+                gain = _gains(risk, idx, inc)
+                delay = float(means[inc]-means[idx])
+                row["contrasts"][key] = gain
+                row["contrasts"][key+"/delay"] = [delay, delay]
+                row["catastrophe"] |= battery[stress][budget] == c.origin_id and gain[0] < -120
 
 
 def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
@@ -104,7 +127,7 @@ def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
                 label = f"{budget}/{name}/{method}"
                 if method == "nominal" and h != np.inf:
                     label = f"{budget}/delayed/nominal"
-                jobs[label] = strategy, cost, None
+                jobs[label] = strategy, (0 if method == "nominal" else cost), None
                 required = h in (64, np.inf)
                 contrast(f"{'G1' if required else 'horizon'}/{budget}/{name}/{method}",
                          buyer, label, (18.75 if h == np.inf else 15.) if required else None)
@@ -165,13 +188,7 @@ def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
             record["unused_calls"] = None
         row["decisions"][key] = record
 
-    risk, row["truth_calls"] = truth_panels(c, ev, actions.values(), replay, rows)
-    row["panel_risks"] = {str(i): asdict(r) for i,r in risk.items()}
-    for label, (left, right) in comparisons.items():
-        row["contrasts"][label] = _gains(risk, actions[left], actions[right])
-    for name, kwargs in (("high_load", {}), ("permuted", {}), ("fleet", {"fleet_factor": .9}),
-                         ("offload", {"offload_mean": 40})):
-        _stress(c, replay, row, margins, supports, battery, name, EMSEvaluator(**kwargs), rows)
+    _score(c, ev, replay, row, margins, supports, battery, rows, actions, comparisons)
     row["online_calls"] = sum(r["calls_charged"] for r in row["decisions"].values())
     return row
 
@@ -201,12 +218,15 @@ def run_replay(source, targets, audit, replay, *, manifest, source_setup=0., dep
     battery = expected_battery(manifest, replay)
     ev = EMSEvaluator(backend="c")
     start = process_time()
-    tasks = decoder.buy_archive(source, ev, replay)
-    primary = decoder.decode(tasks)
-    cpu = source_setup + process_time()-start
-    controls = decoder.archive_controls(tasks, primary, ev, replay, "ems",
-                                        audit["support_permutation"], depths)
-    result = dict(replay_id=replay, archive_calls=sum(t.losses.size for t in tasks),
+    with decoder.ResearchLedger() as ledger:
+        tasks = decoder.buy_archive(source, ev, replay)
+        ledger.calls = sum(t.losses.size for t in tasks)
+        primary = decoder.decode(tasks)
+        cpu = source_setup + process_time()-start
+        controls = decoder.archive_controls(tasks, primary, ev, replay, "ems",
+                                            audit["support_permutation"], depths)
+    result = dict(replay_id=replay, archive_calls=ledger.calls,
+                  clock_caps=audit["canary"]["p95_seconds"], truth_rows=manifest.truth_rows,
                   archive_cpu_seconds=cpu, source_setup_seconds=source_setup,
                   research_setup="measured per replay", hardware=hardware_metadata(),
                   zero_denominators=primary.zero_denominators, synthetic=audit["synthetic"],
@@ -231,14 +251,6 @@ def _read(path):
 
 def _publish(path, doc):
     save(path, dict(doc, manifest_sha256=digest(doc)))
-
-
-def _for_inference(checkpoint):
-    # Discard detailed ledgers before reading the next replay.
-    for row in checkpoint["origins"].values():
-        for k in ("panel_risks", "decisions"):
-            row.pop(k, None)
-    return checkpoint
 
 
 def run_stage(data, stage, output_dir, *, shard_index=0, num_shards=1, depths=()):
@@ -277,6 +289,7 @@ def _run_locked(data, stage, out, shard_index, num_shards, depths):
     # Full identification includes the dev vintage. A reduced fixture can
     # exercise orchestration but can never release a real-data stage.
     manifest = _protocol(data, audit, depths)
+    caps = audit["canary"]["p95_seconds"]
     identity = digest([audit["manifest_sha256"], data.audit, num_shards, manifest.sha256])
     if stage == "dev80":
         futility_path = out/"futility16.json"
@@ -296,7 +309,7 @@ def _run_locked(data, stage, out, shard_index, num_shards, depths):
             item = _read(checkpoint(i))
             if item["identity"] != identity or item["replay_id"] != i:
                 raise ValueError("replay identity changed")
-            validate_checkpoint(item, manifest)
+            validate_checkpoint(item, manifest, clock_caps=caps)
         elif i < 16 and n == 80:
             raise ValueError("missing original futility replay")
         elif i % num_shards == shard_index:
@@ -305,14 +318,14 @@ def _run_locked(data, stage, out, shard_index, num_shards, depths):
         source, targets, source_setup = _contexts(data, manifest)
         record = run_replay(source, targets, audit, i, source_setup=source_setup,
                             manifest=manifest, depths=depths)
-        validate_checkpoint(record, manifest)
+        validate_checkpoint(record, manifest, clock_caps=caps)
         _publish(checkpoint(i), dict(record, identity=identity))
     completed = [i for i in range(n) if checkpoint(i).exists()]
     result = dict(stage=stage, shard=shard_index, completed=len(completed),
                   assigned=len(pending), synthetic=data.synthetic, protocol_sha256=manifest.sha256)
     if stage == "smoke":
         record = _read(checkpoint(0))
-        validate_checkpoint(record, manifest)
+        validate_checkpoint(record, manifest, clock_caps=caps)
         verify_smoke_calls(record, manifest)
         row = record["origins"][manifest.expected_origins[0]]
         return dict(result, checkpoint=str(checkpoint(0)), resumed=not pending,
@@ -328,10 +341,14 @@ def _run_locked(data, stage, out, shard_index, num_shards, depths):
             fcntl.flock(lock, fcntl.LOCK_EX)
             summary = out/(stage+".json")
             if not summary.exists():
-                records = [_for_inference(_read(checkpoint(i))) for i in range(n)]
-                if any(r["identity"] != identity for r in records):
-                    raise ValueError("mixed checkpoint manifests")
-                stats = summarize(records, futility=n==16, manifest=manifest)
+                def records():
+                    for i in range(n):
+                        record = _read(checkpoint(i))
+                        if record["identity"] != identity or record["replay_id"] != i:
+                            raise ValueError("mixed checkpoint manifests")
+                        yield record
+
+                stats = summarize(records(), futility=n==16, manifest=manifest, clock_caps=caps)
                 _publish(summary, dict(stats, identity=identity, synthetic=data.synthetic))
             stats = _read(summary)
             if stats["identity"] != identity:

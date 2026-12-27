@@ -165,10 +165,55 @@ static int expired(uint64_t deadline_ns) {
     return (uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec >= deadline_ns;
 }
 
+static int valid_policy(const double *p) {
+    double gross = 0.0;
+    for (size_t j = 0; j < B; ++j) {
+        /* Positive range tests also reject NaNs and infinities. */
+        if (!(p[j] >= 0.0 && p[j] <= 0.10 &&
+              p[B + j] >= 0.0025 && p[B + j] <= 0.020 &&
+              p[2 * B + j] >= 0.25 && p[2 * B + j] <= 1.0)) return 0;
+        gross += p[j];
+    }
+    return gross >= 0.40 - 1e-12 && gross <= 0.60 + 1e-12 &&
+           p[3 * B] >= 0.05 && p[3 * B] <= 0.20;
+}
+
 size_t simulate(size_t k, size_t n, const double *policies, const double *paths,
                 const int *indices, const int *sizes, const double *initial_rf,
                 double maintenance, double multiplier, int liquidation, int bands,
                 int stops, double *out, uint64_t *fingerprints, uint64_t deadline_ns) {
+    /* Validate the byte products before indexing any caller-owned buffer.
+       An invalid batch has zero completed paths and leaves both outputs intact. */
+    if (!k || !n || !policies || !paths || !indices || !sizes || !initial_rf ||
+        !out || !fingerprints || k > SIZE_MAX / CONTROLS / sizeof *policies ||
+        n > SIZE_MAX / DAYS / COLS / sizeof *paths ||
+        k > SIZE_MAX / n / METRICS / sizeof *out ||
+        k > SIZE_MAX / n / sizeof *fingerprints ||
+        !isfinite(maintenance) || maintenance < 0.0 ||
+        !isfinite(multiplier) || multiplier < 0.0) return 0;
+    size_t members = 0;
+    unsigned char seen[N] = {0};
+    for (size_t j = 0; j < B; ++j) {
+        if (sizes[j] <= 0 || (size_t)sizes[j] > N - members) return 0;
+        members += (size_t)sizes[j];
+    }
+    if (members != N) return 0;
+    for (size_t j = 0; j < N; ++j) {
+        int index = indices[j];
+        if (index < 0 || index >= N || seen[index]) return 0;
+        seen[index] = 1;
+    }
+    for (size_t i = 0; i < k; ++i)
+        if (!valid_policy(policies + i * CONTROLS)) return 0;
+    for (size_t s = 0; s < n; ++s) {
+        if (deadline_ns && expired(deadline_ns)) return 0;
+        if (!isfinite(initial_rf[s]) || initial_rf[s] < -1.0) return 0;
+        const double *path = paths + s * DAYS * COLS;
+        for (size_t j = 0; j < DAYS * COLS; ++j) {
+            if (!isfinite(path[j]) ||
+                ((j % COLS < N || j % COLS == COLS - 1) && path[j] < -1.0)) return 0;
+        }
+    }
     Day days[DAYS];
     for (size_t s = 0; s < n; ++s) {
         prepare(days, paths + s * DAYS * COLS, indices, sizes, initial_rf[s]);

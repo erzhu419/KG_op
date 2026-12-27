@@ -1,4 +1,4 @@
-"""Scalar-path interface for the shared race. No dependency on the race package.
+"""Scalar-path interface for the shared race.
 
 Scenario IDs may be plain scalar keys (using the evaluator's replay), explicit
 (replay, scenario) pairs, or (ISO origin, replay, scenario) triples. Namespaces
@@ -142,6 +142,12 @@ class TrackEvaluator:
         else:
             raise ValueError(f"Unknown ledger stress {name}")
         return variant
+
+    @staticmethod
+    def historical_enumeration():
+        """Financial timed G1 entrant, constructed only for selection."""
+        from .planning import TimedHistoricalEnumeration
+        return TimedHistoricalEnumeration()
 
     def trailing_vol(self, context):
         # The source cutoff uses the same 60-session buy-and-hold book.

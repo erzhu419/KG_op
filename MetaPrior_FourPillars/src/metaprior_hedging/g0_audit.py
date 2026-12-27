@@ -31,6 +31,10 @@ SELECTION_ROWS = 160
 VALIDATION_ROWS = 1024
 BLOCK_MEANS = (10, 5, 20)
 VOL_FILTERS = (data.VOL_FILTER, "none")
+CALIBRATION_LIMIT = .25
+REFINEMENT = "calibration_refinement_1998"
+HELD_FORWARD = "held_forward_1999_2000"
+VALIDATION_STREAMS = {REFINEMENT: "g0-1998", HELD_FORWARD: "g0-1999-2000"}
 ABLATIONS = {
     "no_bands": {"bands": False},
     "no_stop": {"stops": False},
@@ -65,6 +69,7 @@ def _book_metrics(draws):
 
 
 def _validation_forecasts(panel, dates, actual, observed, vol_filter):
+    stream = VALIDATION_STREAMS[REFINEMENT if dates[0].split == "validation" else HELD_FORWARD]
     forecasts = {}
     for length in BLOCK_MEANS:
         draws = []
@@ -73,7 +78,7 @@ def _validation_forecasts(panel, dates, actual, observed, vol_filter):
             past = data.history(panel, o)
             origin_draws = []
             for start in range(0, VALIDATION_ROWS, 128):
-                paths = sampled_paths(past, o.origin_id, "g0-1998",
+                paths = sampled_paths(past, o.origin_id, stream,
                                       range(start, min(start + 128, VALIDATION_ROWS)), length,
                                       vol_filter=vol_filter)
                 origin_draws.append(_book(paths))
@@ -90,23 +95,62 @@ def _validation_forecasts(panel, dates, actual, observed, vol_filter):
             observed_minus_simulated={k: observed[k] - simulated[k] for k in observed},
             realized_daily_exceedance=float(np.mean(
                 np.concatenate([block[0] for block in actual]) < simulated["daily_q05"])),
-            passed=max(errors.values()) <= .25,
+            passed=max(errors.values()) <= CALIBRATION_LIMIT,
         )
     return forecasts
 
 
-def validate_1998(panel):
-    """Use the same draws for both filters. Require all three primary block means."""
-    dates = data.origins(panel, "validation")
+def _validate_period(panel, dates, label):
+    """Pair the two filters by draw and gate all three primary block means."""
     actual = [_book(panel.rows[None, o.index:o.index + data.SESSIONS]) for o in dates]
     observed = _book_metrics(actual)
     forecasts = {v: _validation_forecasts(panel, dates, actual, observed, v)
                  for v in VOL_FILTERS}
     primary = forecasts[data.VOL_FILTER]
-    return dict(origins=[o.origin_id for o in dates], observed=observed,
+    return dict(label=label, origins=[o.origin_id for o in dates], observed=observed,
                 paths_per_origin=VALIDATION_ROWS, vol_filter=data.VOL_FILTER,
                 by_block_mean=primary, by_vol_filter=forecasts,
                 passed=all(case["passed"] for case in primary.values()))
+
+
+def validate_1998(panel):
+    """Calibration refinement after the unfiltered and dynamic EWMA failures."""
+    result = _validate_period(panel, data.origins(panel, "validation"), REFINEMENT)
+    result["selection_history"] = (
+        "Unfiltered and dynamic EWMA forecasts both failed the 1998 volatility screen. "
+        "These outcomes informed the choice of a fixed forward volatility forecast."
+    )
+    return result
+
+
+def _held_forward_origins(panel):
+    """Quarterly source checks without changing the 24-origin archive calendar."""
+    if panel.dates[-1] >= np.datetime64("2011-01-01"):
+        raise ValueError("Held-forward calibration requires a source-only panel")
+    dates = []
+    for year in (1999, 2000):
+        start, end = panel.dates.searchsorted(np.array(
+            [f"{year}-01-01", f"{year + 1}-01-01"], dtype="datetime64[D]"))
+        if end - start < 4 * data.SESSIONS:
+            raise ValueError(f"Insufficient held-forward sessions in {year}")
+        for quarter in range(4):
+            index = int(start + quarter * data.SESSIONS)
+            dates.append(data.Origin(str(panel.dates[index]), "source", index))
+    return tuple(dates)
+
+
+def validate_1999_2000(panel):
+    """First held-forward screen with the generator and threshold frozen."""
+    return _validate_period(panel, _held_forward_origins(panel), HELD_FORWARD)
+
+
+def _calibration(panel):
+    refinement = validate_1998(panel)
+    held = validate_1999_2000(panel)
+    # The CLI's compact summary reports the held-forward errors.
+    return {REFINEMENT: refinement, HELD_FORWARD: held,
+            "vol_filter": data.VOL_FILTER, "by_block_mean": held["by_block_mean"],
+            "passed": refinement["passed"] and held["passed"]}
 
 
 def _uniform_policy():
@@ -287,7 +331,7 @@ def _setup(panel, source, baskets, reference):
 
     accounting = check_accounting(baskets)
     nonconvex = check_nonconvexity(baskets)
-    validation = validate_1998(panel)
+    validation = _calibration(panel)
     # The clock is calibrated before comparisons and frozen into the manifest.
     clock = source_canary(panel, source[0], baskets, reference)
     start = perf_counter()
@@ -303,7 +347,7 @@ def _setup(panel, source, baskets, reference):
 
 def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
     """Checkpoints are keyed by all frozen inputs, including the code and data pins."""
-    from metaprior_sivar.protocol import freeze_permutation
+    from metaprior_sivar.protocol import HEDGING_TIMED_EXTRA, freeze_permutation
 
     if panel.dates[-1] >= np.datetime64("2011-01-01"):
         raise ValueError("G0 requires a custodian view ending in 2010")
@@ -323,7 +367,9 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
                          scipy=scipy.__version__, flags=_FLAGS,
                          gcc=subprocess.check_output(["gcc", "-dumpfullversion"], text=True).strip()),
         baskets=[[panel.industry_names[i] for i in b] for b in baskets],
-        validation=[o.origin_id for o in data.origins(panel, "validation")],
+        validation={REFINEMENT: [o.origin_id for o in data.origins(panel, "validation")],
+                    HELD_FORWARD: [o.origin_id for o in _held_forward_origins(panel)]},
+        calibration_limit=CALIBRATION_LIMIT,
         vol_filter=data.VOL_FILTER, window=data.WINDOW, embargo=data.EMBARGO,
         ewma_decay=data.EWMA_DECAY, ewma_initial_sigma=data.EWMA_INITIAL_SIGMA,
         volatility_rescaling="fixed origin sigma / historical opening sigma / book residual std",
@@ -331,10 +377,11 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
         block_mean=10, validation_block_means=BLOCK_MEANS, validation_vol_filters=VOL_FILTERS,
         source=[o.origin_id for o in source],
         development="2011-2017 sessions 1/61/121/181", confirmation="sealed",
-        scenario_streams=["g0-1998", "p4v2-g0-canary", "g0-search", "g0-A", "g0-B"],
+        scenario_streams=[*VALIDATION_STREAMS.values(), "p4v2-g0-canary", "g0-search",
+                          "g0-A", "g0-B"],
         validation_rows=VALIDATION_ROWS, selection_rows=SELECTION_ROWS, truth_panel_rows=TRUTH_ROWS,
         tie_break="smallest menu index", budgets=BUDGETS,
-        controls=(*DIRECT, "nominal", "persistent", "batched"),
+        controls=(*DIRECT, "nominal", "persistent", *HEDGING_TIMED_EXTRA),
         risk="upper .05 fractional RU of 60-session net terminal loss, initial NAV bp",
     )
     if checkpoint_dir is None:
@@ -366,7 +413,10 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
         sum(c["kernel_paths"] for c in cases) / sum(c["kernel_wall_seconds"] for c in cases))
     estimates["all_decisions_distinct"] = resource_plan(rate, truth_rate, MAX_OUTPUTS)
     checks = dict(
-        calibration=validation["passed"], accounting=accounting["passed"],
+        calibration=validation["passed"],
+        calibration_refinement_1998=validation[REFINEMENT]["passed"],
+        held_forward_1999_2000=validation[HELD_FORWARD]["passed"],
+        accounting=accounting["passed"],
         nonconvexity=nonconvex["passed"],
         triggers=all(0 < r["overall"] < 1 for r in summary["trigger_rates"].values()),
         diversity=min(summary["min_distinct_trade_sequences"],
@@ -383,7 +433,7 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
             canary=sum(v["calls_charged"] for v in clock.values()),
             historical=enumeration["calls_charged"], deterministic_c_paths=7,
             deterministic_python_paths=4,
-            unhedged_validation_draws=(len(validation["origins"]) * len(BLOCK_MEANS)
-                                       * len(VOL_FILTERS) * VALIDATION_ROWS),
+            unhedged_validation_draws=(sum(map(len, manifest["validation"].values()))
+                                       * len(BLOCK_MEANS) * len(VOL_FILTERS) * VALIDATION_ROWS),
         ),
     )

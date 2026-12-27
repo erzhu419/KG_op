@@ -62,35 +62,45 @@ def project_targets(shares, gross=None):
 
 @dataclass(frozen=True)
 class TrackingProxy:
-    """Quadratic score in NAV squared. The first coordinate is the long book."""
+    """Normal 95% CVaR approximation in bp of initial NAV over 60 sessions."""
 
     covariance: np.ndarray
     market_beta: np.ndarray
-    moment: np.ndarray
-    control_weights: np.ndarray
+    daily_mean: np.ndarray
     policy: np.ndarray
 
     def score(self, policies):
         p = np.atleast_2d(policies)
-        w = p[:, :12]
+        w, band, reset = np.split(p[:, :36], 3, axis=1)
         exposure = np.column_stack([np.ones(len(p)), -w])
-        risk = 60 * ((exposure @ self.moment) * exposure).sum(axis=1)
-        # Smooth two-sided transaction costs plus sixty daily borrow charges.
-        cost = (.001 + 60 * .005 / 252) * w.sum(axis=1) + .002 * (w * w).sum(axis=1)
-        controls = ((p[:, 12:] - self.policy[12:]) ** 2) @ self.control_weights
-        return risk + .1 * cost + controls
+        daily_var = ((exposure @ self.covariance) * exposure).sum(axis=1).clip(min=0.)
+        expected_60d_mean_loss_bp = -60 * (exposure @ self.daily_mean) * 10000.
+        quadratic = _quadratic_fee(self.covariance, band, reset)
+        expected_fee_bp = 10000. * (_FIXED + _LINEAR * w.sum(axis=1)
+                                   + (quadratic * w**2).sum(axis=1))
+        return expected_60d_mean_loss_bp + 2.0627 * np.sqrt(60 * daily_var) * 10000. + expected_fee_bp
+
+
+# Smooth round trip at target weights, reserving two tickets per basket,
+# plus 60 days of collateral and short financing at the contractual spread.
+_FIXED = 24 * .00001 + .15 * 60 * .005 / 252
+_LINEAR = .001 + 60 * .005 / 252
+
+
+def _quadratic_fee(cov, band, reset):
+    """Round trip plus diffusion hit rate 60*(w*sigma/band)^2 times order fee."""
+    order = band * reset
+    return .002 + 60 * np.diag(cov)[1:] / band**2 * (.00001 + .0005 * order + .001 * order**2)
 
 
 def projected_tracking_proxy(history, baskets):
-    """Fit a convex tracking QP with historical downside and cost penalties.
+    """Minimize the same mean + tracking volatility + fee score used for ranking.
 
-    Risk is daily variance plus the uncentered second moment on down-book
-    days, accumulated for 60 sessions. One unit of cost gets a fixed .1 NAV
-    weight. Constant entry fees are omitted. For normalized band width x and
-    reset y the separable surrogate is A[x²+(1-y)²]+B[(1-x)²+y²].
-    A prices tracking drift at .02 NAV, B prices a .01 NAV trade. A lower
-    stop also incurs a quadratic tracking penalty. The analytic minimizers
-    are used for the controls, with irrelevant score constants dropped.
+    Approximate fixed target exposure with basket returns net of RF in the
+    drift and the past-window covariance for risk. Rebalance fees decrease
+    with band width and increase with reset fraction. At those optima the
+    share objective is linear plus a norm and a convex quadratic. The stop
+    does not enter this static approximation, so use its widest setting.
     """
     rows = _window(history)
     book = rows[:, :49].mean(axis=1)
@@ -101,17 +111,26 @@ def projected_tracking_proxy(history, baskets):
         raise ValueError("Market beta requires positive market variance")
     beta = cov[:-1, -1] / cov[-1, -1]
     cov = cov[:-1, :-1]
-    down = returns[book < 0]
-    moment = cov + down.T @ down / len(rows)
+    mean = returns.mean(axis=0)
+    mean[1:] -= rows[:, -1].mean()
+    bands, resets = np.full(12, .02), np.full(12, .25)
+    quadratic = _quadratic_fee(cov, bands, resets)
+    linear = 60 * mean[1:] + _LINEAR
 
-    # Minimize w'Qw + 2c'w with a positive quadratic cost even for singular
-    # sample covariance. Scaling avoids a stopping tolerance in return units.
-    q = 60 * moment[1:, 1:] + .0002 * np.eye(12)
-    c = -60 * moment[0, 1:] + .05 * (.001 + 60 * .005 / 252)
-    scale = np.linalg.norm(q, ord=np.inf)
-    q, c = q / scale, c / scale
+    def objective(w):
+        # NAV units, dropping only terms constant in w.
+        exposure = np.r_[1., -w]
+        product = cov @ exposure
+        sigma = np.sqrt(max(0., exposure @ product))
+        scale = 2.0627 * np.sqrt(60.)
+        value = (linear + quadratic * w) @ w + scale * sigma
+        gradient = linear + 2 * quadratic * w
+        if sigma:
+            gradient -= scale * product[1:] / sigma
+        return value, gradient
+
     result = minimize(
-        lambda w: (w @ (q @ w + 2 * c), 2 * (q @ w + c)),
+        objective,
         np.full(12, .5 / 12), jac=True, method="SLSQP",
         bounds=[(0, .10)] * 12,
         constraints={"type": "ineq", "fun": lambda w: [w.sum() - .40, .60 - w.sum()],
@@ -119,16 +138,10 @@ def projected_tracking_proxy(history, baskets):
         options={"ftol": 1e-14, "maxiter": 300},
     )
     shares = project_targets(result.x)
-    residual = shares - project_targets(shares - (q @ shares + c))
+    residual = shares - project_targets(shares - objective(shares)[1])
     if not result.success or np.max(abs(residual)) > 1e-6:
-        raise ArithmeticError(f"Tracking QP failed stationarity check: {result.message}")
-
-    a = 60 * np.diag(cov)[1:] * .02**2
-    b = .1 * (.00001 + .0005 * .01 + .001 * .01**2)
-    bands = .0025 + .0175 * (b / (a + b))
-    resets = .25 + .75 * (a / (a + b))
-    weights = np.r_[(a + b) / .0175**2, (a + b) / .75**2, a.sum() / .15**2]
-    return TrackingProxy(cov, beta, moment, weights, np.r_[shares, bands, resets, .20])
+        raise ArithmeticError(f"Tracking fit failed stationarity check: {result.message}")
+    return TrackingProxy(cov, beta, mean, np.r_[shares, bands, resets, .20])
 
 
 def empirical_cvar(losses, tau=.05):
@@ -178,9 +191,16 @@ def score_historical(policies, history, baskets, *, stride=60, **sim_options):
         raise
 
 
+def historical_enumeration(policies, history, baskets, *, stride=60, **sim_options):
+    """Score the entire 2,048-policy menu on the embargoed historical panel."""
+    if len(policies) != 2048:
+        raise ValueError("Historical enumeration requires the full policy menu")
+    return score_historical(policies, history, baskets, stride=stride, **sim_options)
+
+
 def benchmark_enumeration(menu, history, baskets, *, stride=60, **sim_options):
     """Time all actions on identical historical windows after common menu setup."""
-    result = score_historical(menu.policies, history, baskets, stride=stride, **sim_options)
+    result = historical_enumeration(menu.policies, history, baskets, stride=stride, **sim_options)
     k = int(np.ceil(.05 * len(menu.policies)))
     proxy_top = np.argsort(menu.proxy_scores, kind="stable")[:k]
     direct_top = np.argsort(result["cvar_bp"], kind="stable")[:k]

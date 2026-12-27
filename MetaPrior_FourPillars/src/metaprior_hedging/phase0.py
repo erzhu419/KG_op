@@ -15,7 +15,7 @@ from scipy.stats import t
 from . import data_custodian as data
 from metaprior_sivar.protocol import freeze_permutation, verify_smoke_calls
 from .adapter import TrackEvaluator, book_outcomes
-from .g0_audit import code_hashes, digest
+from .g0_audit import HELD_FORWARD, REFINEMENT, code_hashes, digest
 from .checkpoints import checkpoint, write_json
 from .inference import (CURVE, G1, G2, G3, protocol_manifest, summarize,
                         validate_checkpoint, validated_portfolios)
@@ -30,6 +30,11 @@ def require_g0(path):
             or not audit["validation"]["passed"] or not all(audit["checks"].values())):
         raise RuntimeError("Development blocked by the source-only G0 screen")
     manifest = audit["manifest"]
+    for period, count in ((REFINEMENT, 4), (HELD_FORWARD, 8)):
+        screen = audit["validation"].get(period, {})
+        if (not screen.get("passed") or len(screen.get("origins", ())) != count
+                or screen["origins"] != manifest["validation"][period]):
+            raise RuntimeError("Missing or failed generator screen")
     if (audit["manifest_sha256"] != digest(manifest) or manifest["data"]["synthetic"]
             or manifest["code"] != code_hashes()
             or digest(audit["validation"]) != manifest["validation_sha256"]
@@ -79,7 +84,13 @@ def _contrast_limits(records, manifest=None, *, n=None):
     return dict(replays=n, upper_99=limits, stop_for_futility=stop)
 
 
-def run_shard(root, stage, shard_index, num_shards, run_id, replay, *, manifest):
+def _check_clock(result, clock):
+    if clock is not None and result.get("clock_caps") != {
+            b: item["cap_seconds"] for b, item in clock.items()}:
+        raise ValueError("Replay clock differs from the locked source canary")
+
+
+def run_shard(root, stage, shard_index, num_shards, run_id, replay, *, manifest, clock=None):
     """Resume by independent replay ID, preserving the first 16 in the 80."""
     if stage not in ("futility16", "dev80") or not 0 <= shard_index < num_shards:
         raise ValueError("Expected a valid development stage and zero-based shard")
@@ -93,6 +104,7 @@ def run_shard(root, stage, shard_index, num_shards, run_id, replay, *, manifest)
         if row["run_id"] != run_id or row["replay"] != i:
             raise RuntimeError("Incompatible replay checkpoint")
         result = row["result"]
+        _check_clock(result, clock)
         if result.get("replay_id") != i:
             raise ValueError("Incompatible replay ID")
         return result
@@ -106,6 +118,7 @@ def run_shard(root, stage, shard_index, num_shards, run_id, replay, *, manifest)
 
     def compute(i):
         result = replay(i)
+        _check_clock(result, clock)
         _validated_gains(result, manifest)
         if result["replay_id"] != i:
             raise ValueError("Incompatible replay ID")
@@ -147,7 +160,7 @@ def run_development(args, output):
         return result
 
     return run_shard(output / run_id, args.stage, args.shard_index, args.num_shards,
-                     run_id, replay, manifest=manifest)
+                     run_id, replay, manifest=manifest, clock=report["manifest"]["clock"])
 
 
 def run_smoke(entry, output, *, depths=()):
@@ -184,6 +197,7 @@ def run_smoke(entry, output, *, depths=()):
     result = row["result"]
     if row["run_id"] != run_id or row["replay"] != 0 or not result["synthetic"]:
         raise RuntimeError("Incompatible synthetic checkpoint")
+    _check_clock(result, row["fixture"]["manifest"]["clock"])
     _validated_gains(result, manifest)
     verify_smoke_calls(result, manifest)
     return dict(checkpoint=str(path), resumed=resumed, synthetic=True, eligible_for_dev=False,

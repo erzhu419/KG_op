@@ -2,12 +2,26 @@
 
 ## Source screen
 
-**The Hull–White screen passed on the 8 December 2026 French vintage.**
-The parser aligned 5,295 complete daily vectors from 1990 through 2010.
-The four 1998 windows started on January 2, March 31, June 25 and September 21.
-Each book starts with 49 equal weights and holds the resulting positions for
-60 sessions. The validation pools daily returns across those four books.
-Each forecast uses 1,024 stationary bootstrap paths per origin.
+G0 uses only the 1990–2010 source view. The 8 December 2026 French vintage
+has 5,295 complete daily vectors. Each book starts with 49 equal weights
+and holds the resulting positions for 60 sessions. Each forecast uses 1,024
+stationary bootstrap paths per origin.
+
+The four windows in **`calibration_refinement_1998`** started on January 2,
+March 31, June 25 and September 21. The unfiltered generator failed the
+volatility and mean absolute daily return (MAD) limits. A dynamic EWMA
+forecast also failed, with 31.52% volatility error at mean block length 10.
+Those observations informed the switch to a constant forward volatility
+forecast. This makes 1998 a generator refinement period.
+
+The first **`held_forward_1999_2000`** check applies the frozen generator to
+eight quarterly source origins, sessions 1, 61, 121 and 181 of each year.
+These outcomes were held out of the 1998 generator choice. The usual 24
+source origins for policy search remain unchanged and overlap this calendar.
+The check uses a separate bootstrap stream and opens no development or
+confirmation rows. G0 pools daily returns separately for each period.
+For each mean block length of 5, 10 and 20, **both** absolute relative
+errors must be at most 25% in each period for development eligibility.
 
 The Hull–White generator (`vol_filter="hw_ewma94"`) uses 1,260 complete joint
 rows ending at session s−6. The equal-weight industry return drives an EWMA
@@ -24,7 +38,7 @@ Rescale by the origin forecast once, floor adjusted shocks just above −0.99,
 then sample joint rows with circular stationary blocks. The forecast stays
 fixed for all 60 sessions. The `none` diagnostic uses identical row indices.
 
-The observed annualized volatility was 17.905% and the mean absolute daily
+In 1998, observed annualized volatility was 17.905% and mean absolute daily
 return was 0.796%. Absolute relative errors use the simulated denominator.
 
 | Filter | Mean block | Simulated volatility | Volatility error | Simulated mean absolute return | Mean absolute return error |
@@ -34,10 +48,20 @@ return was 0.796%. Absolute relative errors use the simulated denominator.
 | hw_ewma94 | 20 | 20.373% | 12.12% | 0.842% | 5.42% |
 | none | 10 | 10.270% | 74.33% | 0.461% | 72.61% |
 
-All three filtered block means pass the 25% limits. The report records all
-six combinations, including per-origin diagnostics, under
-`validation.by_vol_filter`. The source screen measures generator plausibility.
-The 1998 windows were previously inspected during generator development.
+The held-forward 1999–2000 book had 14.800% observed annualized volatility
+and 0.720% mean absolute daily return. The same filter and cutoffs passed
+all three block means in both periods.
+
+| Mean block | Held-forward volatility error | Held-forward MAD error |
+| ---: | ---: | ---: |
+| 5 | 2.440% | 5.850% |
+| 10 | 2.143% | 5.997% |
+| 20 | 2.042% | 6.071% |
+
+In `g0.json`, both `validation.calibration_refinement_1998` and
+`validation.held_forward_1999_2000` include all six combinations under
+`by_vol_filter` and primary errors under `by_block_mean`. The compact CLI
+summary reports the held-forward errors at mean block length 10.
 
 The accounting, midpoint, trigger and diversity checks passed. The largest
 deterministic ledger discrepancy was below 6.0e-15 initial NAV. The 24 source
@@ -46,8 +70,7 @@ target identities while preserving the two mean anchors.
 
 The source diagnostic selects among 64 proxy leaders, 16 fixed positions per
 stratum and the static reference, deduplicated by menu ID. It uses 160 common
-selection paths and two fresh 4,096-path scoring panels. The mean conservative
-proxy-minus-challenger gain was 124.70 bp. This diagnostic tests available
+selection paths and two fresh 4,096-path scoring panels. This diagnostic tests available
 headroom under the generator. It cannot establish a transfer benefit or
 override a failed calibration screen.
 
@@ -82,6 +105,12 @@ checkpoints. A fresh `--output-dir` starts a new timing measurement.
 
 ## Execution conventions
 
+* The deterministic proxy estimates 60-session loss in basis points of
+  initial NAV. Its drift uses the long book less short excess returns.
+  It adds 2.0627 times the 60-session tracking standard deviation and
+  estimated round-trip, financing and rebalance fees. The 1,260-session
+  history supplies both means and covariance. Menu construction minimizes
+  the same score used as the residual-risk offset.
 * The first swap settlement uses RF from the final embargo-eligible row.
   Subsequent settlements use the preceding path row. The collateral loan
   principal stays at 0.15 NAV and interest is debited to collateral.
@@ -116,8 +145,11 @@ and the source canary clock, respectively. The direct controls receive the
 same online resources in delayed access. Advance adds 6,144/H calls or the
 measured archive CPU time divided by H. G1 tests delayed, H=4 and H=64 in
 both modes. The persistent learner starts fresh every four origins at H=4.
-Timed direct controls include uncapped batched SAA. Timeouts return the
-incumbent and remain in the averages.
+Timed direct controls include uncapped batched SAA and historical enumeration
+(`hist_enum`). The latter scores all 2,048 policies over 21 past-only
+60-session windows under the same wall-clock allowance. Incomplete
+enumeration returns the incumbent and retains all completed path charges.
+Timeouts remain in the averages.
 
 The full call curve includes H=1, 4, 16, 64, 256 and infinity. Checkpoints
 record within-panel risks in archive, direct order and conservative and

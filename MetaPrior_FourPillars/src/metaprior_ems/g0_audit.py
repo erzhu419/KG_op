@@ -14,6 +14,7 @@ from scipy.stats import nct, rankdata, t
 from scipy.optimize import brentq
 
 from metaprior_sivar.baselines import HORIZONS, IncumbentNeighborDuel, direct_budget
+from metaprior_sivar.decoder import ResearchLedger
 from metaprior_sivar.metrics import batch_risk, panel_risk, paired_gains, sample
 from metaprior_sivar.protocol import freeze_permutation, hardware_metadata
 from metaprior_sivar.sivar_race import SIVARRace, ridge_predict
@@ -64,6 +65,9 @@ def resource_estimate(calls_per_second, *, distinct=20, patients_per_trace=1, or
                       stress_cases=0, stress_distinct=2, clock_seconds_per_origin=0.):
     """Exact path counts given declared unique outputs. Time and bytes are scenarios.
 
+    Count paid stress selections only. High load reuses the primary and shares
+    ordinary panels with the permuted selection. The stress term bounds truth
+    costs before subtracting any further base-panel cache hits.
     Float64 scalar plus patient value/weight pairs for uncompressed trace retention.
     With streaming, retain three float64 summary fields per distinct policy.
     """
@@ -103,18 +107,18 @@ def truth_panels(c, evaluator, policies, replay_id, rows=TRUTH_ROWS, *, study_id
     unique = sorted(set(int(i) for i in policies))
     keys = [Stream(study_id, "ems", c.origin_id, replay_id, "truth-"+role).keys(rows)
             for role in ("A", "B")]
-    results, calls = {}, 0
-    for start in range(0, len(unique), 2):
-        ids = unique[start:start+2]
-        panels = [evaluator.eval_batch(c, ids, k) for k in keys]
-        calls += sum(p.calls_charged for p in panels)
-        for i, idx in enumerate(ids):
-            (a, wa), (b, wb) = (sample(panel, i) for panel in panels)
-            results[idx] = panel_risk(a, b, weights_a=wa, weights_b=wb)
-        del panels
-    if calls != len(unique)*2*rows:
-        raise RuntimeError("truth ledger mismatch")
-    return results, calls
+    results = {}
+    with ResearchLedger() as ledger:
+        for start in range(0, len(unique), 2):
+            ids = unique[start:start+2]
+            panels = [ledger.buy(evaluator, c, ids, k) for k in keys]
+            for i, idx in enumerate(ids):
+                (a, wa), (b, wb) = (sample(panel, i) for panel in panels)
+                results[idx] = panel_risk(a, b, weights_a=wa, weights_b=wb)
+            del panels
+        if ledger.calls != len(unique)*2*rows:
+            raise RuntimeError("truth ledger mismatch")
+    return results, ledger.calls
 
 
 def _summarize_days(days, borough):
@@ -370,11 +374,11 @@ def run_g0(data, *, mini=None):
                 load_q75=data.high_load_threshold, source_origins=source, fleet=data.fleet,
                 resource_assumptions=dict(patients_per_trace=n, unit="float64",
                     roster="all fixed-call arms plus four stress strata and separate timed allowance",
-                    stress="three full strata and 12 high-load origins assumed, two distinct outputs",
+                    stress="three paid stresses, two outputs per law, high load reuses primary",
                     storage="truth trace or three-number summary payload only, excludes JSON overhead",
                     cpu="single-thread policy paths, excludes fitting and I/O, timed arms at cap"),
                 projections={str(k): resource_estimate(cps, distinct=k, patients_per_trace=n,
-                               stress_cases=3*48+12, clock_seconds_per_origin=clock)
+                               stress_cases=3*48, clock_seconds_per_origin=clock)
                              for k in (1, 20)},
                 checks_passed=bool(validity), passed=bool(validity and not data.synthetic))
     info["manifest_sha256"] = digest(info)

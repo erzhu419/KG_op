@@ -16,7 +16,7 @@ import numpy as np
 
 from . import baselines as b, decoder
 from .metrics import paired_gains, panel_risk, sample
-from .protocol import hardware_metadata
+from .protocol import HEDGING_TIMED_EXTRA, hardware_metadata, reused_decision
 from .sivar_race import SIVARRace
 from .streams import Stream
 from .types import TrackEvaluator
@@ -40,6 +40,8 @@ class ReplayEvaluator(TrackEvaluator, Protocol):
 
     def stressed(self, name: str) -> TrackEvaluator: ...
 
+    def historical_enumeration(self): ...
+
 
 def _roster():
     rules = dict(nominal=b.ZeroCallNominal(), saa=b.DirectSAA(),
@@ -56,15 +58,16 @@ def _roster():
 def _archive(source, evaluator, replay, track, permutation, depths):
     setup = sum(c.policy_metadata.get("setup_cpu_seconds", 0.) for c in source)
     start = process_time()
-    tasks = decoder.buy_archive(source, evaluator, replay, track=track, depth=8)
-    primary = decoder.decode(tasks)
-    cpu = setup + process_time() - start
-    calls = sum(t.losses.size for t in tasks)
-    if calls != 6144:
-        raise RuntimeError("archive call mismatch")
-    controls = decoder.archive_controls(tasks, primary, evaluator, replay,
-                                        track, permutation, depths)
-    return dict(archive_calls=calls, archive_cpu_seconds=cpu, source_setup_seconds=setup,
+    with decoder.ResearchLedger() as ledger:
+        tasks = decoder.buy_archive(source, evaluator, replay, track=track, depth=8)
+        ledger.calls = sum(t.losses.size for t in tasks)
+        primary = decoder.decode(tasks)
+        cpu = setup + process_time() - start
+        if ledger.calls != 6144:
+            raise RuntimeError("archive call mismatch")
+        controls = decoder.archive_controls(tasks, primary, evaluator, replay,
+                                            track, permutation, depths)
+    return dict(archive_calls=ledger.calls, archive_cpu_seconds=cpu, source_setup_seconds=setup,
                 zero_denominators=primary.zero_denominators, **controls)
 
 
@@ -88,22 +91,20 @@ def _truth(context, evaluator, ids, replay, track, rows):
     ids = sorted(set(ids))
     panels = []
     pnl = np.zeros(len(ids))
-    for role in ("truth-A", "truth-B"):
-        keys = Stream(STUDY, track, context.origin_id, replay, role).keys(rows)
-        batch = evaluator.eval_batch(context, ids, keys)
-        if (batch.calls_charged != rows * len(ids)
-                or batch.scalar_losses.shape != (len(ids), rows)):
-            raise RuntimeError("truth call mismatch")
-        panels.append([sample(batch, i) for i in range(len(ids))])
-        pnl += .5 * batch.aux_metrics["mean_pnl_bp"]
-    risks = {}
-    for idx, (a, wa), (d, wd) in zip(ids, *panels):
-        risks[idx] = panel_risk(a, d, weights_a=wa, weights_b=wd)
-    log = {str(i): dict(**asdict(risks[i]), mean_pnl_bp=float(p)) for i, p in zip(ids, pnl)}
-    return risks, log, 2 * rows * len(ids)
+    with decoder.ResearchLedger() as ledger:
+        for role in ("truth-A", "truth-B"):
+            keys = Stream(STUDY, track, context.origin_id, replay, role).keys(rows)
+            batch = ledger.buy(evaluator, context, ids, keys)
+            panels.append([sample(batch, i) for i in range(len(ids))])
+            pnl += .5 * batch.aux_metrics["mean_pnl_bp"]
+        risks = {}
+        for idx, (a, wa), (d, wd) in zip(ids, *panels):
+            risks[idx] = panel_risk(a, d, weights_a=wa, weights_b=wd)
+        log = {str(i): dict(**asdict(risks[i]), mean_pnl_bp=float(p)) for i, p in zip(ids, pnl)}
+    return risks, log, ledger.calls
 
 
-def _jobs(supports, caps, setup, cpu, persistent, frozen_sign):
+def _jobs(supports, caps, setup, cpu, persistent, frozen_sign, historical_enumeration):
     """Key each comparable deployment separately. Reuse the same two buyers."""
     jobs, g1, curve = {}, {}, {}
     support = supports["primary"]
@@ -120,18 +121,19 @@ def _jobs(supports, caps, setup, cpu, persistent, frozen_sign):
                 rules["persistent"] = persistent[budget, "calls"]
             for name, rule in rules.items():
                 key = f"{access}/{budget}/{name}"
-                jobs[key] = rule, price, None
+                jobs[key] = rule, (0 if name == "nominal" else price), None
                 curve[f"H{h}/{budget}/{name}"] = primary, key
                 if h in GATES:
                     g1[key] = primary, key
             if h not in GATES:
                 continue
             rules["batched"] = b.TimedBatchedSAA()
+            rules["hist_enum"] = historical_enumeration()
             if h == H0:
                 rules["persistent"] = persistent[budget, "clock"]
             for name, rule in rules.items():
                 key = f"timed_{access}/{budget}/{name}"
-                if name not in ("nominal", "batched"):
+                if name not in ("nominal", *HEDGING_TIMED_EXTRA):
                     rule = b.TimedDirect(rule, price)
                 jobs[key] = rule, sys.maxsize, cap + cpu/h
                 g1[key] = "timed_"+primary, key
@@ -156,7 +158,7 @@ def _origin(c, evaluator, variants, replay, track, result, caps, persistent):
     setup = c.policy_metadata.get("setup_seconds", 0.)
     supports = result["supports"]
     jobs, g1, g2, curve = _jobs(supports, caps, setup, result["archive_cpu_seconds"],
-                                persistent, result["frozen_sign"])
+                                persistent, result["frozen_sign"], evaluator.historical_enumeration)
     actions, decisions, timeouts = {}, {}, {}
     order = Stream(STUDY, track, c.origin_id, replay, "method-order").generator()
     for key in order.permutation(list(jobs)).tolist():
@@ -187,6 +189,7 @@ def _origin(c, evaluator, variants, replay, track, result, caps, persistent):
         law = stress if stress in variants else "base"
         if stress == "high_vol":
             action = actions["primary/"+budget]
+            decisions["G3/"+key] = reused_decision(decisions, "primary/"+budget)
         else:
             support = supports["permuted" if stress == "permuted" else "primary"]
             out = SIVARRace(support).run(c, variants.get(law, evaluator), int(budget),
@@ -196,11 +199,12 @@ def _origin(c, evaluator, variants, replay, track, result, caps, persistent):
         stress_actions[key] = law, action
         by_law.setdefault(law, set()).update((action, c.incumbent_idx))
 
-    risks, panels, calls = {}, {}, 0
-    for law, actions_to_score in by_law.items():
-        risks[law], panels[law], charged = _truth(
-            c, variants.get(law, evaluator), actions_to_score, replay, track, result["truth_rows"])
-        calls += charged
+    risks, panels = {}, {}
+    with decoder.ResearchLedger() as ledger:
+        for law, actions_to_score in by_law.items():
+            risks[law], panels[law], charged = _truth(
+                c, variants.get(law, evaluator), actions_to_score, replay, track, result["truth_rows"])
+            ledger.calls += charged
 
     def gain(left, right, law="base"):
         return paired_gains(risks[law][left], risks[law][right], identical=left == right)
@@ -220,7 +224,7 @@ def _origin(c, evaluator, variants, replay, track, result, caps, persistent):
                        policy_idx=action, catastrophe=bool(
                            result["battery"][key]["drawn_origin"] == c.origin_id and -minus > 50))
     return dict(decisions=decisions, timeouts=timeouts, setup_seconds=setup,
-                panel_risks=panels, truth_calls=calls,
+                panel_risks=panels, truth_calls=ledger.calls,
                 online_calls=sum(d["calls_charged"] for d in decisions.values()),
                 g1=compare(g1), g2=compare(g2), horizon=compare(curve),
                 horizon_risks=horizon_risks, g3=g3)
@@ -292,6 +296,7 @@ def run_replay(replay, source_contexts, dev_contexts, evaluator: ReplayEvaluator
                              replay, track)
     archive = _archive(source, evaluator, replay, track, manifest["support_permutation"], depths)
     result = dict(replay_id=replay, track=track, synthetic=mini, origins={}, battery=battery,
+                  clock_caps={str(b): cap for b, cap in caps.items()},
                   hardware=hardware_metadata(), research_setup="measured per replay",
                   trailing_vol=vols, truth_rows=16 if mini else 4096, **archive)
     variants = {k: evaluator.stressed(k) for k in ("double_cost", "maint_25")}

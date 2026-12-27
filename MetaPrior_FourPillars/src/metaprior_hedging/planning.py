@@ -1,6 +1,7 @@
 """Cost the fixed-origin experiment in policy paths, CPU seconds and bytes."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from time import perf_counter, process_time
 
 import numpy as np
@@ -9,7 +10,9 @@ from scipy.optimize import brentq
 
 from metaprior_sivar.baselines import IncumbentNeighborDuel
 from metaprior_sivar.protocol import DIRECT
-from .adapter import TrackEvaluator
+from metaprior_sivar.sivar_race import Strategy
+from .adapter import EvalBatchResult, TrackEvaluator
+from . import whitebox_controls
 
 
 BUDGETS = (128, 256)
@@ -20,6 +23,36 @@ HORIZONS = (1, 4, 16, 64, 256, np.inf)
 H0 = 4
 # Fixed-call primary and rivals over the horizon curve, plus one common nominal.
 MAX_OUTPUTS = 1 + len(BUDGETS) * (1 + len(HORIZONS) * len(DIRECT) + 1)
+
+
+@dataclass(frozen=True)
+class _HistoricalPanel:
+    """Use 21 fixed historical windows in place of random bootstrap draws."""
+
+    evaluator: TrackEvaluator
+
+    def eval_batch(self, context, policy_indices, scenario_keys, *, deadline_ns):
+        if policy_indices != list(range(2048)) or len(scenario_keys) != 21:
+            raise ValueError("Expected 2,048 policies and 21 historical windows")
+        ev = self.evaluator
+        result = whitebox_controls.historical_enumeration(
+            context.policy_metadata["policies"], ev.window(context), ev.baskets,
+            maint_frac=ev.maint_frac, cost_multiplier=ev.cost_multiplier, deadline_ns=deadline_ns)
+        return EvalBatchResult(result["loss_bp"], None, {"winner_idx": result["winner_idx"]},
+                               result["calls_charged"], result["wall_seconds"])
+
+
+class TimedHistoricalEnumeration(Strategy):
+    """Charge all completed policy-window pairs through the ordinary timed ledger."""
+
+    def run(self, context, evaluator, budget, **options):
+        if options.get("timeout") is None:
+            raise ValueError("Historical enumeration requires a clock allowance")
+        return super().run(context, _HistoricalPanel(evaluator), budget, **options)
+
+    def select(self, ledger):
+        batch = ledger.buy(range(ledger.context.menu_size), 21, "hist_enum")
+        return batch.aux_metrics["winner_idx"]
 
 
 def source_canary(panel, origin, baskets, reference):

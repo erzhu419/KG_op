@@ -380,3 +380,45 @@ def test_ledger_rejects_invalid_indices_before_dispatch():
             ledger.buy([bad], 4, "invalid")
     assert not ev.panels and not ledger.spent
     assert all(s["status"] == "failed" and s["calls"] == 0 for s in ledger.log["stages"])
+
+
+@pytest.mark.parametrize("track", ["ems", "hedging"])
+@pytest.mark.parametrize("purchase, expected", [("archive", 12), ("truth", 8196)])
+def test_research_failure_preserves_full_and_partial_batches(track, purchase, expected):
+    from metaprior_ems.g0_audit import truth_panels
+    from metaprior_sivar.phase0 import _truth
+
+    class Interrupted(MockTrack):
+        def eval_batch(self, context, policy_indices, scenario_keys):
+            if self.panels:
+                error = RuntimeError("interrupted second batch")
+                error.completed_calls = 4
+                raise error
+            batch = super().eval_batch(context, policy_indices, scenario_keys)
+            batch.aux_metrics["mean_pnl_bp"] = -batch.scalar_losses.mean(axis=1)
+            return batch
+
+    c, ev = context(), Interrupted()
+    with pytest.raises(RuntimeError, match="interrupted second batch") as failure:
+        if purchase == "archive":
+            d.buy_archive([c], ev, 0, track=track)
+        elif track == "ems":
+            truth_panels(c, ev, [0, 1], 0, 4096)
+        else:
+            _truth(c, ev, [0, 1], 0, track, 4096)
+    assert failure.value.completed_calls == 4
+    assert failure.value.calls_charged == expected
+
+
+def test_research_failure_preserves_completed_ems_truth_chunks():
+    from metaprior_ems.g0_audit import truth_panels
+
+    class Interrupted(MockTrack):
+        def eval_batch(self, context, policy_indices, scenario_keys):
+            if len(self.panels) == 3:
+                raise TimeoutError("last panel")
+            return super().eval_batch(context, policy_indices, scenario_keys)
+
+    with pytest.raises(TimeoutError, match="last panel") as failure:
+        truth_panels(context(), Interrupted(), [0, 1, 2], 0, rows=16)
+    assert failure.value.calls_charged == (2 + 2 + 1) * 16

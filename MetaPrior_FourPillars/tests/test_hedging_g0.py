@@ -258,6 +258,36 @@ def test_native_clock_stops_before_first_path(monkeypatch):
     assert exc.value.completed_calls == 0
 
 
+def test_native_hedge_rejects_unsafe_batches_before_writing():
+    kernel = simulator._kernel()
+    policies = _STATIC[None].copy()
+    paths = np.zeros((2, 60, 55))
+    indices = np.array([i for group in _BASKETS for i in group], dtype=np.intc)
+    sizes = np.array(list(map(len, _BASKETS)), dtype=np.intc)
+    rf = np.zeros(2)
+    out = np.full((2, 1, 10), -1.)
+    hashes = np.zeros(2, dtype=np.uint64)
+
+    def rejected(k=1, n=2, maintenance=.20, multiplier=1.):
+        completed = kernel(k, n, policies, paths, indices, sizes, rf, maintenance,
+                           multiplier, 1, 1, 1, out, hashes, 0)
+        assert completed == 0 and (out == -1.).all() and not hashes.any()
+
+    limit = np.iinfo(np.uintp).max
+    rejected(k=limit)
+    rejected(n=limit)
+    # Each input would fit individually, but the policy × path outputs overflow.
+    rejected(k=limit // (37 * 8), n=4)
+    rejected(maintenance=np.inf)
+    rejected(multiplier=np.nan)
+    for array, index, bad in ((policies, (0, 36), np.nan), (paths, (1, 59, 52), np.inf),
+                              (rf, 1, np.nan), (sizes, 0, 50), (indices, 0, 49)):
+        original = array[index]
+        array[index] = bad
+        rejected()
+        array[index] = original
+
+
 @pytest.mark.parametrize("failed_length", [None, "5", "10", "20"])
 def test_all_primary_block_lengths_enter_calibration(panel, monkeypatch, failed_length):
     def forecasts(panel, dates, actual, observed, vol_filter):
@@ -266,6 +296,39 @@ def test_all_primary_block_lengths_enter_calibration(panel, monkeypatch, failed_
 
     monkeypatch.setattr(audit, "_validation_forecasts", forecasts)
     assert audit.validate_1998(panel)["passed"] is (failed_length is None)
+
+
+def test_held_forward_quarters_are_source_only_and_gate_g0(monkeypatch):
+    monkeypatch.setattr(audit, "VALIDATION_ROWS", 8)
+    panel = data.synthetic_panel(end_year=2010)
+    validation = audit._calibration(panel)
+    refinement = validation["calibration_refinement_1998"]
+    held = validation["held_forward_1999_2000"]
+    assert "dynamic EWMA" in refinement["selection_history"]
+    assert held["label"] == "held_forward_1999_2000"
+    assert len(held["origins"]) == 8
+    assert len(data.origins(panel, "source")) == 24
+    assert set(held["by_block_mean"]) == {"5", "10", "20"}
+    for i, day in enumerate(held["origins"]):
+        year = 1999 + i // 4
+        start = panel.dates.searchsorted(np.datetime64(f"{year}-01-01")) + 60 * (i % 4)
+        assert str(panel.dates[start]) == day
+        for cell in held["by_block_mean"].values():
+            assert cell["by_origin"][day]["last_observation"] == str(panel.dates[start - 6])
+            assert cell["passed"] == (max(cell["relative_error"].values()) <= .25)
+    assert validation["by_block_mean"] == held["by_block_mean"]
+    with pytest.raises(ValueError, match="source-only"):
+        audit.validate_1999_2000(data.synthetic_panel(end_year=2011))
+
+    # A pass on the previously inspected period cannot rescue any failed block.
+    def forecasts(panel, dates, actual, observed, vol_filter):
+        return {str(length): {"passed": dates[0].split == "validation" or length != 20}
+                for length in audit.BLOCK_MEANS}
+
+    monkeypatch.setattr(audit, "_validation_forecasts", forecasts)
+    validation = audit._calibration(panel)
+    assert validation[audit.REFINEMENT]["passed"]
+    assert not validation[audit.HELD_FORWARD]["passed"] and not validation["passed"]
 
 
 def test_historical_batch_charges_completed_prefix(panel, track, monkeypatch):
@@ -420,8 +483,45 @@ def test_counterexample_accounting_and_truth():
 _MINI = phase0.protocol_manifest(("2011-06-20",), ("2011-06-20",), synthetic=True)
 
 
+def _decision_fixture(spec):
+    name, calls = spec.name, spec.calls
+    # Direct entrants and ablations choose policy 0. The primary chooses 1.
+    policy = int(name.startswith(("primary/", "timed_primary/", "G3/")))
+    if spec.law != "base" and name.startswith("G3/256/"):
+        policy = 2  # Separate the two budgets for single-cell harm injections.
+    stages = []
+
+    def purchase(role, indices, rows):
+        count = len(indices) * rows
+        stages.append(dict(role=role, indices=indices, rows=rows,
+                           calls=count, requested_calls=count, status="completed"))
+
+    if name.endswith("/opt_design"):
+        n = min(128, calls // 16)
+        rows = calls // (4*n)
+        for r in range(2):
+            purchase(f"design:{r}", list(range(1, n+1)), rows)
+        purchase("duel", [0, 1], (calls-2*n*rows) // 2)
+    elif name.endswith("/hist_enum"):
+        purchase("hist_enum", list(range(2048)), 21)
+    elif name.endswith("/batched"):
+        purchase("timed-0", list(range(8)), 4)
+    elif calls:
+        purchase("sample", [0, 1, 2, 3], calls // 4)
+    decision = dict(policy_idx=policy, calls_charged=calls, unused_calls=0, fallback=None,
+                    wall_seconds=.5, log=dict(stages=stages))
+    if name in ("primary/256", "random"):
+        decision["challenger_idx"] = 1 if name == "primary/256" else 2
+    if spec.clock_budget is not None:
+        decision.update(allowance_seconds=1., total_seconds=.5)
+        if not name.startswith("timed_primary/"):
+            decision["unused_calls"] = None
+    return decision
+
+
 def _replay_fixture(gain, i, manifest=_MINI):
     from metaprior_sivar.phase0 import _summarize
+    from metaprior_sivar.protocol import reused_decision
     from metaprior_sivar.streams import Stream
     battery = {}
     for key in phase0.G3:
@@ -430,15 +530,34 @@ def _replay_fixture(gain, i, manifest=_MINI):
         rng = Stream("p4v2", "hedging", stress, i, f"battery-{budget}").generator()
         battery[key] = dict(eligible=list(ids), drawn_origin=str(rng.choice(ids)) if ids else None)
     result = dict(replay_id=i, synthetic=manifest.synthetic, protocol_sha256=manifest.sha256,
-                  battery=battery, origins={})
+                  archive_calls=6144, research_archive_calls=0, depth_archives={},
+                  clock_caps={"128": 1., "256": 1.}, archive_cpu_seconds=0.,
+                  truth_rows=manifest.truth_rows, battery=battery, origins={})
+    purchases = {spec.name: _decision_fixture(spec)
+                 for spec in manifest.expected_decisions if not spec.reuse}
+    online = sum(d["calls_charged"] for d in purchases.values())
+
+    def risk(score):
+        return dict(within=score, crossed=score, mean_pnl_bp=-score, disagreement=0.)
+
     for origin in manifest.expected_origins:
+        decisions = purchases.copy()
+        if origin in manifest.high_origins:
+            for b in (128, 256):
+                decisions[f"G3/{b}/high_vol"] = reused_decision(decisions, f"primary/{b}")
+        panels = {law: {"0": risk(100+gain), "1": risk(100.), "2": risk(100.)}
+                  for law in ("base", "double_cost", "maint_25")}
+        panels["base"]["2"] = risk(100+gain)  # Random nominee.
         result["origins"][origin] = dict(
-            truth_calls=32, online_calls=256, timeouts={"128": False, "256": False},
+            decisions=decisions, setup_seconds=0., panel_risks=panels,
+            truth_calls=9*2*manifest.truth_rows, online_calls=online,
+            timeouts={"128": False, "256": False},
             horizon_risks=dict.fromkeys(phase0.CURVE, [100, 100+gain]),
             horizon=dict.fromkeys(phase0.CURVE, [gain, gain]),
             g1=dict.fromkeys(phase0.G1, [gain, gain]),
             g2=dict.fromkeys(phase0.G2, [gain, gain]),
-            g3={k: dict(catastrophe=False, harm_bp=-gain, ordinary_harm_bp=-gain,
+            g3={k: dict(policy_idx=decisions["G3/"+k]["policy_idx"],
+                        catastrophe=False, harm_bp=-gain, ordinary_harm_bp=-gain,
                         net_return_harm_bp=-gain)
                 for k, draw in battery.items() if origin in draw["eligible"]})
     _summarize(result)
@@ -450,6 +569,10 @@ def test_hedging_manifest_rejects_partial_cells_and_fake_aggregates(panel):
     ids = tuple(o.origin_id for o in data.origins(panel, "dev"))
     manifest = phase0.protocol_manifest(ids, ids[:3])
     assert len(manifest.expected_origins) == 28
+    assert len(manifest.expected_g1_contrasts) == 160
+    assert {key for key in manifest.expected_g1_contrasts if key.endswith("/hist_enum")} == {
+        f"timed_{access}/{b}/hist_enum"
+        for access in ("delayed", "advance_H4", "advance_H64") for b in (128, 256)}
     assert "timed_advance_H4/128/opt_design" in manifest.expected_g1_contrasts
     assert "cold_var_only" in manifest.expected_g2_contrasts
     result = _replay_fixture(30., 0, manifest)
@@ -470,6 +593,46 @@ def test_hedging_manifest_rejects_partial_cells_and_fake_aggregates(panel):
     result["g1_gains_bp"]["delayed/128/opt_design"] = 1e6
     with pytest.raises(ValueError):
         validate_checkpoint(result, manifest)
+
+
+@pytest.mark.parametrize("attack", ["zero_work", "archive", "opt_design", "hist_enum", "stage",
+                                    "truth", "g1", "g2", "g3", "horizon", "horizon_risks"])
+def test_hedging_checkpoint_rejects_forged_execution_even_with_matching_totals(panel, attack):
+    from metaprior_sivar.phase0 import _summarize
+    from metaprior_sivar.protocol import verify_smoke_calls
+
+    manifest = _MINI
+    if attack == "zero_work":
+        ids = tuple(o.origin_id for o in data.origins(panel, "dev"))
+        manifest = phase0.protocol_manifest(ids, ids[:3])
+    record = _replay_fixture(30., 0, manifest)
+    phase0.validate_checkpoint(record, manifest)
+    row = record["origins"][manifest.expected_origins[0]]
+    if attack == "zero_work":
+        record["archive_calls"] = 0
+        for origin in record["origins"].values():
+            origin.update(decisions={}, panel_risks={}, online_calls=0, truth_calls=0)
+    elif attack == "archive":
+        record["archive_calls"] -= 1
+    elif attack in ("opt_design", "hist_enum"):
+        key = "delayed/128/opt_design" if attack == "opt_design" else "timed_advance_H4/256/hist_enum"
+        row["online_calls"] -= row["decisions"].pop(key)["calls_charged"]
+    elif attack == "stage":
+        row["decisions"]["primary/128"]["log"]["stages"][0]["rows"] += 1
+    elif attack == "truth":
+        row["truth_calls"] -= 2 * manifest.truth_rows
+    elif attack == "g3":
+        row["g3"]["128/high_vol"]["harm_bp"] = -31.
+    else:
+        key = {"g1": "timed_delayed/128/hist_enum", "g2": "challenger"}.get(
+            attack, "H4/256/opt_design")
+        row[attack][key] = [31., 31.]
+    _summarize(record)
+    with pytest.raises(ValueError):
+        phase0.validate_checkpoint(record, manifest)
+    if attack in ("zero_work", "archive", "opt_design", "hist_enum", "stage", "truth"):
+        with pytest.raises(ValueError):
+            verify_smoke_calls(record, manifest)
 
 
 def test_resource_arithmetic_and_shards(tmp_path):
@@ -569,13 +732,25 @@ def test_strict_gates_zero_spread_empty_stress_and_battery_vetoes(panel):
     records = [_replay_fixture(8 + i % 2, i, manifest) for i in range(80)]
     for record in records:
         for origin, row in record["origins"].items():
+            row["panel_risks"]["base"]["2"].update(within=107., crossed=107.)
             row["g2"]["challenger"] = [7., 7.]
-            row["timeouts"]["128"] = origin == ids[0]
+            if origin == ids[0]:
+                row["timeouts"]["128"] = True
+                row["decisions"]["timed_primary/128"] = dict(
+                    row["decisions"]["timed_primary/128"], policy_idx=0,
+                    fallback="TimeoutError", total_seconds=1., wall_seconds=1.)
+                for key in row["g1"]:
+                    if key.startswith("timed_") and "/128/" in key:
+                        row["g1"][key] = [0., 0.]
         _summarize(record)
     for name in ("128/double_cost", "256/maint_25"):
         origin = records[0]["battery"][name]["drawn_origin"]
-        records[0]["origins"][origin]["g3"][name].update(
-            catastrophe=True, harm_bp=60., ordinary_harm_bp=51.)
+        row = records[0]["origins"][origin]
+        cell = row["g3"][name]
+        panel = row["panel_risks"][name.split("/")[1]]
+        baseline = panel["0"]["within"]
+        panel[str(cell["policy_idx"])].update(within=baseline+51., crossed=baseline+60.)
+        cell.update(catastrophe=True, harm_bp=60., ordinary_harm_bp=51.)
     _summarize(records[0])
     result = phase0._contrast_limits(records, manifest)
     assert result["stop"] and result["catastrophic_replays"] == 1

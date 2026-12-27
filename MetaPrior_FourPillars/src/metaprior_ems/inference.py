@@ -12,7 +12,8 @@ import math
 import numpy as np
 
 from scipy.stats import t
-from metaprior_sivar.protocol import DIRECT, ProtocolManifest, secondary_names
+from metaprior_sivar.protocol import (DIRECT, ProtocolManifest, check_values, decision_schedule,
+                                      panel_gains, secondary_names, verify_purchases)
 from metaprior_sivar.streams import Stream
 from metaprior_sivar.metrics import holm, iut, joint_power, paired_bootstrap, student_limits
 
@@ -47,7 +48,8 @@ def protocol_manifest(high_origins, *, synthetic=False, depths=()):
         frozenset(f"G3/{b}/{s}{suffix}" for b in (128, 256) for s in STRESSES
                   for suffix in ("", "/delay")),
         frozenset(f"{b}/primary/clock" for b in (128, 256)), frozenset(curve),
-        tuple("secondary/"+k for k in (*secondary_names(depths), "all_patients")))
+        tuple("secondary/"+k for k in (*secondary_names(depths), "all_patients")),
+        tuple(decision_schedule("ems", synthetic, depths)), 16 if synthetic else 4096)
 
 
 def required_margins(manifest):
@@ -70,7 +72,32 @@ def expected_battery(manifest, replay):
     return battery
 
 
-def validate_checkpoint(record, manifest):
+def _verify_gains(row, actions):
+    for label, pair in row["contrasts"].items():
+        family, key = label.split("/", 1)
+        law = "base"
+        if family in ("G1", "horizon"):
+            budget, access, method = key.split("/", 2)
+            left = actions[budget+"/primary"+("/clock" if access == "clock" else "")]
+            right = actions[budget+"/delayed/nominal" if method == "nominal" else key]
+        elif family == "G3":
+            budget, stress, *suffix = key.split("/")
+            law = stress if stress in ("fleet", "offload") else "base"
+            left, right = actions[f"G3/{budget}/{stress}"], 0
+            if suffix:
+                panels = row["panel_risks"][law]
+                delay = panels["0"]["ordinary_delay"] - panels[str(left)]["ordinary_delay"]
+                check_values(pair, (delay, delay), label)
+                continue
+        elif key == "challenger":
+            left, right = actions["256/primary/nominee"], actions["random/nominee"]
+        else:
+            left = actions["256/primary"]
+            right = actions["256/delayed/cold" if key == "cold" else key]
+        check_values(pair, panel_gains(row["panel_risks"][law], left, right), label)
+
+
+def validate_checkpoint(record, manifest, *, clock_caps=None):
     if (manifest is None or manifest.track != "ems"
             or manifest != protocol_manifest(manifest.high_origins, synthetic=manifest.synthetic,
                                               depths=manifest.depths)
@@ -83,6 +110,7 @@ def validate_checkpoint(record, manifest):
     battery = expected_battery(manifest, record["replay_id"])
     if record.get("battery") != battery:
         raise ValueError("incomplete EMS stress battery")
+    actions = verify_purchases(record, manifest, clock_caps=clock_caps)
     common = (manifest.expected_g1_contrasts | manifest.expected_g2_contrasts |
               manifest.horizons | set(manifest.secondary))
     for origin, row in record["origins"].items():
@@ -97,6 +125,7 @@ def validate_checkpoint(record, manifest):
         if (set(row.get("timeouts", {})) != manifest.expected_timeout_keys
                 or any(type(v) is not bool for v in row["timeouts"].values())):
             raise ValueError("incomplete EMS timeout records")
+        _verify_gains(row, actions[origin])
         hit = any(battery[k.split("/")[2]][k.split("/")[1]] == origin
                   and row["contrasts"][k][0] < -120 for k in stresses if not k.endswith("/delay"))
         if row.get("catastrophe") is not hit:
@@ -162,7 +191,7 @@ def _frontier(summaries):
     return out
 
 
-def summarize(records, *, futility: bool, manifest=None):
+def summarize(records, *, futility: bool, manifest=None, clock_caps=None):
     """Reduce complete checkpoints from the single planned look or final dev run.
 
     A false stop at 16 only allows development to continue. A false stop at
@@ -170,9 +199,14 @@ def summarize(records, *, futility: bool, manifest=None):
     Neither decision evaluates confirmation or opens a data seal.
     """
     n = 16 if futility else 80
+    # Validate each full purchase before retaining only the inference inputs.
+    reduced = []
     for record in records:
-        validate_checkpoint(record, manifest)
-    records = sorted(records, key=lambda row: row["replay_id"])
+        validate_checkpoint(record, manifest, clock_caps=clock_caps)
+        reduced.append(dict(replay_id=record["replay_id"], origins={
+            o: {k: row[k] for k in ("contrasts", "timeouts", "catastrophe")}
+            for o, row in record["origins"].items()}))
+    records = sorted(reduced, key=lambda row: row["replay_id"])
     if [r["replay_id"] for r in records] != list(range(n)):
         raise ValueError(f"expected each of the {n} development replays exactly once")
     margins = required_margins(manifest)

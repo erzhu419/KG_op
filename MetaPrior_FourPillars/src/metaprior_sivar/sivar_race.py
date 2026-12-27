@@ -131,7 +131,10 @@ class Strategy:
             ledger.check_time()
             with np.errstate(invalid="raise", divide="raise", over="raise"):
                 chosen = self.select(ledger)
-            ledger.check_time()
+            # Record the same instant used for the final deadline decision.
+            finished = perf_counter_ns()
+            if ledger.deadline_ns is not None and finished >= ledger.deadline_ns:
+                raise TimeoutError("online deadline")
         except Exception as exc:
             # A simulator may report partial completion on a native/runtime
             # failure. Custody errors and broken accounting contracts stay fatal.
@@ -141,7 +144,8 @@ class Strategy:
                 raise
             chosen = ledger.inc
             fallback = f"{type(exc).__name__} {exc}"
-        elapsed = perf_counter()-ledger.start
+            finished = perf_counter_ns()
+        elapsed = finished / 1e9 - ledger.start
         nominee = int(ledger.challenger) if ledger.challenger is not None else None
         return RaceResult(int(chosen), int(ledger.spent), int(budget-ledger.spent), nominee,
                           elapsed, elapsed-ledger.eval_seconds, fallback, ledger.log)
