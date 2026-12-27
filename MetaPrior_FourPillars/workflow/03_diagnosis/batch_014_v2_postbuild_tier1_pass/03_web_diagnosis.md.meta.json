@@ -1,0 +1,100 @@
+{
+  "job_id": "957b6ef422ae419d",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622409544,
+  "thread_url": "https://chatgpt.com/c/6b3103f0-13ec-83ee-9cfc-032347ef38ad",
+  "client_id": "prof-mxohhf20-38qtzbp1",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "repo_context_warning": null,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "MetaPrior-FourPillars-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622409544,
+    "client_id": "prof-mxohhf20-38qtzbp1",
+    "thread_url": "https://chatgpt.com/c/6b3103f0-13ec-83ee-9cfc-032347ef38ad",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/01_handoff.md",
+    "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/hedging_futility16_diagnosis.md",
+    "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/05_plan_fidelity_and_integrity_audit.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "Paper4_Batch014_Milestone_Ruling.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/attachments/Paper4_Batch014_Milestone_Ruling.md",
+      "size_bytes": 32707,
+      "sha256": "c19c6ac975a8186e53b7c44863e4dc6f9eba65abec11863c5d1a8a3e7c703e37",
+      "mime": "text/markdown"
+    },
+    {
+      "name": "Paper4_Batch014_Checks.py",
+      "path": "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/attachments/Paper4_Batch014_Checks.py",
+      "size_bytes": 5572,
+      "sha256": "f22d6840e33f839b632f86cd3d40f30e8f7522293dc3f00fc6684bb17864811a",
+      "mime": "text/x-python"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race/MetaPrior_FourPillars/workflow/03_diagnosis/batch_014_v2_postbuild_tier1_pass/03_web_diagnosis.md",
+  "response_chars": 18459,
+  "response_sha256": "36eaadc305a7fc43f966e78f202a674f7a205012fd4d6adfe90179b72a4c90b1",
+  "duration_sec": 621.7,
+  "captured_at": "2026-12-28T00:39:38+0800",
+  "assistant_turns_count": 2,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/d3549e81-0de7-4f33-b9fe-2de4cef3dfaf",
+      "attempts": [
+        "tab(include):ok:32707B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/d9d2683a-e53a-47f1-a119-12e8728896cc",
+      "attempts": [
+        "tab(include):ok:5572B"
+      ]
+    }
+  ]
+}
