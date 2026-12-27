@@ -1,17 +1,30 @@
-# Paper 4: *When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty* — Research ROADMAP
+# Paper 4 v2: `SIVAR-Race` Upgrade — *Scale-Invariant Variance-Archive Design & Adaptive CVaR Elimination* — Research ROADMAP
 
-> **Target Venue**: ***Operations Research*** (approved by PI on 2026-12-13; finalized around Two-Regime Allocation + Constructive Two-Sided Acquisition Economics after Round-7 adjudication).  
-> **Workspace**: `/home/erzhu419/.local/state/kg-op/paper4-four-meta-priors/MetaPrior_FourPillars`  
-> **Git Isolation**: Dedicated branch `paper4/four-meta-priors` (**0% overlap / ZERO imports** from Papers 1–3).  
-> **Frozen Producer Digests**:
+> **Target Venue**: ***Operations Research*** (Simulation Area).  
+> **Frozen v1 Fallback (100% Untouched)**: Branch `paper4/four-meta-priors`, pushed tag `paper4-v1-or-ready-20261214` (`62310b4ba4e88292cceeeedd88841d703304b42c`, R3 `Ready to submit`, 30+22 pp.).  
+> **Active v2 Workspace & Branch**: `/home/erzhu419/.local/state/kg-op/paper4-v2-sivar-race` on branch `paper4/v2-sivar-race` (**0% overlap / ZERO imports** from Papers 1–3).  
+> **Upgrade Plan (Pre-Build Stress-Test Target)**: `workflow/01_brainstorm/PAPER4_V2_SIVAR_RACE_UPGRADE_PLAN.md`  
+> **Repository & Remote**: `https://github.com/erzhu419/KG_op` (`origin/paper4/v2-sivar-race`)  
+> **Original Conception & Genesis Docs**: `workflow/01_brainstorm/ORIGIN_GENESIS.md`, `markdown/GPT_meta_assumption.md`, `workflow/00_origin/4_meta_prior_chatgpt_full.md`  
+> **External Public Benchmark URLs (v2 Tracks 1 & 2)**:
+> - Track 1 (EMS): NYC Open Data EMS Incident Dispatch Data `https://data.cityofnewyork.us/Public-Safety/EMS-Incident-Dispatch-Data/76xm-jjuj` + SimOpt Ambulance `https://github.com/simopt-admin/simopt`
+> - Track 2 (Hedging): Kenneth French 49 Industry Portfolios Daily `https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/49_Industry_Portfolios_daily_CSV.zip` + Fama-French 5 Factors Daily `https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_daily_CSV.zip` + EIA Daily Energy Spot Prices `https://www.eia.gov/petroleum/data.php#prices`
+> **Frozen v1 Producer Digests (Unchanged)**:
 > - Phase-0.5 (`src/metaprior_var/*`): `320e4ad9af14f196bb5faf1a52b6b105027640ffec0a4c3375abbdee3b80c972` (frozen at `0665d06e`, byte-identical)
-> - Phase-1 MMLIB100 (`src/metaprior_mmlib/*`): `92847d382736886dbdd3433e07b9a287bc859a753abeb475702fa2b3404439ce` (frozen at `4ce12e63`, confirmation permanently sealed)
-> - Study 3 (`src/metaprior_study3/*`): `cb8a5f347d029f9fcccbd32c605216d5c54c4be08d83cb01835a4ae8cedeadbb` (frozen at `fceb0cc1`, zero imports from prior packages; BOTH prior producer digests remain byte-identical)
-> - **Code-Stage Release ID**: `paper4-code-release-v1-20261214` (see `docs/code_stage_release_manifest.md`)
+> - Phase-1 MMLIB100 (`src/metaprior_mmlib/*`): `92847d382736886dbdd3433e07b9a287bc859a753abeb475702fa2b3404439ce` (frozen at `4ce12e63`, confirmation permanently sealed as Study 2B negative boundary)
+> - Study 3 (`src/metaprior_study3/*`): `cb8a5f347d029f9fcccbd32c605216d5c54c4be08d83cb01835a4ae8cedeadbb` (frozen at `fceb0cc1`, byte-identical)
+> - **v1 Code-Stage Release ID**: `paper4-code-release-v1-20261214` (see `docs/code_stage_release_manifest.md`)
 
 ---
 
-## 1. Final Paper Spine (Targeted for *Operations Research*)
+## 0. Paper 4 v2 Upgrade Objective (PI Directive 2026-12-27)
+
+- **Goal**: Upgrade Paper 4 so its **main conclusion is a decisive positive-result method (`SIVAR-Race` / `Recursive-SIVAR-Race`)** on genuine high-dimensional operational benchmarks ($K = 2{,}048 \gg B_t \in \{64, 128, 256\}$) with native scale shifts ($\lambda_s$) and sign reversals ($\sigma_s \in \{\pm 1\}$), executing **BOTH Track 1 (EMS Spatial-Temporal Surge CVaR) AND Track 2 (Multi-Period Dynamic Hedging CVaR)** AND evaluating **Recursive Meta-Prior Synthesis** (Variant R1 deterministic typed OR grammar vs. Variant R2 Hegel-Machine LLM proposer from `https://github.com/erzhu419/Assumption-Agent`, `de4a7f672`) under pre-registered Phase-0 falsification gates, while retaining Theorems 1–5, Study 1, Study 3 (Proposition 4), and sealed `MMLIB100` (Study 2B) as an honest $B_t \gg K$ boundary.
+- **Immediate Gate**: Stress-test `workflow/01_brainstorm/PAPER4_V2_SIVAR_RACE_UPGRADE_PLAN.md` on ChatGPT Web `6.3 Astra Pro` (max effort, rolled-over canonical alias `MetaPrior-FourPillars-code-gpt`) BEFORE writing any Track 1 / Track 2 simulation code.
+
+---
+
+## 1. Inherited v1 Paper Spine (Preserved on Frozen Tag `paper4-v1-or-ready-20261214`)
 
 **Working Title**: ***When Is a Simulation Archive Worth Acquiring? Replication Design under Sign and Scale Uncertainty*** (with subtitle delimiting the sign/scale-uncertain heteroscedastic model).
 
