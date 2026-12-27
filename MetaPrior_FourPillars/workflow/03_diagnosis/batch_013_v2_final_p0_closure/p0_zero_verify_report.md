@@ -1,0 +1,10 @@
+VERDICT: PASS (P0=0, P1=0)
+
+| Finding | Status | Verification and exact `file:line` evidence |
+|---|---|---|
+| P0-A | PASS | Independent roster, stage products, call reconciliation and gain reconstruction precede ledger removal. Both tracks rejected zero-work and missing-`opt_design` checkpoints with adjusted totals. `metaprior_sivar/protocol.py:36–70,192–249,285–352`, `metaprior_ems/inference.py:75–128,202–208`, `metaprior_hedging/inference.py:65–94,115–147` |
+| P0-B | PASS | All six `hist_enum` cells present among 160 G1 contrasts. Both H4 runs completed 43,008 calls. Delayed and H64 preserved partial charges and returned the incumbent upon deadline expiry. `metaprior_sivar/phase0.py:111–139`, `metaprior_hedging/planning.py:34–55`, `metaprior_hedging/inference.py:24–37`, `metaprior_hedging/hedge.c:218–227` |
+| P1-A | PASS | Injected second-batch failures preserved exactly 12 archive calls and 8,196 truth calls on both tracks. `metaprior_sivar/decoder.py:58–104`, `metaprior_sivar/phase0.py:89–104`, `metaprior_ems/g0_audit.py:102–121`, `tests/test_sivar_core.py:385–424` |
+| P1-B | PASS | Proxy and scalar losses share 60-session basis-point units. Both residual models passed the greater-than-1-bp offset sensitivity regression. `metaprior_hedging/whitebox_controls.py:64–81`, `metaprior_hedging/menu_and_features.py:186–192,222`, `metaprior_hedging/hedge.c:147`, `metaprior_sivar/baselines.py:128–148`, `tests/test_sivar_hedging_bridge.py:160–196` |
+| P1-C | PASS | `high_load` reuses both primary decisions at zero additional charge. `permuted` shares deduplicated base-law truth panels. `metaprior_ems/phase0.py:43–92`, `metaprior_sivar/protocol.py:159–163,264–265`, `tests/test_ems_g0.py:609–661` |
+| P1-D | PASS | Eight held-forward source origins independently reproduced maximum volatility/MAD errors of 2.440%/6.071%, both ≤25%. Native bounds and finite-input regressions passed. Frozen-v1 diff empty across all four protected paths. `metaprior_hedging/g0_audit.py:30–37,90–153,415–427`, `metaprior_hedging/README.md:10–24,55–59`, `metaprior_hedging/hedge.c:168–224`, `tests/test_hedging_g0.py:261–288` |
