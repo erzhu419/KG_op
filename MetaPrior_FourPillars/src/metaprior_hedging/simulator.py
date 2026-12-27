@@ -28,6 +28,7 @@ import platform
 import struct
 import subprocess
 import tempfile
+from time import perf_counter_ns
 
 import numpy as np
 
@@ -63,8 +64,9 @@ def _kernel():
     integer = np.ctypeslib.ndpointer(dtype=np.intc, flags=("C_CONTIGUOUS", "ALIGNED"))
     signature = np.ctypeslib.ndpointer(dtype=np.uint64, flags=("C_CONTIGUOUS", "ALIGNED"))
     kernel.argtypes = [ct.c_size_t, ct.c_size_t, real, real, integer, integer, real,
-                       ct.c_double, ct.c_double, ct.c_int, ct.c_int, ct.c_int, real, signature]
-    kernel.restype = None
+                       ct.c_double, ct.c_double, ct.c_int, ct.c_int, ct.c_int, real, signature,
+                       ct.c_uint64]
+    kernel.restype = ct.c_size_t
     return kernel
 
 
@@ -97,26 +99,39 @@ def _inputs(policies, paths, baskets, initial_rf, maint_frac, cost_multiplier):
 
 
 def simulate_batch(policies, paths, baskets, *, initial_rf, maint_frac=.20,
-                   cost_multiplier=1.0, liquidation=True, bands=True, stops=True):
+                   cost_multiplier=1.0, liquidation=True, bands=True, stops=True,
+                   deadline_ns=None):
     """Return (policies, scenarios) arrays. Supply day-one lagged RF per path
     or as one scalar. Subsequent closes use the preceding path row's RF.
     The liquidation switch disables only mandatory margin closeout.
     Nonpositive wealth and the final unwind always close remaining positions.
     """
-    p, rows, members, rf = _inputs(policies, paths, baskets, initial_rf,
-                                   maint_frac, cost_multiplier)
-    indices = np.array([i for group in members for i in group], dtype=np.intc)
-    sizes = np.array([len(group) for group in members], dtype=np.intc)
-    n, k = len(rows), len(p)
-    out = np.empty((n, k, len(_METRICS)), dtype=np.float64)
-    hashes = np.empty((n, k), dtype=np.uint64)
-    _kernel()(k, n, p, rows, indices, sizes, rf, maint_frac, cost_multiplier,
-              bool(liquidation), bool(bands), bool(stops), out, hashes)
-    if not np.isfinite(out).all():
-        raise FloatingPointError("nonfinite hedging result")
-    result = {name: out[:, :, j].T for j, name in enumerate(_METRICS)}
-    result["fingerprint"] = hashes.T
-    return result
+    start = perf_counter_ns()
+    completed = 0
+    try:
+        p, rows, members, rf = _inputs(policies, paths, baskets, initial_rf,
+                                       maint_frac, cost_multiplier)
+        indices = np.array([i for group in members for i in group], dtype=np.intc)
+        sizes = np.array([len(group) for group in members], dtype=np.intc)
+        n, k = len(rows), len(p)
+        out = np.empty((n, k, len(_METRICS)), dtype=np.float64)
+        hashes = np.empty((n, k), dtype=np.uint64)
+        if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+            raise TimeoutError("hedging dispatch deadline")
+        completed = _kernel()(k, n, p, rows, indices, sizes, rf, maint_frac, cost_multiplier,
+                              bool(liquidation), bool(bands), bool(stops), out, hashes,
+                              0 if deadline_ns is None else deadline_ns)
+        if completed != n * k or (deadline_ns is not None and perf_counter_ns() >= deadline_ns):
+            raise TimeoutError("hedging path deadline")
+        if not np.isfinite(out).all():
+            raise FloatingPointError("nonfinite hedging result")
+        result = {name: out[:, :, j].T for j, name in enumerate(_METRICS)}
+        result["fingerprint"] = hashes.T
+        return result
+    except Exception as exc:
+        exc.completed_calls = completed
+        exc.wall_seconds = (perf_counter_ns() - start) * 1e-9
+        raise
 
 
 def _sum(values):

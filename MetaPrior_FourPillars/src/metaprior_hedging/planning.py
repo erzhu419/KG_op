@@ -7,20 +7,15 @@ import numpy as np
 from scipy.stats import nct, t
 from scipy.optimize import brentq
 
-from . import data_custodian as data
-from .adapter import sampled_paths
-from .menu_and_features import build_menu
-from .simulator import simulate_batch
-from .whitebox_controls import empirical_cvar
+from metaprior_sivar.baselines import IncumbentNeighborDuel
+from metaprior_sivar.protocol import DIRECT
+from .adapter import TrackEvaluator
 
 
 BUDGETS = (128, 256)
 ARCHIVE = 24 * 256
 TRUTH_ROWS = 4096
 DEV_ORIGINS = 28
-# Paid direct variants at every horizon. Persistent is specific to H0.
-DIRECT = ("saa", "proxy", "neighbor", "gp", "cold", "zero_screen",
-          "mean_scale-25", "mean_scale-50", "es-25", "es-50")
 HORIZONS = (1, 4, 16, 64, 256, np.inf)
 H0 = 4
 # Fixed-call primary and rivals over the horizon curve, plus one common nominal.
@@ -31,22 +26,27 @@ def source_canary(panel, origin, baskets, reference):
     """Section 6.2. Each trial includes window, menu, sampling, scoring and choice."""
     if origin.split != "source":
         raise PermissionError("Clock calibration is source-only")
+    # Same registered batched direct comparator and setup boundary on both tracks.
+    evaluator = TrackEvaluator(panel)
+    if evaluator.reference.digest != reference.digest or evaluator.baskets != baskets:
+        raise ValueError("canary dictionary or baskets differ from G0")
     times = {}
     for budget in BUDGETS:
         wall, cpu = [], []
         for trial in range(220):
             start, tick = perf_counter(), process_time()
-            past = data.history(panel, origin)
-            menu = build_menu(past, reference)
-            ids = np.argsort(menu.proxy_scores, kind="stable")[:budget // 16]
-            paths = sampled_paths(past, origin.origin_id, f"g0-clock-{budget}-{trial}", range(16))
-            out = simulate_batch(menu.policies[ids], paths, baskets, initial_rf=past[-1, -1])
-            winner = int(ids[np.argmin(empirical_cvar(out["loss_bp"]))])
+            context = evaluator.context(origin)
+            result = IncumbentNeighborDuel().run(context, evaluator, budget, replay_id=trial,
+                                                 study_id="p4v2-g0-canary", track="hedging")
+            if result.fallback or result.calls_charged != budget:
+                raise RuntimeError("incomplete G0 direct canary")
             if trial >= 20:
                 cpu.append(process_time() - tick)
                 wall.append(perf_counter() - start)
         times[str(budget)] = dict(
-            final_trial_winner=winner, warmups=20, trials=len(wall), cap_seconds=float(np.quantile(wall, .95)),
+            method="IncumbentNeighborDuel", includes_setup=True, includes_ru=True,
+            final_trial_winner=result.policy_idx, warmups=20, trials=len(wall),
+            cap_seconds=float(np.quantile(wall, .95)),
             mean_cpu_seconds=float(np.mean(cpu)), calls_charged=220 * budget,
         )
     return times

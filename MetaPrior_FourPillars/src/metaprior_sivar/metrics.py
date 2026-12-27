@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
+from math import fsum, isclose
 from typing import NamedTuple
 import numpy as np
 from scipy.stats import t
@@ -35,33 +37,85 @@ def sample(batch: EvalBatchResult, i, rows=None):
 
 def _law(values, weights, tau):
     y = np.asarray(values, dtype=float)
-    w = np.ones_like(y) if weights is None else np.asarray(weights, dtype=float)
-    if (not 0 < tau <= 1 or y.ndim != 1 or y.shape != w.shape
-            or not np.isfinite(y).all() or not np.isfinite(w).all()
-            or np.any(w < 0) or w.sum() <= 0):
+    if not 0 < tau <= 1 or y.ndim != 1 or not len(y) or not np.isfinite(y).all():
         raise ValueError("invalid RU law")
-    return y, w
+    if weights is None:
+        return y, None
+    w = np.asarray(weights, dtype=float)
+    if (y.shape != w.shape or not np.isfinite(w).all() or
+            np.any(w < 0) or not w.max() > 0):
+        raise ValueError("invalid RU law")
+    # A common factor cancels exactly. Work in integer units in this case.
+    return y, None if np.all(w == w[0]) else w
+
+
+def _exact_mass(weights):
+    """Recover 1/N patient masses before comparing a near-boundary prefix."""
+    values, counts = np.unique(weights, return_counts=True)
+    total = Fraction()
+    for value, count in zip(values.tolist(), counts.tolist()):
+        if value == 0:
+            continue
+        n = round(1/value) if 1e-16 <= value <= 1 else 0
+        total += (Fraction(count, n) if n and 1/n == value else count*Fraction(str(value)))
+    return total
+
+
+def _weighted_threshold(y, w, tau):
+    """First descending atom whose inclusive mass strictly exceeds tau.
+
+    Bisect using pairwise sums over disjoint blocks and compensate the carried
+    prefix. If the comparison is ambiguous, resolve it with exact trace counts.
+    """
+    order = np.argsort(y)[::-1]
+    ordered = w[order]
+    if tau == 1:
+        return y[order[np.flatnonzero(ordered)[-1]]]
+    boundary = float(tau * np.sum(ordered, dtype=np.longdouble))
+    exact_boundary = None
+    lo, hi = 0, len(ordered)
+    prefix = []
+    while lo < hi:
+        mid = (lo + hi)//2
+        part = float(np.sum(ordered[lo:mid+1], dtype=np.longdouble))
+        mass = fsum((*prefix, part))
+        if isclose(mass, boundary, rel_tol=1e-14):
+            if exact_boundary is None:
+                exact_boundary = Fraction(str(tau)) * _exact_mass(ordered)
+            exceeded = _exact_mass(ordered[:mid+1]) > exact_boundary
+        else:
+            exceeded = mass > boundary
+        if exceeded:
+            hi = mid
+        else:
+            prefix.append(part)
+            lo = mid+1
+    return y[order[lo]]
+
+
+def _objective(y, z, w, tau):
+    excess = np.maximum(y - z, 0)
+    if w is None:
+        return float(z + excess.sum() / (tau * len(y)))
+    mass = np.sum(w, dtype=np.longdouble)
+    return float(z + np.sum(w * excess, dtype=np.longdouble) / (tau * mass))
 
 
 def ru_objective(values, z, weights=None, tau=.05):
     y, w = _law(values, weights, tau)
-    return float(z + np.sum(w * np.maximum(y - z, 0)) / (tau * w.sum()))
+    return _objective(y, z, w, tau)
 
 
 def ru_minimum(values, weights=None, tau=.05):
     """Return (minimum, lower minimizing threshold), including fractional atoms."""
     y, w = _law(values, weights, tau)
-    if weights is None:
-        k = max(0, len(y) - 1 - int(tau * len(y)))
+    if w is None:
+        tail = len(y)//20 if tau == .05 else int(Fraction(str(tau)) * len(y))
+        k = max(0, len(y) - 1 - tail)
         z = np.partition(y, k)[k]
     else:
-        order = np.argsort(y)[::-1]
-        # Search from the short tail. Skip exact ties at the mass boundary.
-        mass = np.cumsum(w[order], dtype=np.longdouble)
-        boundary = tau * w.sum(dtype=np.longdouble)
-        k = np.searchsorted(mass, boundary * (1 + 8 * np.finfo(float).eps), side="right")
-        z = y[order[min(k, len(y)-1)]]
-    return float(z + np.sum(w * np.maximum(y - z, 0)) / (tau * w.sum())), float(z)
+        z = _weighted_threshold(y, w, tau)
+    return _objective(y, z, w, tau), float(z)
 
 
 def cvar(values, weights=None, tau=.05):

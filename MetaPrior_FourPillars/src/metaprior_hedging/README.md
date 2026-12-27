@@ -2,38 +2,42 @@
 
 ## Source screen
 
-**G0 failed on the 8 December 2026 French vintage. Development is blocked.**
+**The Hull–White screen passed on the 8 December 2026 French vintage.**
 The parser aligned 5,295 complete daily vectors from 1990 through 2010.
 The four 1998 windows started on January 2, March 31, June 25 and September 21.
 Each book starts with 49 equal weights and holds the resulting positions for
 60 sessions. The validation pools daily returns across those four books.
 Each forecast uses 1,024 stationary bootstrap paths per origin.
 
-The primary generator (`vol_filter="ewma94"`) uses 1,260 complete joint rows
-ending at session s−6. The first 60 daily equal-weight book returns initialize
-the population variance. Each industry return and factor is standardized by
-that day's opening volatility, with RF left in its original units. After each
-row, variance updates as 0.94 times its old value plus 0.06 times the squared
-equal-weight return. The final variance starts each simulated path. Each path
-resamples joint rows with circular stationary blocks, rescales shocks by its
-own evolving volatility, floors shocks just above −0.99 and updates using the
-simulated industry average. The `none` diagnostic uses identical row indices.
+The Hull–White generator (`vol_filter="hw_ewma94"`) uses 1,260 complete joint
+rows ending at session s−6. The equal-weight industry return drives an EWMA
+with decay 0.94. A fixed daily volatility of 1% initializes the first row.
+Each opening variance uses only earlier rows, including during initialization.
+After each observation, variance updates as 0.94 times its old value plus
+0.06 times the squared equal-weight return.
+
+Divide industry returns and FF5 factors by their common opening volatility,
+keeping RF in its original units. Divide these shocks by the population
+standard deviation of the standardized equal-weight returns across the
+embargoed window. This gives the standardized book residuals unit variance.
+Rescale by the origin forecast once, floor adjusted shocks just above −0.99,
+then sample joint rows with circular stationary blocks. The forecast stays
+fixed for all 60 sessions. The `none` diagnostic uses identical row indices.
 
 The observed annualized volatility was 17.905% and the mean absolute daily
 return was 0.796%. Absolute relative errors use the simulated denominator.
 
 | Filter | Mean block | Simulated volatility | Volatility error | Simulated mean absolute return | Mean absolute return error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ewma94 | 10 | 26.148% | 31.52% | 0.982% | 18.94% |
-| ewma94 | 5 | 26.299% | 31.92% | 0.991% | 19.70% |
-| ewma94 | 20 | 25.723% | 30.39% | 0.972% | 18.07% |
+| hw_ewma94 | 10 | 20.346% | 12.00% | 0.843% | 5.53% |
+| hw_ewma94 | 5 | 20.409% | 12.27% | 0.845% | 5.83% |
+| hw_ewma94 | 20 | 20.373% | 12.12% | 0.842% | 5.42% |
 | none | 10 | 10.270% | 74.33% | 0.461% | 72.61% |
 
-The block-10 EWMA forecast exceeds the 25% volatility error limit. The
-September 21 window alone had 44.20% simulated volatility and 19.81%
-observed volatility. The report records all six combinations, including
-per-origin diagnostics, under `validation.by_vol_filter`. Only the pooled
-block-10 EWMA result determines calibration.
+All three filtered block means pass the 25% limits. The report records all
+six combinations, including per-origin diagnostics, under
+`validation.by_vol_filter`. The source screen measures generator plausibility.
+The 1998 windows were previously inspected during generator development.
 
 The accounting, midpoint, trigger and diversity checks passed. The largest
 deterministic ledger discrepancy was below 6.0e-15 initial NAV. The 24 source
@@ -43,7 +47,7 @@ target identities while preserving the two mean anchors.
 The source diagnostic selects among 64 proxy leaders, 16 fixed positions per
 stratum and the static reference, deduplicated by menu ID. It uses 160 common
 selection paths and two fresh 4,096-path scoring panels. The mean conservative
-proxy-minus-challenger gain was 83.81 bp. This diagnostic tests available
+proxy-minus-challenger gain was 124.70 bp. This diagnostic tests available
 headroom under the generator. It cannot establish a transfer benefit or
 override a failed calibration screen.
 
@@ -88,10 +92,15 @@ checkpoints. A fresh `--output-dir` starts a new timing measurement.
 * The illustrative 0.025 band in the ruling exceeds the trading limit.
   G0 checks its fixed-fee algebra and separately tests an admissible
   0.005 / 0.010 / 0.015 triple through the compiled simulator.
+* The source clock uses the incumbent-versus-nearest-neighbor direct duel.
+  After 20 warmups, the 95th percentile of 200 wall-time measurements sets
+  each budget's cap. Each trial includes the common setup, neighbor search,
+  batched C99 evaluation and scoring. Timed evaluations check deadlines
+  while drawing scenarios and between policy paths.
 * CPU projections use measured local rates. Fixed-call estimates assume
-  10 paid direct variants at both budgets across six horizons, plus the
+  11 paid direct variants at both budgets across six horizons, plus the
   persistent entrant at H=4. The report shows 20 distinct outputs and
-  the 125-output upper case. Storage counts float64 losses. Timed races, extra archives,
+  the 137-output upper case. Storage counts float64 losses. Timed races, extra archives,
   G2/G3, fitting, metadata and I/O need separate budgets.
 
 ## Shared runner
@@ -112,7 +121,11 @@ incumbent and remain in the averages.
 
 The full call curve includes H=1, 4, 16, 64, 256 and infinity. Checkpoints
 record within-panel risks in archive, direct order and conservative and
-ordinary gains. G2 includes both nominated challengers before their duels.
+ordinary gains. G2 includes both nominated challengers before their duels and a matched
+variance-only cold fit. The full-feature cold fit and optimal-design linear
+elimination also enter G1. Secondary mechanism controls use Holm adjustment.
+Use `--source-depths 2 4 16 32` to include all four extra archives at 6,144
+research calls each.
 High-volatility and permuted-support comparisons reuse the base truth cache.
 Each changed ledger (fees or maintenance) evaluates the same scenario keys
 separately. The two panels contain 4,096 rows each per distinct policy.

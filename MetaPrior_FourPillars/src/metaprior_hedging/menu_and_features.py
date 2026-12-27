@@ -30,6 +30,11 @@ class FeatureReference:
     scale: np.ndarray
     digest: str
 
+    @property
+    def feature_names(self):
+        names = _names(self.pairs)
+        return tuple(names[j] for j in self.keep)
+
 
 @dataclass(frozen=True)
 class Menu:
@@ -200,7 +205,7 @@ def build_menu(history, reference):
         raise ValueError("Frozen feature dictionary fails origin rank guard")
     weights = singular**2 / (singular @ singular)
     all_names = _names(reference.pairs)
-    names = tuple(all_names[j] for j in ids)
+    names = reference.feature_names
     anchors = tuple(names.index(key) for key in ANCHORS)
     metadata = {
         "menu_seed": MENU_SEED, "strata": dict.fromkeys(STRATA, STRATUM_SIZE),

@@ -73,6 +73,40 @@ class IncumbentNeighborDuel(Strategy):
         return ledger.race([idx], 0, ledger.budget//2)
 
 
+class OptDesignLinearRace(Strategy):
+    """Two D-optimal linear elimination rounds, then a protected fresh duel.
+
+    Fit empirical RU residuals against the public proxy on the full dictionary.
+    Each round spends at most B/4 using a fresh CRN panel. Only survivors
+    may receive second-round samples or challenge the incumbent.
+    """
+    def select(self, ledger):
+        c = ledger.context
+        x = standardized(c.features)
+        psi = np.column_stack((np.ones(c.menu_size), standardized(c.proxy_scores), x))
+        active = np.flatnonzero(np.arange(c.menu_size) != ledger.inc)
+        if not len(active) or ledger.budget < 64 or ledger.budget % 2:
+            raise ValueError("expected a challenger and an even budget of at least 64")
+        n = min(128, ledger.budget//16, max(1, len(active)//2))
+        rows = ledger.budget//(4*n)
+        evidence, sites = [], []
+        rounds = ledger.log["elimination"] = []
+        for r in range(2):
+            picks = greedy_design(psi[active], n, [], check_time=ledger.check_time)
+            ids = active[picks]
+            sample_risk = batch_risk(ledger.buy(ids, rows, f"design:{r}"))
+            sites.extend(ids)
+            evidence.extend(sample_risk - c.proxy_scores[ids])
+            score = c.proxy_scores + ridge_predict(psi[:, 1:], sites, np.asarray(evidence))
+            if not np.isfinite(score).all():
+                raise FloatingPointError("invalid elimination scores")
+            keep = max(n, int(np.ceil(np.sqrt(len(active))))) if r == 0 else 1
+            rounds.append(dict(eligible=len(active), retained=keep))
+            best = np.argsort(score[active], kind="stable")[:keep]
+            active = np.sort(active[best])
+        return ledger.race(active, 0, (ledger.budget-ledger.spent)//2)
+
+
 def diverse_pool(c, x):
     """Top 64 and maximin completion. Ties follow menu order."""
     local = np.argsort(c.proxy_scores, kind="stable")[:64].tolist()
@@ -133,7 +167,7 @@ class NominalSeededResidualRiskRace(Strategy):
                 raise ValueError("insufficient screening allocation")
             design = np.column_stack((np.ones(len(pool)), x[pool]))
             start = list(range(n//2))
-            sites = pool[greedy_design(design, n, start)]
+            sites = pool[greedy_design(design, n, start, check_time=ledger.check_time)]
             batch = ledger.buy(sites, rows, "calibration")
             score = crossfit_risk(c, x, sites, batch, self.model)
             ledger.log.update(pool_size=len(pool), model=self.model)
@@ -150,6 +184,11 @@ class NominalSeededResidualRiskRace(Strategy):
 
 class ColdFullFeatureScreenDuel(SIVARRace):
     full_features = True
+
+
+class ColdVarianceOnlyScreenDuel(SIVARRace):
+    """Keep the primary mean specification and offer every variance feature."""
+    full_variance = True
 
 
 class StaticOneShotSurrogate(SIVARRace):
@@ -226,7 +265,8 @@ class PersistentDirect(Strategy):
             self.target = np.zeros(x.shape[1])
         prior = c.proxy_scores + x @ np.linalg.solve(self.gram, self.target)
         n = min(128, ledger.budget//16)
-        ids = greedy_design(x, n, [ledger.inc] + ordered_others(prior, ledger.inc)[:n//2-1].tolist())
+        initial = [ledger.inc] + ordered_others(prior, ledger.inc)[:n//2-1].tolist()
+        ids = greedy_design(x, n, initial, check_time=ledger.check_time)
         batch = ledger.buy(ids, ledger.budget//(4*n), "calibration")
         response = batch_risk(batch) - c.proxy_scores[ids]
         self.gram += x[ids].T @ x[ids]

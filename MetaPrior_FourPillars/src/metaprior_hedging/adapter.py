@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import copy
 from dataclasses import dataclass
-from time import perf_counter, process_time
+from time import perf_counter, perf_counter_ns, process_time
 
 import numpy as np
 
@@ -55,11 +55,11 @@ def book_outcomes(paths):
     return daily.ravel(), dd.max(axis=1), 1 - level[:, -1]
 
 
-def build_context(panel, origin, reference=None, *, allow_confirmation=False):
+def build_context(panel, origin, reference=None):
     """Build features and choose the protected action before any rollout."""
     if origin.split == "confirmation":
         raise PermissionError("Confirmation is sealed")
-    data.guard_origin(origin.origin_id, allow_confirmation=allow_confirmation)
+    data.guard_origin(origin.origin_id)
     if origin.split not in ("source", "dev"):
         raise ValueError("Only source and development menus are defined")
     past = data.history(panel, origin)
@@ -78,6 +78,11 @@ def build_context(panel, origin, reference=None, *, allow_confirmation=False):
 def sampled_paths(past, origin_id, replay, scenario_keys, block_mean=10, *,
                   vol_filter=data.VOL_FILTER):
     """One shared row-index stream per scenario, independent of policy order."""
+    draws = _scenario_indices(origin_id, replay, scenario_keys, block_mean)
+    return data.resample(past, draws, vol_filter=vol_filter)
+
+
+def _scenario_indices(origin_id, replay, scenario_keys, block_mean, deadline_ns=None):
     data.guard_origin(origin_id)
 
     def indices(key):
@@ -92,10 +97,10 @@ def sampled_paths(past, origin_id, replay, scenario_keys, block_mean=10, *,
                 r, key = key
             else:
                 raise ValueError("Expected (replay, scenario) or (origin, replay, scenario)")
-        return data.bootstrap_indices(origin_id, r, key, block_mean=block_mean)
+        return r, key
 
-    draws = np.stack([indices(key) for key in scenario_keys])
-    return data.resample(past, draws, vol_filter=vol_filter)
+    pairs = [indices(key) for key in scenario_keys]
+    return data.bootstrap_panel(origin_id, pairs, block_mean, deadline_ns=deadline_ns)
 
 
 class TrackEvaluator:
@@ -104,9 +109,7 @@ class TrackEvaluator:
     track = "hedging"
 
     def __init__(self, panel, *, replay=0, block_mean=10, vol_filter=data.VOL_FILTER, maint_frac=0.20,
-                 cost_multiplier=1.0, allow_confirmation=False):
-        if allow_confirmation:
-            raise PermissionError("This build cannot unseal confirmation")
+                 cost_multiplier=1.0):
         self._panel = panel
         self.synthetic = panel.metadata.get("synthetic", False)
         self.baskets = data.frozen_baskets(panel)
@@ -117,10 +120,14 @@ class TrackEvaluator:
         self.maint_frac = maint_frac
         self.cost_multiplier = cost_multiplier
         self._origins = {}
+        self._filtered = {}
 
     def context(self, origin):
         start, tick = perf_counter(), process_time()
         context = build_context(self._panel, origin, self.reference)
+        # Only deterministic as-of inputs are common setup. Every path index,
+        # simulated trajectory and policy score is generated during evaluation.
+        self._prepare_window(context)
         context.policy_metadata.update(setup_seconds=perf_counter() - start,
                                        setup_cpu_seconds=process_time() - tick)
         return context
@@ -159,33 +166,55 @@ class TrackEvaluator:
         view.setflags(write=False)
         return view
 
-    def eval_batch(self, context, policy_indices, scenario_keys, *,
-                   mode="scalar_or_weighted") -> EvalBatchResult:
-        """Return path losses and per-policy averages over the charged scenarios."""
-        if mode != "scalar_or_weighted":
-            raise ValueError("Hedging exposes only the scalar loss law")
-        start = perf_counter()
+    def _prepare_window(self, context):
         past = self.window(context)
-        idx = np.asarray(list(policy_indices))
-        keys = list(scenario_keys)
-        if (idx.ndim != 1 or idx.dtype.kind not in "iu" or not len(idx)
-                or np.any(idx >= context.menu_size) or np.any(idx < 0) or not keys):
-            raise ValueError("Expected legal policy indices and a nonempty panel")
-        paths = sampled_paths(past, context.origin_id, self.replay, keys, self.block_mean,
-                              vol_filter=self.vol_filter)
-        stats = simulate_batch(
-            context.policy_metadata["policies"][idx], paths, self.baskets,
-            initial_rf=past[-1, -1], maint_frac=self.maint_frac,
-            cost_multiplier=self.cost_multiplier,
-        )
-        loss = stats["loss_bp"]
-        metrics = {
-            "max_drawdown_bp": stats["max_drawdown_bp"].mean(axis=1),
-            "turnover": stats["turnover"].mean(axis=1),
-            "mean_pnl_bp": -loss.mean(axis=1),
-            "margin_breach_rate": stats["margin_breach"].mean(axis=1),
-            "voluntary_stop_rate": stats["voluntary_stop"].mean(axis=1),
-            "mandate_shortfall": stats["mandate_shortfall"].mean(axis=1),
-        }
-        return EvalBatchResult(loss, None, metrics, len(idx) * len(keys),
-                               perf_counter() - start)
+        rows = data.filter_window(past, vol_filter=self.vol_filter)
+        rows.setflags(write=False)
+        self._filtered[context.split, context.origin_id, self.vol_filter] = rows
+        return rows
+
+    def eval_batch(self, context, policy_indices, scenario_keys, *,
+                   mode="scalar_or_weighted", deadline_ns=None) -> EvalBatchResult:
+        """Return path losses and per-policy averages over the charged scenarios."""
+        start = perf_counter()
+        completed = 0
+        try:
+            if mode != "scalar_or_weighted":
+                raise ValueError("Hedging exposes only the scalar loss law")
+            if context.split == "confirmation":
+                raise PermissionError("Confirmation is sealed")
+            data.guard_origin(context.origin_id)
+            if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+                raise TimeoutError("hedging batch deadline")
+            idx = np.asarray(list(policy_indices))
+            keys = list(scenario_keys)
+            if (idx.ndim != 1 or idx.dtype.kind not in "iu" or not len(idx)
+                    or np.any(idx >= context.menu_size) or np.any(idx < 0) or not keys):
+                raise ValueError("Expected legal policy indices and a nonempty panel")
+            past = self._filtered.get((context.split, context.origin_id, self.vol_filter))
+            if past is None:
+                past = self._prepare_window(context)
+            draws = _scenario_indices(context.origin_id, self.replay, keys,
+                                      self.block_mean, deadline_ns)
+            stats = simulate_batch(
+                context.policy_metadata["policies"][idx], past[draws], self.baskets,
+                initial_rf=past[-1, -1], maint_frac=self.maint_frac,
+                cost_multiplier=self.cost_multiplier, deadline_ns=deadline_ns,
+            )
+            completed = len(idx) * len(keys)
+            loss = stats["loss_bp"]
+            metrics = {
+                "max_drawdown_bp": stats["max_drawdown_bp"].mean(axis=1),
+                "turnover": stats["turnover"].mean(axis=1),
+                "mean_pnl_bp": -loss.mean(axis=1),
+                "margin_breach_rate": stats["margin_breach"].mean(axis=1),
+                "voluntary_stop_rate": stats["voluntary_stop"].mean(axis=1),
+                "mandate_shortfall": stats["mandate_shortfall"].mean(axis=1),
+            }
+            if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+                raise TimeoutError("hedging batch deadline")
+            return EvalBatchResult(loss, None, metrics, completed, perf_counter() - start)
+        except Exception as exc:
+            exc.completed_calls = completed + getattr(exc, "completed_calls", 0)
+            exc.wall_seconds = perf_counter() - start
+            raise

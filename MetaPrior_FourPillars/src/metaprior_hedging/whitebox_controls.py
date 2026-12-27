@@ -159,17 +159,23 @@ def score_historical(policies, history, baskets, *, stride=60, **sim_options):
         raise ValueError("Stride must be a positive session count")
     starts = np.arange(0, len(past) - 59, stride)
     losses = np.empty((len(policies), len(starts)))
-    for offset in range(0, len(starts), 64):
-        first = starts[offset:offset + 64]
-        paths = past[first[:, None] + np.arange(60)]
-        lag = np.zeros(len(first))
-        lag[first > 0] = past[first[first > 0] - 1, -1]
-        losses[:, offset:offset + len(first)] = simulate_batch(
-            policies, paths, baskets, initial_rf=lag, **sim_options,
-        )["loss_bp"]
-    scores = empirical_cvar(losses)
-    return {"loss_bp": losses, "cvar_bp": scores, "winner_idx": int(scores.argmin()),
-            "calls_charged": losses.size, "wall_seconds": perf_counter() - start}
+    completed = 0
+    try:
+        for offset in range(0, len(starts), 64):
+            first = starts[offset:offset + 64]
+            paths = past[first[:, None] + np.arange(60)]
+            lag = np.zeros(len(first))
+            lag[first > 0] = past[first[first > 0] - 1, -1]
+            result = simulate_batch(policies, paths, baskets, initial_rf=lag, **sim_options)
+            completed += len(first) * len(policies)
+            losses[:, offset:offset + len(first)] = result["loss_bp"]
+        scores = empirical_cvar(losses)
+        return {"loss_bp": losses, "cvar_bp": scores, "winner_idx": int(scores.argmin()),
+                "calls_charged": completed, "wall_seconds": perf_counter() - start}
+    except Exception as exc:
+        exc.completed_calls = completed + getattr(exc, "completed_calls", 0)
+        exc.wall_seconds = perf_counter() - start
+        raise
 
 
 def benchmark_enumeration(menu, history, baskets, *, stride=60, **sim_options):

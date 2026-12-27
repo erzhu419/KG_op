@@ -7,13 +7,100 @@ cannot establish structural determinism, so sample constants remain unresolved.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
 import math
 
 import numpy as np
 
 from scipy.stats import t
+from metaprior_sivar.protocol import DIRECT, ProtocolManifest, secondary_names
+from metaprior_sivar.streams import Stream
 from metaprior_sivar.metrics import holm, iut, joint_power, paired_bootstrap, student_limits
+
+from .data_custodian import origin_ids
+
+
+STRESSES = ("high_load", "fleet", "offload", "permuted")
+
+
+def protocol_manifest(high_origins, *, synthetic=False, depths=()):
+    """Fix the schedule from as-of loads, before buying the first archive."""
+    origins = origin_ids("dev")
+    high = tuple(high_origins)
+    if high != tuple(o for o in origins if o in high):
+        raise ValueError("unexpected EMS high-load dates")
+    if synthetic:  # Explicit mini-manifest. Include all stress cells if possible.
+        origins = (high or origins)[:1]
+        high = high[:1]
+    g1, curve = set(), set()
+    for budget in (128, 256):
+        for access in ("delayed", "H64"):
+            methods = ("nominal", *DIRECT) + (("persistent",) if access == "H64" else ())
+            g1.update(f"G1/{budget}/{access}/{m}" for m in methods)
+            g1.update(f"G1/{budget}/clock/{access}/{m}" for m in (*methods, "batched"))
+        if not synthetic:
+            curve.update(f"horizon/{budget}/H{h}/{m}" for h in (1, 4, 16, 256)
+                         for m in ("nominal", *DIRECT))
+    g2 = ("cold", "cold_var_only", "random", "mean", "signed", "multitask",
+          "one_shot", "duel96", "challenger")
+    return ProtocolManifest(
+        "ems", synthetic, origins, high, frozenset(g1), frozenset("G2/"+k for k in g2),
+        frozenset(f"G3/{b}/{s}{suffix}" for b in (128, 256) for s in STRESSES
+                  for suffix in ("", "/delay")),
+        frozenset(f"{b}/primary/clock" for b in (128, 256)), frozenset(curve),
+        tuple("secondary/"+k for k in (*secondary_names(depths), "all_patients")))
+
+
+def required_margins(manifest):
+    margins = {k: 18.75 if "/delayed/" in k else 15. for k in manifest.expected_g1_contrasts}
+    margins.update({k: 3.75 if k.split("/")[-1] in
+                    ("cold", "cold_var_only", "random", "mean", "signed") else 0.
+                    for k in manifest.expected_g2_contrasts})
+    margins.update(dict.fromkeys(manifest.expected_g3_contrasts, -30.))
+    return margins
+
+
+def expected_battery(manifest, replay):
+    battery = {}
+    for stress in STRESSES:
+        ids = manifest.high_origins if stress == "high_load" else manifest.expected_origins
+        battery[stress] = {"eligible": list(ids)}
+        for budget in (128, 256):
+            rng = Stream("p4v2", "ems", stress, replay, f"battery-{budget}").generator()
+            battery[stress][str(budget)] = str(rng.choice(ids)) if ids else None
+    return battery
+
+
+def validate_checkpoint(record, manifest):
+    if (manifest is None or manifest.track != "ems"
+            or manifest != protocol_manifest(manifest.high_origins, synthetic=manifest.synthetic,
+                                              depths=manifest.depths)
+            or record.get("synthetic") is not manifest.synthetic
+            or record.get("protocol_sha256") != manifest.sha256
+            or set(record.get("origins", {})) != set(manifest.expected_origins)
+            or record.get("margins") != required_margins(manifest)
+            or type(record.get("replay_id")) is not int):
+        raise ValueError("incomplete EMS protocol, origins or margins")
+    battery = expected_battery(manifest, record["replay_id"])
+    if record.get("battery") != battery:
+        raise ValueError("incomplete EMS stress battery")
+    common = (manifest.expected_g1_contrasts | manifest.expected_g2_contrasts |
+              manifest.horizons | set(manifest.secondary))
+    for origin, row in record["origins"].items():
+        stresses = {k for k in manifest.expected_g3_contrasts
+                    if origin in battery[k.split("/")[2]]["eligible"]}
+        if set(row.get("contrasts", {})) != common | stresses:
+            raise ValueError(f"incomplete EMS comparison cells at {origin}")
+        pairs = np.asarray(list(row["contrasts"].values()), dtype=float)
+        if (pairs.shape != (len(common | stresses), 2) or not np.isfinite(pairs).all()
+                or np.any(pairs[:, 0] > pairs[:, 1])):
+            raise ValueError("invalid EMS paired gains")
+        if (set(row.get("timeouts", {})) != manifest.expected_timeout_keys
+                or any(type(v) is not bool for v in row["timeouts"].values())):
+            raise ValueError("incomplete EMS timeout records")
+        hit = any(battery[k.split("/")[2]][k.split("/")[1]] == origin
+                  and row["contrasts"][k][0] < -120 for k in stresses if not k.endswith("/delay"))
+        if row.get("catastrophe") is not hit:
+            raise ValueError("inconsistent EMS catastrophic event")
 
 
 def _json(value):
@@ -75,7 +162,7 @@ def _frontier(summaries):
     return out
 
 
-def summarize(records, *, futility: bool):
+def summarize(records, *, futility: bool, manifest=None):
     """Reduce complete checkpoints from the single planned look or final dev run.
 
     A false stop at 16 only allows development to continue. A false stop at
@@ -83,19 +170,12 @@ def summarize(records, *, futility: bool):
     Neither decision evaluates confirmation or opens a data seal.
     """
     n = 16 if futility else 80
+    for record in records:
+        validate_checkpoint(record, manifest)
     records = sorted(records, key=lambda row: row["replay_id"])
     if [r["replay_id"] for r in records] != list(range(n)):
         raise ValueError(f"expected each of the {n} development replays exactly once")
-    origins = sorted(records[0]["origins"])
-    margins = records[0]["margins"]
-    for record in records:
-        if any(date.fromisoformat(o).year != 2023 for o in record["origins"]):
-            raise PermissionError("development inference accepts only 2023 checkpoints")
-        if sorted(record["origins"]) != origins or record["margins"] != margins:
-            raise ValueError("origins and required margins must agree across replays")
-    if not origins or not margins or not np.isfinite(list(margins.values())).all():
-        raise ValueError("development requires fixed origins and finite registered margins")
-
+    margins = required_margins(manifest)
     required = sorted(k for k in margins if not futility or k.startswith("G1/"))
     if not required:
         raise ValueError("missing required contrasts")

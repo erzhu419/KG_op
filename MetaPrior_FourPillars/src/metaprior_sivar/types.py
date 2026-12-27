@@ -61,7 +61,10 @@ class EvalBatchResult:
 
 @runtime_checkable
 class TrackEvaluator(Protocol):
+    """Deadline uses perf_counter_ns. Errors carry completed_calls and wall_seconds."""
+
     def eval_batch(self, context: OperationalContext, policy_indices: Sequence[int],
                    scenario_keys: Sequence[int], *,
-                   mode: str = "scalar_or_weighted") -> EvalBatchResult:
+                   mode: str = "scalar_or_weighted",
+                   deadline_ns: int | None = None) -> EvalBatchResult:
         ...

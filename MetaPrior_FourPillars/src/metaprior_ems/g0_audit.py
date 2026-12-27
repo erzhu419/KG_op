@@ -10,21 +10,22 @@ import platform
 from time import perf_counter
 
 import numpy as np
-from scipy.stats import nct, t
+from scipy.stats import nct, rankdata, t
 from scipy.optimize import brentq
 
-from metaprior_sivar.baselines import HORIZONS, direct_budget
+from metaprior_sivar.baselines import HORIZONS, IncumbentNeighborDuel, direct_budget
 from metaprior_sivar.metrics import batch_risk, panel_risk, paired_gains, sample
-from metaprior_sivar.sivar_race import SIVARRace
+from metaprior_sivar.protocol import freeze_permutation, hardware_metadata
+from metaprior_sivar.sivar_race import SIVARRace, ridge_predict
 from metaprior_sivar.streams import Stream
-from .data_custodian import SHIFT, origin_ids
+from .data_custodian import FIT_END, HOLDOUT, SHIFT, _fit_prefix, origin_ids
 from .menu_and_features import build_context, fit_reference
 from .simulator import EMSEvaluator, c_available
 
 TOLERANCES = {"arrivals": .15, "median": .15, "p90": .20, "p95": .25}
-# One nominal, uniform SAA, adaptive top-proxy, neighbor, GP, cold full fit,
+# Paid SAA, adaptive top-proxy, neighbor, GP, cold full fit, optimal design,
 # and five locked residual entrants (zero, two mean-scale and two ES).
-DIRECT_PAID = 10
+DIRECT_PAID = 11
 TRUTH_ROWS = 4096
 
 
@@ -70,8 +71,8 @@ def resource_estimate(calls_per_second, *, distinct=20, patients_per_trace=1, or
             or stress_cases < 0 or not 1 <= stress_distinct <= 3):
         raise ValueError("positive throughput, decision and patient counts required")
     if online_calls is None:
-        # Persistent H64, direct grid, primary and ten G2/secondary fits.
-        online_calls = 10*256 + sum(b + direct_budget(b, 64) +
+        # Persistent H64, direct grid, primary and fourteen G2/secondary fits.
+        online_calls = 14*256 + sum(b + direct_budget(b, 64) +
             DIRECT_PAID*sum(direct_budget(b, h) for h in HORIZONS) for b in (128, 256))
     result = {}
     for replays in (16, 80):
@@ -140,29 +141,108 @@ def _summarize_days(days, borough):
 
 
 def validate(data, reference, evaluator, *, mini=False):
-    """Quarterly held-forward check. Historical timings never enter the generator."""
-    actual, predicted = [], []
+    """Quarterly held-forward check sharing the menu and keys across sensitivities."""
+    engines = {
+        "primary": evaluator,
+        "fleet_minus_10": EMSEvaluator(fleet_factor=.9),
+        "fleet_plus_10": EMSEvaluator(fleet_factor=1.1),
+        "offload_15": EMSEvaluator(offload_mean=15),
+        "offload_40": EMSEvaluator(offload_mean=40),
+        "unlimited_servers": EMSEvaluator(unlimited_servers=True),
+    }
+    actual, predicted = [], {name: [] for name in engines}
     validation = data.validation_days
-    if not validation:
-        raise ValueError("missing Q4 validation")
+    dates = [(HOLDOUT + timedelta(days=i)).isoformat() for i in range(92)]
+    if [day.date for day in validation] != dates:
+        raise ValueError("expected all 92 Q4 validation dates in order")
+    if data.audit.get("fit_end") != FIT_END.isoformat():
+        raise PermissionError("EMS fitted inputs do not satisfy the 28-day release lag")
     for day in validation:
         actual.append((day, day.response[day.scored_high]))
-        c = build_context(data, day.date, reference=reference, allow_confirmation=False)
+        c = build_context(data, day.date, reference=reference)
         library = c.policy_metadata["library"]
-        if any(d.date >= "2021-10-01" for d in library.days):
+        if any(d.date >= HOLDOUT.isoformat() for d in library.days):
             raise PermissionError("validation leak")
         keys = Stream("p4v2-g0", "ems", day.date, 0, "unweighted").keys(4 if mini else 32)
-        result = evaluator.eval_batch(c, [c.incumbent_idx], keys, mode="uniform")
-        for day_idx, (y, _) in zip(result.aux_metrics["day_index"], result.weighted_ru_data[0]):
-            predicted.append((library.days[day_idx], y))
-    truth, forecast = (_summarize_days(days, data.borough) for days in (actual, predicted))
-    errors = {k: abs(forecast[k]-truth[k])/truth[k] for k in TOLERANCES}
-    return dict(observed=truth, forecast=forecast, relative_errors=errors,
-                tolerances=TOLERANCES, passed=all(errors[k] <= v for k, v in TOLERANCES.items()),
-                dates=[d.date for d in validation], calls=len(predicted))
+        for name, engine in engines.items():
+            result = engine.eval_batch(c, [c.incumbent_idx], keys, mode="uniform")
+            for index, (y, _) in zip(result.aux_metrics["day_index"], result.weighted_ru_data[0]):
+                predicted[name].append((library.days[index], y))
+    truth = _summarize_days(actual, data.borough)
+    def score(days):
+        forecast = _summarize_days(days, data.borough)
+        errors = {k: abs(forecast[k]-truth[k])/truth[k] for k in TOLERANCES}
+        return dict(forecast=forecast, relative_errors=errors,
+                    passed=all(errors[k] <= v for k, v in TOLERANCES.items()), calls=len(days))
+
+    results = {name: score(days) for name, days in predicted.items()}
+    primary = results.pop("primary")
+    return dict(observed=truth, tolerances=TOLERANCES, dates=dates, **primary,
+                sensitivities=results, total_calls=sum(map(len, predicted.values())))
 
 
-def _headroom(c, evaluator, mini):
+def _rewire(links):
+    """Seeded double-edge swaps on the feature graph only. Keep physical routing fixed."""
+    edges = list(links)
+    gen = Stream("p4v2-g0", "ems", "geometry", 0, "rewire").generator()
+    for _ in range(10 * len(edges)):
+        i, j = gen.choice(len(edges), 2, replace=False)
+        a, b = edges[i]
+        x, y = edges[j]
+        if len({a, b, x, y}) < 4:
+            continue
+        if gen.integers(2):
+            x, y = y, x
+        left, right = tuple(sorted((a, x))), tuple(sorted((b, y)))
+        if left not in edges and right not in edges:
+            edges[i], edges[j] = left, right
+    if set(edges) == set(links):
+        raise ValueError("corridor rewiring produced the original graph")
+    return tuple(sorted(edges))
+
+
+def _rank_quality(truth, fitted):
+    """Held-out rank correlation and top-quartile precision, lower is better."""
+    n = max(1, len(truth)//4)
+    top = [set(np.argsort(x, kind="stable")[:n]) for x in (truth, fitted)]
+    rho = (float(np.corrcoef(rankdata(truth), rankdata(fitted))[0, 1])
+           if np.ptp(truth) and np.ptp(fitted) else None)
+    return dict(spearman=rho, precision_at_quartile=len(top[0] & top[1])/n)
+
+
+def _graph_controls(c, rewired, evaluator, ids, test, keys, gen):
+    """Fit on disjoint sites and paths. The first half of test sites are proxy neighbors."""
+    if not all(np.array_equal(c.policy_metadata[k], rewired.policy_metadata[k])
+               for k in ("stock", "reserve", "trigger")):
+        raise ValueError("rewiring must change only the feature graph")
+    train = gen.choice(np.setdiff1d(np.arange(c.menu_size), ids), len(ids), replace=False)
+    train_keys = Stream("p4v2-g0", "ems", c.origin_id, 0, "ranking-fit").keys(len(keys))
+    main = [j for j, name in enumerate(c.feature_names) if not name.startswith("corridor_")]
+    width = min(c.features.shape[1], rewired.features.shape[1])
+    designs = dict(physical=c.features[:, :width], main_effects=c.features[:, main],
+                   rewired=rewired.features[:, :width])
+    results, calls = {}, 0
+    for name, engine in (("mutual_aid", evaluator), ("no_mutual_aid", EMSEvaluator(mutual_aid=False))):
+        train_batch = engine.eval_batch(c, train, train_keys)
+        calls += train_batch.calls_charged
+        if name == "no_mutual_aid":
+            test = engine.eval_batch(c, ids, keys)
+            calls += test.calls_charged
+        def targets(batch):
+            return np.column_stack((batch.scalar_losses.var(1, ddof=1), batch_risk(batch)))
+        y, truth = targets(train_batch), targets(test)
+        results[name] = {}
+        for label, x in designs.items():
+            fit = ridge_predict(x, train, y)[ids]
+            results[name][label] = {
+                scope: {metric: _rank_quality(truth[:n, j], fit[:n, j])
+                        for j, metric in enumerate(("variance", "cvar"))}
+                for scope, n in (("all", len(ids)), ("proxy_neighborhood", len(ids)//2))}
+    return dict(results=results, additional_calls=calls, train_sites=len(train),
+                held_out_sites=len(ids), graph_columns=width)
+
+
+def _headroom(c, rewired, evaluator, mini):
     if c.split != "source":
         raise PermissionError("G0 headroom is source-only")
     by_proxy = np.argsort(c.proxy_scores, kind="stable")
@@ -171,12 +251,20 @@ def _headroom(c, evaluator, mini):
     ids = np.r_[by_proxy[:n], gen.choice(by_proxy[n:], n, replace=False)]
     keys = Stream("p4v2-g0", "ems", c.origin_id, 0, "selection").keys(8 if mini else 128)
     batch = evaluator.eval_batch(c, ids, keys)
-    candidate = int(ids[np.argmin(batch_risk(batch))])
-    risks, calls = truth_panels(c, evaluator, [candidate, c.incumbent_idx], 0,
+    scores = batch_risk(batch)
+    candidate = int(ids[np.argmin(scores)])
+    nearby = int(ids[np.argmin(scores[:n])])
+    controls = _graph_controls(c, rewired, evaluator, ids, batch, keys, gen)
+    risks, calls = truth_panels(c, evaluator, [candidate, nearby, c.incumbent_idx], 0,
                                 16 if mini else TRUTH_ROWS, study_id="p4v2-g0")
     gains = paired_gains(risks[candidate], risks[c.incumbent_idx],
                          identical=candidate == c.incumbent_idx)
+    restricted = paired_gains(risks[nearby], risks[c.incumbent_idx],
+                              identical=nearby == c.incumbent_idx)
     return dict(origin=c.origin_id, selected=candidate, incumbent=c.incumbent_idx,
+                proxy_neighborhood=dict(size=n, selected=nearby, g_minus=restricted.g_minus,
+                                        g_ord=restricted.g_ord),
+                ranking_controls=controls,
                 g_minus=gains.g_minus, g_ord=gains.g_ord, selection_calls=batch.calls_charged,
                 scoring_calls=calls, fingerprint_count=len(np.unique(
                     batch.aux_metrics["fingerprint"], axis=0)),
@@ -189,20 +277,24 @@ def _headroom(c, evaluator, mini):
 
 def _canary(data, c, ref, evaluator, mini):
     """Time complete direct batch trials including common menu construction."""
-    warm, trials = (1, 2) if mini else (20, 200)
+    warm, trials = (2, 12) if mini else (20, 200)
     caps = {}
     for b in (128, 256):
         durations = []
         for i in range(warm+trials):
             start = perf_counter()
             context = build_context(data, c.origin_id, reference=ref)
-            keys = Stream("p4v2-g0", "ems", c.origin_id, i, "canary").keys(b//8)
-            ids = np.argsort(context.proxy_scores, kind="stable")[:8]
-            evaluator.eval_batch(context, ids, keys)
+            # The named direct rule buys two policies on B/2 common shifts,
+            # including both weighted RU scores and the final tie decision.
+            result = IncumbentNeighborDuel().run(context, evaluator, b, replay_id=i,
+                                                 study_id="p4v2-g0-canary")
+            if result.fallback or result.calls_charged != b:
+                raise RuntimeError("incomplete G0 direct canary")
             if i >= warm:
                 durations.append(perf_counter()-start)
         caps[str(b)] = float(np.quantile(durations, .95))
     return dict(warmups=warm, trials=trials, p95_seconds=caps,
+                method="IncumbentNeighborDuel", includes_setup=True, includes_ru=True,
                 calls=(warm+trials)*(128+256))
 
 
@@ -219,7 +311,16 @@ def run_g0(data, *, mini=None):
     cutoff = (date.fromisoformat(c.origin_id)-timedelta(days=28)).isoformat()
     truncated = replace(data, days={k:d for k,d in data.days.items() if k <= cutoff})
     prefix = build_context(truncated, c.origin_id, reference=ref)
-    prefix_ok = (np.array_equal(c.features, prefix.features)
+    # Refit on the first validation prefix independently of the later source
+    # library test. In particular this reconstructs the feature reference.
+    early = _fit_prefix(data)
+    full_oct = build_context(data, HOLDOUT.isoformat(), reference=ref)
+    early_oct = build_context(early, HOLDOUT.isoformat(), reference=fit_reference(early))
+    prefix_ok = (early.audit["source_vintage"]["model_sha256"]
+                 == data.audit["source_vintage"]["model_sha256"]
+                 and np.array_equal(full_oct.features, early_oct.features)
+                 and np.array_equal(full_oct.proxy_scores, early_oct.proxy_scores)
+                 and np.array_equal(c.features, prefix.features)
                  and np.array_equal(c.proxy_scores, prefix.proxy_scores)
                  and all(np.array_equal(c.policy_metadata[k], prefix.policy_metadata[k])
                          for k in ("stock", "reserve", "trigger")))
@@ -235,7 +336,10 @@ def run_g0(data, *, mini=None):
     ledgers = [SIVARRace(range(4)).run(c, ev, b, study_id="p4v2-g0") for b in (64,128,256)]
     balanced = all(r.fallback is None and r.calls_charged == b
                    for r,b in zip(ledgers, (64,128,256)))
-    headroom = [_headroom(build_context(data, o, reference=ref), ev, mini)
+    alternate = replace(data, corridors=_rewire(data.corridors))
+    graph_ref = fit_reference(alternate)
+    headroom = [_headroom(build_context(data, o, reference=ref),
+                          build_context(alternate, o, reference=graph_ref), ev, mini)
                 for o in source[::12 if mini else 6]]
     diversity = (all(item["fingerprint_count"] > 1 for item in headroom)
                  and any(item["relocation_count"] > 0 for item in headroom))
@@ -247,9 +351,10 @@ def run_g0(data, *, mini=None):
     # Clock calls are uncapped. Substitute throughput for unknown archive CPU.
     clock = sum((2*DIRECT_PAID + 6)*cap + (DIRECT_PAID+3)*6144/cps/64
                 for cap in canary["p95_seconds"].values())
-    g0_calls = (validation["calls"] + before.calls_charged + after.calls_charged
+    g0_calls = (validation["total_calls"] + before.calls_charged + after.calls_charged
                 + sum(r.calls_charged for r in ledgers) + canary["calls"]
-                + sum(x["selection_calls"]+x["scoring_calls"] for x in headroom))
+                + sum(x["selection_calls"] + x["scoring_calls"]
+                      + x["ranking_controls"]["additional_calls"] for x in headroom))
     info = dict(code_hash=code_hash(), data=data.audit, synthetic=data.synthetic,
                 source_vintage=data.audit.get("source_vintage"),
                 calibration=validation, online_calls=[r.calls_charged for r in ledgers],
@@ -260,6 +365,8 @@ def run_g0(data, *, mini=None):
                 backend=before.aux_metrics["backend"], calls_per_second=cps, canary=canary,
                 cpu=platform.processor() or platform.machine(), numpy=np.__version__,
                 features=c.feature_names, diagnostics=c.policy_metadata["diagnostics"],
+                support_permutation=freeze_permutation("ems", c.feature_names),
+                hardware=hardware_metadata(), rewired_links=alternate.corridors,
                 load_q75=data.high_load_threshold, source_origins=source, fleet=data.fleet,
                 resource_assumptions=dict(patients_per_trace=n, unit="float64",
                     roster="all fixed-call arms plus four stress strata and separate timed allowance",

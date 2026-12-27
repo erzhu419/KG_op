@@ -1,5 +1,6 @@
 """Offline checks on generated CAD rows and marked shifts only."""
 from dataclasses import replace
+from datetime import date, timedelta
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,11 +8,12 @@ import numpy as np
 import pytest
 
 from metaprior_ems import data_custodian as data
-from metaprior_ems import g0_audit
+from metaprior_ems import g0_audit, simulator
 from metaprior_ems.geography import road_matrix
 from metaprior_ems.menu_and_features import build_context
 from metaprior_ems.simulator import EMSEvaluator, _local_hours, c_available
 from metaprior_sivar.metrics import weighted_ru_cvar
+from metaprior_sivar.sivar_race import SIVARRace
 
 
 @pytest.fixture(scope="module")
@@ -25,16 +27,22 @@ def test_seal_before_io_or_generation(mini, tmp_path, monkeypatch):
         pytest.fail("unexpected network request")
 
     monkeypatch.setattr(data.urllib.request, "urlopen", no_network)
-    with pytest.raises(PermissionError):
-        data.origin_ids("confirmation")
-    with pytest.raises(PermissionError):
-        data.stage_year(tmp_path, 2024)
-    with pytest.raises(PermissionError):
-        data.load_staged(tmp_path, through_year=2024)
+    model, ctx = mini
+    sealed = replace(ctx, origin_id="2024-01-01")
+    for entry, args in (
+        (data.guard_year, (2024,)), (data.guard_year, (2025,)),
+        (data.origin_ids, ("confirmation",)),
+        (data.stage_year, (tmp_path, 2024)), (data.stage_month, (tmp_path, 2024, 1)),
+        (data.load_staged, (tmp_path, 2024)), (model.library, (sealed.origin_id,)),
+        (build_context, (model, sealed.origin_id)),
+        (EMSEvaluator().eval_batch, (sealed, [0], [1])),
+        (EMSEvaluator().eval_batch, (replace(ctx, split="confirmation"), [0], [1])),
+    ):
+        with pytest.raises(PermissionError):
+            entry(*args)
+        with pytest.raises(TypeError, match="allow_confirmation"):
+            entry(*args, allow_confirmation=True)
     assert not list(tmp_path.iterdir())
-    _, ctx = mini
-    with pytest.raises(PermissionError):
-        EMSEvaluator().eval_batch(replace(ctx, split="confirmation"), [0], [1])
 
 
 def test_offline_staging_resume_and_hash(tmp_path, monkeypatch):
@@ -69,7 +77,20 @@ def test_calendar_prefix_and_size_bias(mini):
     model, ctx = mini
     assert len(data.origin_ids("source")) == 24
     assert len(data.origin_ids("dev")) == 48
-    assert len(model.source_days) == 273 and len(model.validation_days) == 92
+    assert len(model.source_days) == 246 and len(model.validation_days) == 92
+    assert model.audit["fit_end"] == model.source_days[-1].date == "2021-09-03"
+    for day in model.validation_days:
+        lag = (date.fromisoformat(day.date) - timedelta(days=28)).isoformat()
+        assert model.audit["fit_end"] <= lag
+        assert max(trace.date for trace in model.library(day.date).days) <= lag
+    # Rebuild demand, receiving capacity, fleet, links and the feature fit.
+    prefix = data._fit_prefix(model)
+    assert max(prefix.days) == "2021-09-03"
+    assert prefix.audit["source_vintage"] == model.audit["source_vintage"]
+    full = build_context(model, "2021-10-01")
+    rebuilt = build_context(prefix, "2021-10-01")
+    np.testing.assert_array_equal(full.proxy_scores, rebuilt.proxy_scores)
+    np.testing.assert_array_equal(full.features, rebuilt.features)
     assert max(day.date for day in model.library("2021-12-23").days) < "2021-10-01"
     lib = ctx.policy_metadata["library"]
     assert lib.fallback == "weekday"  # New Year's Day has too few holiday peers
@@ -85,12 +106,41 @@ def test_calendar_prefix_and_size_bias(mini):
         EMSEvaluator().eval_batch(ctx, [0], [1], library=leaked)
 
 
+def test_staged_geometry_and_service_fit_end():
+    import pandas as pd
+
+    # A busier ZIP after September 3 would move the selected representative
+    # and change all priority-dependent service parameters if it were read.
+    rows = pd.DataFrame([
+        dict(time=pd.Timestamp("2021-09-03 12:00"), zipcode=str(i), borough="A",
+             severity=1+i%2*4, travel=210.+i, scene=360.+i, transport=420.+i,
+             transported=float(i%3 == 0))
+        for i in range(25)])
+    late = rows.iloc[[0]].assign(time=pd.Timestamp("2021-09-04 00:00"),
+                                 travel=9000., scene=4000., transport=3000., transported=0.)
+    roads = dict(vintage="2021-09-03",
+                 zips={str(i): dict(borough="A", node=i, neighbors=[str((i+1)%25)])
+                       for i in range(25)},
+                 arcs=[(i, (i+1)%25, 10., "W") for i in range(25)])
+    reference = data._fit_inputs(rows, roads)
+    full = data._fit_inputs(pd.concat([rows, late], ignore_index=True), roads)
+    assert full[:2] == reference[:2]
+    for a, b in zip(full[2:], reference[2:]):
+        if isinstance(a, tuple):
+            for x, y in zip(a, b):
+                np.testing.assert_array_equal(x, y)
+        else:
+            np.testing.assert_array_equal(a, b)
+
+
 def test_borough_contiguity_and_directed_routes():
     # Physical adjacency is a chain. A one-way ring supplies the road times.
     zips = {str(i): {"borough": str(i // 6), "node": i,
                      "neighbors": [str(i+1)] if i < 29 else []} for i in range(30)}
     roads = dict(vintage="2021-01-01", zips=zips,
                  arcs=[(i, (i+1) % 30, 10., "W") for i in range(30)])
+    with pytest.raises(ValueError, match="2021-09-03"):
+        road_matrix(dict(roads, vintage="2021-09-04"), {})
     labels, borough, times = road_matrix(roads, {k: 1. for k in zips})
     assert len(borough) == len(set(labels.values())) == 24
     assert times.shape == (24, 24) and not np.array_equal(times, times.T)
@@ -163,6 +213,120 @@ def _one_day(ctx, severity):
                         float(day.high_count))
 
 
+@pytest.mark.parametrize("backend", ("python", "c"))
+def test_rebase_preserves_active_leg(backend):
+    # The first call reaches zone 1 at 28,798. After one second of care,
+    # the only car returns towards 0 and receives a pending home of 2.
+    req = np.array([[28698, 1, 1], [28801, 1, 1]], dtype=np.int32)
+    marks = np.array([[1., 1., 0., 0.], [1., 1., 0., 0.]])
+    roads = np.full((20, 24, 24), 100.)
+    for road in roads:
+        np.fill_diagonal(road, 1.)
+    actions = np.zeros((3, 49), np.int32)
+    actions[:2, 0], actions[2, 2], actions[:, -1] = 1, 1, 1
+    zeros = np.zeros(24, np.int32)
+    ev = EMSEvaluator(backend=backend)
+    times, stats = ev._day(req, marks, roads, zeros, zeros, actions, 0.)
+    assert times[:, 1].tolist() == [3., 3.]
+    assert stats[:, simulator._STATS.index("diversions")].tolist() == [1., 1.]
+    # Without diversion, relocation starts when the 1 -> 0 leg actually lands.
+    _, stats = ev._day(req[:1], marks[:1], roads, zeros, zeros, actions, 0.)
+    assert stats[:, simulator._STATS.index("travel_seconds")].tolist() == [200., 300.]
+    assert stats[:, simulator._STATS.index("drain_end")].tolist() == [28899., 28999.]
+
+
+@pytest.mark.parametrize("backend", ("python", "c"))
+def test_long_drain_suffix_conservation(mini, backend, monkeypatch):
+    _, ctx = mini
+    lib = _one_day(ctx, [3]*9)
+    lib = replace(lib, days=(replace(lib.days[0], arrival=np.full(9, 55899)),))
+    engine = EMSEvaluator(backend=backend)
+    day, batches = engine._day, []
+
+    def counted(*args, **kwargs):
+        times, stats = day(*args, **kwargs)
+        batches.append((len(args[5])-1, len(times)))
+        return times, stats
+
+    monkeypatch.setattr(engine, "_day", counted)
+    forward = engine.eval_batch(ctx, [1846, 175], [0], library=lib)
+    assert batches == [(2, 1), (1, 1)]
+    batches.clear()
+    backward = engine.eval_batch(ctx, [175, 1846], [0], library=lib)
+    assert batches == [(2, 0), (2, 2)]
+    np.testing.assert_array_equal(forward.scalar_losses, backward.scalar_losses[::-1])
+    for result in (forward, backward):
+        assert result.calls_charged == result.aux_metrics["completed_calls"] == 2
+        assert result.aux_metrics["retry_count"] == 1
+
+
+@pytest.mark.parametrize("change", [
+    dict(transport_prob=np.full(2, np.nan)), dict(transport_prob=np.array([.5, 1.1])),
+    dict(scene_seconds=(np.array([np.inf]), np.ones(1))),
+    dict(transport_seconds=(np.ones(2), np.array([]))),
+    dict(hour_factor=np.full(24, np.inf)), dict(area_factor=np.zeros(24)),
+    dict(travel_residuals=np.array([-1.])), dict(recovery_seconds=np.nan),
+    dict(servers=np.full(24, 2**32+1, dtype=np.int64)),
+])
+def test_invalid_model_rejected_before_native_dispatch(mini, change, monkeypatch):
+    model, ctx = mini
+    ev = EMSEvaluator(backend="c")
+    monkeypatch.setattr(ev, "_day", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    bad = replace(ctx, policy_metadata=dict(ctx.policy_metadata, model=replace(model, **change)))
+    with pytest.raises(ValueError, match="invalid EMS") as error:
+        ev.eval_batch(bad, [0], [0])
+    assert error.value.completed_calls == 0
+
+
+def test_verify_all_selected_shifts_before_dispatch(mini, monkeypatch):
+    _, ctx = mini
+    ev = EMSEvaluator()
+    valid = _one_day(ctx, [2]).days[0]
+    invalid = replace(valid, zone=np.array([2**32 + 1]))
+    lib = data.Library((valid, invalid), np.array([.5, .5]), "none", np.ones(24), 1.)
+    monkeypatch.setattr(ev, "_day", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    with pytest.raises(ValueError, match="invalid marked shift") as error:
+        ev.eval_batch(ctx, [0, 1, 2, 3], range(16), library=lib)
+    assert error.value.completed_calls == 0 and error.value.wall_seconds > 0
+    with pytest.raises(ValueError, match="library"):
+        ev.eval_batch(ctx, [0], [0], library=replace(lib, probabilities=np.array([2., -1.])))
+
+
+@pytest.mark.parametrize("backend", ("python", "c"))
+def test_partial_batch_deadline_and_failed_ledger(mini, monkeypatch, backend):
+    _, ctx = mini
+    ev = EMSEvaluator(backend=backend)
+    day = ev._day
+    clock = [0]
+    def stop_after_one(*args, **kwargs):
+        if clock[0]:
+            raise ValueError("interrupted second path")
+        result = day(*args, **kwargs)
+        clock[0] = 2**63-1
+        return result
+
+    monkeypatch.setattr(ev, "_day", stop_after_one)
+    result = SIVARRace(range(4)).run(ctx, ev, 64)
+    assert result.fallback.startswith("ValueError")
+    assert result.calls_charged == 4 and result.unused_calls == 60
+    stage, = result.log["stages"]
+    assert stage["status"] == "failed" and stage["calls"] == 4 and stage["eval_seconds"] > 0
+    clock[0] = 0
+    monkeypatch.setattr(simulator, "perf_counter_ns", lambda: clock[0])
+    with pytest.raises(TimeoutError) as error:
+        ev.eval_batch(ctx, [0, 1], range(8), deadline_ns=2**63-1)
+    assert error.value.completed_calls == 2 and error.value.wall_seconds > 0
+
+
+def test_native_deadline_expires_inside_shift(mini, monkeypatch):
+    _, ctx = mini
+    # Bypass only the host check so the native monotonic clock sees expiry.
+    monkeypatch.setattr(simulator, "perf_counter_ns", lambda: 0)
+    with pytest.raises(TimeoutError) as error:
+        EMSEvaluator(backend="c").eval_batch(ctx, [0, 1], [2, 3], deadline_ns=1)
+    assert error.value.completed_calls == 0 and error.value.wall_seconds > 0
+
+
 def test_reserve_override_and_fcfs_drain(mini):
     model, ctx = mini
     md = ctx.policy_metadata
@@ -217,13 +381,42 @@ def test_g0_paired_truth_cache_and_resource_accounting(mini):
 
 def test_stress_costs_and_complete_schedule():
     # Nominal buys no paths. Aside from the clock cells the full grid costs
-    # 191,776 online calls per origin when every stress stratum applies.
+    # 211,472 online calls per origin when every stress stratum applies.
     costs = g0_audit.resource_estimate(1000., stress_cases=4*48, stress_distinct=3,
                                         clock_seconds_per_origin=1.)["16"]
-    assert costs["online_calls"] == 16*48*191776
+    assert costs["online_calls"] == 16*48*211472
     assert costs["truth_calls"] == 16*48*(20+4*3)*2*4096
     assert costs["ordinary_calls"] == 16*48*4*3*4096
     assert costs["additional_clock_hours"] == pytest.approx(16*48/3600)
+
+
+def test_source_graph_controls_and_validation_sensitivities(mini):
+    model, ctx = mini
+    links = g0_audit._rewire(model.corridors)
+    assert links == g0_audit._rewire(model.corridors)
+    assert len(set(links)) == 32 and set(links) != set(model.corridors)
+    np.testing.assert_array_equal(np.bincount(np.ravel(links)), np.bincount(np.ravel(model.corridors)))
+    audit = g0_audit.run_g0(model)
+    assert audit["prefix_invariant"] and audit["calls_conserved"]
+    assert audit["rewired_links"] == links
+    assert audit["support_permutation"] == g0_audit.freeze_permutation("ems", ctx.feature_names)
+    assert audit["hardware"]["cpu"] and audit["hardware"]["compiler"]
+    assert audit["canary"]["method"] == "IncumbentNeighborDuel"
+    assert audit["canary"]["includes_setup"] and audit["canary"]["includes_ru"]
+    diagnostic = audit["source_headroom"][0]
+    assert diagnostic["proxy_neighborhood"]["selected"] in np.argsort(ctx.proxy_scores, kind="stable")[:4]
+    rank = diagnostic["ranking_controls"]
+    assert rank["additional_calls"] == 3*8*8
+    assert set(rank["results"]) == {"mutual_aid", "no_mutual_aid"}
+    for families in rank["results"].values():
+        assert set(families) == {"physical", "main_effects", "rewired"}
+        for scopes in families.values():
+            assert set(scopes) == {"all", "proxy_neighborhood"}
+            assert set(scopes["proxy_neighborhood"]) == {"variance", "cvar"}
+    validation = audit["calibration"]
+    assert set(validation["sensitivities"]) == {"fleet_minus_10", "fleet_plus_10", "offload_15",
+                                                "offload_40", "unlimited_servers"}
+    assert validation["total_calls"] == 6*92*4
 
 
 def test_checkpoint_identity_resume_and_planned_look(mini, tmp_path, monkeypatch):
@@ -233,26 +426,31 @@ def test_checkpoint_identity_resume_and_planned_look(mini, tmp_path, monkeypatch
     with pytest.raises(PermissionError):
         phase0.run_stage(model, "confirmation", tmp_path)
     with pytest.raises(PermissionError):
+        phase0.run_stage(replace(model, synthetic=False), "smoke", tmp_path)
+    with pytest.raises(PermissionError):
         phase0.run_stage(model, "futility16", tmp_path)
     phase0._publish(tmp_path/"g0.json", dict(code_hash=phase0.code_hash(),
-                    source_vintage=model.audit["source_vintage"], synthetic=True, passed=False))
+                    source_vintage=model.audit["source_vintage"], synthetic=True, passed=False,
+                    load_q75=model.high_load_threshold))
     with pytest.raises(PermissionError):
         phase0.run_stage(model, "dev80", tmp_path)
     called = []
-    monkeypatch.setattr(phase0, "_contexts", lambda data: ((), (), 0.))
+    setups = []
+    def contexts(data, manifest):
+        setups.append(manifest)
+        return (), (), 0.
+    monkeypatch.setattr(phase0, "_contexts", contexts)
 
     def fake_replay(source, targets, audit, replay, **kwargs):
         called.append(replay)
-        g = 30.+replay%3
-        row = dict(contrasts={"G1/test": [g, g]}, timeouts={"clock":False}, catastrophe=False)
-        return dict(replay_id=replay, origins={"2023-01-02": row}, margins={"G1/test": 18.75})
+        return _ems_replay(kwargs["manifest"], replay)
 
     monkeypatch.setattr(phase0, "run_replay", fake_replay)
     for stage, n in (("futility16",16), ("dev80",80)):
         for i in (1,0):
             report = phase0.run_stage(model, stage, tmp_path, shard_index=i, num_shards=2)
         assert report["completed"] == n and not report["stop"]
-        assert sorted(called) == list(range(n))
+        assert sorted(called) == list(range(n)) and len(setups) == n
         assert phase0.run_stage(model, stage, tmp_path, num_shards=2)["assigned"] == 0
     with pytest.raises(ValueError, match="identity"):
         phase0.run_stage(model, "futility16", tmp_path, num_shards=1)
@@ -260,3 +458,47 @@ def test_checkpoint_identity_resume_and_planned_look(mini, tmp_path, monkeypatch
     first.write_text(first.read_text().replace("30.0", "31.0"))
     with pytest.raises(ValueError, match="checksum"):
         phase0.run_stage(model, "dev80", tmp_path, num_shards=2)
+
+
+def _ems_replay(manifest, replay):
+    from metaprior_ems.inference import expected_battery, required_margins
+    battery = expected_battery(manifest, replay)
+    g = 30. + replay % 3
+    result = dict(replay_id=replay, synthetic=manifest.synthetic,
+                  protocol_sha256=manifest.sha256, battery=battery,
+                  margins=required_margins(manifest), origins={})
+    for origin in manifest.expected_origins:
+        cells = set(result["margins"]).union(manifest.horizons, manifest.secondary)
+        if origin not in manifest.high_origins:
+            cells = {k for k in cells if "/high_load" not in k}
+        result["origins"][origin] = dict(
+            contrasts=dict.fromkeys(cells, [g, g]), catastrophe=False,
+            timeouts=dict.fromkeys(manifest.expected_timeout_keys, False))
+    return result
+
+
+def test_ems_manifest_rejects_incomplete_calendar_and_contrasts():
+    from metaprior_ems import inference
+    ids = data.origin_ids("dev")
+    manifest = inference.protocol_manifest(ids[:3])
+    assert len(manifest.expected_origins) == 48
+    record = _ems_replay(manifest, 0)
+    inference.validate_checkpoint(record, manifest)
+    row = record["origins"][ids[0]]
+    forged = replace(manifest, expected_origins=ids[:1], high_origins=ids[:1])
+    with pytest.raises(ValueError):
+        inference.validate_checkpoint(_ems_replay(forged, 0), forged)
+    partial = dict(record, origins={ids[0]: row})
+    with pytest.raises(ValueError):
+        inference.summarize([partial]*80, manifest=manifest, futility=False)
+    for key in ("G1/128/delayed/opt_design", "G2/cold_var_only", "G3/128/high_load"):
+        value = row["contrasts"].pop(key)
+        with pytest.raises(ValueError):
+            inference.validate_checkpoint(record, manifest)
+        row["contrasts"][key] = value
+    row["timeouts"].clear()
+    with pytest.raises(ValueError, match="timeout"):
+        inference.validate_checkpoint(record, manifest)
+    row["contrasts"] = {"G1/test": [30., 30.]}
+    with pytest.raises(ValueError):
+        inference.summarize([record]*80, manifest=manifest, futility=False)

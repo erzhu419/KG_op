@@ -1,16 +1,125 @@
 """Final development look on 80 paired, origin-averaged financial replays."""
 from __future__ import annotations
 
+from datetime import date
+from types import MappingProxyType
+
 import numpy as np
 from scipy.stats import t
 
 from metaprior_sivar.metrics import holm, joint_power, paired_bootstrap, student_limits
-from .planning import ARCHIVE, BUDGETS, HORIZONS
+from metaprior_sivar.phase0 import _summarize
+from metaprior_sivar.protocol import DIRECT, ProtocolManifest, SECONDARY, secondary_names
+from metaprior_sivar.streams import Stream
+from .planning import ARCHIVE, BUDGETS, HORIZONS, H0
 
 
-G2_MARGINS = dict(cold=1.25, mean=1.25, random=1.25, signed=1.25,
-                  multitask=0., one_shot=0., duel96=0., challenger=0.)
-SECONDARY = ("mean_score", "unnormalized", "log_variance")
+G2_MARGINS = MappingProxyType(dict(cold=1.25, cold_var_only=1.25, mean=1.25,
+                                   random=1.25, signed=1.25, multitask=0., one_shot=0.,
+                                   duel96=0., challenger=0.))
+
+
+def _required_cells():
+    gates, curve = set(), set()
+    for h in HORIZONS:
+        methods = ("nominal", *DIRECT) + (("persistent",) if h == H0 else ())
+        access = "delayed" if h == np.inf else f"advance_H{h}"
+        for budget in BUDGETS:
+            curve.update(f"H{h}/{budget}/{m}" for m in methods)
+            if h in (H0, 64, np.inf):
+                gates.update(f"{access}/{budget}/{m}" for m in methods)
+                gates.update(f"timed_{access}/{budget}/{m}" for m in (*methods, "batched"))
+    return frozenset(gates), frozenset(curve)
+
+
+G1, CURVE = _required_cells()
+G2 = frozenset(G2_MARGINS).union(SECONDARY)
+G3 = frozenset(f"{b}/{s}" for b in BUDGETS for s in ("high_vol", "double_cost", "maint_25", "permuted"))
+
+
+def protocol_manifest(origins, high_origins, *, synthetic=False, depths=()):
+    """Real dates come exclusively from custodian sessions 1, 61, 121 and 181."""
+    ids, high = tuple(origins), tuple(high_origins)
+    if synthetic:
+        # First eligible high-volatility date on the seeded weekday fixture.
+        if ids != ("2011-06-20",) or high != ids:
+            raise ValueError("invalid synthetic mini-manifest")
+    elif ([date.fromisoformat(o).year for o in ids] !=
+          [y for y in range(2011, 2018) for _ in range(4)]):
+        raise ValueError("expected 28 development origins")
+    if ids != tuple(sorted(set(ids))) or high != tuple(o for o in ids if o in high):
+        raise ValueError("invalid development calendar or stress subset")
+    return ProtocolManifest("hedging", synthetic, ids, high, G1, frozenset(G2_MARGINS),
+                            G3, frozenset(map(str, BUDGETS)), CURVE, secondary_names(depths))
+
+
+def _finite_pair(pair):
+    return (isinstance(pair, (list, tuple)) and len(pair) == 2
+            and all(type(v) in (float, int) and np.isfinite(v) for v in pair))
+
+
+def validate_checkpoint(result, manifest):
+    """Rebuild every portfolio mean from the scheduled cells before discarding ledgers."""
+    if (manifest is None or manifest.track != "hedging"
+            or manifest != protocol_manifest(manifest.expected_origins, manifest.high_origins,
+                                              synthetic=manifest.synthetic, depths=manifest.depths)
+            or result.get("synthetic") is not manifest.synthetic
+            or result.get("protocol_sha256") != manifest.sha256
+            or set(result.get("origins", {})) != set(manifest.expected_origins)
+            or type(result.get("replay_id")) is not int):
+        raise ValueError("Incomplete hedging protocol or origin schedule")
+    battery = {}
+    for key in manifest.expected_g3_contrasts:
+        budget, stress = key.split("/")
+        ids = manifest.high_origins if stress == "high_vol" else manifest.expected_origins
+        rng = Stream("p4v2", "hedging", stress, result["replay_id"], f"battery-{budget}").generator()
+        battery[key] = dict(eligible=list(ids), drawn_origin=str(rng.choice(ids)) if ids else None)
+    if result.get("battery") != battery:
+        raise ValueError("Incomplete hedging stress battery")
+    families = dict(g1=manifest.expected_g1_contrasts,
+                    g2=manifest.expected_g2_contrasts.union(manifest.secondary),
+                    horizon=manifest.horizons, horizon_risks=manifest.horizons)
+    for origin, row in result["origins"].items():
+        for family, keys in families.items():
+            if set(row.get(family, {})) != keys:
+                raise ValueError(f"Incomplete {family} at {origin}")
+            if any(not _finite_pair(pair) or (family != "horizon_risks" and pair[0] > pair[1])
+                   for pair in row[family].values()):
+                raise ValueError(f"Invalid {family} pair at {origin}")
+        if (set(row.get("timeouts", {})) != manifest.expected_timeout_keys
+                or any(type(flag) is not bool for flag in row["timeouts"].values())):
+            raise ValueError("Incomplete timeout records")
+        expected = {key for key, draw in battery.items() if origin in draw["eligible"]}
+        if set(row.get("g3", {})) != expected:
+            raise ValueError("Incomplete G3 contrasts")
+        for key, cell in row["g3"].items():
+            for field in ("harm_bp", "ordinary_harm_bp", "net_return_harm_bp"):
+                if type(cell.get(field)) not in (int, float) or not np.isfinite(cell[field]):
+                    raise ValueError("Invalid stress harm")
+            hit = battery[key]["drawn_origin"] == origin and cell["harm_bp"] > 50
+            if cell.get("catastrophe") is not hit:
+                raise ValueError("Invalid G3 event")
+        if any(type(row.get(k)) is not int or row[k] < 0 for k in ("truth_calls", "online_calls")):
+            raise ValueError("Incomplete research ledger")
+    reduced = dict(origins={o: result["origins"][o] for o in manifest.expected_origins},
+                   battery=battery)
+    _summarize(reduced)
+    reduced.pop("origins")
+    for key, value in reduced.items():
+        if result.get(key) != value:
+            raise ValueError(f"Incomplete or inconsistent {key}")
+    return reduced
+
+
+def validated_portfolios(records, manifest, n):
+    portfolios = []
+    for i, result in enumerate(records):
+        if result.get("replay_id") != i:
+            raise ValueError("Expected each replay exactly once in order")
+        portfolios.append(validate_checkpoint(result, manifest))
+    if len(portfolios) != n:
+        raise ValueError(f"Expected {n} complete replays")
+    return portfolios
 
 
 def _limit(x, margin, *, upper=False):
@@ -72,7 +181,7 @@ def _frontier(records):
             h = horizon if np.isfinite(horizon) else "inf"
             prefix = f"H{h}/{budget}/"
             cells = {}
-            for key in sorted(records[0]["horizon_gains_bp"]):
+            for key in sorted(CURVE):
                 if key.startswith(prefix):
                     x = np.array([r["horizon_gains_bp"][key] for r in records])
                     archive, direct = np.mean([r["horizon_risks_bp"][key] for r in records], axis=0)
@@ -103,11 +212,10 @@ def _frontier(records):
     return out
 
 
-def summarize(records):
+def summarize(records, *, manifest=None):
     """Summarize validated checkpoints. No development outcome opens confirmation."""
-    n = len(records)
-    if n != 80:
-        raise ValueError("Final development analysis requires 80 complete replays")
+    n = 80
+    records = validated_portfolios(records, manifest, n)
     required, unresolved, reasons = [], [], []
     years = sorted(records[0].get("calendar", {}))
     if (any(sorted(r.get("calendar", {})) != years for r in records)
@@ -126,13 +234,13 @@ def summarize(records):
         return item
 
     g1, g2, g3 = {}, {}, {}
-    for key in sorted(records[0]["g1_gains_bp"]):
+    for key in sorted(manifest.expected_g1_contrasts):
         x = np.array([r["g1_gains_bp"][key] for r in records])
         margin = 6.25 if "delayed" in key.split("/")[0] else 5.
         g1[key] = contrast("G1/"+key, x, margin)
         g1[key]["ordinary_bp"] = float(np.mean([r["g1_ordinary_bp"][key] for r in records]))
     p = []
-    for key in (*G2_MARGINS, *SECONDARY):
+    for key in (*G2_MARGINS, *manifest.secondary):
         x = np.array([r["g2_gains_bp"][key] for r in records])
         if key in G2_MARGINS:
             g2[key] = contrast("G2/"+key, x, G2_MARGINS[key])
@@ -142,11 +250,11 @@ def summarize(records):
                 g2[key]["calendar"] = _calendar(records, years, "G2/"+key, x, False)
             p.append(t.sf(x.mean()*np.sqrt(n)/x.std(ddof=1), n-1) if np.ptp(x) else 1.)
         g2[key]["ordinary_bp"] = float(np.mean([r["g2_ordinary_bp"][key] for r in records]))
-    for key, adjusted in zip(SECONDARY, holm(p)):
+    for key, adjusted in zip(manifest.secondary, holm(p)):
         g2[key]["holm_p"] = float(adjusted)
 
     breaches = []
-    for key in sorted(records[0]["g3"]):
+    for key in sorted(manifest.expected_g3_contrasts):
         cells = [r["g3"][key] for r in records]
         count = cells[0]["origins"]
         if any(c["origins"] != count for c in cells):

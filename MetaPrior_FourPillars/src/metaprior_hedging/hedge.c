@@ -1,8 +1,10 @@
 /* C99 implementation of the accounting convention in simulator.py. */
+#define _POSIX_C_SOURCE 200809L
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 enum { DAYS = 60, N = 49, B = 12, COLS = 55, CONTROLS = 37 };
 enum { LOSS, DRAWDOWN, TURNOVER, MARGIN, STOP, BAND, SHORTFALL, WEALTH,
@@ -155,17 +157,27 @@ static void evaluate(const double *p, const Day *days, double maintenance,
     *fingerprint = tr.fingerprint;
 }
 
-void simulate(size_t k, size_t n, const double *policies, const double *paths,
-              const int *indices, const int *sizes, const double *initial_rf,
-              double maintenance, double multiplier, int liquidation, int bands,
-              int stops, double *out, uint64_t *fingerprints) {
+/* Linux perf_counter_ns uses CLOCK_MONOTONIC. Each completed path is charged,
+   even when an expired deadline prevents returning the rest of the batch. */
+static int expired(uint64_t deadline_ns) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 1;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + now.tv_nsec >= deadline_ns;
+}
+
+size_t simulate(size_t k, size_t n, const double *policies, const double *paths,
+                const int *indices, const int *sizes, const double *initial_rf,
+                double maintenance, double multiplier, int liquidation, int bands,
+                int stops, double *out, uint64_t *fingerprints, uint64_t deadline_ns) {
     Day days[DAYS];
     for (size_t s = 0; s < n; ++s) {
         prepare(days, paths + s * DAYS * COLS, indices, sizes, initial_rf[s]);
         for (size_t i = 0; i < k; ++i) {
             size_t cell = s * k + i;
+            if (deadline_ns && expired(deadline_ns)) return cell;
             evaluate(policies + i * CONTROLS, days, maintenance, multiplier,
                      liquidation, bands, stops, out + cell * METRICS, fingerprints + cell);
         }
     }
+    return n * k;
 }

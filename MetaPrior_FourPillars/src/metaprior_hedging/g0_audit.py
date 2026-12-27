@@ -96,7 +96,7 @@ def _validation_forecasts(panel, dates, actual, observed, vol_filter):
 
 
 def validate_1998(panel):
-    """Use the same draws for both filters. Only the primary L=10 determines G0."""
+    """Use the same draws for both filters. Require all three primary block means."""
     dates = data.origins(panel, "validation")
     actual = [_book(panel.rows[None, o.index:o.index + data.SESSIONS]) for o in dates]
     observed = _book_metrics(actual)
@@ -106,7 +106,7 @@ def validate_1998(panel):
     return dict(origins=[o.origin_id for o in dates], observed=observed,
                 paths_per_origin=VALIDATION_ROWS, vol_filter=data.VOL_FILTER,
                 by_block_mean=primary, by_vol_filter=forecasts,
-                passed=primary["10"]["passed"])
+                passed=all(case["passed"] for case in primary.values()))
 
 
 def _uniform_policy():
@@ -283,6 +283,8 @@ def _summary(cases):
 
 def _setup(panel, source, baskets, reference):
     """Run the validation, the source clock and full enumeration once per audit."""
+    from metaprior_sivar.protocol import hardware_metadata
+
     accounting = check_accounting(baskets)
     nonconvex = check_nonconvexity(baskets)
     validation = validate_1998(panel)
@@ -296,11 +298,13 @@ def _setup(panel, source, baskets, reference):
     enumeration["zero_call_setup_seconds"] = setup_seconds
     enumeration["including_setup_seconds"] = perf_counter() - start
     return dict(accounting=accounting, nonconvexity=nonconvex, validation=validation,
-                clock=clock, enumeration=enumeration)
+                clock=clock, enumeration=enumeration, hardware=hardware_metadata())
 
 
 def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
     """Checkpoints are keyed by all frozen inputs, including the code and data pins."""
+    from metaprior_sivar.protocol import freeze_permutation
+
     if panel.dates[-1] >= np.datetime64("2011-01-01"):
         raise ValueError("G0 requires a custodian view ending in 2010")
     if not 0 <= shard_index < num_shards or (num_shards > 1 and checkpoint_dir is None):
@@ -321,11 +325,13 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
         baskets=[[panel.industry_names[i] for i in b] for b in baskets],
         validation=[o.origin_id for o in data.origins(panel, "validation")],
         vol_filter=data.VOL_FILTER, window=data.WINDOW, embargo=data.EMBARGO,
-        ewma_decay=data.EWMA_DECAY, ewma_init_sessions=data.EWMA_INIT,
+        ewma_decay=data.EWMA_DECAY, ewma_initial_sigma=data.EWMA_INITIAL_SIGMA,
+        volatility_rescaling="fixed origin sigma / historical opening sigma / book residual std",
+        support_permutation=freeze_permutation("hedging", reference.feature_names),
         block_mean=10, validation_block_means=BLOCK_MEANS, validation_vol_filters=VOL_FILTERS,
         source=[o.origin_id for o in source],
         development="2011-2017 sessions 1/61/121/181", confirmation="sealed",
-        scenario_streams=["g0-1998", "g0-clock-{budget}-{trial}", "g0-search", "g0-A", "g0-B"],
+        scenario_streams=["g0-1998", "p4v2-g0-canary", "g0-search", "g0-A", "g0-B"],
         validation_rows=VALIDATION_ROWS, selection_rows=SELECTION_ROWS, truth_panel_rows=TRUTH_ROWS,
         tie_break="smallest menu index", budgets=BUDGETS,
         controls=(*DIRECT, "nominal", "persistent", "batched"),
@@ -346,6 +352,7 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
         cases = [json.loads(f.read_text()) for f in files]
     clock = setup["clock"]
     manifest["clock"] = clock
+    manifest["hardware"] = setup["hardware"]
     accounting, nonconvex = setup["accounting"], setup["nonconvexity"]
     validation, enumeration = setup["validation"], setup["enumeration"]
     summary = _summary(cases)

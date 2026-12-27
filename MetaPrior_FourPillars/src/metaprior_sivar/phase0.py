@@ -16,6 +16,7 @@ import numpy as np
 
 from . import baselines as b, decoder
 from .metrics import paired_gains, panel_risk, sample
+from .protocol import hardware_metadata
 from .sivar_race import SIVARRace
 from .streams import Stream
 from .types import TrackEvaluator
@@ -44,6 +45,7 @@ def _roster():
     rules = dict(nominal=b.ZeroCallNominal(), saa=b.DirectSAA(),
                  proxy=b.TopProxyDirectRace(), neighbor=b.IncumbentNeighborDuel(),
                  gp=b.ColdDSPBO_CVaR(), cold=b.ColdFullFeatureScreenDuel(),
+                 opt_design=b.OptDesignLinearRace(),
                  zero_screen=b.NominalSeededResidualRiskRace(0))
     for model in ("mean_scale", "es"):
         for pct in (25, 50):
@@ -51,8 +53,7 @@ def _roster():
     return rules
 
 
-def _archive(source, evaluator, replay, track):
-    seed = Stream(STUDY, track, "portfolio", replay, "random-support").keys(1)[0]
+def _archive(source, evaluator, replay, track, permutation, depths):
     setup = sum(c.policy_metadata.get("setup_cpu_seconds", 0.) for c in source)
     start = process_time()
     tasks = decoder.buy_archive(source, evaluator, replay, track=track, depth=8)
@@ -61,22 +62,10 @@ def _archive(source, evaluator, replay, track):
     calls = sum(t.losses.size for t in tasks)
     if calls != 6144:
         raise RuntimeError("archive call mismatch")
-    # Only acquisition and primary decoding are deployment costs.
-    start = process_time()
-    # Fix the column permutation across replays, applied to each fresh support.
-    permutation = Stream(STUDY, track, "portfolio", 0, "permutation").generator()
-    order = permutation.permutation(len(primary.ranking))
-    supports = dict(
-        primary=primary.support(), random=decoder.random_support(tasks, seed).support(),
-        mean=decoder.mean_only_support(tasks).support(), signed=decoder.signed_pooling(tasks).support(),
-        multitask=decoder.standardized_multitask_ridge(tasks).support(),
-        unnormalized=decoder.unnormalized_projection(tasks).support(),
-        log_variance=decoder.centered_log_var(tasks).support(),
-        permuted=tuple(int(order[j]) for j in primary.support()),
-    )
+    controls = decoder.archive_controls(tasks, primary, evaluator, replay,
+                                        track, permutation, depths)
     return dict(archive_calls=calls, archive_cpu_seconds=cpu, source_setup_seconds=setup,
-                research_decode_seconds=process_time()-start, supports=supports,
-                zero_denominators=primary.zero_denominators)
+                zero_denominators=primary.zero_denominators, **controls)
 
 
 def _battery(targets, evaluator, threshold, replay, track):
@@ -114,7 +103,7 @@ def _truth(context, evaluator, ids, replay, track, rows):
     return risks, log, 2 * rows * len(ids)
 
 
-def _jobs(supports, caps, setup, cpu, persistent):
+def _jobs(supports, caps, setup, cpu, persistent, frozen_sign):
     """Key each comparable deployment separately. Reuse the same two buyers."""
     jobs, g1, curve = {}, {}, {}
     support = supports["primary"]
@@ -148,8 +137,12 @@ def _jobs(supports, caps, setup, cpu, persistent):
                 g1[key] = "timed_"+primary, key
 
     mechanisms = {k: SIVARRace(supports[k]) for k in
-                  ("random", "mean", "signed", "multitask", "unnormalized", "log_variance")}
-    mechanisms.update(one_shot=b.StaticOneShotSurrogate(support),
+                  ("random", "mean", "signed", "multitask", "unnormalized", "log_variance",
+                   "joint_mean_var", *(name for name in supports if name.startswith("depth_")))}
+    mechanisms.update(cold_var_only=b.ColdVarianceOnlyScreenDuel(),
+                      frozen_sign=SIVARRace(support, frozen_sign=frozen_sign),
+                      no_protection=SIVARRace(support, no_protection=True),
+                      one_shot=b.StaticOneShotSurrogate(support),
                       duel96=b.SingleDuel96(support), mean_score=SIVARRace(support, q=0))
     for name, rule in mechanisms.items():
         jobs[name] = rule, 256, None
@@ -162,7 +155,8 @@ def _jobs(supports, caps, setup, cpu, persistent):
 def _origin(c, evaluator, variants, replay, track, result, caps, persistent):
     setup = c.policy_metadata.get("setup_seconds", 0.)
     supports = result["supports"]
-    jobs, g1, g2, curve = _jobs(supports, caps, setup, result["archive_cpu_seconds"], persistent)
+    jobs, g1, g2, curve = _jobs(supports, caps, setup, result["archive_cpu_seconds"],
+                                persistent, result["frozen_sign"])
     actions, decisions, timeouts = {}, {}, {}
     order = Stream(STUDY, track, c.origin_id, replay, "method-order").generator()
     for key in order.permutation(list(jobs)).tolist():
@@ -270,7 +264,8 @@ def _summarize(result):
             cell[1] += 1
 
 
-def run_replay(replay, source_contexts, dev_contexts, evaluator: ReplayEvaluator, g0_report):
+def run_replay(replay, source_contexts, dev_contexts, evaluator: ReplayEvaluator, g0_report,
+               *, depths=()):
     """Buy a single archive and evaluate the fixed chronological portfolio."""
     source, targets = tuple(source_contexts), tuple(dev_contexts)
     manifest = g0_report["manifest"]
@@ -295,8 +290,9 @@ def run_replay(replay, source_contexts, dev_contexts, evaluator: ReplayEvaluator
         raise ValueError("expected positive source canary caps")
     battery, vols = _battery(targets, evaluator, g0_report["summary"]["trailing_vol_q75"],
                              replay, track)
-    archive = _archive(source, evaluator, replay, track)
+    archive = _archive(source, evaluator, replay, track, manifest["support_permutation"], depths)
     result = dict(replay_id=replay, track=track, synthetic=mini, origins={}, battery=battery,
+                  hardware=hardware_metadata(), research_setup="measured per replay",
                   trailing_vol=vols, truth_rows=16 if mini else 4096, **archive)
     variants = {k: evaluator.stressed(k) for k in ("double_cost", "maint_25")}
     for i, c in enumerate(targets):

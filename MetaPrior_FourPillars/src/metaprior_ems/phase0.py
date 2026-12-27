@@ -11,13 +11,14 @@ import numpy as np
 
 from metaprior_sivar import baselines as b, decoder
 from metaprior_sivar.metrics import paired_gains
+from metaprior_sivar.protocol import hardware_metadata, verify_smoke_calls
 from metaprior_sivar.sivar_race import SIVARRace
 from metaprior_sivar.streams import Stream
 
 from .data_custodian import origin_ids
 from .g0_audit import (DIRECT_PAID, TRUTH_ROWS, code_hash, digest, run_g0, save,
                        truth_panels)
-from .inference import summarize
+from .inference import expected_battery, protocol_manifest, summarize, validate_checkpoint
 from .menu_and_features import build_context, fit_reference
 from .simulator import EMSEvaluator
 
@@ -25,6 +26,7 @@ from .simulator import EMSEvaluator
 def _entrants():
     roster = dict(saa=b.DirectSAA(), proxy=b.TopProxyDirectRace(),
                   neighbor=b.IncumbentNeighborDuel(), gp=b.ColdDSPBO_CVaR(),
+                  opt_design=b.OptDesignLinearRace(),
                   cold=b.ColdFullFeatureScreenDuel(), zero_screen=b.NominalSeededResidualRiskRace(0))
     for model in ("mean_scale", "es"):
         for fraction in (.25, .5):
@@ -36,21 +38,6 @@ def _entrants():
 
 def _gains(risk, left, right):
     return list(paired_gains(risk[left], risk[right], identical=left == right))
-
-
-def _support_set(tasks, replay, primary):
-    seed = Stream("p4v2", "ems", "portfolio", replay, "random-support").keys(1)[0]
-    supports = dict(primary=primary.support(), random=decoder.random_support(tasks, seed).support(),
-                    mean=decoder.mean_only_support(tasks).support(),
-                    signed=decoder.signed_pooling(tasks).support(),
-                    multitask=decoder.standardized_multitask_ridge(tasks).support())
-    supports["unnormalized"] = decoder.unnormalized_projection(tasks).support()
-    supports["common_scale"] = decoder.common_scale_global(tasks).support()
-    supports["log_variance"] = decoder.centered_log_var(tasks).support()
-    gen = Stream("p4v2", "ems", "portfolio", replay, "permutation").generator()
-    permutation = gen.permutation(len(primary.ranking))
-    supports["permuted"] = tuple(int(permutation[i]) for i in primary.support())
-    return supports
 
 
 def _stress(c, replay, row, margins, supports, battery, name, evaluator, rows):
@@ -84,7 +71,7 @@ def _stress(c, replay, row, margins, supports, battery, name, evaluator, rows):
 
 
 def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
-            margins, battery, *, mini):
+            margins, battery, *, mini, frozen_sign):
     """Pair decision streams, then score distinct decisions once per generator."""
     if c.split != "dev" or c.origin_id not in origin_ids("dev"):
         raise PermissionError("only registered 2023 origins may enter development")
@@ -143,15 +130,21 @@ def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
             for name, cls in (("one_shot", b.StaticOneShotSurrogate), ("duel96", b.SingleDuel96)):
                 jobs[name] = cls(support), budget, None
                 contrast("G2/"+name, buyer, name, 0.)
+            jobs["cold_var_only"] = b.ColdVarianceOnlyScreenDuel(), budget, None
+            contrast("G2/cold_var_only", buyer, "cold_var_only", 3.75)
             contrast("G2/cold", buyer, "256/delayed/cold", 3.75)
             contrast("G2/challenger", buyer+"/nominee", "random/nominee", 0.)
             jobs["all_patients"] = SIVARRace(support, all_patients=True), budget, None
             jobs["mean_score"] = SIVARRace(support, q=0), budget, None
             # Common global scaling is recorded as an alias. It does not buy
             # an extra independent comparison of the very same selector.
-            for name in ("unnormalized", "log_variance"):
+            fitted = ("unnormalized", "log_variance", "joint_mean_var",
+                      *(name for name in supports if name.startswith("depth_")))
+            for name in fitted:
                 jobs[name] = SIVARRace(supports[name]), budget, None
-            for name in ("all_patients", "mean_score", "unnormalized", "log_variance"):
+            jobs["frozen_sign"] = SIVARRace(support, frozen_sign=frozen_sign), budget, None
+            jobs["no_protection"] = SIVARRace(support, no_protection=True), budget, None
+            for name in ("all_patients", "mean_score", "frozen_sign", "no_protection", *fitted):
                 contrast("secondary/"+name, buyer, name)
 
     gen = Stream("p4v2", "ems", c.origin_id, replay, "method-order").generator()
@@ -165,6 +158,9 @@ def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
         if key.endswith("/primary/clock"):
             row["timeouts"][key] = bool(decision.fallback and decision.fallback.startswith("Timeout"))
         record = asdict(decision)
+        if timeout is not None:
+            record.update(allowance_seconds=timeout+common_time,
+                          total_seconds=decision.wall_seconds+common_time)
         if budget == sys.maxsize:
             record["unused_calls"] = None
         row["decisions"][key] = record
@@ -180,56 +176,49 @@ def _origin(c, ev, replay, supports, caps, common_time, archive_cpu, persistent,
     return row
 
 
-def _battery(targets, threshold, replay):
-    battery = {}
-    for name in ("high_load", "fleet", "offload", "permuted"):
-        ids = [c.origin_id for c, _ in targets if name != "high_load" or
-               c.policy_metadata["library"].forecast_load >= threshold]
-        battery[name] = {"eligible": ids}
-        for budget in (128, 256):
-            gen = Stream("p4v2", "ems", name, replay, f"battery-{budget}").generator()
-            battery[name][str(budget)] = str(gen.choice(ids)) if ids else None
-    return battery
+def _protocol(data, audit, depths):
+    high = tuple(o for o in origin_ids("dev")
+                 if data.library(o).forecast_load >= audit["load_q75"])
+    return protocol_manifest(high, synthetic=data.synthetic, depths=depths)
 
 
-def _contexts(data):
+def _contexts(data, manifest):
     start = process_time()
     reference = fit_reference(data)
-    source = [build_context(data, o, reference=reference, allow_confirmation=False)
-              for o in origin_ids("source")]
+    source = [build_context(data, o, reference=reference) for o in origin_ids("source")]
     source_setup = process_time()-start
     targets = []
-    for origin in origin_ids("dev")[:1 if data.synthetic else None]:
+    for origin in manifest.expected_origins:
         start = perf_counter()
-        c = build_context(data, origin, reference=reference, allow_confirmation=False)
+        c = build_context(data, origin, reference=reference)
         targets.append((c, perf_counter()-start))
     return source, targets, source_setup
 
 
-def run_replay(source, targets, audit, replay, *, source_setup=0.):
+def run_replay(source, targets, audit, replay, *, manifest, source_setup=0., depths=()):
     if len(source) != 24 or any(c.split != "source" for c in source):
         raise PermissionError("24 historical tasks required")
-    battery = _battery(targets, audit["load_q75"], replay)
+    battery = expected_battery(manifest, replay)
     ev = EMSEvaluator(backend="c")
     start = process_time()
     tasks = decoder.buy_archive(source, ev, replay)
     primary = decoder.decode(tasks)
     cpu = source_setup + process_time()-start
-    supports = _support_set(tasks, replay, primary)
+    controls = decoder.archive_controls(tasks, primary, ev, replay, "ems",
+                                        audit["support_permutation"], depths)
     result = dict(replay_id=replay, archive_calls=sum(t.losses.size for t in tasks),
-                  archive_cpu_seconds=cpu, supports=supports,
-                  source_setup_seconds=source_setup,
-                  research_decode_seconds=source_setup+process_time()-start-cpu,
-                  zero_denominators=primary.zero_denominators,
-                  aliases={"common_scale": "unnormalized"},
-                  origins={}, margins={}, battery=battery)
+                  archive_cpu_seconds=cpu, source_setup_seconds=source_setup,
+                  research_setup="measured per replay", hardware=hardware_metadata(),
+                  zero_denominators=primary.zero_denominators, synthetic=audit["synthetic"],
+                  protocol_sha256=manifest.sha256, origins={}, margins={}, battery=battery,
+                  **controls)
     for index, (c, setup) in enumerate(targets):
         if index % 64 == 0:
             persistent = {(budget, mode): b.PersistentDirect()
                           for budget in (128, 256) for mode in ("calls", "clock")}
-        result["origins"][c.origin_id] = _origin(c, ev, replay, supports,
+        result["origins"][c.origin_id] = _origin(c, ev, replay, result["supports"],
             audit["canary"]["p95_seconds"], setup, cpu, persistent, result["margins"],
-            battery, mini=audit["synthetic"])
+            battery, mini=audit["synthetic"], frozen_sign=result["frozen_sign"])
     return result
 
 
@@ -252,24 +241,28 @@ def _for_inference(checkpoint):
     return checkpoint
 
 
-def run_stage(data, stage, output_dir, *, shard_index=0, num_shards=1):
+def run_stage(data, stage, output_dir, *, shard_index=0, num_shards=1, depths=()):
     import fcntl
-    if stage not in ("g0", "futility16", "dev80"):
+    if stage not in ("g0", "smoke", "futility16", "dev80"):
         raise PermissionError("confirmation is sealed")
     if not 0 <= shard_index < num_shards:
         raise ValueError("require 0 <= shard-index < num-shards")
     out = Path(output_dir)
+    if stage == "smoke":
+        if not data.synthetic or num_shards != 1:
+            raise PermissionError("smoke requires an unsharded synthetic fixture")
+        out = out / "smoke" / digest([code_hash(), data.audit, sorted(depths)])
     out.mkdir(parents=True, exist_ok=True)
     with (out/f"worker-{shard_index:04d}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _run_locked(data, stage, out, shard_index, num_shards)
+        return _run_locked(data, stage, out, shard_index, num_shards, depths)
 
 
-def _run_locked(data, stage, out, shard_index, num_shards):
+def _run_locked(data, stage, out, shard_index, num_shards, depths):
     if stage == "g0" and shard_index != 0:
         return dict(stage=stage, shard=shard_index, assigned=0)
     path = out/"g0.json"
-    if stage == "g0" and not path.exists():
+    if stage in ("g0", "smoke") and not path.exists():
         save(path, run_g0(data))
     if not path.exists():
         raise PermissionError("missing source-only G0 manifest")
@@ -283,7 +276,8 @@ def _run_locked(data, stage, out, shard_index, num_shards):
         raise PermissionError("G0 blocked real development")
     # Full identification includes the dev vintage. A reduced fixture can
     # exercise orchestration but can never release a real-data stage.
-    identity = digest([audit["manifest_sha256"], data.audit, num_shards])
+    manifest = _protocol(data, audit, depths)
+    identity = digest([audit["manifest_sha256"], data.audit, num_shards, manifest.sha256])
     if stage == "dev80":
         futility_path = out/"futility16.json"
         if not futility_path.exists():
@@ -291,7 +285,7 @@ def _run_locked(data, stage, out, shard_index, num_shards):
         look = _read(futility_path)
         if look["identity"] != identity or (look["stop"] and not data.synthetic):
             raise PermissionError("futility look blocked further development")
-    n = 16 if stage == "futility16" else 80
+    n = {"smoke": 1, "futility16": 16, "dev80": 80}[stage]
 
     def checkpoint(i):
         return out/f"shard-{i % num_shards:04d}"/f"replay-{i:03d}.json"
@@ -302,18 +296,31 @@ def _run_locked(data, stage, out, shard_index, num_shards):
             item = _read(checkpoint(i))
             if item["identity"] != identity or item["replay_id"] != i:
                 raise ValueError("replay identity changed")
+            validate_checkpoint(item, manifest)
         elif i < 16 and n == 80:
             raise ValueError("missing original futility replay")
         elif i % num_shards == shard_index:
             pending.append(i)
-    if pending:
-        source, targets, source_setup = _contexts(data)
-        for i in pending:
-            record = run_replay(source, targets, audit, i, source_setup=source_setup)
-            _publish(checkpoint(i), dict(record, identity=identity))
+    for i in pending:
+        source, targets, source_setup = _contexts(data, manifest)
+        record = run_replay(source, targets, audit, i, source_setup=source_setup,
+                            manifest=manifest, depths=depths)
+        validate_checkpoint(record, manifest)
+        _publish(checkpoint(i), dict(record, identity=identity))
     completed = [i for i in range(n) if checkpoint(i).exists()]
     result = dict(stage=stage, shard=shard_index, completed=len(completed),
-                  assigned=len(pending), synthetic=data.synthetic)
+                  assigned=len(pending), synthetic=data.synthetic, protocol_sha256=manifest.sha256)
+    if stage == "smoke":
+        record = _read(checkpoint(0))
+        validate_checkpoint(record, manifest)
+        verify_smoke_calls(record, manifest)
+        row = record["origins"][manifest.expected_origins[0]]
+        return dict(result, checkpoint=str(checkpoint(0)), resumed=not pending,
+                    archive_calls=record["archive_calls"], online_calls=row["online_calls"],
+                    research_archive_calls=record["research_archive_calls"],
+                    truth_calls=row["truth_calls"], ordinary_calls=row["ordinary_calls"],
+                    timeouts=row["timeouts"], calls_conserved=True, manifest_validated=True,
+                    eligible_for_dev=False, confirmation="sealed")
     if len(completed) == n:
         # Only the final shard publishes, with an advisory lock for concurrent completions.
         import fcntl
@@ -324,7 +331,7 @@ def _run_locked(data, stage, out, shard_index, num_shards):
                 records = [_for_inference(_read(checkpoint(i))) for i in range(n)]
                 if any(r["identity"] != identity for r in records):
                     raise ValueError("mixed checkpoint manifests")
-                stats = summarize(records, futility=n==16)
+                stats = summarize(records, futility=n==16, manifest=manifest)
                 _publish(summary, dict(stats, identity=identity, synthetic=data.synthetic))
             stats = _read(summary)
             if stats["identity"] != identity:

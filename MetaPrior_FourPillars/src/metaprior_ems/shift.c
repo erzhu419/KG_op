@@ -2,7 +2,10 @@
  * See simulator.py for the input contract and the independent event reference.
  * One pending event per occupied unit. Hospital *arrivals* enter the server
  * calendars in chronological order, even when dispatch order differs. */
+#define _POSIX_C_SOURCE 200809L
+#include <limits.h>
 #include <math.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +16,7 @@ enum { ORDINARY, MOVES, SPILLS, HASH, WARM_BUSY, WARM_QUEUE, WARM_HASH,
        TRAVEL, METRICS };
 
 typedef struct {
-    int home, from, dest, busy;
+    int home, from, dest, busy, pending_home;
     double depart, land;
 } Unit;
 
@@ -22,12 +25,30 @@ typedef struct {
     int incident, unit, zone, hospital;
 } Event;
 
+/* This kernel is loaded on POSIX. Python supplies an absolute monotonic
+ * deadline in ns. A zero deadline avoids all clock reads on fixed budgets. */
+static int expired(int64_t deadline_ns) {
+    if (!deadline_ns) return 0;
+    struct timespec stamp;
+    if (clock_gettime(CLOCK_MONOTONIC, &stamp)) return 1;
+    return (int64_t)stamp.tv_sec * 1000000000 + stamp.tv_nsec >= deadline_ns;
+}
+
+/* Each table extent is checked at the ABI boundary before any indexing. */
+static int fits(size_t rows, size_t cols, size_t width) {
+    return rows <= SIZE_MAX / width / cols;
+}
+
+static size_t od(int from, int to) {
+    return (size_t)from * Z + to;
+}
+
 static int before(Event a, Event b) {
     return a.at < b.at || (a.at == b.at && a.incident < b.incident);
 }
 
 static void push(Event *heap, int *count, Event e) {
-    int i = (*count)++;
+    size_t i = (*count)++;
     while (i > 0 && before(e, heap[(i-1)/2])) {
         heap[i] = heap[(i-1)/2];
         i = (i-1)/2;
@@ -37,10 +58,10 @@ static void push(Event *heap, int *count, Event e) {
 
 static Event pop(Event *heap, int *count) {
     Event first = heap[0], last = heap[--*count];
-    int i = 0;
-    while (2*i + 1 < *count) {
-        int j = 2*i + 1;
-        if (j+1 < *count && before(heap[j+1], heap[j])) ++j;
+    size_t i = 0;
+    while (2*i + 1 < (size_t)*count) {
+        size_t j = 2*i + 1;
+        if (j+1 < (size_t)*count && before(heap[j+1], heap[j])) ++j;
         if (!before(heap[j], last)) break;
         heap[i] = heap[j];
         i = j;
@@ -51,7 +72,7 @@ static Event pop(Event *heap, int *count) {
 
 static void move(Unit *v, int from, int to, double start, const double *road,
                  double *stats) {
-    double duration = from == to ? 0 : road[from*Z + to];
+    double duration = from == to ? 0 : road[od(from, to)];
     v->from = from;
     v->dest = to;
     v->depart = start;
@@ -62,9 +83,10 @@ static void move(Unit *v, int from, int to, double start, const double *road,
 /* Change home assignments without resetting the warm-up state. Retain as
  * many current bases as possible, matching excess to the nearest vacancy.
  * Busy units complete care, moving idle units complete the current leg. */
-static void rebase(int U, Unit *units, int *idle, const int *policy,
+static double rebase(int U, Unit *units, int *idle, const int *policy,
                    const double *road, double *stats) {
     int need[Z];
+    double pending_at = INFINITY;
     memcpy(need, policy, sizeof need);
     for (int i = 0; i < U; ++i) --need[units[i].home];
     for (int i = 0; i < U; ++i) {
@@ -73,17 +95,22 @@ static void rebase(int U, Unit *units, int *idle, const int *policy,
         if (need[old] >= 0) continue;
         int dest = -1;
         for (int z = 0; z < Z; ++z)
-            if (need[z] > 0 && (dest < 0 || road[old*Z+z] < road[old*Z+dest]))
+            if (need[z] > 0 && (dest < 0 || road[od(old, z)] < road[od(old, dest)]))
                 dest = z;
         ++need[old];
         --need[dest];
         v->home = dest;
-        if (!v->busy) {
+        if (v->busy) continue;
+        if (v->land > SHIFT) {
+            v->pending_home = dest;
+            pending_at = fmin(pending_at, v->land);
+        } else {
             --idle[v->dest];
             ++idle[dest];
-            move(v, v->dest, dest, fmax(SHIFT, v->land), road, stats);
+            move(v, v->dest, dest, SHIFT, road, stats);
         }
     }
+    return pending_at;
 }
 
 /* Deficit relative to the greater of explicit reserve and the forecast
@@ -101,7 +128,7 @@ static void review(int U, Unit *units, int *idle, const int *policy, double now,
         int dest = -1;
         for (int k = 0; k < Z; ++k)
             if (gap[k] >= policy[2*Z] && (dest < 0 || gap[k] > gap[dest] ||
-                (gap[k] == gap[dest] && road[z*Z+k] < road[z*Z+dest])))
+                (gap[k] == gap[dest] && road[od(z, k)] < road[od(z, dest)])))
                 dest = k;
         if (dest < 0) continue;
         for (int u = 0; u < U; ++u) {
@@ -126,10 +153,12 @@ typedef struct {
 static int shift(int n, int U, int blocks, int aid, double recovery,
                  const int *req, const double *marks, const double *roads,
                  const int *hospital, const int *capacity, const int *base,
-                 const int *policy, double *wait, double *stats, Workspace w) {
+                 const int *policy, double *wait, double *stats, Workspace w,
+                 int64_t deadline_ns) {
     Unit *units = w.units;
     Event *heap = w.heap;
-    int idle[Z], offset[Z+1] = {0}, head[SEGMENTS], tail[SEGMENTS];
+    int idle[Z], head[SEGMENTS], tail[SEGMENTS];
+    size_t offset[Z+1] = {0};
     int free_count = 0, busy_count = 0, queued = 0, next = 0, ordinary = 0;
     memset(stats, 0, METRICS * sizeof(double));
     for (int s = 0; s < SEGMENTS; ++s) head[s] = tail[s] = -1;
@@ -138,42 +167,60 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
         idle[z] = base[z];
         for (int a = 0; a < base[z]; ++a) {
             w.free_ids[free_count] = free_count;
-            units[free_count++] = (Unit){z,z,z,0,0,0};
+            units[free_count++] = (Unit){z,z,z,0,-1,0,0};
         }
     }
     memset(w.servers, 0, offset[Z] * sizeof(double));
     const int *active = base;
     double review_at = 1800, timeout = INFINITY, now = 0;
-    while (next < n || queued || busy_count || review_at <= SHIFT) {
-        now = fmin(review_at, timeout);
-        if (next < n && req[3*next] < now) now = req[3*next];
+    double pending_at = INFINITY;
+    size_t ticks = 0;
+    while (next < n || queued || busy_count || review_at <= SHIFT || isfinite(pending_at)) {
+        if (deadline_ns && !(ticks++ % 32) && expired(deadline_ns)) return -4;
+        now = fmin(pending_at, fmin(review_at, timeout));
+        if (next < n && req[(size_t)3*next] < now) now = req[(size_t)3*next];
         if (busy_count && heap[0].at < now) now = heap[0].at;
         if (!isfinite(now)) return -2;
         if (now >= 3600.0*blocks) return 1; /* extend exogenous shocks */
-        const double *road = roads + ((int)(now/3600))*Z*Z;
+        const double *road = roads + (size_t)(now/3600)*Z*Z;
         if (review_at == SHIFT && now == SHIFT) {
             stats[WARM_BUSY] = busy_count;
             stats[WARM_QUEUE] = queued;
             stats[WARM_HASH] = stats[HASH];
             active = policy;
-            rebase(U, units, idle, policy, road, stats);
+            pending_at = rebase(U, units, idle, policy, road, stats);
+        }
+        if (now == pending_at) {
+            pending_at = INFINITY;
+            for (int i = 0; i < U; ++i) {
+                Unit *v = units+i;
+                if (v->pending_home < 0) continue;
+                if (v->land > now) {
+                    pending_at = fmin(v->land, pending_at);
+                } else {
+                    --idle[v->dest];
+                    ++idle[v->pending_home];
+                    move(v, v->dest, v->pending_home, now, road, stats);
+                    v->pending_home = -1;
+                }
+            }
         }
         while (busy_count && heap[0].at <= now) {
             Event e = pop(heap, &busy_count);
             if (e.hospital) {
                 double start = now;
                 if (capacity[e.zone]) {
-                    int slot = offset[e.zone];
-                    for (int j = slot+1; j < offset[e.zone+1]; ++j)
+                    size_t slot = offset[e.zone];
+                    for (size_t j = slot+1; j < offset[e.zone+1]; ++j)
                         if (w.servers[j] < w.servers[slot]) slot = j;
                     if (w.servers[slot] > start) start = w.servers[slot];
-                    w.servers[slot] = start + marks[4*e.incident+3];
+                    w.servers[slot] = start + marks[(size_t)4*e.incident+3];
                 }
-                if (req[3*e.incident] >= SHIFT) {
+                if (req[(size_t)3*e.incident] >= SHIFT) {
                     ++stats[OFFLOADS];
                     stats[OFFLOAD_WAIT] += start-now;
                 }
-                e.at = start + marks[4*e.incident+3] + recovery;
+                e.at = start + marks[(size_t)4*e.incident+3] + recovery;
                 e.hospital = 0;
                 push(heap, &busy_count, e);
             } else {
@@ -184,8 +231,8 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
                 w.free_ids[free_count++] = e.unit;
             }
         }
-        while (next < n && req[3*next] <= now) {
-            int s = req[3*next+2];
+        while (next < n && req[(size_t)3*next] <= now) {
+            int s = req[(size_t)3*next+2];
             w.next[next] = -1;
             if (head[s] < 0) head[s] = next;
             else w.next[tail[s]] = next;
@@ -197,7 +244,8 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
         for (int s = 1; s < SEGMENTS && free_count && queued; ++s) {
             int prev = -1, i = head[s];
             while (i >= 0 && free_count) {
-                int at = req[3*i], zone = req[3*i+1], reserve = s > 3 && now < at+600;
+                if (deadline_ns && !(ticks++ % 32) && expired(deadline_ns)) return -4;
+                int at = req[(size_t)3*i], zone = req[(size_t)3*i+1], reserve = s > 3 && now < at+600;
                 double best = INFINITY, access = 0;
                 int winner = -1, best_id = U, src = -1;
                 for (int k = 0; k < free_count; ++k) {
@@ -207,12 +255,12 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
                     if ((!aid && v->home != zone) ||
                         (reserve && idle[z] <= active[Z+z])) continue;
                     double leg = v->land > now ? v->land-now : 0;
-                    double eta = leg + road[z*Z+zone];
+                    double eta = leg + road[od(z, zone)];
                     /* A divertible unit can finish the leg or turn back at
                      * its current distance from the departure endpoint. */
                     if (leg > 0) {
                         double reverse = fabs(now-v->depart);
-                        double alt = reverse + road[v->from*Z+zone];
+                        double alt = reverse + road[od(v->from, zone)];
                         if (alt < eta) {
                             eta = alt; leg = reverse; z = v->from;
                         }
@@ -233,13 +281,24 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
                     stats[TRAVEL] -= v->land-now;
                 }
                 --idle[v->dest];
+                /* A diversion cancels the pending relocation. The return
+                 * after care already uses the newly assigned home. */
+                if (v->pending_home >= 0) {
+                    v->pending_home = -1;
+                    if (v->land == pending_at) {
+                        pending_at = INFINITY;
+                        for (int u = 0; u < U; ++u)
+                            if (units[u].pending_home >= 0)
+                                pending_at = fmin(pending_at, units[u].land);
+                    }
+                }
                 v->busy = 1;
                 w.free_ids[winner] = w.free_ids[--free_count];
-                double travel = access + road[src*Z+zone] * marks[4*i];
+                double travel = access + road[od(src, zone)] * marks[(size_t)4*i];
                 wait[i] = (now-at)+travel;
                 stats[TRAVEL] += travel;
                 stats[HASH] = ((int64_t)stats[HASH]*1009 + (int64_t)(i+1)*481
-                               + best_id*Z + src) % 2147483647;
+                               + (int64_t)best_id*Z + src) % 2147483647;
                 if (at >= SHIFT) {
                     ++stats[DISPATCHES];
                     if (src != zone) ++stats[SPILLS];
@@ -248,8 +307,8 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
                         if (!reserve) ++stats[OVERRIDES];
                     }
                 }
-                double depart = now + travel + marks[4*i+1];
-                double transport = marks[4*i+2];
+                double depart = now + travel + marks[(size_t)4*i+1];
+                double transport = marks[(size_t)4*i+2];
                 Event e = {depart+(transport > 0 ? transport : recovery),
                            i, best_id, transport > 0 ? hospital[zone] : zone, transport > 0};
                 push(heap, &busy_count, e);
@@ -272,20 +331,55 @@ static int shift(int n, int U, int blocks, int aid, double recovery,
     return 0;
 }
 
+/* completed is both the count of fully drained shifts and the index of the
+ * first unfinished policy. On status 1 extend the road clock and resume there.
+ * The incumbent stays separate so the suffix need not duplicate or change it. */
 int simulate_day(int n, int P, int U, int blocks, int aid, double recovery,
                  const int *req, const double *marks, const double *roads,
-                 const int *hospital, const int *capacity, const int *policies,
-                 double *wait, double *stats) {
-    int nslots = 1, status = 0;
-    for (int z = 0; z < Z; ++z) nslots += capacity[z];
+                 const int *hospital, const int *capacity, const int *base,
+                 const int *policies, double *wait, double *stats, int *completed,
+                 int64_t deadline_ns) {
+    *completed = 0;
+    if (n < 0 || P < 1 || U < 1 || U > INT_MAX-3 || blocks < 1 ||
+        !isfinite(recovery) || recovery < 0 ||
+        !fits(U, 1, sizeof(Unit)) || !fits(U, 1, sizeof(Event)) ||
+        !fits(U, 1, sizeof(int)) || !fits((size_t)n+1, 1, sizeof(int)) ||
+        !fits(n, 3, sizeof(int)) || !fits(n, 4, sizeof(double)) ||
+        !fits(blocks, Z*Z, sizeof(double)) || !fits(P, ACTION, sizeof(int)) ||
+        !fits(P, METRICS, sizeof(double)) || (n && !fits(P, n, sizeof(double))))
+        return -3;
+    for (size_t i = 0; i < (size_t)n; ++i) {
+        const int *r = req + 3*i;
+        if (r[0] < 0 || r[0] >= 2*SHIFT || r[1] < 0 || r[1] >= Z ||
+            r[2] < 1 || r[2] >= SEGMENTS) return -3;
+    }
+    size_t nslots = 1;
+    int status = 0;
+    for (int z = 0; z < Z; ++z) {
+        if (hospital[z] < 0 || hospital[z] >= Z || capacity[z] < 0 ||
+            (size_t)capacity[z] > SIZE_MAX - nslots) return -3;
+        nslots += capacity[z];
+    }
+    if (!fits(nslots, 1, sizeof(double))) return -3;
+    for (int p = -1; p < P; ++p) {
+        const int *a = p < 0 ? base : policies + (size_t)p*ACTION;
+        int remaining = U;
+        for (int z = 0; z < Z; ++z) {
+            if (a[z] < 0 || a[z] > remaining) return -3;
+            remaining -= a[z];
+        }
+        if (remaining || a[2*Z] < 1) return -3;
+    }
     Workspace w = {malloc(sizeof(Unit)*U), malloc(sizeof(Event)*U),
-                   malloc(sizeof(int)*U), malloc(sizeof(int)*(n+1)),
+                   malloc(sizeof(int)*U), malloc(sizeof(int)*((size_t)n+1)),
                    malloc(sizeof(double)*nslots)};
     if (!w.units || !w.heap || !w.free_ids || !w.next || !w.servers) status = -1;
-    for (int p = 0; p < P && !status; ++p)
+    for (size_t p = 0; p < (size_t)P && !status; ++p) {
         status = shift(n, U, blocks, aid, recovery, req, marks, roads, hospital,
-                       capacity, policies, policies+(p+1)*ACTION,
-                       wait+(size_t)p*n, stats+p*METRICS, w);
+                       capacity, base, policies+p*ACTION,
+                       wait+p*n, stats+p*METRICS, w, deadline_ns);
+        if (!status) ++*completed;
+    }
     free(w.units); free(w.heap); free(w.free_ids); free(w.next); free(w.servers);
     return status;
 }

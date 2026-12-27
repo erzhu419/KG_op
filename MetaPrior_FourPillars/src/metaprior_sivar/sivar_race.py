@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 from typing import NamedTuple
 
 import numpy as np
+from scipy.optimize import nnls
 
 from .decoder import standardized
 from .metrics import batch_risk
@@ -38,7 +39,9 @@ class RaceResult:
 class Ledger:
     """The only route to a paid observation during online selection."""
     def __init__(self, context, evaluator, budget, replay_id, study_id, track, timeout):
-        self.start = perf_counter()
+        tick = perf_counter_ns()
+        self.start = tick / 1e9
+        self.deadline_ns = None if timeout is None else tick + int(timeout * 1e9)
         self.context, self.evaluator = context, evaluator
         self.budget, self.timeout = budget, timeout
         self.prefix = study_id, track, context.origin_id, replay_id
@@ -50,33 +53,59 @@ class Ledger:
         self.log = {"stages": []}
 
     def check_time(self):
-        if self.timeout is not None and perf_counter() - self.start >= self.timeout:
+        if self.deadline_ns is not None and perf_counter_ns() >= self.deadline_ns:
             raise TimeoutError("online deadline")
 
     def buy(self, indices, rows, role):
-        self.check_time()
-        ids = list(map(int, indices))
-        charge = len(ids)*rows
-        if charge <= 0 or self.spent + charge > self.budget:
-            raise RuntimeError("invalid call allocation")
-        if any(stage["role"] == role for stage in self.log["stages"]):
-            raise RuntimeError("reused scenario role")
-        keys = Stream(*self.prefix, role).keys(rows)
-        start = perf_counter()
-        batch = self.evaluator.eval_batch(self.context, ids, keys)
-        self.eval_seconds += perf_counter()-start
-        if batch.calls_charged != charge or batch.scalar_losses.shape != (len(ids), rows):
-            raise RuntimeError("track misreported policy-scenario calls")
-        self.spent += charge
-        self.log["stages"].append(dict(role=role, indices=ids, rows=rows, calls=charge))
-        self.check_time()
-        if not np.isfinite(batch.scalar_losses).all():
-            raise FloatingPointError("invalid path losses")
-        return batch
+        stage = dict(role=role, calls=0, eval_seconds=0., retry_count=0)
+        try:
+            self.check_time()
+            ids = list(indices)
+            if (not ids or any(not isinstance(i, (int, np.integer)) or isinstance(i, bool)
+                               or not 0 <= i < self.context.menu_size for i in ids)
+                    or not isinstance(rows, (int, np.integer)) or isinstance(rows, bool)
+                    or rows <= 0):
+                raise ValueError("invalid policy indices or row count")
+            ids, rows = list(map(int, ids)), int(rows)
+            charge = len(ids)*rows
+            stage.update(indices=ids, rows=rows, requested_calls=charge)
+            if self.spent + charge > self.budget:
+                raise RuntimeError("invalid call allocation")
+            if any(s["role"] == role for s in self.log["stages"]):
+                raise RuntimeError("reused scenario role")
+            keys = Stream(*self.prefix, role).keys(rows)
+            options = {} if self.deadline_ns is None else {"deadline_ns": self.deadline_ns}
+            start = perf_counter()
+            try:
+                batch = self.evaluator.eval_batch(self.context, ids, keys, **options)
+            except Exception as exc:
+                completed = getattr(exc, "completed_calls", 0)
+                if not isinstance(completed, (int, np.integer)) or not 0 <= completed <= charge:
+                    raise RuntimeError("invalid partial path count") from exc
+                stage.update(calls=int(completed), retry_count=int(getattr(exc, "retry_count", 0)))
+                raise
+            finally:
+                stage["eval_seconds"] = perf_counter() - start
+                self.eval_seconds += stage["eval_seconds"]
+            if batch.calls_charged != charge or batch.scalar_losses.shape != (len(ids), rows):
+                raise RuntimeError("track misreported policy-scenario calls")
+            stage.update(calls=charge, retry_count=int(batch.aux_metrics.get("retry_count", 0)))
+            self.check_time()
+            if not np.isfinite(batch.scalar_losses).all():
+                raise FloatingPointError("invalid path losses")
+            stage["status"] = "completed"
+            return batch
+        except Exception as exc:
+            stage.update(status="failed", error=f"{type(exc).__name__} {exc}")
+            raise
+        finally:
+            self.spent += stage["calls"]
+            self.log["stages"].append(stage)
 
-    def race(self, candidates, challenger_rows, duel_rows):
+    def race(self, candidates, challenger_rows, duel_rows, *, finalist=None):
+        finalist = self.inc if finalist is None else int(finalist)
         ids = list(map(int, candidates))
-        if self.inc in ids or len(set(ids)) != len(ids) or len(ids) != (2 if challenger_rows else 1):
+        if finalist in ids or len(set(ids)) != len(ids) or len(ids) != (2 if challenger_rows else 1):
             raise ValueError("invalid challenger set")
         if challenger_rows:
             scores = batch_risk(self.buy(ids, challenger_rows, "challenger"))
@@ -84,7 +113,9 @@ class Ledger:
             self.challenger = ids[int(np.argmin(scores))]
         else:
             self.challenger = ids[0]
-        pair = [self.inc, self.challenger]
+        pair = [finalist, self.challenger]
+        if self.challenger == self.inc:
+            pair.reverse()  # The incumbent still wins ties if admitted on merit.
         self.last_duel = self.buy(pair, duel_rows, "duel")
         risks = batch_risk(self.last_duel)
         self.log["duel_risk"] = risks.tolist()
@@ -101,7 +132,13 @@ class Strategy:
             with np.errstate(invalid="raise", divide="raise", over="raise"):
                 chosen = self.select(ledger)
             ledger.check_time()
-        except (ValueError, FloatingPointError, TimeoutError, np.linalg.LinAlgError) as exc:
+        except Exception as exc:
+            # A simulator may report partial completion on a native/runtime
+            # failure. Custody errors and broken accounting contracts stay fatal.
+            if isinstance(exc, PermissionError) or not (
+                    isinstance(exc, (ValueError, FloatingPointError, TimeoutError, np.linalg.LinAlgError))
+                    or hasattr(exc, "completed_calls")):
+                raise
             chosen = ledger.inc
             fallback = f"{type(exc).__name__} {exc}"
         elapsed = perf_counter()-ledger.start
@@ -110,26 +147,42 @@ class Strategy:
                           elapsed, elapsed-ledger.eval_seconds, fallback, ledger.log)
 
 
-def greedy_design(design, n, initial):
-    """Matrix determinant lemma, then Sherman–Morrison updates of X M^-1."""
-    x = np.asarray(design, float)
-    if not np.isfinite(x).all() or not 0 < n <= len(x):
+def greedy_design(design, n, initial, *, check_time=None):
+    """D-optimal sites without replacement. Ties follow the original row order."""
+    x = np.ascontiguousarray(design, dtype=float)
+    if x.ndim != 2 or not np.isfinite(x).all() or not 0 < n <= len(x):
         raise ValueError("invalid calibration matrix")
-    chosen = []
-    projected = x * 1000.
-    scores = np.einsum("ij,ij->i", x, projected)
+    chosen = np.empty(n, dtype=np.intp)
+    inv = 1000. * np.eye(x.shape[1])
+    wide = x.shape[1] > 16
+    if wide:
+        scores = 1000. * np.einsum("ij,ij->i", x, x)
+    else:
+        projected = np.empty_like(x)
+        scores = np.empty(len(x))
     for i in range(n):
+        if check_time is not None:
+            check_time()
+        # log(1 + leverage) is increasing. Compute all leverages in one pass.
+        if not wide:
+            np.matmul(x, inv, out=projected)
+            np.einsum("ij,ij->i", x, projected, out=scores)
+        scores[chosen[:i]] = -np.inf
         k = int(initial[i] if i < len(initial) else np.argmax(scores))
-        if k in chosen or not 0 <= k < len(x):
+        if not 0 <= k < len(x) or not np.isfinite(scores[k]):
             raise ValueError("invalid starting site")
-        chosen.append(k)
-        denom = 1 + scores[k]
-        row = projected[k].copy()
-        cross = np.einsum("ij,j->i", x, row)
-        projected -= np.outer(cross/denom, row)
-        scores -= cross**2/denom
-        scores[k] = -np.inf
-    return np.array(chosen)
+        chosen[i] = k
+        if i+1 < n:
+            # Sherman–Morrison with u = x[k]. No candidate-level solves.
+            row = inv @ x[k] if wide else projected[k]
+            denom = 1 + x[k] @ row
+            inv -= np.outer(row, row)/denom
+            if wide:
+                # On full dictionaries update diag(X inv X.T) directly to
+                # avoid a tall matrix multiply for every elimination step.
+                cross = x @ row
+                scores -= cross*cross/denom
+    return chosen
 
 
 def ridge_predict(x, sites, response, penalty=.1):
@@ -154,6 +207,20 @@ def ridge_predict(x, sites, response, penalty=.1):
     return offset + (x-center) @ beta
 
 
+def signed_ridge_predict(x, sites, response, signs, penalty=.1):
+    """Same centered ridge objective with each slope restricted to its source sign."""
+    signs = np.asarray(signs, float)
+    if signs.shape != (x.shape[1],) or not np.isin(signs, (-1, 0, 1)).all():
+        raise ValueError("invalid frozen signs")
+    center, offset = x[sites].mean(0), response.mean()
+    # Parameterize beta_j = sign_j * a_j for a_j >= 0. Zero signs freeze
+    # the corresponding slope at zero. The last p rows implement ridge.
+    p = len(signs)
+    design = np.vstack(((x[sites]-center)*signs, np.sqrt(len(sites)*penalty)*np.eye(p)))
+    beta = signs * nnls(design, np.r_[response-offset, np.zeros(p)])[0]
+    return offset + (x-center) @ beta, beta
+
+
 def ordered_others(scores, inc):
     if not np.all(np.isfinite(scores)):
         raise ValueError("invalid fitted risk")
@@ -176,12 +243,16 @@ def site_moments(batch, all_patients=False):
 
 class SIVARRace(Strategy):
     full_features = False
+    full_variance = False
     one_shot = False
     single_duel = False
 
-    def __init__(self, support=(), *, q=2., all_patients=False):
+    def __init__(self, support=(), *, q=2., all_patients=False, frozen_sign=None,
+                 no_protection=False):
         self.support = tuple(support)
         self.q, self.all_patients = q, all_patients
+        self.frozen_sign = None if frozen_sign is None else tuple(frozen_sign)
+        self.no_protection = no_protection
 
     def select(self, ledger):
         c, inc = ledger.context, ledger.inc
@@ -197,7 +268,8 @@ class SIVARRace(Strategy):
                 raise ValueError("unregistered budget")
             n, k, challenger, duel = ALLOCATIONS[ledger.budget]
             rows = 16 if self.one_shot else 4
-        support = tuple(range(c.features.shape[1])) if self.full_features else self.support[:k]
+        all_variance = self.full_features or self.full_variance
+        support = tuple(range(c.features.shape[1])) if all_variance else self.support[:k]
         if any(not isinstance(j, (int, np.integer)) or isinstance(j, bool)
                or j < 0 or j >= c.features.shape[1] for j in support
                ) or len(set(support)) != len(support):
@@ -206,7 +278,7 @@ class SIVARRace(Strategy):
         proxy = standardized(c.proxy_scores)
         v = standardized(c.features[:, support])
         design = np.column_stack((np.ones(c.menu_size), proxy, v))
-        sites = greedy_design(design, n, [inc])
+        sites = greedy_design(design, n, [inc], check_time=ledger.check_time)
         batch = ledger.buy(sites, rows, "calibration")
         mean, variance = site_moments(batch, self.all_patients)
         slope_limit = (n+1)//2 - 1
@@ -215,9 +287,16 @@ class SIVARRace(Strategy):
         else:
             anchors = standardized(c.features[:, c.mean_anchor_cols])
             mu_design = np.column_stack((proxy, anchors))[:, :slope_limit]
+        if not all_variance:
             v = v[:, :slope_limit]
+        ledger.log.update(mean_slopes=mu_design.shape[1], variance_slopes=v.shape[1])
         mu = ridge_predict(mu_design, sites, mean)
-        var = ridge_predict(v, sites, variance)
+        if self.frozen_sign is None:
+            var = ridge_predict(v, sites, variance)
+        else:
+            signs = self.frozen_sign[:v.shape[1]]
+            var, slopes = signed_ridge_predict(v, sites, variance, signs)
+            ledger.log.update(frozen_sign=list(map(int, signs)), variance_beta=slopes.tolist())
         score = mu + self.q*np.sqrt(np.maximum(var, 0))
         others = ordered_others(score, inc)
         ledger.log["screen_gap"] = float(score[inc]-score[others[0]])
@@ -225,6 +304,12 @@ class SIVARRace(Strategy):
             return inc if score[inc] <= score[others[0]] else others[0]
         if self.single_duel:
             challenger, duel = 0, 96
+        if self.no_protection:
+            # The best fitted policy gets the bye, even if the incumbent
+            # ranks below all available slots. All three rounds keep their CRNs.
+            order = np.argsort(score, kind="stable")
+            return ledger.race(order[1:3 if challenger else 2], challenger, duel,
+                               finalist=order[0])
         return ledger.race(others[:2 if challenger else 1], challenger, duel)
 
 

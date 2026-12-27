@@ -81,10 +81,11 @@ def road_matrix(roads, workload):
     https://www.nyc.gov/assets/planning/download/pdf/data-maps/open-data/lion_metadata.pdf
     """
     from datetime import date
+    from .data_custodian import FIT_END
     from scipy.sparse.csgraph import dijkstra
 
-    if date.fromisoformat(roads["vintage"]) > date(2021, 9, 30):
-        raise ValueError("roads vintage must be available by end of 2021 Q3")
+    if date.fromisoformat(roads["vintage"]) > FIT_END:
+        raise ValueError("roads vintage must be available by 2021-09-03")
     zips = roads["zips"]
     zones = zip_partitions(zips, workload)
     representatives = [min(group, key=lambda z: (-workload.get(z, 0.), z)) for group in zones]
@@ -114,11 +115,12 @@ def prepare_roads(lion, polygons, vintage: str) -> dict:
     are added. Verify snapped nodes for islands before accepting the input.
     """
     from datetime import date
+    from .data_custodian import FIT_END
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 
-    if date.fromisoformat(vintage) > date(2021, 9, 30):
-        raise ValueError("roads vintage must be available by end of 2021 Q3")
+    if date.fromisoformat(vintage) > FIT_END:
+        raise ValueError("roads vintage must be available by 2021-09-03")
     if polygons.groupby("zipcode").borough.nunique().gt(1).any():
         raise ValueError("resolve cross-borough ZIPs before aggregation")
     arcs, xy = [], {}

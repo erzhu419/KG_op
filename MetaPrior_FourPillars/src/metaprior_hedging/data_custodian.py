@@ -16,6 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter_ns
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -28,9 +29,9 @@ ARCHIVES = ("49_Industry_Portfolios_daily_CSV.zip",
             "F-F_Research_Data_5_Factors_2x3_daily_CSV.zip")
 FACTORS = ("Mkt-RF", "SMB", "HML", "RMW", "CMA", "RF")
 WINDOW, EMBARGO, SESSIONS = 1260, 5, 60
-VOL_FILTER = "ewma94"
+VOL_FILTER = "hw_ewma94"
 EWMA_DECAY, EWMA_WEIGHT = .94, .06
-EWMA_INIT = 60
+EWMA_INITIAL_SIGMA = .01  # Fixed daily prior, including for the first history row.
 MIN_SHOCK = np.nextafter(-.99, 0.)
 _QUARTERS = (0, 60, 120, 180)
 _CALENDAR = {
@@ -40,19 +41,19 @@ _CALENDAR = {
 }
 
 
-def _guard_year(year: int, allow_confirmation=False):
+def _guard_year(year: int):
     if not isinstance(year, (int, np.integer)):
         raise ValueError("Expected an integer cutoff year")
-    if allow_confirmation or year >= 2018:
+    if year >= 2018:
         raise PermissionError("Confirmation is sealed in this build")
     if year < 1990:
         raise ValueError("The input panel starts in 1990")
 
 
-def guard_origin(origin_id, allow_confirmation=False):
+def guard_origin(origin_id):
     """Defense in depth for context, calendar and scenario entry points."""
     value = str(origin_id)
-    if "confirmation" in value.lower() or allow_confirmation:
+    if "confirmation" in value.lower():
         raise PermissionError("Confirmation is sealed in this build")
     _guard_year(int(value[:4]))
     date.fromisoformat(value)
@@ -109,8 +110,10 @@ def _acquire(data_dir):
         raise ValueError("Raw French data must be stored outside Git worktrees")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest = root / "pins.json"
-    with (root / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    # Pin creation is the only writer. A completed snapshot can be mounted read-only.
+    pinned = manifest.is_file()
+    with (manifest if pinned else root / ".lock").open("r" if pinned else "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH if pinned else fcntl.LOCK_EX)
         if not manifest.exists():
             if any((root / name).exists() for name in ARCHIVES):
                 raise ValueError("Unpinned cache. Restore pins.json or use a new directory")
@@ -201,8 +204,8 @@ def _read_daily(stream, industries, end_year):
     return columns, records
 
 
-def load_panel(data_dir=None, *, end_year=2010, allow_confirmation=False):
-    _guard_year(end_year, allow_confirmation)
+def load_panel(data_dir=None, *, end_year=2010):
+    _guard_year(end_year)
     tables = []
     root, pins = _acquire(data_dir)
     for name in ARCHIVES:
@@ -277,8 +280,8 @@ class Origin:
             raise ValueError("Origin date and split disagree")
 
 
-def origins(panel, split, *, allow_confirmation=False):
-    if split == "confirmation" or allow_confirmation:
+def origins(panel, split):
+    if split == "confirmation":
         raise PermissionError("Confirmation is sealed in this build")
     if split not in _CALENDAR:
         raise ValueError("Unknown calendar split")
@@ -298,6 +301,8 @@ def origins(panel, split, *, allow_confirmation=False):
 
 
 def history(panel, origin):
+    if origin.split == "confirmation":
+        raise PermissionError("Confirmation is sealed in this build")
     guard_origin(origin.origin_id)
     s = origin.index
     if (s < WINDOW + EMBARGO or s + SESSIONS > len(panel.dates)
@@ -309,50 +314,73 @@ def history(panel, origin):
 
 def bootstrap_indices(origin_id, replay, scenario_idx, block_mean=10):
     """One policy-independent draw from the circular *past* window."""
+    return bootstrap_panel(origin_id, [(replay, scenario_idx)], block_mean)[0]
+
+
+def bootstrap_panel(origin_id, draws, block_mean=10, *, deadline_ns=None):
+    """Independent keyed generators, vectorized across all paths after drawing."""
     guard_origin(origin_id)
     if block_mean not in (5, 10, 20):
         raise ValueError("Mean block length must be 5, 10 or 20")
-    key = json.dumps([str(origin_id), str(replay), str(scenario_idx)]).encode()
-    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(key).digest()[:16], "big"))
-    starts = rng.integers(WINDOW, size=SESSIONS)
-    restart = rng.random(SESSIONS) < 1.0 / block_mean
+    starts = np.empty((len(draws), SESSIONS), dtype=int)
+    uniforms = np.empty_like(starts, dtype=float)
+    for i, (replay, scenario_idx) in enumerate(draws):
+        if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+            raise TimeoutError("hedging bootstrap deadline")
+        key = json.dumps([str(origin_id), str(replay), str(scenario_idx)]).encode()
+        rng = np.random.default_rng(int.from_bytes(hashlib.sha256(key).digest()[:16], "big"))
+        starts[i] = rng.integers(WINDOW, size=SESSIONS)
+        rng.random(out=uniforms[i])
+    restart = uniforms < 1.0 / block_mean
     t = np.arange(SESSIONS)
-    last = np.maximum.accumulate(np.where(restart, t, 0))
-    return (starts[last] + t - last) % WINDOW
+    last = np.maximum.accumulate(np.where(restart, t, 0), axis=1)
+    return (np.take_along_axis(starts, last, axis=1) + t - last) % WINDOW
+
+
+def _opening_variance(book):
+    """Return the pre-observation variance at each row and the origin forecast."""
+    variance = np.empty(len(book) + 1)
+    variance[0] = EWMA_INITIAL_SIGMA**2
+    variance[1:], _ = lfilter([EWMA_WEIGHT], [1., -EWMA_DECAY], book ** 2,
+                              zi=[EWMA_DECAY * variance[0]])
+    return variance
+
+
+def filter_window(past, *, vol_filter=VOL_FILTER):
+    """Prepare the risk-scaled joint rows from one embargoed window.
+
+    Hull–White FHS uses one common market scale for each joint row. The
+    EWMA state uses the daily equal-weight return. The simulated long book
+    subsequently drifts from its initial equal weights. RF stays in rate units.
+    """
+    if past.shape != (WINDOW, 55) or not np.isfinite(past).all():
+        raise ValueError("Expected a 1,260-vector embargoed window")
+    if vol_filter == "none":
+        return past
+    if vol_filter != VOL_FILTER:
+        raise ValueError("Expected vol_filter='hw_ewma94' or 'none'")
+
+    book = past[:, :49].mean(axis=1)
+    variance = _opening_variance(book)
+    if np.any(variance <= 0) or not np.isfinite(variance).all():
+        raise ValueError("Cannot standardize shocks at zero historical volatility")
+    sigma = np.sqrt(variance[:-1])
+    # Divide by the empirical standard deviation of the standardized book.
+    # One row multiplier retains joint exposures without centering the returns.
+    unit = np.std(book / sigma)
+    if not np.isfinite(unit) or unit <= 0:
+        raise ValueError("Cannot normalize constant or nonfinite historical shocks")
+    scale = np.sqrt(variance[-1]) / (sigma * unit)
+    # Fixed origin forecast over all 60 closes, independent of simulated shocks.
+    filtered = past.astype(float, copy=True)
+    filtered[:, :54] *= scale[:, None]
+    np.maximum(filtered[:, :54], MIN_SHOCK, out=filtered[:, :54])
+    return filtered
 
 
 def resample(past, indices, *, vol_filter=VOL_FILTER):
-    """Generate joint paths from a single embargoed window and fixed row draws.
-
-    The EWMA state uses the daily equal-weight industry average. The long book
-    in the subsequent ledger instead drifts from its initial equal weights.
-    """
-    if past.shape != (WINDOW, 55):
-        raise ValueError("Expected a 1,260-vector embargoed window")
-    if vol_filter == "none":
-        return past[indices]
-    if vol_filter != VOL_FILTER:
-        raise ValueError("Expected vol_filter='ewma94' or 'none'")
-
-    book = past[:, :49].mean(axis=1)
-    # variance[t] precedes return t. The extra element forecasts day one.
-    variance = np.empty(WINDOW + 1)
-    variance[0] = book[:EWMA_INIT].var()
-    variance[1:], _ = lfilter([EWMA_WEIGHT], [1., -EWMA_DECAY], book ** 2,
-                              zi=[EWMA_DECAY * variance[0]])
-    if np.any(variance[:-1] <= 0):
-        raise ValueError("Cannot standardize shocks at zero historical volatility")
-    innovations = past.astype(float, copy=True)
-    innovations[:, :54] /= np.sqrt(variance[:-1, None])  # RF stays in rate units.
-    paths = innovations[indices]
-    current = np.full(len(paths), variance[-1])
-    for day in range(SESSIONS):
-        shocks = paths[:, day, :54]
-        shocks *= np.sqrt(current[:, None])
-        np.maximum(shocks, MIN_SHOCK, out=shocks)
-        daily = shocks[:, :49].mean(axis=1)
-        current = EWMA_DECAY * current + EWMA_WEIGHT * daily ** 2
-    return paths
+    """Draw whole filtered rows. Only the bootstrap indices vary by path."""
+    return filter_window(past, vol_filter=vol_filter)[indices]
 
 
 def bootstrap_rows(panel, origin, replay, scenario_idx, block_mean=10, *, vol_filter=VOL_FILTER):

@@ -1,6 +1,7 @@
 """Offline checks for the hedging simulator and source-only G0 audit."""
 from dataclasses import replace
 from io import BytesIO
+from types import SimpleNamespace
 import json
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -9,8 +10,8 @@ import pytest
 
 from metaprior_hedging import data_custodian as data
 from metaprior_hedging import g0_audit as audit
-from metaprior_hedging import phase0
-from metaprior_hedging.adapter import TrackEvaluator, sampled_paths
+from metaprior_hedging import phase0, simulator
+from metaprior_hedging.adapter import TrackEvaluator, build_context, sampled_paths
 from metaprior_hedging.menu_and_features import build_menu
 from metaprior_hedging.planning import resource_plan
 from metaprior_hedging.whitebox_controls import (
@@ -187,22 +188,103 @@ def test_calendar_rejects_insufficient_year_and_freezes_baskets(panel):
 def test_seal_cannot_be_overridden(panel, track, monkeypatch):
     evaluator, _, context = track
     monkeypatch.setattr(data, "_acquire", lambda *_: pytest.fail("Archive opened"))
-    for year in range(2018, 2026):
-        with pytest.raises(PermissionError):
-            data.load_panel(end_year=year)
-        with pytest.raises(PermissionError):
-            data.bootstrap_indices(f"{year}-01-01", 0, 0)
-    for flag in (False, True):
-        with pytest.raises(PermissionError):
-            data.origins(panel, "confirmation", allow_confirmation=flag)
-    with pytest.raises(PermissionError):
-        data.load_panel(allow_confirmation=True)
+    for year in range(2018, 2027):
+        label = f"{year}-01-01"
+        forged = SimpleNamespace(origin_id=label, split="dev", index=0)
+        invalid = replace(context, origin_id=label)
+        for fn, args, kwargs in (
+            (data.guard_origin, [label], {}),
+            (data.load_panel, [], {"end_year": year}),
+            (data.synthetic_panel, [], {"end_year": year}),
+            (data.Panel, [np.array([label], dtype="datetime64[D]"),
+                          np.zeros((1, 55)), panel.industry_names], {}),
+            (data.Origin, [label, "dev", 0], {}),
+            (data.origins, [panel, "confirmation"], {}),
+            (data.history, [panel, forged], {}),
+            (data.bootstrap_panel, [label, [(0, 0)]], {}),
+            (data.bootstrap_indices, [label, 0, 0], {}),
+            (data.bootstrap_rows, [panel, forged, 0, 0], {}),
+            (build_context, [panel, forged], {}),
+            (sampled_paths, [None, label, 0, [0]], {}),
+            (evaluator.context, [forged], {}),
+            (evaluator.window, [invalid], {}),
+            (evaluator.trailing_vol, [invalid], {}),
+            (evaluator.eval_batch, [invalid, [0], [0]], {}),
+            (evaluator.eval_batch, [context, [0], [(label, 8, 2)]], {}),
+        ):
+            with pytest.raises(PermissionError):
+                fn(*args, **kwargs)
+            with pytest.raises(TypeError, match="allow_confirmation"):
+                fn(*args, **kwargs, allow_confirmation=True)
+    with pytest.raises(TypeError, match="allow_confirmation"):
+        TrackEvaluator(panel, allow_confirmation=True)
     with pytest.raises(PermissionError):
         evaluator.eval_batch(replace(context, split="confirmation"), [0], [0])
-    with pytest.raises(PermissionError):
-        evaluator.eval_batch(replace(context, origin_id="2018-01-01"), [0], [0])
-    with pytest.raises(PermissionError):
-        evaluator.eval_batch(context, [0], [("2018-01-01", 8, 2)])
+
+
+def test_prevalidation_deadlines_and_partial_accounting(track, monkeypatch):
+    ev, _, ctx = track
+    invoked = []
+
+    def interrupted(*args):
+        invoked.append((args[0], args[1], args[-1]))
+        return 3  # Interrupt after one scenario and half the second.
+
+    monkeypatch.setattr(simulator, "_kernel", lambda: interrupted)
+    for policies, keys, deadline, error in (
+            ([0, 2048], [1], None, ValueError),
+            ([0], [1, ("2018-01-01", 0, 2)], None, PermissionError),
+            ([0], [1], 0, TimeoutError)):
+        with pytest.raises(error) as exc:
+            ev.eval_batch(ctx, policies, keys, deadline_ns=deadline)
+        assert exc.value.completed_calls == 0 and exc.value.wall_seconds >= 0
+        assert not invoked
+    with pytest.raises(ValueError) as exc:
+        simulate_batch([_STATIC], np.zeros((1, 60, 55)), _BASKETS, initial_rf=np.nan)
+    assert exc.value.completed_calls == 0 and exc.value.wall_seconds >= 0 and not invoked
+    deadline = 2**63 - 1
+    with pytest.raises(TimeoutError) as exc:
+        ev.eval_batch(ctx, [1, 2], [3, 4, 5], deadline_ns=deadline)
+    assert invoked == [(2, 3, deadline)]
+    assert exc.value.completed_calls == 3 and exc.value.wall_seconds > 0
+
+
+def test_native_clock_stops_before_first_path(monkeypatch):
+    # Skip the Python clock guard so only C99 can observe the expired deadline.
+    monkeypatch.setattr(simulator, "perf_counter_ns", lambda: 0)
+    with pytest.raises(TimeoutError, match="path deadline") as exc:
+        simulate_batch([_STATIC], np.zeros((1, 60, 55)), _BASKETS,
+                       initial_rf=0., deadline_ns=1)
+    assert exc.value.completed_calls == 0
+
+
+@pytest.mark.parametrize("failed_length", [None, "5", "10", "20"])
+def test_all_primary_block_lengths_enter_calibration(panel, monkeypatch, failed_length):
+    def forecasts(panel, dates, actual, observed, vol_filter):
+        return {str(length): {"passed": vol_filter != "none" and str(length) != failed_length}
+                for length in audit.BLOCK_MEANS}
+
+    monkeypatch.setattr(audit, "_validation_forecasts", forecasts)
+    assert audit.validate_1998(panel)["passed"] is (failed_length is None)
+
+
+def test_historical_batch_charges_completed_prefix(panel, track, monkeypatch):
+    ev, origin, _ = track
+    elapsed = []
+    original = simulator.simulate_batch
+
+    def fail_second(*args, **kwargs):
+        if elapsed:
+            error = TimeoutError("injected partial historical batch")
+            error.completed_calls = 3
+            raise error
+        elapsed.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(simulator, "simulate_batch", fail_second)
+    with pytest.raises(TimeoutError) as exc:
+        score_historical([_STATIC, _ACTIVE], data.history(panel, origin), ev.baskets, stride=1)
+    assert exc.value.completed_calls == 2 * 64 + 3 and exc.value.wall_seconds > 0
 
 
 def test_window_embargo_joint_stationary_bootstrap_and_prefix_invariance(panel, track):
@@ -232,21 +314,28 @@ def test_window_embargo_joint_stationary_bootstrap_and_prefix_invariance(panel, 
             np.testing.assert_array_equal(path, data.bootstrap_rows(alternate, origin, 7, k, length))
 
 
-def test_ewma94_forward_recursion_and_ledger(panel, track):
+def test_hw_ewma94_causal_scaling_and_ledger(panel, track):
     ev, origin, ctx = track
     past = data.history(panel, origin)
     book = past[:, :49].mean(axis=1)
-    # Scalar reference with an initial population variance and no outside rows.
-    v = [np.var(book[:60])]
+    # Independent scalar recursion. The first observation has a fixed prior.
+    v = [.01**2]
     for r in book:
         v.append(.94 * v[-1] + .06 * r**2)
+    assert data.VOL_FILTER == "hw_ewma94"
+    np.testing.assert_allclose(data._opening_variance(book), v)
+    alternate = book.copy()
+    alternate[7:] = 2 * alternate[7:]
+    np.testing.assert_array_equal(data._opening_variance(alternate)[:8],
+                                  data._opening_variance(book)[:8])
+    unit = np.std(book / np.sqrt(v[:-1]))
     draws = data.bootstrap_indices(origin.origin_id, 8, 23)
     expected = past[draws].copy()
-    current = v[-1]
     for day, idx in enumerate(draws):
-        z = past[idx, :54] / np.sqrt(v[idx])
-        expected[day, :54] = np.maximum(np.nextafter(-.99, 0.), np.sqrt(current) * z)
-        current = .94 * current + .06 * expected[day, :49].mean()**2
+        z = past[idx, :54] / np.sqrt(v[idx]) / unit
+        expected[day, :54] = np.maximum(np.nextafter(-.99, 0.), np.sqrt(v[-1]) * z)
+    filtered = data.filter_window(past)
+    assert filtered[:, :49].mean(axis=1).std() == pytest.approx(np.sqrt(v[-1]), rel=1e-13)
 
     paths = sampled_paths(past, origin.origin_id, 8, [23, 24])
     np.testing.assert_allclose(paths[0], expected, atol=1e-15, rtol=1e-14)
@@ -262,7 +351,7 @@ def test_ewma94_forward_recursion_and_ledger(panel, track):
         sampled_paths(past, origin.origin_id, 8, [23], vol_filter="invalid")
 
 
-def test_ewma94_clamps_shocks_before_next_variance_update(panel, track):
+def test_hw_ewma94_clamps_shocks_without_forward_feedback(panel, track):
     _, origin, _ = track
     past = data.history(panel, origin).copy()
     past[200, :54] = -1.
@@ -272,13 +361,14 @@ def test_ewma94_clamps_shocks_before_next_variance_update(panel, track):
     assert (filtered[:, :54] > -.99).all()
     np.testing.assert_array_equal(filtered[0, :54], np.nextafter(-.99, 0.))
     np.testing.assert_array_equal(filtered[:, 54], past[200:260, 54])
-    v = past[:60, :49].mean(axis=1).var()
-    for day, r in enumerate(past[:, :49].mean(axis=1)):
-        v = .94 * v + .06 * r**2
-        if day == 200:
-            next_scale = np.sqrt(v)
-    after_clamp = np.sqrt(.94 * v + .06 * filtered[0, :49].mean()**2)
-    np.testing.assert_allclose(filtered[1, :54], past[201, :54] / next_scale * after_clamp)
+    # Replace the first draw on this path by an ordinary observation. It must
+    # have no effect on later rescaling, even when the old first shock clipped.
+    indices[0, 0] = 102
+    other = data.resample(past, indices)[0]
+    assert not np.array_equal(filtered[0], other[0])
+    np.testing.assert_array_equal(filtered[1:], other[1:])
+    with pytest.raises(ValueError, match="normalize"):
+        data.resample(np.zeros_like(past), indices)
 
 
 def test_frozen_menu_proxy_anchors_and_crn_calls(panel, track):
@@ -327,16 +417,59 @@ def test_counterexample_accounting_and_truth():
     assert all(x == 0 for x in audit.truth_gain(loss, identical_decision=True).values())
 
 
-def _replay_fixture(gain):
-    row = {"timeouts": {"128": 0., "256": 0.},
-           "horizon_risks_bp": {k: [100, 100 + gain] for k in phase0.CURVE},
-           "g3": {k: dict(origins=28, catastrophe=False, harm_bp=-gain,
-                          net_return_harm_bp=-gain, worst_harm_bp=-gain,
-                          worst_ordinary_harm_bp=-gain) for k in phase0.G3}}
-    for family, keys in (("g1", phase0.G1), ("g2", phase0.G2), ("horizon", phase0.CURVE)):
-        for measure in ("gains", "ordinary"):
-            row[f"{family}_{measure}_bp"] = dict.fromkeys(keys, gain)
-    return row
+_MINI = phase0.protocol_manifest(("2011-06-20",), ("2011-06-20",), synthetic=True)
+
+
+def _replay_fixture(gain, i, manifest=_MINI):
+    from metaprior_sivar.phase0 import _summarize
+    from metaprior_sivar.streams import Stream
+    battery = {}
+    for key in phase0.G3:
+        budget, stress = key.split("/")
+        ids = manifest.high_origins if stress == "high_vol" else manifest.expected_origins
+        rng = Stream("p4v2", "hedging", stress, i, f"battery-{budget}").generator()
+        battery[key] = dict(eligible=list(ids), drawn_origin=str(rng.choice(ids)) if ids else None)
+    result = dict(replay_id=i, synthetic=manifest.synthetic, protocol_sha256=manifest.sha256,
+                  battery=battery, origins={})
+    for origin in manifest.expected_origins:
+        result["origins"][origin] = dict(
+            truth_calls=32, online_calls=256, timeouts={"128": False, "256": False},
+            horizon_risks=dict.fromkeys(phase0.CURVE, [100, 100+gain]),
+            horizon=dict.fromkeys(phase0.CURVE, [gain, gain]),
+            g1=dict.fromkeys(phase0.G1, [gain, gain]),
+            g2=dict.fromkeys(phase0.G2, [gain, gain]),
+            g3={k: dict(catastrophe=False, harm_bp=-gain, ordinary_harm_bp=-gain,
+                        net_return_harm_bp=-gain)
+                for k, draw in battery.items() if origin in draw["eligible"]})
+    _summarize(result)
+    return result
+
+
+def test_hedging_manifest_rejects_partial_cells_and_fake_aggregates(panel):
+    from metaprior_hedging.inference import summarize, validate_checkpoint
+    ids = tuple(o.origin_id for o in data.origins(panel, "dev"))
+    manifest = phase0.protocol_manifest(ids, ids[:3])
+    assert len(manifest.expected_origins) == 28
+    assert "timed_advance_H4/128/opt_design" in manifest.expected_g1_contrasts
+    assert "cold_var_only" in manifest.expected_g2_contrasts
+    result = _replay_fixture(30., 0, manifest)
+    validate_checkpoint(result, manifest)
+    row = result["origins"][ids[0]]
+    forged = replace(manifest, expected_origins=ids[:1], high_origins=ids[:1])
+    with pytest.raises(ValueError):
+        validate_checkpoint(_replay_fixture(30., 0, forged), forged)
+    partial = dict(result, origins={ids[0]: row})
+    with pytest.raises(ValueError):
+        summarize([partial]*80, manifest=manifest)
+    for family, key in (("g1", "delayed/128/opt_design"), ("g2", "cold_var_only"),
+                        ("g3", "128/high_vol"), ("timeouts", "128")):
+        value = row[family].pop(key)
+        with pytest.raises(ValueError):
+            validate_checkpoint(result, manifest)
+        row[family][key] = value
+    result["g1_gains_bp"]["delayed/128/opt_design"] = 1e6
+    with pytest.raises(ValueError):
+        validate_checkpoint(result, manifest)
 
 
 def test_resource_arithmetic_and_shards(tmp_path):
@@ -351,9 +484,10 @@ def test_resource_arithmetic_and_shards(tmp_path):
 
     def run(i):
         called.append(i)
-        return _replay_fixture(10 + i % 2)
+        return _replay_fixture(10 + i % 2, i)
 
-    shard = phase0.run_shard
+    from functools import partial
+    shard = partial(phase0.run_shard, manifest=_MINI)
     shard(tmp_path, "futility16", 0, 2, "abc", run)
     shard(tmp_path, "futility16", 0, 2, "abc", run)
     assert len(called) == 8
@@ -365,6 +499,8 @@ def test_resource_arithmetic_and_shards(tmp_path):
     assert stats["lower_97_5"]["advance_H4/128/persistent"]["margin_bp"] == 5.
     assert stats["lower_97_5"]["timed_advance_H64/256/batched"]["margin_bp"] == 5.
     assert stats["g2"]["random"]["margin_bp"] == 1.25
+    for name in ("joint_mean_var", "frozen_sign", "no_protection"):
+        assert "holm_p" in stats["g2"][name]
     assert stats["g3"]["256/high_vol"]["harm_bp"]["bound_bp"] < 10
     assert sorted(called) == list(range(80))
     with pytest.raises(RuntimeError, match="Incompatible"):
@@ -385,15 +521,18 @@ def test_source_only_validation_and_ablations(panel, track, monkeypatch):
     assert not window.flags.writeable
     np.testing.assert_array_equal(window, data.history(panel, origin))
     validation = audit.validate_1998(panel)
-    assert validation["vol_filter"] == "ewma94"
-    assert validation["by_vol_filter"]["ewma94"] == validation["by_block_mean"]
+    assert validation["vol_filter"] == "hw_ewma94"
+    assert validation["by_vol_filter"]["hw_ewma94"] == validation["by_block_mean"]
     assert set(validation["by_vol_filter"]["none"]) == {"5", "10", "20"}
     assert all(day.startswith("1998-") for day in validation["origins"])
     assert set(validation["by_block_mean"]) == {"5", "10", "20"}
     base = validation["by_block_mean"]["10"]
     assert base["simulated"] != validation["by_vol_filter"]["none"]["10"]["simulated"]
     assert set(base["by_origin"]) == set(validation["origins"])
-    assert validation["passed"] == (max(base["relative_error"].values()) <= .25)
+    assert validation["passed"] == all(
+        max(cell["relative_error"].values()) <= .25
+        for cell in validation["by_block_mean"].values()
+    )
     result = audit._case(panel, origin, ev.reference, ev.baskets)
     ablated = result["ablations"]["no_fees_or_margin"]
     assert ablated["mean_fees_bp"] == ablated["triggers"]["margin_breach"]["overall"] == 0.
@@ -412,30 +551,33 @@ def test_futility_stops_and_missing_shared_package_is_graceful(tmp_path, monkeyp
         phase0.resolve_runner("metaprior_sivar.phase0:run_replay")
 
     def weak(i):
-        return _replay_fixture(i % 2)
+        return _replay_fixture(i % 2, i)
 
     with pytest.raises(ValueError, match="Incomplete"):
-        phase0.run_shard(tmp_path, "futility16", 0, 1, "x", lambda i: {})
-    result = phase0.run_shard(tmp_path, "futility16", 0, 1, "x", weak)
+        phase0.run_shard(tmp_path, "futility16", 0, 1, "x", lambda i: {}, manifest=_MINI)
+    result = phase0.run_shard(tmp_path, "futility16", 0, 1, "x", weak, manifest=_MINI)
     assert result["stop_for_futility"]
     with pytest.raises(RuntimeError, match="stopped"):
-        phase0.run_shard(tmp_path, "dev80", 0, 1, "x", weak)
+        phase0.run_shard(tmp_path, "dev80", 0, 1, "x", weak, manifest=_MINI)
     assert not (tmp_path / "replay-16.json").exists()
 
 
-def test_strict_gates_zero_spread_empty_stress_and_battery_vetoes():
-    records = [_replay_fixture(8 + i % 2) for i in range(80)]
+def test_strict_gates_zero_spread_empty_stress_and_battery_vetoes(panel):
+    from metaprior_sivar.phase0 import _summarize
+    ids = tuple(o.origin_id for o in data.origins(panel, "dev"))
+    manifest = phase0.protocol_manifest(ids, ())
+    records = [_replay_fixture(8 + i % 2, i, manifest) for i in range(80)]
     for record in records:
-        # Constant wins cannot establish a positive gain.
-        record["g2_gains_bp"]["challenger"] = 7.
-        record["g3"]["256/high_vol"] = dict(
-            origins=0, harm_bp=None, net_return_harm_bp=None, worst_harm_bp=None,
-            worst_ordinary_harm_bp=None, catastrophe=False)
-        record["timeouts"]["128"] = .02
+        for origin, row in record["origins"].items():
+            row["g2"]["challenger"] = [7., 7.]
+            row["timeouts"]["128"] = origin == ids[0]
+        _summarize(record)
     for name in ("128/double_cost", "256/maint_25"):
-        records[0]["g3"][name].update(catastrophe=True, worst_harm_bp=60.,
-                                     worst_ordinary_harm_bp=51.)
-    result = phase0._contrast_limits(records)
+        origin = records[0]["battery"][name]["drawn_origin"]
+        records[0]["origins"][origin]["g3"][name].update(
+            catastrophe=True, harm_bp=60., ordinary_harm_bp=51.)
+    _summarize(records[0])
+    result = phase0._contrast_limits(records, manifest)
     assert result["stop"] and result["catastrophic_replays"] == 1
     assert result["g2"]["challenger"]["bound_bp"] is None
     assert "G3/256/high_vol" in result["unresolved"]

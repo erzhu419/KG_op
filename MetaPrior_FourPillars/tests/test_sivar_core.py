@@ -6,8 +6,9 @@ import pytest
 from threadpoolctl import threadpool_limits
 
 from metaprior_sivar import EvalBatchResult, OperationalContext, TrackEvaluator
-from metaprior_sivar import baselines as b, decoder as d, metrics as m
-from metaprior_sivar.sivar_race import SIVARRace, greedy_design, ridge_predict
+from metaprior_sivar import baselines as b, decoder as d, grammar, metrics as m
+from metaprior_sivar.sivar_race import (Ledger, SIVARRace, greedy_design, ridge_predict,
+                                        signed_ridge_predict)
 from metaprior_sivar.streams import Stream
 
 
@@ -27,7 +28,8 @@ class MockTrack:
     def __init__(self):
         self.panels = []
 
-    def eval_batch(self, context, policy_indices, scenario_keys, *, mode="scalar_or_weighted"):
+    def eval_batch(self, context, policy_indices, scenario_keys, *, mode="scalar_or_weighted",
+                   deadline_ns=None):
         self.panels.append((tuple(policy_indices), tuple(scenario_keys)))
         x = context.features[list(policy_indices)]
         z = np.array([(k % 1009)/1009-.5 for k in scenario_keys])
@@ -64,6 +66,24 @@ def test_ru_fractional_lower_boundary_and_size_bias():
     assert gains.g_minus < gains.g_ord == .5
     assert m.dual_panel_gains(a,b_,a,b_,identical=True) == (0., 0.)
     assert m.dual_panel_gains(traces, traces, traces, traces, weighted=True) == (0., 0.)
+
+
+def test_full_weighted_truth_lower_boundary_and_mixed_denominators():
+    n = 4096 * 790
+    a = np.zeros(n)
+    a[:n // 20] = 100.
+    w = np.full(n, 1 / 790)
+    assert m.ru_minimum(a, w) == (100., 0.)
+    panel = m.panel_risk(a, np.zeros(n), weights_a=w, weights_b=w)
+    assert panel.within == panel.crossed == 50.
+    # 1/2 + 3/6 is one twentieth of the total trace mass.
+    weights = np.concatenate([np.full(k, 1/k) for k in [2, 6] + [17]*18])
+    values = np.zeros(len(weights))
+    values[[0, 2, 3, 4]] = 100.
+    assert m.ru_minimum(values, weights)[1] == 0.
+    # A tiny genuine excess must not get treated as a boundary tie.
+    weights[0] += 1e-15
+    assert m.ru_minimum(values, weights)[1] == 100.
 
 
 def test_replay_inference():
@@ -119,6 +139,20 @@ def test_greedy_and_ridge_against_explicit_matrices():
     np.testing.assert_allclose(ridge_predict(x[:,1:], ids, response), x@beta)
 
 
+@pytest.mark.parametrize("width", [6, 24])
+def test_vectorized_design_full_menu_matches_regularized_leverage(width, monkeypatch):
+    x = np.random.default_rng(337).normal(size=(2048, width))
+    chosen = [9]
+    for _ in range(15):
+        info = .001*np.eye(width) + x[chosen].T @ x[chosen]
+        leverage = np.sum(x * np.linalg.solve(info, x.T).T, axis=1)
+        leverage[chosen] = -np.inf
+        chosen.append(int(np.argmax(leverage)))
+    for name in ("inv", "solve", "det", "slogdet"):
+        monkeypatch.setattr(np.linalg, name, lambda *_: pytest.fail("unexpected matrix solve"))
+    np.testing.assert_array_equal(greedy_design(x, 16, [9]), chosen)
+
+
 @pytest.mark.parametrize("budget,shape", [(64, [(4,4),(2,24)]),
     (128, [(8,4),(2,48)]), (256, [(16,4),(2,32),(2,64)])])
 def test_static_and_protected_races(budget, shape):
@@ -129,7 +163,7 @@ def test_static_and_protected_races(budget, shape):
     assert e.panels[0][0][0] == e.panels[-1][0][0] == c.incumbent_idx
     assert len({k for _, keys in e.panels for k in keys}) == sum(r for _,r in shape)
     for method in (b.DirectSAA(), b.IncumbentNeighborDuel(), b.TopProxyDirectRace(),
-                   b.ColdFullFeatureScreenDuel(), b.ColdDSPBO_CVaR(),
+                   b.ColdFullFeatureScreenDuel(), b.ColdDSPBO_CVaR(), b.OptDesignLinearRace(),
                    b.NominalSeededResidualRiskRace(0), b.NominalSeededResidualRiskRace(.5),
                    b.NominalSeededResidualRiskRace(.25, "es")):
         out = method.run(c, e, budget)
@@ -160,10 +194,18 @@ def test_large_budget_and_fixed_ablations():
 
 def test_build_seal_and_gate_isolation():
     c = context(40)
-    build = d.buy_archive([replace(c, origin_id=f"2022-{i:02d}") for i in range(16)],
-                          MockTrack(), 0)
+    contexts = [replace(c, origin_id=f"2022-01-{i+1:02d}") for i in range(16)]
+    build = d.buy_archive(contexts, MockTrack(), 0, study_id="p4v2-r1-build", track="r1")
     g = b.RecursiveR1Grammar()
     e = MockTrack()
+    with pytest.raises(ValueError, match="provenance"):
+        b.RecursiveR1Grammar().seal(build, e, replay_id=1)
+    with pytest.raises(ValueError, match="provenance"):
+        b.RecursiveR1Grammar().seal(d.buy_archive(contexts, MockTrack(), 0), e)
+    with pytest.raises(ValueError, match="provenance"):
+        forged = replace(build[0], scenario_keys_sha256="0"*64)
+        b.RecursiveR1Grammar().seal((forged, *build[1:]), e)
+    assert not e.panels
     def provider():
         yield from build
         pytest.fail("Build consumed the Gate iterator")
@@ -180,6 +222,58 @@ def test_build_seal_and_gate_isolation():
     for budget in (64,128,256):
         out = candidate.run(c, e, budget)
         assert out.calls_charged == budget and not out.fallback
+
+
+def test_gate_verifies_every_replay_and_restarts_persistent_direct(monkeypatch):
+    c = context(40)
+    source = [replace(c, origin_id=f"2022-01-{i:02d}") for i in range(1, 25)]
+    # Isolate Gate from search and truth scoring. Keep actual archive purchases,
+    # seals, online decision histories and the full 80 x 8 chronology.
+    monkeypatch.setattr(grammar, "_path", lambda *_: ())
+    monkeypatch.setattr(grammar, "_compare", lambda *_: ([0.]*5, 0))
+    kinds = (b.RecursiveR1Grammar, b.BuildMatchedStatic, b.OneShotGrammarUnion,
+             b.RandomExpansion, b.NoPruning)
+    offers = []
+    for replay in range(80):
+        track = MockTrack()
+        archive = d.buy_archive(source[:16], track, replay, study_id="p4v2-r1-build", track="r1")
+        row = tuple(cls() for cls in kinds)
+        for offer in row:
+            offer.seal(archive, track, replay_id=replay)
+        offers.append(row)
+
+    gate = b.RecursiveR1Grammar.gate
+    evaluator = MockTrack()
+    kwargs = dict(incremental_cost=0., delta=15.)
+    # Reject reuse across replays, invalid costs, and a changed key digest in
+    # any control before consuming Gate contexts or spending an online call.
+    original = offers[1][0]._sealed
+    first = offers[0][0]._sealed
+    for changes in (dict(archive_sha256=first.archive_sha256), dict(archive_calls=4095),
+                    dict(scenario_keys_sha256=first.scenario_keys_sha256)):
+        offers[1][0]._sealed = replace(original, **changes)
+        with pytest.raises(ValueError):
+            gate(offers, source[16:], evaluator, b.PersistentDirect, **kwargs)
+        offers[1][0]._sealed = original
+    with pytest.raises(ValueError, match="factory"):
+        gate(offers, source[16:], evaluator, b.PersistentDirect(), **kwargs)
+    assert not evaluator.panels
+    decisions = []
+
+    class Direct(b.PersistentDirect):
+        def run(self, *args, **kwargs):
+            out = super().run(*args, **kwargs)
+            decisions.append((kwargs["replay_id"], out.calls_charged, out.fallback))
+            return out
+
+    result = gate(offers, source[16:], evaluator, direct_factory=Direct, **kwargs)
+    assert decisions[:16] == [(0, 256, None)]*8 + [(1, 256, None)]*8
+    assert len(decisions) == 80*8 and result["fallbacks"] == []
+    assert result["calls_charged"] == 80*(4096 + 8*6*256)
+    assert result["calls_charged"] == 80*4096 + sum(
+        len(i)*len(k) for i, k in evaluator.panels)
+    with pytest.raises(RuntimeError, match="spent"):
+        gate(offers, source[16:], evaluator, Direct, **kwargs)
 
 
 def test_final_duel_uses_every_patient_and_protects_ties():
@@ -199,3 +293,90 @@ def test_final_duel_uses_every_patient_and_protects_ties():
     assert result.policy_idx == c.incumbent_idx and result.calls_charged == 256
     np.testing.assert_allclose(result.log["duel_risk"], [2., 10.])
     assert result.log["challenger_risk"] == [10., 10.]
+
+
+@pytest.mark.parametrize("budget", [128, 256])
+def test_optimal_linear_elimination_and_call_conservation(budget):
+    c = context(2048)
+    psi = np.column_stack((np.ones(c.menu_size), d.standardized(c.proxy_scores),
+                           d.standardized(c.features)))
+    eligible = np.flatnonzero(np.arange(c.menu_size) != c.incumbent_idx)
+    for h in b.HORIZONS:
+        price = b.direct_budget(budget, h)
+        evaluator = MockTrack()
+        result = b.OptDesignLinearRace().run(c, evaluator, price)
+        assert not result.fallback and not result.unused_calls
+        assert result.calls_charged == sum(len(i)*len(k) for i, k in evaluator.panels) == price
+        first, second, duel = evaluator.panels
+        expected = greedy_design(psi[eligible], min(128, price//16), [])
+        np.testing.assert_array_equal(first[0], eligible[expected])
+        r1, r2 = result.log["elimination"]
+        assert r1["eligible"] > r1["retained"] == r2["eligible"] >= len(second[0])
+        assert r2["retained"] == 1 and duel[0][0] == c.incumbent_idx
+        assert len({k for _, keys in evaluator.panels for k in keys}) == sum(
+            len(keys) for _, keys in evaluator.panels)
+
+
+def test_cold_control_frozen_sign_and_unprotected_slots():
+    c, ev = context(), MockTrack()
+    support = (0, 2, 3, 4)
+    methods = (SIVARRace(support), b.ColdVarianceOnlyScreenDuel(), b.ColdFullFeatureScreenDuel())
+    primary, matched, full = [method.run(c, ev, 256) for method in methods]
+    assert primary.log["mean_slopes"] == matched.log["mean_slopes"] == 3
+    assert matched.log["variance_slopes"] == full.log["variance_slopes"] == c.features.shape[1]
+    assert full.log["mean_slopes"] == 1 + c.features.shape[1]
+    assert all(r.calls_charged == 256 for r in (primary, matched, full))
+    signs = np.array([-1, 1, 0, -1])
+    fitted = SIVARRace(support, frozen_sign=signs).run(c, ev, 256)
+    slopes = np.asarray(fitted.log["variance_beta"])
+    assert fitted.calls_charged == 256 and (slopes*signs >= 0).all() and slopes[2] == 0
+    x = np.arange(8.)[:, None]
+    pred, beta = signed_ridge_predict(x, np.arange(8), x[:, 0], [-1])
+    assert beta[0] == 0 and (pred == 3.5).all()
+
+    class ReverseProxy(MockTrack):
+        def eval_batch(self, context, policy_indices, scenario_keys, **kwargs):
+            losses = np.tile(-context.proxy_scores[policy_indices, None], (1, len(scenario_keys)))
+            return EvalBatchResult(losses, None, {}, losses.size, 0.)
+
+    unprotected = SIVARRace(support, no_protection=True).run(c, ReverseProxy(), 256)
+    assert unprotected.calls_charged == 256 and not unprotected.fallback
+    calibration, challenge, duel = unprotected.log["stages"]
+    assert calibration["indices"][0] == c.incumbent_idx
+    assert c.incumbent_idx not in challenge["indices"] + duel["indices"]
+    assert [s["rows"] for s in (calibration, challenge, duel)] == [4, 32, 64]
+
+
+@pytest.mark.parametrize("error", [TimeoutError, RuntimeError, ValueError])
+def test_partial_batch_failure_and_absolute_deadline(error):
+    class Partial(MockTrack):
+        def eval_batch(self, context, policy_indices, scenario_keys, *, deadline_ns):
+            assert isinstance(deadline_ns, int)
+            if not self.panels:
+                self.deadline = deadline_ns
+                return super().eval_batch(context, policy_indices, scenario_keys)
+            assert self.deadline == deadline_ns
+            failure = error("partial simulation")
+            failure.completed_calls = 4
+            failure.retry_count = 1
+            raise failure
+
+    c = context()
+    out = SIVARRace(range(4)).run(c, Partial(), 256, timeout=10.)
+    assert out.fallback.startswith(error.__name__) and out.policy_idx == c.incumbent_idx
+    assert out.calls_charged == 68 and out.unused_calls == 188
+    first, partial = out.log["stages"]
+    assert first["status"] == "completed" and partial["status"] == "failed"
+    assert partial["calls"] == 4 and partial["retry_count"] == 1 and partial["eval_seconds"] > 0
+    assert out.wall_seconds - out.overhead_seconds == pytest.approx(
+        first["eval_seconds"] + partial["eval_seconds"])
+
+
+def test_ledger_rejects_invalid_indices_before_dispatch():
+    c, ev = context(), MockTrack()
+    ledger = Ledger(c, ev, 64, 0, "test", "mock", None)
+    for bad in (-1, 2.4, c.menu_size, True):
+        with pytest.raises(ValueError):
+            ledger.buy([bad], 4, "invalid")
+    assert not ev.panels and not ledger.spent
+    assert all(s["status"] == "failed" and s["calls"] == 0 for s in ledger.log["stages"])

@@ -207,22 +207,26 @@ def _global_features(proxy, n, r, trigger, slack):
     _, none, one = proxy.availability(n, r)
     # Integrate the first two idle-unit ETA survival functions over sorted
     # directed distances. No available car incurs a further override interval.
-    nearest, second = np.zeros_like(n, float), np.zeros_like(n, float)
-    eight, twelve = np.zeros_like(n, float), np.zeros_like(n, float)
-    p0, p1 = np.ones_like(n, float), np.zeros_like(n, float)
+    # A zone gather returns contiguous policy columns. Match this layout
+    # throughout all 24 updates, then restore row-major reductions below.
+    none, one = np.asfortranarray(none), np.asfortranarray(one)
+    nearest, second = np.zeros(n.shape, order="F"), np.zeros(n.shape, order="F")
+    eight, twelve = np.zeros(n.shape, order="F"), np.zeros(n.shape, order="F")
+    p0, p1 = np.ones(n.shape, order="F"), np.zeros(n.shape, order="F")
     prev = 0.
     for zone in proxy.travel.argsort(axis=0, kind="stable"):
         eta = proxy.travel[zone, np.arange(ZONES)]
+        q0, q1 = none[:, zone], one[:, zone]
         nearest += p0 * (eta - prev)
         second += (p0 + p1) * (eta - prev)
         # Conditional on the first available zone, integrate its on-scene
         # delay over the empirical incident residual law from Q1–Q3.
-        first = p0 * (1 - none[:, zone])
+        first = p0 * (1 - q0)
         for target, seconds in ((eight, 480), (twelve, 720)):
             below = np.searchsorted(proxy.residuals, seconds / eta, side="right")
             target += first * (1 - below / len(proxy.residuals))
-        p1 = p1 * none[:, zone] + p0 * one[:, zone]
-        p0 *= none[:, zone]
+        p1 = p1 * q0 + p0 * q1
+        p0 *= q0
         prev = eta
     nearest += 600 * p0
     second += 600 * (p0 + p1)
@@ -232,6 +236,8 @@ def _global_features(proxy, n, r, trigger, slack):
     # eight minutes for high priority and twelve for ordinary incidents.
     high = proxy.weight * proxy.high
     ordinary = proxy.weight * (1 - proxy.high)
+    nearest, second, eight, twelve, none, p0 = map(
+        np.ascontiguousarray, (nearest, second, eight, twelve, none, p0))
     return np.column_stack((
         nearest @ proxy.weight, second @ proxy.weight,
         (eight + p0) @ high / high.sum(), (twelve + p0) @ ordinary / ordinary.sum(),
@@ -321,9 +327,10 @@ def _diagnostics(features, reference):
     u, s, _ = np.linalg.svd(x, full_matrices=False)
     rank = int(np.sum(s >= s[0] * 1e-6))
     mass = s**2 / np.sum(s**2)
+    raw_names, kept = feature_names(reference.links), set(reference.names)
     return {
-        "raw_count": len(feature_names(reference.links)), "rank": rank,
-        "dropped": [name for name in feature_names(reference.links) if name not in reference.names],
+        "raw_count": len(raw_names), "rank": rank,
+        "dropped": [name for name in raw_names if name not in kept],
         "condition_number": float(s[0] / s[-1]) if s[-1] else None,
         "singular_values": s.tolist(), "effective_dimension": float(1 / (mass @ mass)),
         "max_leverage": float(np.max((u[:, :rank] ** 2).sum(axis=1)) + 1 / len(x)),
@@ -331,12 +338,11 @@ def _diagnostics(features, reference):
 
 
 def build_context(data: EMSData, origin_id: str, *, fleet: int | None = None,
-                  reference: FeatureReference | None = None,
-                  allow_confirmation: bool = False) -> OperationalContext:
+                  reference: FeatureReference | None = None) -> OperationalContext:
     year = date.fromisoformat(origin_id).year
-    guard_year(year, allow_confirmation=allow_confirmation)
-    split = "source" if year <= 2022 else ("dev" if year == 2023 else "confirmation")
-    library = data.library(origin_id, allow_confirmation=allow_confirmation)
+    guard_year(year)
+    split = "source" if year <= 2022 else "dev"
+    library = data.library(origin_id)
     if reference is None:
         reference = fit_reference(data)
     if reference.links != data.corridors:
@@ -360,7 +366,8 @@ def build_context(data: EMSData, origin_id: str, *, fleet: int | None = None,
         "stock": rows[:, :24].copy(), "reserve": rows[:, 24:48].copy(),
         "trigger": rows[:, 48].copy(), "fleet": proxy.fleet,
         # Never expose later monthly QA totals to an earlier decision.
-        "model": replace(data, days={d.date: d for d in library.days}, audit={}),
+        "model": replace(data, days={d.date: d for d in library.days}, audit={},
+                         staged_directory=None),
         "library": library,
         "family": np.repeat(FAMILIES, BLOCK), "links": data.corridors,
         "status_quo_idx": BLOCK, "mandatory_indices": (BLOCK,), "neighbor_idx": 2*BLOCK,

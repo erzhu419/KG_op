@@ -17,6 +17,7 @@ and recovery are additional. Idling vehicles are eligible for diversion.
 from __future__ import annotations
 
 import ctypes
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha256
@@ -28,7 +29,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 import warnings
 from zoneinfo import ZoneInfo
 
@@ -79,7 +80,8 @@ def _compiled():
     ints = np.ctypeslib.ndpointer(np.int32, flags=flags)
     floats = np.ctypeslib.ndpointer(np.float64, flags=flags)
     lib.simulate_day.argtypes = ([ctypes.c_int] * 5 + [ctypes.c_double] +
-                                 [ints, floats, floats, ints, ints, ints, floats, floats])
+                                 [ints, floats, floats, ints, ints, ints, ints, floats, floats,
+                                  ctypes.POINTER(ctypes.c_int), ctypes.c_int64])
     lib.simulate_day.restype = ctypes.c_int
     return lib
 
@@ -88,7 +90,13 @@ def c_available():
     return _compiled() is not None
 
 
-def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recovery):
+def _deadline(deadline_ns):
+    if deadline_ns is not None and perf_counter_ns() >= deadline_ns:
+        raise TimeoutError("EMS deadline expired")
+
+
+def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recovery,
+               deadline_ns=None):
     """Independent list/heap implementation. Returns None to extend the road clock."""
     req, marks = req.tolist(), marks.tolist()
     hospital, capacity = hospital.tolist(), capacity.tolist()
@@ -97,6 +105,8 @@ def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recover
     home = [z for z in range(_Z) for _ in range(base[z])]
     fleet = range(len(home))
     idle = base[:_Z]
+    pending_home = {}
+    pending_at = math.inf
     dest = home.copy()
     source = home.copy()
     depart = [0.] * len(home)
@@ -114,8 +124,9 @@ def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recover
         source[u], dest[u], depart[u], land[u] = start, end, when, when + duration
         stats["travel_seconds"] += duration
 
-    while cursor < len(req) or pending or events or review_at <= SHIFT:
-        now = min(review_at, override, req[cursor][0] if cursor < len(req) else math.inf,
+    while cursor < len(req) or pending or events or review_at <= SHIFT or pending_home:
+        _deadline(deadline_ns)
+        now = min(review_at, pending_at, override, req[cursor][0] if cursor < len(req) else math.inf,
                   events[0][0] if events else math.inf)
         if not math.isfinite(now):
             raise RuntimeError("undrainable queue")
@@ -137,10 +148,26 @@ def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recover
                 home[u] = end
                 need[old] += 1
                 need[end] -= 1
-                if u in free:
+                if u not in free:
+                    continue
+                if land[u] > SHIFT:
+                    pending_home[u] = end
+                    pending_at = min(pending_at, land[u])
+                else:
                     idle[dest[u]] -= 1
                     idle[end] += 1
-                    move(u, dest[u], end, max(SHIFT, land[u]))
+                    move(u, dest[u], end, SHIFT)
+
+        if now == pending_at:
+            pending_at = math.inf
+            for u in tuple(pending_home):
+                if land[u] > now:
+                    pending_at = min(pending_at, land[u])
+                else:
+                    end = pending_home.pop(u)
+                    idle[dest[u]] -= 1
+                    idle[end] += 1
+                    move(u, dest[u], end, now)
 
         while events and events[0][0] <= now:
             _, i, u, z, offload = heappop(events)
@@ -165,6 +192,7 @@ def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recover
             stats["queue_peak"] = max(stats["queue_peak"], len(pending))
         override = math.inf
         for i in sorted(pending, key=lambda j: (req[j][2], j)):
+            _deadline(deadline_ns)
             if not free:
                 break
             at, zone, severity = req[i]
@@ -191,6 +219,10 @@ def _reference(req, marks, roads, hospital, capacity, base, policy, aid, recover
                 stats["travel_seconds"] -= land[u] - now
                 if at >= SHIFT:
                     stats["diversions"] += 1
+            # After a diversion, care completion initiates the new return.
+            if u in pending_home:
+                del pending_home[u]
+                pending_at = min((land[i] for i in pending_home), default=math.inf)
             free.remove(u)
             idle[dest[u]] -= 1
             pending.remove(i)
@@ -265,7 +297,7 @@ def _policies(context, indices, factor):
         raise IndexError("invalid EMS action")
     md = context.policy_metadata
     a = np.column_stack([md[name][rows] for name in ("stock", "reserve", "trigger")])
-    if a.shape != (len(rows), 49) or a.dtype.kind not in "iu" or (a > 10**6).any():
+    if a.shape != (len(rows), 49) or a.dtype.kind not in "iu" or (a < 0).any() or (a > 10**6).any():
         raise ValueError("expected bounded integer EMS actions")
     a = np.ascontiguousarray(a, np.int32)
     stock, reserve = a[:, :_Z], a[:, _Z:-1]
@@ -305,6 +337,57 @@ def _local_hours(day, blocks):
                         for i in range(blocks)), int, blocks)
 
 
+@dataclass
+class _Progress:
+    completed_calls: int = 0
+    retry_count: int = 0
+
+
+def _positive(values, shape=None):
+    a = np.asarray(values)
+    return ((a.shape == shape if shape else a.ndim == 1 and a.size > 0)
+            and np.isfinite(a).all() and (a > 0).all())
+
+
+def _probabilities(values, n):
+    a = np.asarray(values)
+    return a.shape == (n,) and np.isfinite(a).all() and ((a >= 0) & (a <= 1)).all()
+
+
+def _validate_model(data):
+    if (not _positive(data.travel_seconds, (_Z, _Z))
+            or not _positive(data.hour_factor, (_Z,))
+            or not _positive(data.area_factor, (_Z,))
+            or not _positive(data.travel_residuals)):
+        raise ValueError("invalid EMS travel model")
+    if (not _probabilities(data.transport_prob, 2) or len(data.scene_seconds) != 2
+            or len(data.transport_seconds) != 2 or not all(
+                _positive(x) for x in (*data.scene_seconds, *data.transport_seconds))):
+        raise ValueError("invalid EMS service distribution or transport probability")
+    hospital, capacity = np.asarray(data.hospital), np.asarray(data.servers)
+    if (hospital.dtype.kind not in "iu" or capacity.dtype.kind not in "iu"
+            or hospital.shape != (_Z,) or (hospital < 0).any() or (hospital >= _Z).any()
+            or capacity.shape != (_Z,) or (capacity < 0).any() or (capacity > 10**6).any()
+            or capacity.sum() > 10**6 or (capacity[hospital] < 1).any()
+            or not math.isfinite(data.recovery_seconds) or data.recovery_seconds < 0):
+        raise ValueError("invalid EMS hospital model")
+
+
+def _marked_input(d):
+    # Validate before narrowing to the C ABI. In particular, a wrapped zone
+    # or severity could otherwise index an unrelated queue.
+    req = np.column_stack((d.arrival, d.zone, d.severity))
+    if (req.dtype.kind not in "iu" or req.shape != (len(d.arrival), 3)
+            or len(req) > np.iinfo(np.int32).max or (req[1:, 0] < req[:-1, 0]).any()
+            or (req < 0).any() or (req[:, 0] >= 2*SHIFT).any()
+            or (req[:, 1] >= _Z).any() or (req[:, 2] < 1).any() or (req[:, 2] > 9).any()):
+        raise ValueError("invalid marked shift")
+    req = np.ascontiguousarray(req, np.int32)
+    high = req[:, 2] <= 3
+    scored = req[:, 0] >= SHIFT
+    return req, high, scored & high, int(np.count_nonzero(scored & ~high))
+
+
 class EMSEvaluator:
     """One shift per policy-key pair. The default reports tagged and weighted loss.
 
@@ -329,32 +412,65 @@ class EMSEvaluator:
         self.mutual_aid = bool(mutual_aid)
         self.fleet_factor = fleet_factor
 
-    def _day(self, req, marks, roads, hospital, capacity, actions, recovery):
+    def _day(self, req, marks, roads, hospital, capacity, actions, recovery,
+             *, progress=None, deadline_ns=None):
+        """Return only fully drained shifts, in policy order."""
+        if progress is None:
+            progress = _Progress()
+        _deadline(deadline_ns)
         n, count = len(req), len(actions)-1
+        if (max(n, count, len(roads)) > np.iinfo(np.int32).max
+                or count < 1 or not len(roads) or req.shape != (n, 3)
+                or capacity.shape != (_Z,) or hospital.shape != (_Z,)
+                or actions.shape != (count+1, 2*_Z+1)
+                or not math.isfinite(recovery) or recovery < 0
+                or not _positive(roads, (len(roads), _Z, _Z))
+                or marks.shape != (n, 4) or not np.isfinite(marks).all() or (marks < 0).any()):
+            raise ValueError("invalid EMS road clock or service marks")
         wait, stats = np.empty((count, n)), np.empty((count, len(_STATS)))
         if self.lib is not None:
+            done = ctypes.c_int()
             code = self.lib.simulate_day(n, count, int(actions[0, :_Z].sum()), len(roads),
                                          self.mutual_aid, recovery, req, marks, roads,
-                                         hospital, capacity, actions, wait, stats)
-            if code == 1:
-                return None
-            if code:
+                                         hospital, capacity, actions[0], actions[1:], wait,
+                                         stats, ctypes.byref(done), deadline_ns or 0)
+            completed = done.value
+            progress.completed_calls += completed
+            if code == -4:
+                raise TimeoutError("EMS deadline expired")
+            if code not in (0, 1):
                 raise RuntimeError(f"EMS kernel error {code}")
         else:
+            completed = 0
             for i, action in enumerate(actions[1:]):
-                result = _reference(req, marks, roads, hospital, capacity,
-                                    actions[0], action, self.mutual_aid, recovery)
+                result = _reference(req, marks, roads, hospital, capacity, actions[0],
+                                    action, self.mutual_aid, recovery, deadline_ns)
                 if result is None:
-                    return None
+                    break
+                completed += 1
+                progress.completed_calls += 1
                 wait[i], stats[i] = result
-        return wait, stats
+        return wait[:completed], stats[:completed]
 
     def eval_batch(self, context: OperationalContext, policy_indices, scenario_keys,
-                   *, mode="scalar_or_weighted", library=None) -> EvalBatchResult:
+                   *, mode="scalar_or_weighted", library=None, deadline_ns=None) -> EvalBatchResult:
         start = perf_counter()
+        progress = _Progress()
+        try:
+            return self._evaluate(context, policy_indices, scenario_keys, mode, library,
+                                  deadline_ns, start, progress)
+        except Exception as exc:
+            exc.completed_calls = progress.completed_calls
+            exc.retry_count = progress.retry_count
+            exc.wall_seconds = perf_counter() - start
+            raise
+
+    def _evaluate(self, context, policy_indices, scenario_keys, mode, library,
+                  deadline_ns, start, progress):
         if context.split == "confirmation":
             raise PermissionError("EMS confirmation is sealed")
         guard_year(date.fromisoformat(context.origin_id).year)
+        _deadline(deadline_ns)
         if mode not in {"scalar_or_weighted", "scalar", "weighted", "uniform"}:
             raise ValueError("unknown EMS evaluation mode")
         if library is None:
@@ -362,58 +478,47 @@ class EMSEvaluator:
         _check_calendar(context, library)
         data = context.policy_metadata["model"]
         actions = _policies(context, policy_indices, self.fleet_factor)
-        keys = tuple(map(int, scenario_keys))
+        keys = tuple(scenario_keys)
+        if not all(isinstance(k, (int, np.integer)) and k >= 0 for k in keys):
+            raise ValueError("invalid EMS scenario keys")
         shape = len(actions)-1, len(keys)
+        if min(shape) < 1:
+            raise ValueError("expected a nonempty policy and scenario batch")
+        _validate_model(data)
         losses = np.empty(shape)
         traces = [[] for _ in range(shape[0])]
         per_call = np.empty((*shape, len(_STATS)))
         aux = {k: np.empty(len(keys), dtype=int) for k in
                ("day_index", "tag_index", "high_count", "ordinary_count")}
-        aux.update(backend=self.backend, fallback=library.fallback,
-                   effective_days=library.effective_days, sampling=mode)
-
         travel = np.ascontiguousarray(data.travel_seconds, float)
-        if (travel.shape != (_Z, _Z) or data.hour_factor.shape != (_Z,)
-                or data.area_factor.shape != (_Z,) or not (travel > 0).all()):
-            raise ValueError("invalid EMS travel model")
         route = _corridor_ids(tuple(map(tuple, data.corridors)), travel.tobytes())
         base_time = travel * data.area_factor[None, :]
         hospital = np.ascontiguousarray(data.hospital, np.int32)
         capacity = np.ascontiguousarray(data.servers, np.int32)
-        if (hospital.shape != (_Z,) or (hospital < 0).any() or (hospital >= _Z).any()
-                or capacity.shape != (_Z,) or (capacity < 0).any() or capacity.sum() > 10**6
-                or (capacity[hospital] < 1).any() or data.recovery_seconds < 0):
-            raise ValueError("invalid EMS hospital model")
         if self.unlimited_servers:
             capacity = np.zeros_like(capacity)
 
         days = library.days
         cumulative = np.cumsum(library.probabilities)
-        if len(cumulative) != len(days) or not len(days) or not np.isclose(cumulative[-1], 1):
+        if (not len(days) or not _probabilities(library.probabilities, len(days))
+                or not np.isclose(cumulative[-1], 1, rtol=0, atol=1e-12)):
             raise ValueError("invalid marked day library")
         cumulative[-1] = 1.
+        aux.update(backend=self.backend, fallback=library.fallback,
+                   effective_days=library.effective_days, sampling=mode)
         # Conditional empirical service distributions. Cache only immutable
         # inputs within this batch. No policy outputs are cached.
         sigma = math.sqrt(math.log1p(.5**2))
         mu = math.log(60. * self.offload_mean) - .5 * sigma**2
-        inputs = {}
+        inputs, draws = {}, []
         for j, key in enumerate(keys):
-            gen = rng("Paper4-v2", "ems", context.origin_id, key, "marked-day")
+            _deadline(deadline_ns)
+            gen = rng("Paper4-v2", "ems", context.origin_id, int(key), "marked-day")
             u, v = gen.random(2)
             idx = int(u * len(days)) if mode == "uniform" else int(cumulative.searchsorted(u, "right"))
             if idx not in inputs:
-                d = days[idx]
-                req = np.ascontiguousarray(np.column_stack((d.arrival, d.zone, d.severity)), np.int32)
-                if (req.shape != (len(d.arrival), 3) or (np.diff(req[:, 0]) < 0).any()
-                        or (req < 0).any() or (req[:, 0] >= 2*SHIFT).any()
-                        or (req[:, 1] >= _Z).any() or (req[:, 2] < 1).any()
-                        or (req[:, 2] > 9).any()):
-                    raise ValueError("invalid marked shift")
-                high = req[:, 2] <= 3
-                scored = req[:, 0] >= SHIFT
-                inputs[idx] = req, high, scored & high, int(np.count_nonzero(scored & ~high))
+                inputs[idx] = _marked_input(days[idx])
             req, high, selected, ordinary = inputs[idx]
-            n = len(req)
             count = int(selected.sum())
             tag = int(v * count) if count else -1
             if not count and mode != "uniform":
@@ -421,6 +526,13 @@ class EMSEvaluator:
             aux["day_index"][j], aux["tag_index"][j] = idx, tag
             aux["high_count"][j], aux["ordinary_count"][j] = count, ordinary
 
+            draws.append((int(key), gen, idx, count, tag))
+
+        # Only reach either engine after every selected day has validated.
+        for j, (key, gen, idx, count, tag) in enumerate(draws):
+            _deadline(deadline_ns)
+            req, high, selected, _ = inputs[idx]
+            n = len(req)
             # Stable row-major Philox coordinates. No service variate is
             # drawn conditionally on dispatch order, routing or transport.
             uniform = gen.random((n, 6))
@@ -437,20 +549,27 @@ class EMSEvaluator:
             gaussian = np.sqrt(-2 * np.log1p(-uniform[:, 4])) * np.cos(2*np.pi*uniform[:, 5])
             marks[:, 3] = np.exp(mu + sigma * gaussian)
 
-            blocks = 20
-            while True:
+            blocks, offset = 20, 0
+            wait = np.empty((shape[0], n))
+            remaining = actions
+            while offset < shape[0]:
+                _deadline(deadline_ns)
                 # Recreate an identical prefix when a long drain requires
                 # additional blocks. Shared travel multiplier has mean one.
                 clock = rng("Paper4-v2", "ems", context.origin_id, key, "corridor")
                 factors = clock.lognormal(-.5 * .15**2, .15, (blocks, len(data.corridors)+_Z))
                 hours = data.hour_factor[_local_hours(days[idx].date, blocks)]
                 roads = np.ascontiguousarray(base_time * hours[:, None, None] * factors[:, route])
-                result = self._day(req, marks, roads, hospital, capacity, actions,
-                                   data.recovery_seconds)
-                if result is not None:
-                    break
-                blocks *= 2
-            wait, per_call[:, j] = result
+                times, metrics = self._day(req, marks, roads, hospital, capacity, remaining,
+                                           data.recovery_seconds, progress=progress,
+                                           deadline_ns=deadline_ns)
+                stop = offset + len(times)
+                wait[offset:stop], per_call[offset:stop, j] = times, metrics
+                offset = stop
+                if offset < shape[0]:
+                    progress.retry_count += 1
+                    blocks *= 2
+                    remaining = np.vstack((actions[0], actions[1+offset:]))
             times = wait[:, selected]
             losses[:, j] = times[:, tag] if count else np.nan
             weights = np.full(count, 1./count if count else 0.)
@@ -458,4 +577,5 @@ class EMSEvaluator:
                 row.append((values, weights))
 
         aux.update({name: per_call[:, :, k] for k, name in enumerate(_STATS)})
-        return EvalBatchResult(losses, traces, aux, losses.size, perf_counter()-start)
+        aux.update(completed_calls=progress.completed_calls, retry_count=progress.retry_count)
+        return EvalBatchResult(losses, traces, aux, progress.completed_calls, perf_counter()-start)

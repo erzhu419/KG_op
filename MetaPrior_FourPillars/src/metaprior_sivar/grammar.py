@@ -4,11 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import hashlib
 from itertools import islice
+from typing import Callable
 import numpy as np
 
-from .decoder import decode, standardized
+from .decoder import archive_draws, decode, standardized
 from .metrics import iut, paired_gains, panel_risk, sample
-from .sivar_race import SIVARRace, ridge_predict
+from .sivar_race import SIVARRace, Strategy, ridge_predict
 from .streams import Stream
 
 
@@ -51,6 +52,8 @@ class FrozenCandidate:
     replay_id: int
     archive_calls: int
     archive_sha256: str
+    scenario_keys_sha256: tuple[str, ...] = ()
+    menu_sizes: tuple[int, ...] = ()
 
     def expand(self, context):
         if context.feature_names != self.base_names:
@@ -189,6 +192,20 @@ def _fingerprint(tasks):
     return digest.hexdigest()
 
 
+def _build_draws(origin, replay_id, menu_size):
+    stream = Stream("p4v2-r1-build", "r1", origin, replay_id, "archive:8")
+    return archive_draws(stream, menu_size, 8)
+
+
+def _verify_archive(tasks, replay_id):
+    for task in tasks:
+        sites, _, digest = _build_draws(task.context.origin_id, replay_id, task.context.menu_size)
+        if ((task.study_id, task.track, task.replay_id, task.depth, task.scenario_keys_sha256)
+                != ("p4v2-r1-build", "r1", replay_id, 8, digest)
+                or not np.array_equal(task.indices, sites)):
+            raise ValueError("invalid R1 Build stream provenance")
+
+
 class RecursiveR1Grammar:
     """One instance per Build replay. Selection has no Gate argument."""
     rounds = 3
@@ -207,6 +224,7 @@ class RecursiveR1Grammar:
         ids = tuple(t.context.origin_id for t in tasks)
         if len(ids) != 16 or ids != tuple(sorted(set(ids))):
             raise ValueError("exactly 16 chronologically ordered Build tasks required")
+        _verify_archive(tasks, replay_id)
         names = tasks[0].context.feature_names
         if len(names) > 120:
             raise ValueError("base dictionary exceeds R1 cap")
@@ -242,11 +260,14 @@ class RecursiveR1Grammar:
             candidates.append(((), decode(tasks).support()))
         chosen, support = candidates[int(np.argmax(scores)) if scores else 0]
         self._sealed = FrozenCandidate(names, chosen, support, calls, tuple(scores), variant,
-                                       ids, replay_id, archive_calls, fingerprint)
+                                       ids, replay_id, archive_calls, fingerprint,
+                                       tuple(t.scenario_keys_sha256 for t in tasks),
+                                       tuple(t.context.menu_size for t in tasks))
         return self._sealed
 
     @staticmethod
-    def gate(offers, gate_contexts, evaluator, direct, *, incremental_cost, delta):
+    def gate(offers, gate_contexts, evaluator, direct_factory: Callable[[], Strategy],
+             *, incremental_cost, delta):
         """Consume all 80 paired sealed offers once. Only release the aggregate.
 
         Each replay is a tuple of sealed grammar instances, recursive first,
@@ -263,26 +284,48 @@ class RecursiveR1Grammar:
         if any(obj._sealed.build_ids != first.build_ids or obj._sealed.replay_id != r
                for r, row in enumerate(offers) for obj in row):
             raise ValueError("unpaired Build replays")
-        for row in offers:
-            if len({obj._sealed.archive_sha256 for obj in row}) != 1:
-                raise ValueError("R1 controls must share the same Build archive")
+        seen_keys, archives = set(), set()
+        for r, row in enumerate(offers):
+            sealed = row[0]._sealed
+            expected = tuple(_build_draws(origin, r, size)[2]
+                             for origin, size in zip(first.build_ids, first.menu_sizes))
+            if (len(set(expected)) != 16 or seen_keys.intersection(expected)
+                    or sealed.archive_sha256 in archives):
+                raise ValueError("reused or incomplete R1 Build archive")
             for obj in row:
-                obj._gate_spent = True
+                offer = obj._sealed
+                if (offer.menu_sizes != first.menu_sizes or offer.base_names != first.base_names
+                        or offer.archive_calls != 4096 or offer.scenario_keys_sha256 != expected
+                        or offer.archive_sha256 != sealed.archive_sha256):
+                    raise ValueError("unverified R1 Build archive or stream provenance")
+            seen_keys.update(expected)
+            archives.add(sealed.archive_sha256)
         contexts = tuple(gate_contexts)
         ids = tuple(c.origin_id for c in contexts)
         if (len(ids) != 8 or ids != tuple(sorted(set(ids))) or ids[0] <= first.build_ids[-1]
-                or any(c.split != "source" for c in contexts)):
+                or any(c.split != "source" or c.feature_names != first.base_names for c in contexts)):
             raise ValueError("need eight subsequent source contexts")
+        if not callable(direct_factory):
+            raise ValueError("expected a fresh direct comparator factory")
+        for row in offers:
+            for obj in row:
+                obj._gate_spent = True
         costs = sum(row[0]._sealed.archive_calls for row in offers)
         costs += sum(obj._sealed.build_calls - obj._sealed.archive_calls
                      for row in offers for obj in row)
-        contrasts = []
+        contrasts, fallbacks = [], []
         for r, row in enumerate(offers):
             gains = []
+            direct = direct_factory()
             for c in contexts:
                 methods = [obj._sealed for obj in row] + [direct]
                 results = [m.run(c, evaluator, 256, replay_id=r, study_id="p4v2-r1-gate",
                                  track="r1") for m in methods]
+                for method, out in zip(methods, results):
+                    if out.fallback:
+                        fallbacks.append(dict(replay_id=r, origin_id=c.origin_id,
+                                              method=getattr(method, "variant", type(method).__name__),
+                                              reason=out.fallback, calls_charged=out.calls_charged))
                 g, cost = _compare(c, evaluator, [out.policy_idx for out in results], r,
                                    "p4v2-r1-gate", 4096)
                 costs += cost + sum(out.calls_charged for out in results)
@@ -290,7 +333,7 @@ class RecursiveR1Grammar:
             contrasts.append(np.mean(gains, axis=0))
         passed = iut(np.array(contrasts)[:, [0, -1]], incremental_cost+np.array([delta/4, delta]))
         return dict(route="recursive" if passed else "direct", calls_charged=costs,
-                    mean_gains=np.mean(contrasts, axis=0).tolist())
+                    mean_gains=np.mean(contrasts, axis=0).tolist(), fallbacks=fallbacks)
 
 
 class BuildMatchedStatic(RecursiveR1Grammar):

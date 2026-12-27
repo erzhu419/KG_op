@@ -12,6 +12,7 @@ import pytest
 from metaprior_hedging import data_custodian as data, phase0
 from metaprior_hedging.adapter import TrackEvaluator
 from metaprior_sivar import EvalBatchResult, baselines, phase0 as shared
+from metaprior_sivar.protocol import DEPTHS, freeze_permutation, permuted_support, verify_smoke_calls
 from metaprior_sivar.streams import Stream
 
 
@@ -26,23 +27,37 @@ def test_smoke_archive_budgets_panels_stresses_and_resume(tmp_path, monkeypatch)
     monkeypatch.setattr(data, "_acquire", lambda *_: pytest.fail("unexpected French data read"))
     smoke = phase0.run_smoke(ENTRY, tmp_path)
     assert not smoke["resumed"] and not smoke["eligible_for_dev"]
+    assert smoke["calls_conserved"] and smoke["manifest_validated"]
     path = Path(smoke["checkpoint"])
     payload = path.read_bytes()
     result = json.loads(payload)["result"]
     assert result["archive_calls"] == 24 * 256
     assert set(result["supports"]) == {
-        "primary", "mean", "random", "signed", "multitask", "log_variance", "unnormalized", "permuted"}
+        "primary", "mean", "random", "signed", "multitask", "log_variance", "unnormalized",
+        "joint_mean_var", "permuted"}
     assert all(len(set(s)) == 4 for s in result["supports"].values())
     assert len(result["origins"]) == 1
     origin, row = next(iter(result["origins"].items()))
     decisions = row["decisions"]
+    manifest = phase0.protocol_manifest([origin], [origin], synthetic=True)
+    with pytest.raises(ValueError, match="stage count"):
+        decisions["primary/256"]["calls_charged"] += 1
+        verify_smoke_calls(result, manifest)
+    decisions["primary/256"]["calls_charged"] -= 1
     assert result["truth_rows"] == 16
     assert result["truth_calls"] == 32 * sum(map(len, row["panel_risks"].values()))
     assert result["online_calls"] == sum(d["calls_charged"] for d in decisions.values())
     assert set(row["panel_risks"]) == {"base", "double_cost", "maint_25"}
     assert set(result["g2_gains_bp"]) == {
         "cold", "one_shot", "random", "mean", "signed", "multitask", "challenger",
-        "duel96", "mean_score", "unnormalized", "log_variance"}
+        "duel96", "mean_score", "unnormalized", "log_variance", "cold_var_only",
+        "joint_mean_var", "no_protection", "frozen_sign"}
+    assert result["hardware"]["cpu"] and result["hardware"]["compiler"]
+    assert result["research_setup"] == "measured per replay"
+    assert result["permutation_sha256"] == json.loads(payload)["fixture"]["manifest"][
+        "support_permutation"]["sha256"]
+    for name in ("joint_mean_var", "no_protection", "frozen_sign", "cold_var_only"):
+        assert decisions[name]["fallback"] is None and decisions[name]["calls_charged"] == 256
     assert [s["rows"] for s in decisions["duel96"]["log"]["stages"]] == [4, 96]
     assert [s["rows"] for s in decisions["one_shot"]["log"]["stages"]] == [16]
     assert result["g2_gains_bp"]["cold"] == result["g1_gains_bp"]["delayed/256/cold"]
@@ -92,7 +107,7 @@ def test_smoke_archive_budgets_panels_stresses_and_resume(tmp_path, monkeypatch)
         partial = {**result, family: result[family].copy()}
         del partial[family][cell]
         with pytest.raises(ValueError, match="Incomplete"):
-            phase0._validated_gains(partial)
+            phase0._validated_gains(partial, manifest)
 
 
 def test_truth_deduplication_crn_and_replay_isolation():
@@ -122,7 +137,8 @@ def test_reset_boundary_empty_stratum_and_seals(monkeypatch):
     template = ev.context(src[0])
     source = [replace(template, origin_id=o.origin_id) for o in src]
     targets = [replace(template, origin_id=o.origin_id, split="dev") for o in dev[:5]]
-    audit = dict(manifest=dict(data=panel.metadata, clock={
+    mapping = freeze_permutation("hedging", template.feature_names)
+    audit = dict(manifest=dict(data=panel.metadata, support_permutation=mapping, clock={
         str(b): dict(cap_seconds=.01) for b in (128, 256)}), summary=dict(trailing_vol_q75=1.))
     with pytest.raises(PermissionError):
         shared.run_replay(0, source, [replace(targets[0], split="confirmation")], ev, audit)
@@ -202,3 +218,79 @@ def test_roads_assignments_are_order_invariant(tmp_path, monkeypatch):
         assert audit["prefix_fallback"] == ["10314"]
         assert audit["excluded_unpopulated"] == 1
         assert set(audit["cross_borough"]) == {"10463", "11208"}
+
+
+@pytest.mark.parametrize("track", ["hedging", "ems"])
+def test_frozen_intervention_independent_signs_and_paid_depths(track):
+    from metaprior_sivar import decoder, OperationalContext
+
+    class Track:
+        def __init__(self):
+            self.seen = set()
+
+        def eval_batch(self, context, indices, keys):
+            assert not self.seen.intersection(keys)
+            self.seen.update(keys)
+            y = np.array([[key % 101 for key in keys]], float) + indices[0]
+            return EvalBatchResult(y, None, {}, y.size, 0.)
+
+    x = np.random.default_rng(7).normal(size=(200, 9))
+    ids = tuple("abcdefghi")
+    c = OperationalContext("source", "source", len(x), x, ids, x[:, 0], (1, 2))
+    mapping = json.loads(json.dumps(freeze_permutation(track, ids)))
+    with pytest.raises(ValueError):
+        permuted_support(dict(mapping, sha256="forged"), track, ids, (1,))
+    with pytest.raises(ValueError):
+        permuted_support(mapping, track, ids[::-1], (1,))
+    ev = Track()
+    for replay in (0, 1):
+        tasks = decoder.buy_archive([c], ev, replay, track=track)
+        primary = decoder.decode(tasks)
+        controls = decoder.archive_controls(tasks, primary, ev, replay, track, mapping, DEPTHS)
+        assert controls["permutation_sha256"] == mapping["sha256"]
+        assert controls["supports"]["permuted"] == tuple(mapping["order"][j]
+                                                        for j in primary.support())
+        assert controls["research_archive_calls"] == 4 * 256
+        assert len(ev.seen) == (replay+1)*5*256
+        assert controls["frozen_sign"] == np.sign(
+            primary.projections.mean((0, 1))[list(primary.support())]).tolist()
+        assert set(controls["depth_archives"]) == {"depth_2", "depth_4", "depth_16", "depth_32"}
+        assert len(controls["supports"]["joint_mean_var"]) == 4
+        counts = controls["sign_replication"]["independent_halves"]
+        np.testing.assert_array_equal(np.sum(list(counts.values()), axis=0), np.ones(len(ids)))
+
+
+def test_finance_measures_setup_per_replay(monkeypatch, tmp_path):
+    """Exercise orchestration with a synthetic calendar and no real data or executions."""
+    panel = data.synthetic_panel()
+    panel.metadata["archives"] = {}
+    ev = TrackEvaluator(panel)
+    manifest = dict(data={"archives": {}}, trailing_vol_q75=.01,
+                    reference_sha256=ev.reference.digest)
+    monkeypatch.setattr(phase0, "require_g0", lambda _: dict(
+        manifest_sha256="fixture", manifest=manifest))
+    monkeypatch.setattr(data, "load_panel", lambda *args, **kwargs: panel)
+    measured = []
+
+    def timed_context(self, origin):
+        measured.append((self.replay, origin.origin_id))
+        return origin
+
+    def replay(**kwargs):
+        assert len(kwargs["dev_contexts"]) == 28 and len(kwargs["source_contexts"]) == 24
+        return {}
+
+    def shard(root, stage, index, total, run_id, callback, *, manifest):
+        for i in (0, 1):
+            result = callback(i)
+            assert result["protocol_sha256"] == manifest.sha256
+            assert [o for r, o in measured if r == i] == [
+                o.origin_id for split in ("source", "dev") for o in data.origins(panel, split)]
+
+    monkeypatch.setattr(TrackEvaluator, "context", timed_context)
+    monkeypatch.setattr(phase0, "resolve_runner", lambda _: replay)
+    monkeypatch.setattr(phase0, "run_shard", shard)
+    args = SimpleNamespace(sivar_runner=ENTRY, stage="futility16", data_dir=tmp_path,
+                           shard_index=0, num_shards=1, source_depths=())
+    phase0.run_development(args, tmp_path)
+    assert len(measured) == 2*(24+28)

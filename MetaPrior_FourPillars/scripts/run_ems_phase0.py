@@ -18,6 +18,7 @@ for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ[key] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"src"))
 
+from metaprior_sivar.protocol import DEPTHS, pin_worker
 from metaprior_ems.data_custodian import load_staged, stage_year, synthetic_mini
 from metaprior_ems.g0_audit import run_g0, save
 from metaprior_ems.phase0 import run_stage
@@ -33,13 +34,18 @@ def main(*, g0_only=False):
         parser.add_argument("--output", type=Path, help="optional G0 JSON path")
         parser.set_defaults(stage="g0")
     else:
-        parser.add_argument("--stage", choices=("g0", "futility16", "dev80"), required=True)
+        parser.add_argument("--stage", choices=("g0", "smoke", "futility16", "dev80"), required=True)
         parser.add_argument("--output-dir", type=Path, required=True)
         parser.add_argument("--shard-index", type=int, default=0)
         parser.add_argument("--num-shards", type=int, default=1)
+        parser.add_argument("--source-depths", type=int, nargs="+", choices=DEPTHS, default=(),
+                            help="Additional independently purchased archives for Holm controls")
     args = parser.parse_args()
     if not g0_only and not 0 <= args.shard_index < args.num_shards:
         parser.error("expected 0 <= shard-index < num-shards")
+    if args.stage == "smoke" and (not args.synthetic or args.num_shards != 1):
+        parser.error("Smoke requires --synthetic and runs one replay without sharding")
+    pin_worker(0 if g0_only else args.shard_index)
     if not g0_only and args.stage == "g0" and args.shard_index:
         print(json.dumps(dict(stage="g0", shard=args.shard_index, assigned=0)))
         return
@@ -56,15 +62,16 @@ def main(*, g0_only=False):
             with (args.data_dir/"stage.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 for year in range(2021, last_year+1):
-                    stage_year(args.data_dir, year, allow_confirmation=False)
-        data = load_staged(args.data_dir, through_year=last_year, allow_confirmation=False)
+                    stage_year(args.data_dir, year)
+        data = load_staged(args.data_dir, through_year=last_year)
     if g0_only:
         report = run_g0(data)
         if args.output:
             save(args.output, report)
     else:
         report = run_stage(data, args.stage, args.output_dir,
-                           shard_index=args.shard_index, num_shards=args.num_shards)
+                           shard_index=args.shard_index, num_shards=args.num_shards,
+                           depths=args.source_depths)
     print(json.dumps(report, indent=2, allow_nan=False))
 
 

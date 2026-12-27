@@ -1,10 +1,13 @@
 """Source-only support selection. Transfer column IDs in the frozen dictionary."""
 from __future__ import annotations
 from dataclasses import dataclass
+import hashlib
 import logging
+from time import process_time
 
 import numpy as np
 
+from .protocol import permuted_support, secondary_names
 from .streams import Stream
 from .types import OperationalContext
 
@@ -23,6 +26,11 @@ class SourceTask:
     context: OperationalContext
     indices: np.ndarray
     losses: np.ndarray
+    study_id: str
+    track: str
+    replay_id: int
+    depth: int
+    scenario_keys_sha256: str
 
     def __post_init__(self):
         if (self.context.split != "source" or self.losses.ndim != 2
@@ -30,12 +38,21 @@ class SourceTask:
                 or np.any(self.indices < 0) or np.any(self.indices >= self.context.menu_size)
                 or len(self.indices) != len(self.losses) or len(self.indices) % 2
                 or not len(self.indices) or self.losses.shape[1] < 2
+                or self.depth != self.losses.shape[1]
                 or not np.isfinite(self.losses).all()):
             raise ValueError("need a source task with two iid site halves and replicated losses")
 
     @property
     def phi(self):
         return standardized(self.context.features)[self.indices]
+
+
+def archive_draws(stream, menu_size, depth):
+    gen = stream.generator()
+    indices = gen.integers(menu_size, size=256//depth)
+    keys = gen.bit_generator.random_raw((len(indices), depth))
+    digest = hashlib.sha256(keys.astype("<u8", copy=False).tobytes()).hexdigest()
+    return indices, keys, digest
 
 
 def buy_archive(contexts, evaluator, replay_id, *, depth=8, study_id="p4v2", track="ems"):
@@ -47,16 +64,15 @@ def buy_archive(contexts, evaluator, replay_id, *, depth=8, study_id="p4v2", tra
         if c.split != "source":
             raise PermissionError("archive restricted to source")
         seed = Stream(study_id, track, c.origin_id, replay_id, f"archive:{depth}")
-        gen = seed.generator()
-        indices = gen.integers(c.menu_size, size=256//depth)
-        keys = gen.bit_generator.random_raw((len(indices), depth))
+        indices, keys, digest = archive_draws(seed, c.menu_size, depth)
         observations = []
         for idx, row in zip(indices, keys):
             result = evaluator.eval_batch(c, [int(idx)], row.tolist())
             if result.calls_charged != depth or result.scalar_losses.shape != (1, depth):
                 raise ValueError("source call accounting")
             observations.append(result.scalar_losses[0])
-        archive.append(SourceTask(c, indices, np.array(observations)))
+        archive.append(SourceTask(c, indices, np.array(observations), study_id, track,
+                                  replay_id, depth, digest))
     return tuple(archive)
 
 
@@ -158,3 +174,63 @@ def standardized_multitask_ridge(tasks, penalty=.1):
         betas.append(a.T @ b)
     beta = np.asarray(betas)
     return _rank((beta**2).mean(0), beta)
+
+
+def joint_mean_var(tasks):
+    """Give the mean and variance projection rankings equal weight in score units."""
+    mean = mean_only_support(tasks)
+    variance = decode(tasks)
+    scores = .5 * (standardized(mean.scores) + standardized(variance.scores))
+    return _rank(scores, np.stack([mean.projections, variance.projections]),
+                 variance.zero_denominators)
+
+
+def sign_replication(primary, seed):
+    """Compare independent site halves across every column before support selection.
+
+    Shuffle the source labels of half B for the between-task comparison.
+    Report sign counts as well as agreements so zero projections are visible.
+    """
+    a, b = np.sign(primary.projections).transpose(1, 0, 2)
+    order = seed.generator().permutation(len(b))
+
+    def compare(left, right):
+        products = left * right
+        return dict(agree=(products > 0).sum(0).tolist(),
+                    disagree=(products < 0).sum(0).tolist(),
+                    zero=(products == 0).sum(0).tolist())
+
+    return dict(independent_halves=compare(a, b), shuffled_sources=compare(a, b[order]),
+                permutation=order.tolist())
+
+
+def archive_controls(tasks, primary, evaluator, replay, track, permutation, depths=()):
+    """Recalibration controls share the purchase. Each extra depth costs a full archive."""
+    secondary_names(depths)
+    start = process_time()
+    seed = Stream("p4v2", track, "portfolio", replay, "random-support").keys(1)[0]
+    selected = primary.support()
+    supports = dict(primary=selected, random=random_support(tasks, seed).support(),
+                    mean=mean_only_support(tasks).support(), signed=signed_pooling(tasks).support(),
+                    multitask=standardized_multitask_ridge(tasks).support(),
+                    unnormalized=unnormalized_projection(tasks).support(),
+                    log_variance=centered_log_var(tasks).support(),
+                    joint_mean_var=joint_mean_var(tasks).support(),
+                    permuted=permuted_support(permutation, track, tasks[0].context.feature_names,
+                                               selected))
+    signs = np.sign(primary.projections.mean((0, 1))[list(selected)]).astype(int).tolist()
+    diagnostics = sign_replication(primary, Stream("p4v2", track, "portfolio", replay, "sign-null"))
+    research = {}
+    for depth in sorted(depths):
+        tick = process_time()
+        extra = buy_archive([task.context for task in tasks], evaluator, replay,
+                            depth=depth, track=track)
+        name = f"depth_{depth}"
+        supports[name] = decode(extra).support()
+        research[name] = dict(calls=sum(t.losses.size for t in extra),
+                              cpu_seconds=process_time()-tick,
+                              scenario_keys_sha256=[t.scenario_keys_sha256 for t in extra])
+    return dict(supports=supports, frozen_sign=signs, sign_replication=diagnostics,
+                permutation_sha256=permutation["sha256"], aliases={"common_scale": "unnormalized"},
+                research_decode_seconds=process_time()-start, depth_archives=research,
+                research_archive_calls=sum(item["calls"] for item in research.values()))

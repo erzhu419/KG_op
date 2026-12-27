@@ -3,7 +3,7 @@
 Example from an environment with MetaPrior_FourPillars/src on PYTHONPATH.
 Replace the local GIS paths and vintage with the actual pinned inputs. Use
 the later of the two release dates and check both inputs were available by
-2021-09-30. GeoPandas is needed only for the optional preparation step.
+2021-09-03. GeoPandas is needed only for the optional preparation step.
 
     from pathlib import Path
     import json
@@ -40,7 +40,7 @@ import math
 import os
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -53,22 +53,24 @@ SHIFT = 8 * 3600
 RECOVERY = 300
 FIRST_DAY = date(2021, 1, 1)
 HOLDOUT = date(2021, 10, 1)
+FIT_END = HOLDOUT - timedelta(days=28)  # inclusive for every validation origin
+FIT_STOP = FIT_END + timedelta(days=1)
 
 
-def guard_year(year: int, *, allow_confirmation=False):
+def guard_year(year: int):
     """Check *before* listing dates, looking up files or making requests."""
-    if year >= 2024 and allow_confirmation is not True:
+    if year >= 2024:
         raise PermissionError("EMS confirmation is sealed")
-    if not 2021 <= year <= 2024:
+    if year < 2021:
         raise ValueError("unsupported EMS year")
 
 
-def origin_ids(split: str, *, allow_confirmation=False) -> tuple[str, ...]:
+def origin_ids(split: str) -> tuple[str, ...]:
     year = {"source": 2022, "dev": 2023, "confirmation": 2024}[split]
-    guard_year(year, allow_confirmation=allow_confirmation)
+    guard_year(year)
     result = []
     for month in range(1, 13):
-        days = (1, 15) if year == 2022 else range(1, 15 if year == 2023 else 29)
+        days = (1, 15) if year == 2022 else range(1, 15)
         for day in days:
             origin = date(year, month, day)
             if year == 2022 or origin.weekday() in (0, 3):
@@ -147,10 +149,11 @@ class EMSData:
     audit: dict
     synthetic: bool
     recovery_seconds: int = RECOVERY
+    staged_directory: Path | None = None  # for the independent G0 prefix refit only
 
     @property
     def source_days(self):
-        return tuple(d for k, d in self.days.items() if "2021-01-01" <= k < "2021-10-01")
+        return tuple(d for k, d in self.days.items() if FIRST_DAY.isoformat() <= k <= FIT_END.isoformat())
 
     @property
     def validation_days(self):
@@ -160,9 +163,9 @@ class EMSData:
     def high_load_threshold(self) -> float:
         return float(np.quantile([self.library(o).forecast_load for o in origin_ids("source")], .75))
 
-    def library(self, origin_id: str, *, allow_confirmation=False) -> Library:
+    def library(self, origin_id: str) -> Library:
         origin = date.fromisoformat(origin_id)
-        guard_year(origin.year, allow_confirmation=allow_confirmation)
+        guard_year(origin.year)
         # Exactly 336 calendar days, both endpoints included. A validation
         # forecast cannot resample earlier observations in the held-out block.
         last = origin - timedelta(days=28)
@@ -208,7 +211,7 @@ def _demand(days):
 
 def _assemble(days, travel, hours, areas, residuals, scenes, transports, prob, borough,
               audit, *, synthetic):
-    fit_days = [d for key, d in days.items() if key < "2021-10-01"]
+    fit_days = [d for key, d in days.items() if FIRST_DAY.isoformat() <= key <= FIT_END.isoformat()]
     demand = _demand(fit_days)
     # Receiving capacity is an explicit scenario. One synthetic receiving
     # node per borough, located in its highest demand zone. All are eligible.
@@ -245,7 +248,7 @@ def _assemble(days, travel, hours, areas, residuals, scenes, transports, prob, b
     audit.update(source_vintage=vintage,
                  receiving="synthetic highest-load zone in each borough, all eligible",
                  staffing="local response, scene, transport, offload, 300s recovery",
-                 arrival_model="marked historical day bootstrap", fit_end="2021-09-30",
+                 arrival_model="marked historical day bootstrap", fit_end=FIT_END.isoformat(),
                  validation="2021 Q4", lag_days=28)
     return EMSData(days, travel, hours, areas, residuals, scenes, transports, prob, hospital,
                    servers, fleet, workload, demand, busy, corridors,
@@ -320,13 +323,13 @@ def _check(path, manifest):
     return doc
 
 
-def stage_month(directory, year: int, month: int, *, allow_confirmation=False):
+def stage_month(directory, year: int, month: int):
     """Page one monthly snapshot to gzip members. Resume at last committed page.
 
     The released snapshot is pinned by SHA-256. On any later call, an existing
     snapshot is verified locally. Use a fresh directory for a different vintage.
     """
-    guard_year(year, allow_confirmation=allow_confirmation)
+    guard_year(year)
     first = date(year, month, 1)
     last = first + timedelta(days=calendar.monthrange(year, month)[1])
     where = f"incident_datetime >= '{first}T00:00:00' AND incident_datetime < '{last}T00:00:00'"
@@ -383,7 +386,7 @@ def stage_month(directory, year: int, month: int, *, allow_confirmation=False):
     if not snapshot["rows"]:
         raise ValueError("empty CAD month")
     snapshot.update(sha256=_sha256(part), finished=datetime.now(timezone.utc).isoformat())
-    _, report = _read_month(part, first, allow_confirmation=allow_confirmation)
+    _, report = _read_month(part, first)
     if report["rows"] != snapshot["rows"]:
         raise ValueError("CAD page count mismatch")
     snapshot["audit"] = report
@@ -393,20 +396,19 @@ def stage_month(directory, year: int, month: int, *, allow_confirmation=False):
     return snapshot
 
 
-def stage_year(directory, year, *, allow_confirmation=False):
-    guard_year(year, allow_confirmation=allow_confirmation)
-    return tuple(stage_month(directory, year, m, allow_confirmation=allow_confirmation)
-                 for m in range(1, 13))
+def stage_year(directory, year):
+    guard_year(year)
+    return tuple(stage_month(directory, year, m) for m in range(1, 13))
 
 
-def _read_month(path, first, *, allow_confirmation=False):
+def _read_month(path, first):
     """Standardize one page set, recording exclusions and preserving demand.
 
     Deduplicate by nonempty CAD ID. Retain cancellations and rows with invalid
     durations for demand. Disposition 90 or explicit CANCEL is an audit proxy.
     Unknown initial priority is ordinary. Missing ZIP is imputed downstream.
     """
-    guard_year(first.year, allow_confirmation=allow_confirmation)
+    guard_year(first.year)
     import pandas as pd
 
     raw = pd.read_csv(path, compression="gzip", dtype=str, keep_default_na=False)
@@ -427,10 +429,11 @@ def _read_month(path, first, *, allow_confirmation=False):
     dispatch = pd.to_numeric(raw.dispatch_response_seconds_qy, errors="coerce")
     valid_response = (raw.valid_incident_rspns_time_indc.eq("Y") &
                       incident.between(1, 86400) & ~cancelled)
-    if first < HOLDOUT:
-        # Keep end-of-quarter arrivals but exclude outcomes crossing the
-        # training boundary. Historical close times are never used.
-        valid_response &= incident.lt((pd.Timestamp(HOLDOUT) - data.time).dt.total_seconds())
+    if first < FIT_STOP:
+        # Retain every arrival. Exclude outcomes that would only be known
+        # beyond the locked fit period, even on the last released day.
+        remaining = (pd.Timestamp(FIT_STOP) - data.time).dt.total_seconds()
+        valid_response &= remaining.le(0) | incident.lt(remaining)
     valid_travel = (valid_response & raw.valid_dispatch_rspns_time_indc.eq("Y") &
                     dispatch.ge(0) & dispatch.lt(incident))
     data["response"] = incident.where(valid_response)
@@ -440,9 +443,10 @@ def _read_month(path, first, *, allow_confirmation=False):
         pd.to_datetime(raw[c], errors="coerce").dt.tz_localize(
             "America/New_York", ambiguous=True, nonexistent="shift_forward")
         for c in ("first_on_scene_datetime", "first_to_hosp_datetime", "first_hosp_arrival_datetime"))
-    if first < HOLDOUT:
-        cutoff = pd.Timestamp(HOLDOUT, tz="America/New_York")
-        scene, depart, arrive = (x.where(x < cutoff) for x in (scene, depart, arrive))
+    if first < FIT_STOP:
+        cutoff = pd.Timestamp(FIT_STOP, tz="America/New_York")
+        later = data.time.ge(pd.Timestamp(FIT_STOP))
+        scene, depart, arrive = (x.where(later | (x < cutoff)) for x in (scene, depart, arrive))
     data["transported"] = depart.notna().astype(float).where(valid_response & scene.notna())
     for c, times in (("scene", depart - scene), ("transport", arrive - depart)):
         seconds = times.dt.total_seconds()
@@ -480,6 +484,7 @@ def _assign_zones(frame, lookup, impute):
 def _fit_inputs(fit, roads):
     from .geography import road_matrix
 
+    fit = fit.loc[fit.time < FIT_STOP.isoformat()].copy()
     scenes, transports, prob = _mark_model(fit)
     overall = fit.travel.mean()
     if not np.isfinite(overall):
@@ -510,14 +515,14 @@ def _fit_inputs(fit, roads):
             scenes, transports, prob, borough)
 
 
-def _day_traces(frame, first, *, allow_confirmation=False):
+def _day_traces(frame, first):
     """Use elapsed UTC from local 08:00, including exactly eight warm-up hours.
 
     CAD wall times have no fold indicator. Assign the first occurrence to
     ambiguous fall times, shift nonexistent spring times forward. Spring
     warm-up includes the prior day's 23:00 hour.
     """
-    guard_year(first.year, allow_confirmation=allow_confirmation)
+    guard_year(first.year)
     import pandas as pd
 
     zone = "America/New_York"
@@ -536,14 +541,19 @@ def _day_traces(frame, first, *, allow_confirmation=False):
                        areas[order], severity[order], response[order])
 
 
-def load_staged(directory, through_year=2023, *, allow_confirmation=False) -> EMSData:
+def load_staged(directory, through_year=2023) -> EMSData:
     """Read only named months up to the authorized year, verifying each hash.
 
     Q1–Q3 geometry and service fits finish before the first validation row is
     read. Historical Q4 arrivals become available to later origins only under
     the same release lag as other days.
     """
-    guard_year(through_year, allow_confirmation=allow_confirmation)
+    guard_year(through_year)
+    return _load_through(directory, date(through_year, 12, 31))
+
+
+def _load_through(directory, through):
+    guard_year(through.year)
     import pandas as pd
 
     path = Path(directory) / "roads.json"
@@ -559,22 +569,39 @@ def load_staged(directory, through_year=2023, *, allow_confirmation=False) -> EM
     def read(first):
         file_path, manifest = _paths(directory, first.year, first.month)
         info = _check(file_path, manifest)
-        frame, report = _read_month(file_path, first, allow_confirmation=allow_confirmation)
+        frame, report = _read_month(file_path, first)
         if info["audit"] != report:
             raise ValueError("EMS audit does not match source manifest")
         audit["monthly"][info["month"]] = info
-        return frame
+        return frame.loc[frame.time < pd.Timestamp(through + timedelta(days=1))].copy()
 
     training = {date(2021, m, 1): read(date(2021, m, 1)) for m in range(1, 10)}
     lookup, impute, *model = _fit_inputs(pd.concat(training.values(), ignore_index=True), roads)
     audit["zone_by_zip"] = lookup
     days = {}
-    for year in range(2021, through_year + 1):
-        for month in range(1, 13):
+    for year in range(2021, through.year + 1):
+        for month in range(1, (through.month if year == through.year else 12) + 1):
             first = date(year, month, 1)
             frame = training.pop(first) if first < HOLDOUT else read(first)
             n = _assign_zones(frame, lookup, impute)
             audit["monthly"][first.strftime("%Y-%m")]["imputed_zone"] = n
-            for d in _day_traces(frame, first, allow_confirmation=allow_confirmation):
-                days[d.date] = d
-    return _assemble(days, *model, audit, synthetic=False)
+            for d in _day_traces(frame, first):
+                if d.date <= through.isoformat():
+                    days[d.date] = d
+    return replace(_assemble(days, *model, audit, synthetic=False), staged_directory=Path(directory))
+
+
+def _fit_prefix(data):
+    """Reconstruct the full fit from the first validation day's released prefix.
+
+    For staged data this re-reads the truncated CAD frames to refit geometry,
+    marks, traffic, staffing and links. The generated fixture has fixed
+    exogenous roads and services. Only its trace-dependent quantities vary.
+    """
+    if not data.synthetic:
+        return _load_through(data.staged_directory, FIT_END)
+    days = {k: d for k, d in data.days.items() if k <= FIT_END.isoformat()}
+    return _assemble(days, data.travel_seconds, data.hour_factor, data.area_factor,
+                     data.travel_residuals, data.scene_seconds, data.transport_seconds,
+                     data.transport_prob, data.borough,
+                     {"synthetic_seed": data.audit["synthetic_seed"]}, synthetic=True)
