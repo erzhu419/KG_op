@@ -18,10 +18,10 @@ import numpy as np
 import scipy
 
 from . import data_custodian as data
-from .adapter import frozen_reference, sampled_paths
+from .adapter import book_outcomes as _book, frozen_reference, sampled_paths
 from .checkpoints import checkpoint
 from .menu_and_features import build_menu
-from .planning import (BUDGETS, DIRECT, TRUTH_ROWS, minimum_detectable_gain,
+from .planning import (BUDGETS, DIRECT, MAX_OUTPUTS, TRUTH_ROWS, minimum_detectable_gain,
                        resource_plan, source_canary)
 from .simulator import _FLAGS, simulate_batch, simulate_reference
 from .whitebox_controls import benchmark_enumeration, empirical_cvar
@@ -29,6 +29,8 @@ from .whitebox_controls import benchmark_enumeration, empirical_cvar
 
 SELECTION_ROWS = 160
 VALIDATION_ROWS = 1024
+BLOCK_MEANS = (10, 5, 20)
+VOL_FILTERS = (data.VOL_FILTER, "none")
 ABLATIONS = {
     "no_bands": {"bands": False},
     "no_stop": {"stops": False},
@@ -46,17 +48,10 @@ def digest(value):
 def code_hashes():
     root = Path(__file__).resolve().parent
     scripts = root.parents[1] / "scripts"
-    files = [*root.glob("*.py"), *root.glob("*.c"), *scripts.glob("run_hedging_*.py")]
-    return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(files)}
-
-
-def _book(paths):
-    # Equal initial weights. Dividing by each previous close preserves drift.
-    values = np.cumprod(1.0 + paths[:, :, :49], axis=1).mean(axis=2)
-    level = np.column_stack([np.ones(len(paths)), values])
-    daily = np.diff(level, axis=1) / level[:, :-1]
-    dd = 1 - level / np.maximum.accumulate(level, axis=1)
-    return daily.ravel(), dd.max(axis=1), 1 - level[:, -1]
+    files = [*root.glob("*.py"), *root.glob("*.c"), *scripts.glob("run_hedging_*.py"),
+             *(root.parent / "metaprior_sivar").glob("*.py")]
+    return {str(f.relative_to(root.parents[1])): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(files)}
 
 
 def _book_metrics(draws):
@@ -69,33 +64,49 @@ def _book_metrics(draws):
                 loss_q95_60d=float(np.quantile(terminal, .95)))
 
 
-def validate_1998(panel):
-    """Pool the four disjoint 60-day books. Only the base L=10 determines G0."""
-    dates = data.origins(panel, "validation")
-    actual = [_book(panel.rows[None, o.index:o.index + 60]) for o in dates]
-    observed = _book_metrics(actual)
+def _validation_forecasts(panel, dates, actual, observed, vol_filter):
     forecasts = {}
-    for length in (10, 5, 20):
+    for length in BLOCK_MEANS:
         draws = []
-        for o in dates:
+        by_origin = {}
+        for o, realized in zip(dates, actual):
             past = data.history(panel, o)
+            origin_draws = []
             for start in range(0, VALIDATION_ROWS, 128):
                 paths = sampled_paths(past, o.origin_id, "g0-1998",
-                                      range(start, min(start + 128, VALIDATION_ROWS)), length)
-                draws.append(_book(paths))
+                                      range(start, min(start + 128, VALIDATION_ROWS)), length,
+                                      vol_filter=vol_filter)
+                origin_draws.append(_book(paths))
+            by_origin[o.origin_id] = dict(
+                last_observation=str(panel.dates[o.index - data.EMBARGO - 1]),
+                observed=_book_metrics([realized]), simulated=_book_metrics(origin_draws),
+            )
+            draws.extend(origin_draws)
         simulated = _book_metrics(draws)
         errors = {k: abs(observed[k] / simulated[k] - 1)
                   for k in ("annualized_vol", "mean_abs_daily")}
         forecasts[str(length)] = dict(
-            simulated=simulated, relative_error=errors,
+            simulated=simulated, relative_error=errors, by_origin=by_origin,
             observed_minus_simulated={k: observed[k] - simulated[k] for k in observed},
             realized_daily_exceedance=float(np.mean(
                 np.concatenate([block[0] for block in actual]) < simulated["daily_q05"])),
             passed=max(errors.values()) <= .25,
         )
+    return forecasts
+
+
+def validate_1998(panel):
+    """Use the same draws for both filters. Only the primary L=10 determines G0."""
+    dates = data.origins(panel, "validation")
+    actual = [_book(panel.rows[None, o.index:o.index + data.SESSIONS]) for o in dates]
+    observed = _book_metrics(actual)
+    forecasts = {v: _validation_forecasts(panel, dates, actual, observed, v)
+                 for v in VOL_FILTERS}
+    primary = forecasts[data.VOL_FILTER]
     return dict(origins=[o.origin_id for o in dates], observed=observed,
-                paths_per_origin=VALIDATION_ROWS, by_block_mean=forecasts,
-                passed=forecasts["10"]["passed"])
+                paths_per_origin=VALIDATION_ROWS, vol_filter=data.VOL_FILTER,
+                by_block_mean=primary, by_vol_filter=forecasts,
+                passed=primary["10"]["passed"])
 
 
 def _uniform_policy():
@@ -309,11 +320,15 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
                          gcc=subprocess.check_output(["gcc", "-dumpfullversion"], text=True).strip()),
         baskets=[[panel.industry_names[i] for i in b] for b in baskets],
         validation=[o.origin_id for o in data.origins(panel, "validation")],
+        vol_filter=data.VOL_FILTER, window=data.WINDOW, embargo=data.EMBARGO,
+        ewma_decay=data.EWMA_DECAY, ewma_init_sessions=data.EWMA_INIT,
+        block_mean=10, validation_block_means=BLOCK_MEANS, validation_vol_filters=VOL_FILTERS,
         source=[o.origin_id for o in source],
         development="2011-2017 sessions 1/61/121/181", confirmation="sealed",
         scenario_streams=["g0-1998", "g0-clock-{budget}-{trial}", "g0-search", "g0-A", "g0-B"],
         validation_rows=VALIDATION_ROWS, selection_rows=SELECTION_ROWS, truth_panel_rows=TRUTH_ROWS,
-        tie_break="smallest menu index", budgets=BUDGETS, controls=DIRECT,
+        tie_break="smallest menu index", budgets=BUDGETS,
+        controls=(*DIRECT, "nominal", "persistent", "batched"),
         risk="upper .05 fractional RU of 60-session net terminal loss, initial NAV bp",
     )
     if checkpoint_dir is None:
@@ -334,14 +349,15 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
     accounting, nonconvex = setup["accounting"], setup["nonconvexity"]
     validation, enumeration = setup["validation"], setup["enumeration"]
     summary = _summary(cases)
+    manifest["trailing_vol_q75"] = summary["trailing_vol_q75"]
+    manifest["validation_sha256"] = digest(validation)
     rate = sum(c["kernel_paths"] for c in cases) / sum(c["kernel_cpu_seconds"] for c in cases)
     truth_rate = (sum(c["held_out"]["calls_charged"] for c in cases)
                   / sum(c["held_out"]["cpu_seconds"] for c in cases))
     estimates = resource_plan(rate, truth_rate)
     estimates["kernel_paths_per_wall_second"] = (
         sum(c["kernel_paths"] for c in cases) / sum(c["kernel_wall_seconds"] for c in cases))
-    maximum = 1 + len(BUDGETS) * (1 + 2 * len(DIRECT))
-    estimates["all_decisions_distinct"] = resource_plan(rate, truth_rate, maximum)
+    estimates["all_decisions_distinct"] = resource_plan(rate, truth_rate, MAX_OUTPUTS)
     checks = dict(
         calibration=validation["passed"], accounting=accounting["passed"],
         nonconvexity=nonconvex["passed"],
@@ -359,6 +375,8 @@ def run_g0(panel, *, checkpoint_dir=None, shard_index=0, num_shards=1):
             selection_ablation_and_scoring=sum(c["calls_charged"] for c in cases),
             canary=sum(v["calls_charged"] for v in clock.values()),
             historical=enumeration["calls_charged"], deterministic_c_paths=7,
-            deterministic_python_paths=4, unhedged_validation_draws=4 * 3 * VALIDATION_ROWS,
+            deterministic_python_paths=4,
+            unhedged_validation_draws=(len(validation["origins"]) * len(BLOCK_MEANS)
+                                       * len(VOL_FILTERS) * VALIDATION_ROWS),
         ),
     )

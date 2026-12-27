@@ -20,6 +20,7 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 import numpy as np
+from scipy.signal import lfilter
 
 
 BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
@@ -27,6 +28,10 @@ ARCHIVES = ("49_Industry_Portfolios_daily_CSV.zip",
             "F-F_Research_Data_5_Factors_2x3_daily_CSV.zip")
 FACTORS = ("Mkt-RF", "SMB", "HML", "RMW", "CMA", "RF")
 WINDOW, EMBARGO, SESSIONS = 1260, 5, 60
+VOL_FILTER = "ewma94"
+EWMA_DECAY, EWMA_WEIGHT = .94, .06
+EWMA_INIT = 60
+MIN_SHOCK = np.nextafter(-.99, 0.)
 _QUARTERS = (0, 60, 120, 180)
 _CALENDAR = {
     "validation": (range(1998, 1999), _QUARTERS),
@@ -316,6 +321,41 @@ def bootstrap_indices(origin_id, replay, scenario_idx, block_mean=10):
     return (starts[last] + t - last) % WINDOW
 
 
-def bootstrap_rows(panel, origin, replay, scenario_idx, block_mean=10):
+def resample(past, indices, *, vol_filter=VOL_FILTER):
+    """Generate joint paths from a single embargoed window and fixed row draws.
+
+    The EWMA state uses the daily equal-weight industry average. The long book
+    in the subsequent ledger instead drifts from its initial equal weights.
+    """
+    if past.shape != (WINDOW, 55):
+        raise ValueError("Expected a 1,260-vector embargoed window")
+    if vol_filter == "none":
+        return past[indices]
+    if vol_filter != VOL_FILTER:
+        raise ValueError("Expected vol_filter='ewma94' or 'none'")
+
+    book = past[:, :49].mean(axis=1)
+    # variance[t] precedes return t. The extra element forecasts day one.
+    variance = np.empty(WINDOW + 1)
+    variance[0] = book[:EWMA_INIT].var()
+    variance[1:], _ = lfilter([EWMA_WEIGHT], [1., -EWMA_DECAY], book ** 2,
+                              zi=[EWMA_DECAY * variance[0]])
+    if np.any(variance[:-1] <= 0):
+        raise ValueError("Cannot standardize shocks at zero historical volatility")
+    innovations = past.astype(float, copy=True)
+    innovations[:, :54] /= np.sqrt(variance[:-1, None])  # RF stays in rate units.
+    paths = innovations[indices]
+    current = np.full(len(paths), variance[-1])
+    for day in range(SESSIONS):
+        shocks = paths[:, day, :54]
+        shocks *= np.sqrt(current[:, None])
+        np.maximum(shocks, MIN_SHOCK, out=shocks)
+        daily = shocks[:, :49].mean(axis=1)
+        current = EWMA_DECAY * current + EWMA_WEIGHT * daily ** 2
+    return paths
+
+
+def bootstrap_rows(panel, origin, replay, scenario_idx, block_mean=10, *, vol_filter=VOL_FILTER):
     window = history(panel, origin)
-    return window[bootstrap_indices(origin.origin_id, replay, scenario_idx, block_mean)]
+    idx = bootstrap_indices(origin.origin_id, replay, scenario_idx, block_mean)
+    return resample(window, idx[None], vol_filter=vol_filter)[0]

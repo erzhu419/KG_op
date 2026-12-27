@@ -6,8 +6,9 @@ for selection, independent truth panels, etc. belong in the scenario key.
 """
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass
-from time import perf_counter
+from time import perf_counter, process_time
 
 import numpy as np
 
@@ -45,6 +46,15 @@ def frozen_reference(panel, baskets):
     return fit_reference(panel.rows[keep], baskets)
 
 
+def book_outcomes(paths):
+    """Buy-and-hold daily returns, maximum drawdowns and terminal losses."""
+    values = np.cumprod(1.0 + paths[:, :, :49], axis=1).mean(axis=2)
+    level = np.column_stack([np.ones(len(paths)), values])
+    daily = np.diff(level, axis=1) / level[:, :-1]
+    dd = 1 - level / np.maximum.accumulate(level, axis=1)
+    return daily.ravel(), dd.max(axis=1), 1 - level[:, -1]
+
+
 def build_context(panel, origin, reference=None, *, allow_confirmation=False):
     """Build features and choose the protected action before any rollout."""
     if origin.split == "confirmation":
@@ -60,15 +70,15 @@ def build_context(panel, origin, reference=None, *, allow_confirmation=False):
         origin.origin_id, origin.split, len(menu.policies), menu.features,
         menu.feature_names, menu.proxy_scores, menu.incumbent_idx,
         menu.mean_anchor_cols,
-        {**menu.metadata, "policies": menu.policies, "static_idx": menu.static_idx},
+        {**menu.metadata, "policies": menu.policies, "static_idx": menu.static_idx,
+         "mandatory_indices": (menu.static_idx, menu.static_idx + 1, menu.static_idx + 2)},
     )
 
 
-def sampled_paths(past, origin_id, replay, scenario_keys, block_mean=10):
+def sampled_paths(past, origin_id, replay, scenario_keys, block_mean=10, *,
+                  vol_filter=data.VOL_FILTER):
     """One shared row-index stream per scenario, independent of policy order."""
     data.guard_origin(origin_id)
-    if past.shape != (1260, 55):
-        raise ValueError("Expected a 1,260-vector embargoed window")
 
     def indices(key):
         r = replay
@@ -84,27 +94,52 @@ def sampled_paths(past, origin_id, replay, scenario_keys, block_mean=10):
                 raise ValueError("Expected (replay, scenario) or (origin, replay, scenario)")
         return data.bootstrap_indices(origin_id, r, key, block_mean=block_mean)
 
-    return past[np.stack([indices(key) for key in scenario_keys])]
+    draws = np.stack([indices(key) for key in scenario_keys])
+    return data.resample(past, draws, vol_filter=vol_filter)
 
 
 class TrackEvaluator:
     """Keep input history outside the shared context and expose only legal views."""
 
-    def __init__(self, panel, *, replay=0, block_mean=10, maint_frac=0.20,
+    track = "hedging"
+
+    def __init__(self, panel, *, replay=0, block_mean=10, vol_filter=data.VOL_FILTER, maint_frac=0.20,
                  cost_multiplier=1.0, allow_confirmation=False):
         if allow_confirmation:
             raise PermissionError("This build cannot unseal confirmation")
         self._panel = panel
+        self.synthetic = panel.metadata.get("synthetic", False)
         self.baskets = data.frozen_baskets(panel)
         self.reference = frozen_reference(panel, self.baskets)
         self.replay = replay
         self.block_mean = block_mean
+        self.vol_filter = vol_filter
         self.maint_frac = maint_frac
         self.cost_multiplier = cost_multiplier
         self._origins = {}
 
     def context(self, origin):
-        return build_context(self._panel, origin, self.reference)
+        start, tick = perf_counter(), process_time()
+        context = build_context(self._panel, origin, self.reference)
+        context.policy_metadata.update(setup_seconds=perf_counter() - start,
+                                       setup_cpu_seconds=process_time() - tick)
+        return context
+
+    def stressed(self, name):
+        """Change one ledger term, preserving the frozen forecast and scenario keys."""
+        variant = copy(self)
+        if name == "double_cost":
+            variant.cost_multiplier *= 2
+        elif name == "maint_25":
+            variant.maint_frac = .25
+        else:
+            raise ValueError(f"Unknown ledger stress {name}")
+        return variant
+
+    def trailing_vol(self, context):
+        # The source cutoff uses the same 60-session buy-and-hold book.
+        daily, _, _ = book_outcomes(self.window(context)[None, -60:])
+        return float(daily.std(ddof=1))
 
     def window(self, context):
         """Public inputs for direct controls, under the same five-session embargo."""
@@ -124,8 +159,11 @@ class TrackEvaluator:
         view.setflags(write=False)
         return view
 
-    def eval_batch(self, context, policy_indices, scenario_keys) -> EvalBatchResult:
+    def eval_batch(self, context, policy_indices, scenario_keys, *,
+                   mode="scalar_or_weighted") -> EvalBatchResult:
         """Return path losses and per-policy averages over the charged scenarios."""
+        if mode != "scalar_or_weighted":
+            raise ValueError("Hedging exposes only the scalar loss law")
         start = perf_counter()
         past = self.window(context)
         idx = np.asarray(list(policy_indices))
@@ -133,7 +171,8 @@ class TrackEvaluator:
         if (idx.ndim != 1 or idx.dtype.kind not in "iu" or not len(idx)
                 or np.any(idx >= context.menu_size) or np.any(idx < 0) or not keys):
             raise ValueError("Expected legal policy indices and a nonempty panel")
-        paths = sampled_paths(past, context.origin_id, self.replay, keys, self.block_mean)
+        paths = sampled_paths(past, context.origin_id, self.replay, keys, self.block_mean,
+                              vol_filter=self.vol_filter)
         stats = simulate_batch(
             context.policy_metadata["policies"][idx], paths, self.baskets,
             initial_rf=past[-1, -1], maint_frac=self.maint_frac,

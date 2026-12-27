@@ -18,10 +18,13 @@ BUDGETS = (128, 256)
 ARCHIVE = 24 * 256
 TRUTH_ROWS = 4096
 DEV_ORIGINS = 28
-# Path-consuming G1 variants in addition to nominal (which uses zero calls).
-DIRECT = ("subset_saa", "adaptive_proxy", "neighbor_duel", "residual_quarter",
-          "residual_half", "proxy_only_race", "cold_ridge", "optimal_design",
-          "gp", "whitebox", "persistent_direct")
+# Paid direct variants at every horizon. Persistent is specific to H0.
+DIRECT = ("saa", "proxy", "neighbor", "gp", "cold", "zero_screen",
+          "mean_scale-25", "mean_scale-50", "es-25", "es-50")
+HORIZONS = (1, 4, 16, 64, 256, np.inf)
+H0 = 4
+# Fixed-call primary and rivals over the horizon curve, plus one common nominal.
+MAX_OUTPUTS = 1 + len(BUDGETS) * (1 + len(HORIZONS) * len(DIRECT) + 1)
 
 
 def source_canary(panel, origin, baskets, reference):
@@ -59,33 +62,36 @@ def minimum_detectable_gain(replays, replay_sd_bp, margin_bp=6.25):
 def resource_plan(kernel_rate, truth_rate, unique_decisions=20):
     """Exact counts for a declared fixed-call matrix, with timing projections.
 
-    Every direct entrant spends its maximum under both delayed and four-use
-    advance access. Nominal is free. The primary decisions are reused. Retain
+    Every direct entrant spends its maximum over the full horizon curve.
+    Nominal is free. The primary decisions are reused. Retain
     one float64 loss per path. Separately price a single primary deployment.
     """
     if kernel_rate <= 0 or truth_rate <= 0 or unique_decisions < 1:
         raise ValueError("Expected positive throughputs and decision count")
     online = sum(BUDGETS)
-    per_direct = sum(b + (b + ARCHIVE // 4) for b in BUDGETS)
+    caps = {str(h): [b + int(ARCHIVE // h) for b in BUDGETS] for h in HORIZONS}
+    per_direct = sum(map(sum, caps.values()))
+    persistent = sum(caps[str(H0)])
     report = dict(
         direct_methods=DIRECT, unique_outputs_per_origin=unique_decisions,
-        scope=("Fixed-call G1 at 128 and 256, delayed and H=4, one shared primary "
+        scope=("Fixed-call G1 and horizon curve at 128 and 256, persistent at H=4, one primary "
                "archive. Assumes full direct caps. Truth panels shared within replay. "
                "Kernel only for archive/online, sampling included for truth pairs. Excludes "
                "fitting, timed variants, extra archives, G2/G3, metadata and I/O."),
         truth_rows_per_decision=2 * TRUTH_ROWS, archive_paths_per_replay=ARCHIVE,
         development_origins=DEV_ORIGINS, primary_online_per_origin=online,
         direct_online_per_entrant_per_origin=per_direct,
+        persistent_online_per_origin=persistent,
         kernel_paths_per_cpu_second=kernel_rate,
         paired_truth_paths_per_cpu_second=truth_rate,
         deployment={"archive": ARCHIVE, "online_per_use": BUDGETS,
-                    "advance_direct_per_use": [b + ARCHIVE // 4 for b in BUDGETS]},
+                    "advance_direct_per_use": caps[str(H0)], "direct_by_horizon": caps},
     )
     for replays in (16, 80):
         archive = replays * ARCHIVE
         n = replays * DEV_ORIGINS
         primary = n * online
-        direct = n * per_direct * len(DIRECT)
+        direct = n * (per_direct * len(DIRECT) + persistent)
         truth_per_output = n * 2 * TRUTH_ROWS
         truth = truth_per_output * unique_decisions
         total = archive + primary + direct + truth
