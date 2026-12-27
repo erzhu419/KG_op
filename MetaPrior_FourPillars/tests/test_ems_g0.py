@@ -1,7 +1,9 @@
 """Offline checks on generated CAD rows and marked shifts only."""
 from dataclasses import replace
 from datetime import date, timedelta
+import gzip
 from io import BytesIO
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -71,6 +73,83 @@ def test_offline_staging_resume_and_hash(tmp_path, monkeypatch):
         stream.write(b"changed")
     with pytest.raises(ValueError, match="vintage"):
         data.stage_month(tmp_path, 2021, 1)
+
+
+def test_staged_cache_verifies_inputs_before_reuse(tmp_path, monkeypatch):
+    roads = dict(vintage="2021-09-03",
+                 zips={str(i): dict(borough="A", node=i, neighbors=[]) for i in range(24)},
+                 arcs=[(i, (i+1) % 24, 10., "W") for i in range(24)])
+    road_path = tmp_path / "roads.json"
+    road_path.write_text(json.dumps(roads))
+    for year in (2021, 2022):
+        for month in range(1, 13):
+            first = date(year, month, 1)
+            path, manifest = data._paths(tmp_path, year, month)
+            rows = [f"{s},{first}T10:00:00,{s},A,{s},82,Y,Y,20,330,"
+                    f"{first}T10:06:00,{first}T10:12:00,{first}T10:19:00\n" for s in (1, 5)]
+            path.write_bytes(gzip.compress((",".join(data.COLUMNS) + "\n" + "".join(rows)).encode()))
+            _, audit = data._read_month(path, first)
+            manifest.write_text(json.dumps(dict(month=first.strftime("%Y-%m"),
+                                                sha256=data._sha256(path), audit=audit)))
+
+    cold = data.load_staged(tmp_path, through_year=2022)
+    cache, = (tmp_path / ".cache").glob("staged_2022-12-31_*.pkl")
+    with monkeypatch.context() as m:
+        m.setattr(data, "_read_month", lambda *_: pytest.fail("reparsed cached month"))
+        warm = data.load_staged(tmp_path, through_year=2022)
+        # The last source file must still be hashed before any cache hit.
+        original = path.read_bytes()
+        path.write_bytes(original + b"changed")
+        with pytest.raises(ValueError, match="vintage"):
+            data.load_staged(tmp_path, through_year=2022)
+        path.write_bytes(original)
+
+    def check_array(a, b):
+        assert not a.flags.writeable and not b.flags.writeable
+        assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
+
+    assert warm.audit == cold.audit
+    assert tuple(warm.days) == tuple(cold.days)
+    for key, day in cold.days.items():
+        assert warm.days[key].date == day.date
+        for field in ("arrival", "zone", "severity", "response"):
+            check_array(getattr(day, field), getattr(warm.days[key], field))
+    for field, a in vars(cold).items():
+        if field in ("days", "audit"):
+            continue
+        b = getattr(warm, field)
+        if field in ("scene_seconds", "transport_seconds"):
+            for x, y in zip(a, b, strict=True):
+                check_array(x, y)
+        elif isinstance(a, np.ndarray):
+            check_array(a, b)
+        else:
+            assert a == b
+
+    road_path.write_text(json.dumps(dict(roads, vintage="2021-09-04")))
+    with pytest.raises(ValueError, match="2021-09-03"):
+        data.load_staged(tmp_path, through_year=2022)
+    road_path.write_text(json.dumps(roads))
+    # An intact cache for a different released prefix is also a miss.
+    prefix = data._fit_prefix(warm)
+    assert max(prefix.days) == data.FIT_END.isoformat()
+    prefix_cache, = cache.parent.glob(f"staged_{data.FIT_END.isoformat()}_*.pkl")
+    cache.write_bytes(prefix_cache.read_bytes())
+    assert data.load_staged(tmp_path, through_year=2022).audit == cold.audit
+    cache.write_bytes(b"truncated")
+    with monkeypatch.context() as m:
+        def deny_write(**kwargs):
+            raise PermissionError("read-only staging directory")
+
+        m.setattr(data.tempfile, "TemporaryDirectory", deny_write)
+        assert data.load_staged(tmp_path, through_year=2022).audit == cold.audit
+        assert cache.read_bytes() == b"truncated"
+    assert data.load_staged(tmp_path, through_year=2022).audit == cold.audit
+    info = json.loads(manifest.read_text())
+    info["audit"]["rows"] += 1
+    manifest.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match="audit"):
+        data.load_staged(tmp_path, through_year=2022)
 
 
 def test_calendar_prefix_and_size_bias(mini):
@@ -213,6 +292,98 @@ def _one_day(ctx, severity):
                         float(day.high_count))
 
 
+@pytest.mark.parametrize("mutual_aid", (True, False))
+def test_overloaded_shift_exact_parity(mini, monkeypatch, mutual_aid):
+    model, ctx = mini
+    md = ctx.policy_metadata
+    stock, reserve, trigger = (md[k].copy() for k in ("stock", "reserve", "trigger"))
+    stock[0], reserve[0] = model.fleet // 24, 0
+    stock[1:3] = 1
+    stock[1:3, -1] = model.fleet - 23
+    reserve[1:3] = stock[1:3]
+    reserve[2, -1] = 0  # permit donations from the one heavily staffed zone
+    trigger[:3] = 1
+    ctx = replace(ctx, policy_metadata=dict(md, stock=stock, reserve=reserve, trigger=trigger,
+                                            model=replace(model, transport_prob=np.ones(2))))
+    # Interleave tied calls across zones in non-numeric order. Reordering any
+    # successful dispatch changes the fingerprint, even at the same clock time.
+    offsets = [-10, 0, 100, 599, 600, 601, 1801, 5000, 13000, 20000, 27500]
+    day = data.DayTrace("2021-08-01", data.SHIFT + np.repeat(offsets, 9),
+                        np.tile([2, 0, 2, 1, 0, 3, 0, 0, 0], len(offsets)),
+                        np.tile([1, 1, 1, 1, 1, 3, 4, 4, 7], len(offsets)),
+                        np.full(9*len(offsets), np.nan))
+    lib = data.Library((day,), np.ones(1), "none", md["library"].workload, day.high_count)
+    raw = {"c": [], "python": []}
+    simulate = EMSEvaluator._day
+
+    def capture(engine, *args, **kwargs):
+        waits, stats = simulate(engine, *args, **kwargs)
+        raw[engine.backend].append((waits, stats))
+        return waits, stats
+
+    monkeypatch.setattr(EMSEvaluator, "_day", capture)
+    native, reference = [EMSEvaluator(backend=k, mutual_aid=mutual_aid).eval_batch(
+        ctx, [1, 2], [0, 7], library=lib) for k in ("c", "python")]
+    for (wait, stats), (ref_wait, ref_stats) in zip(raw["c"], raw["python"], strict=True):
+        np.testing.assert_array_equal(wait, ref_wait)  # includes warm-up and ordinary calls
+        np.testing.assert_array_equal(stats, ref_stats)
+    np.testing.assert_array_equal(native.scalar_losses, reference.scalar_losses)
+    np.testing.assert_array_equal(native.weighted_ru_data, reference.weighted_ru_data)
+    aux = native.aux_metrics
+    for name, metric in aux.items():
+        if name != "backend":
+            np.testing.assert_array_equal(metric, reference.aux_metrics[name], err_msg=name)
+    assert native.calls_charged == reference.calls_charged == 4
+    assert aux["retry_count"] > 0 and aux["reserve_overrides"].any()
+    assert aux["diversions"].any() and aux["offload_wait"].any()
+    if mutual_aid:
+        assert aux["relocations"].any()
+    else:
+        assert aux["warm_queue"].any() and aux["queue_peak"].max() > model.fleet
+
+
+@pytest.mark.parametrize("mutual_aid", (True, False))
+def test_pending_home_diversion_and_landing(mutual_aid):
+    # Both units begin returning from hospital 1 to zone 0 at 28799, then
+    # acquire home 2. One diverts before landing, the other completes both
+    # legs. Reserve applies at the current destination, even with aid off.
+    req = np.array([[28795, 0, 1], [28795, 0, 1], [28801, 2, 5], [29001, 2, 1]], np.int32)
+    marks = np.array([[1., 1., 1., 1.], [1., 1., 1., 1.], [1., 300., 0., 0.], [1., 1., 0., 0.]])
+    roads = np.full((20, 24, 24), 100.)
+    roads[:, np.arange(24), np.arange(24)] = 1.
+    actions = np.zeros((2, 49), np.int32)
+    actions[0, 0] = actions[1, 2] = actions[1, 24+2] = 2
+    actions[:, -1] = 1
+    args = req, marks, roads, np.ones(24, np.int32), np.zeros(24, np.int32), actions, 0.
+    wait, stats = EMSEvaluator(backend="c", mutual_aid=mutual_aid)._day(*args)
+    ref_wait, ref_stats = EMSEvaluator(backend="python", mutual_aid=mutual_aid)._day(*args)
+    np.testing.assert_array_equal(wait, ref_wait)
+    np.testing.assert_array_equal(stats, ref_stats)
+    assert wait.tolist() == [[1., 1., 102., 1.]]
+    assert stats[0, simulator._STATS.index("diversions")] == 1
+
+
+def test_rounded_diversion_tie_at_shift_boundary():
+    # Car 0 returns from zone 2 exactly at SHIFT. A second later the
+    # reverse leg plus 2**54 rounds to the stationary car's ETA. The lower
+    # ID wins, and the zero travel multiplier leaves just its access leg.
+    req = np.array([[data.SHIFT-1, 2, 1], [data.SHIFT+1, 3, 1]], np.int32)
+    marks = np.array([[1., 0., 0., 0.], [0., 0., 0., 0.]])
+    roads = np.full((20, 24, 24), 10.)
+    roads[:, 0, 2], roads[:, :, 3] = 1., 2.**54
+    actions = np.zeros((3, 49), np.int32)
+    actions[:, :2] = actions[:, -1] = 1
+    zeros = np.zeros(24, np.int32)
+    args = req, marks, roads, zeros, zeros, actions, 0.
+    reference = EMSEvaluator(backend="python")._day(*args)
+    np.testing.assert_array_equal(reference[0], np.ones((2, 2)))
+    # Exercise both the common warm-up and the clock-limited path.
+    for deadline in (None, 2**63-1):
+        actual = EMSEvaluator(backend="c")._day(*args, deadline_ns=deadline)
+        for result, expected in zip(actual, reference, strict=True):
+            np.testing.assert_array_equal(result, expected)
+
+
 @pytest.mark.parametrize("backend", ("python", "c"))
 def test_rebase_preserves_active_leg(backend):
     # The first call reaches zone 1 at 28,798. After one second of care,
@@ -276,6 +447,38 @@ def test_invalid_model_rejected_before_native_dispatch(mini, change, monkeypatch
     with pytest.raises(ValueError, match="invalid EMS") as error:
         ev.eval_batch(bad, [0], [0])
     assert error.value.completed_calls == 0
+
+
+def test_validation_cache_only_reuses_immutable_models(mini, monkeypatch):
+    model, ctx = mini
+    model = replace(model)  # fresh identity independent of previous tests
+    positive = simulator._positive
+    scans = []
+
+    def counted(array, *args, **kwargs):
+        if array is model.travel_residuals:
+            scans.append(1)
+        return positive(array, *args, **kwargs)
+
+    monkeypatch.setattr(simulator, "_positive", counted)
+    simulator._validate_model(model)
+    simulator._validate_model(model)
+    assert len(scans) == 1
+
+    residuals = model.travel_residuals.copy()
+    mutable = replace(model, travel_residuals=residuals)
+    view = replace(model, travel_residuals=residuals.view())
+    view.travel_residuals.flags.writeable = False
+    simulator._validate_model(mutable)
+    simulator._validate_model(view)
+    residuals[-1] = np.nan
+    frozen = replace(model, travel_residuals=np.frombuffer(residuals.tobytes(), float))
+    ev = EMSEvaluator(backend="c")
+    monkeypatch.setattr(ev, "_day", lambda *a, **kw: pytest.fail("unexpected dispatch"))
+    for candidate in (mutable, view, frozen):
+        bad = replace(ctx, policy_metadata=dict(ctx.policy_metadata, model=candidate))
+        with pytest.raises(ValueError, match="invalid EMS travel model"):
+            ev.eval_batch(bad, [0], [0])
 
 
 def test_verify_all_selected_shifts_before_dispatch(mini, monkeypatch):

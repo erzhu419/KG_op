@@ -31,13 +31,14 @@ import subprocess
 import tempfile
 from time import perf_counter, perf_counter_ns
 import warnings
+from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from metaprior_sivar.streams import rng
 from metaprior_sivar.types import EvalBatchResult, OperationalContext
-from .data_custodian import SHIFT, guard_year
+from .data_custodian import EMSData, SHIFT, guard_year
 
 _Z = 24
 _STATS = ("ordinary_delay", "relocations", "spillovers", "fingerprint",
@@ -354,7 +355,37 @@ def _probabilities(values, n):
     return a.shape == (n,) and np.isfinite(a).all() and ((a >= 0) & (a <= 1)).all()
 
 
+_VALIDATED_MODELS = WeakValueDictionary()
+
+
+def _validation_key(data):
+    # EMSData contains dictionaries and cannot be hashed. The weak value pins
+    # the identity check to this particular model, including after replace().
+    if (not isinstance(data, EMSData) or not isinstance(data.recovery_seconds, (int, float))
+            or type(data.scene_seconds) is not tuple or type(data.transport_seconds) is not tuple
+            or len(data.scene_seconds) != 2 or len(data.transport_seconds) != 2):
+        return None
+    signature = []
+    for a in (data.travel_seconds, data.hour_factor, data.area_factor, data.travel_residuals,
+              data.transport_prob, *data.scene_seconds, *data.transport_seconds,
+              data.hospital, data.servers):
+        if type(a) is not np.ndarray or a.flags.writeable:
+            return None
+        # A read-only view of a writable buffer can still change via its
+        # owner. Only reuse checks on immutable buffers from the custodian.
+        owner = a
+        while isinstance(owner, np.ndarray):
+            owner = owner.base
+        if not isinstance(owner, bytes):
+            return None
+        signature.append((id(a), a.ctypes.data, a.shape, a.strides, a.dtype))
+    return id(data), data.recovery_seconds, tuple(signature)
+
+
 def _validate_model(data):
+    key = _validation_key(data)
+    if key is not None and _VALIDATED_MODELS.get(key) is data:
+        return
     if (not _positive(data.travel_seconds, (_Z, _Z))
             or not _positive(data.hour_factor, (_Z,))
             or not _positive(data.area_factor, (_Z,))
@@ -371,6 +402,8 @@ def _validate_model(data):
             or capacity.sum() > 10**6 or (capacity[hospital] < 1).any()
             or not math.isfinite(data.recovery_seconds) or data.recovery_seconds < 0):
         raise ValueError("invalid EMS hospital model")
+    if key is not None:
+        _VALIDATED_MODELS[key] = data
 
 
 def _marked_input(d):

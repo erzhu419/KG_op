@@ -38,6 +38,8 @@ import io
 import json
 import math
 import os
+import pickle
+import tempfile
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, replace
@@ -55,6 +57,7 @@ FIRST_DAY = date(2021, 1, 1)
 HOLDOUT = date(2021, 10, 1)
 FIT_END = HOLDOUT - timedelta(days=28)  # inclusive for every validation origin
 FIT_STOP = FIT_END + timedelta(days=1)
+CACHE_VERSION = "ems-staged-v1"  # bump when parsing, geometry or fitting changes
 
 
 def guard_year(year: int):
@@ -250,9 +253,18 @@ def _assemble(days, travel, hours, areas, residuals, scenes, transports, prob, b
                  staffing="local response, scene, transport, offload, 300s recovery",
                  arrival_model="marked historical day bootstrap", fit_end=FIT_END.isoformat(),
                  validation="2021 Q4", lag_days=28)
-    return EMSData(days, travel, hours, areas, residuals, scenes, transports, prob, hospital,
-                   servers, fleet, workload, demand, busy, corridors,
-                   borough, audit, synthetic)
+    # A read-only view of a writable base could change after model validation.
+    # Give fitted arrays immutable backing storage, including pandas views.
+    def freeze(a):
+        return np.frombuffer(a.tobytes(), dtype=a.dtype).reshape(a.shape)
+
+    for day in days.values():
+        for a in (day.arrival, day.zone, day.severity, day.response):
+            a.flags.writeable = False
+    return EMSData(days, freeze(travel), freeze(hours), freeze(areas), freeze(residuals),
+                   tuple(map(freeze, scenes)), tuple(map(freeze, transports)), freeze(prob),
+                   freeze(hospital), freeze(servers), fleet, freeze(workload), freeze(demand),
+                   freeze(busy), corridors, freeze(borough), audit, synthetic)
 
 
 def synthetic_mini(seed=0) -> EMSData:
@@ -552,13 +564,83 @@ def load_staged(directory, through_year=2023) -> EMSData:
     return _load_through(directory, date(through_year, 12, 31))
 
 
+def _cached_array(raw, dtype, shape):
+    if not isinstance(raw, bytes) or not isinstance(dtype, str) or np.dtype(dtype).kind not in "ifuU":
+        raise pickle.UnpicklingError("invalid EMS array buffer")
+    return np.frombuffer(raw, dtype=dtype).reshape(shape)
+
+
+class _StagedReader(pickle.Unpickler):
+    """Cache files in a shared staging directory cannot import arbitrary globals."""
+
+    def find_class(self, module, name):
+        if module == __name__ and name in ("EMSData", "DayTrace", "_cached_array"):
+            return globals()[name]
+        raise pickle.UnpicklingError("unexpected EMS cache type")
+
+
+def _read_cache(path, key):
+    try:
+        raw = path.read_bytes()
+        if hashlib.sha256(memoryview(raw)[:-32]).digest() != raw[-32:]:
+            return None
+        entry = _StagedReader(io.BytesIO(raw)).load()
+        if entry["cache_key"] == key and isinstance(entry["data"], EMSData):
+            return entry["data"]
+    except (OSError, EOFError, pickle.UnpicklingError, ValueError, LookupError, TypeError,
+            AttributeError, OverflowError):
+        pass
+    return None
+
+
+def _write_cache(path, key, model):
+    try:
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            # Store read-only contiguous buffers without NumPy-specific pickle globals.
+            buf = io.BytesIO()
+            writer = pickle.Pickler(buf, protocol=5)
+            writer.dispatch_table = {
+                np.ndarray: lambda a: (_cached_array, (pickle.PickleBuffer(a), a.dtype.str, a.shape))
+            }
+            writer.dump(dict(cache_key=key, data=model))
+            payload = buf.getbuffer()
+            part = Path(tmp) / path.name
+            with part.open("wb") as f:
+                f.write(payload)
+                f.write(hashlib.sha256(payload).digest())
+            part.replace(path)
+    except OSError:
+        pass  # The verified source directory may be read-only.
+
+
 def _load_through(directory, through):
     guard_year(through.year)
+    path = Path(directory) / "roads.json"
+    roads_sha256 = _sha256(path)
+    months = [date(year, month, 1) for year in range(2021, through.year + 1)
+              for month in range(1, (through.month if year == through.year else 12) + 1)]
+    monthly = {}
+    for first in months:
+        file_path, manifest = _paths(directory, first.year, first.month)
+        info = _check(file_path, manifest)
+        monthly[info["month"]] = info
+    identity = (CACHE_VERSION, through.isoformat(), roads_sha256, FIT_END.isoformat(),
+                [(m, info["sha256"], info["audit"]) for m, info in sorted(monthly.items())])
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    cache = path.parent / ".cache" / f"staged_{through.isoformat()}_{key[:16]}.pkl"
+    cached = _read_cache(cache, key)
+    if cached is not None:
+        # Acquisition metadata may change without changing the fitted inputs.
+        for m, info in monthly.items():
+            info["imputed_zone"] = cached.audit["monthly"][m]["imputed_zone"]
+        cached.audit["monthly"] = monthly
+        return replace(cached, staged_directory=Path(directory))
+
     import pandas as pd
 
-    path = Path(directory) / "roads.json"
     roads = json.loads(path.read_text())
-    audit = dict(roads_sha256=_sha256(path), roads_vintage=roads["vintage"], monthly={},
+    audit = dict(roads_sha256=roads_sha256, roads_vintage=roads["vintage"], monthly=monthly,
                  missing_zip_policy="source modal ZIP within borough, then city",
                  severity_policy="unknown initial mark treated as ordinary",
                  cancellation_policy="disposition 90 or CANCEL retained in demand, excluded from fit",
@@ -567,28 +649,27 @@ def _load_through(directory, through):
                  dst="first ambiguous occurrence, shift nonexistent times forward")
 
     def read(first):
-        file_path, manifest = _paths(directory, first.year, first.month)
-        info = _check(file_path, manifest)
+        file_path, _ = _paths(directory, first.year, first.month)
+        info = monthly[first.strftime("%Y-%m")]
         frame, report = _read_month(file_path, first)
         if info["audit"] != report:
             raise ValueError("EMS audit does not match source manifest")
-        audit["monthly"][info["month"]] = info
         return frame.loc[frame.time < pd.Timestamp(through + timedelta(days=1))].copy()
 
-    training = {date(2021, m, 1): read(date(2021, m, 1)) for m in range(1, 10)}
+    training = {first: read(first) for first in months if first < HOLDOUT}
     lookup, impute, *model = _fit_inputs(pd.concat(training.values(), ignore_index=True), roads)
     audit["zone_by_zip"] = lookup
     days = {}
-    for year in range(2021, through.year + 1):
-        for month in range(1, (through.month if year == through.year else 12) + 1):
-            first = date(year, month, 1)
-            frame = training.pop(first) if first < HOLDOUT else read(first)
-            n = _assign_zones(frame, lookup, impute)
-            audit["monthly"][first.strftime("%Y-%m")]["imputed_zone"] = n
-            for d in _day_traces(frame, first):
-                if d.date <= through.isoformat():
-                    days[d.date] = d
-    return replace(_assemble(days, *model, audit, synthetic=False), staged_directory=Path(directory))
+    for first in months:
+        frame = training.pop(first) if first < HOLDOUT else read(first)
+        n = _assign_zones(frame, lookup, impute)
+        monthly[first.strftime("%Y-%m")]["imputed_zone"] = n
+        for d in _day_traces(frame, first):
+            if d.date <= through.isoformat():
+                days[d.date] = d
+    result = _assemble(days, *model, audit, synthetic=False)
+    _write_cache(cache, key, result)
+    return replace(result, staged_directory=Path(directory))
 
 
 def _fit_prefix(data):

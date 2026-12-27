@@ -1,0 +1,3259 @@
+{
+  "backend": "c",
+  "calibration": {
+    "calls": 2944,
+    "dates": [
+      "2021-10-01",
+      "2021-10-02",
+      "2021-10-03",
+      "2021-10-04",
+      "2021-10-05",
+      "2021-10-06",
+      "2021-10-07",
+      "2021-10-08",
+      "2021-10-09",
+      "2021-10-10",
+      "2021-10-11",
+      "2021-10-12",
+      "2021-10-13",
+      "2021-10-14",
+      "2021-10-15",
+      "2021-10-16",
+      "2021-10-17",
+      "2021-10-18",
+      "2021-10-19",
+      "2021-10-20",
+      "2021-10-21",
+      "2021-10-22",
+      "2021-10-23",
+      "2021-10-24",
+      "2021-10-25",
+      "2021-10-26",
+      "2021-10-27",
+      "2021-10-28",
+      "2021-10-29",
+      "2021-10-30",
+      "2021-10-31",
+      "2021-11-01",
+      "2021-11-02",
+      "2021-11-03",
+      "2021-11-04",
+      "2021-11-05",
+      "2021-11-06",
+      "2021-11-07",
+      "2021-11-08",
+      "2021-11-09",
+      "2021-11-10",
+      "2021-11-11",
+      "2021-11-12",
+      "2021-11-13",
+      "2021-11-14",
+      "2021-11-15",
+      "2021-11-16",
+      "2021-11-17",
+      "2021-11-18",
+      "2021-11-19",
+      "2021-11-20",
+      "2021-11-21",
+      "2021-11-22",
+      "2021-11-23",
+      "2021-11-24",
+      "2021-11-25",
+      "2021-11-26",
+      "2021-11-27",
+      "2021-11-28",
+      "2021-11-29",
+      "2021-11-30",
+      "2021-12-01",
+      "2021-12-02",
+      "2021-12-03",
+      "2021-12-04",
+      "2021-12-05",
+      "2021-12-06",
+      "2021-12-07",
+      "2021-12-08",
+      "2021-12-09",
+      "2021-12-10",
+      "2021-12-11",
+      "2021-12-12",
+      "2021-12-13",
+      "2021-12-14",
+      "2021-12-15",
+      "2021-12-16",
+      "2021-12-17",
+      "2021-12-18",
+      "2021-12-19",
+      "2021-12-20",
+      "2021-12-21",
+      "2021-12-22",
+      "2021-12-23",
+      "2021-12-24",
+      "2021-12-25",
+      "2021-12-26",
+      "2021-12-27",
+      "2021-12-28",
+      "2021-12-29",
+      "2021-12-30",
+      "2021-12-31"
+    ],
+    "forecast": {
+      "arrivals": 586.6416440217391,
+      "borough_median": {
+        "BRONX": 580.7097210779551,
+        "BROOKLYN": 728.9232143811622,
+        "MANHATTAN": 660.551484799397,
+        "QUEENS": 622.3159244019853,
+        "RICHMOND / STATEN ISLAND": 491.43805556473603
+      },
+      "disparity": 237.48515881642618,
+      "median": 638.4968647633884,
+      "p90": 2258.7443979389677,
+      "p95": 3204.5642153559415,
+      "peak_cooccurrence": 21.24694293478261
+    },
+    "observed": {
+      "arrivals": 606.3804347826087,
+      "borough_median": {
+        "BRONX": 412.0,
+        "BROOKLYN": 396.0,
+        "MANHATTAN": 375.0,
+        "QUEENS": 419.0,
+        "RICHMOND / STATEN ISLAND": 417.0
+      },
+      "disparity": 44.0,
+      "median": 400.0,
+      "p90": 681.0,
+      "p95": 795.0,
+      "peak_cooccurrence": 21.434782608695652
+    },
+    "passed": false,
+    "relative_errors": {
+      "arrivals": 0.03255182659042438,
+      "median": 0.5962421619084711,
+      "p90": 2.3168052833171333,
+      "p95": 3.030898384095524
+    },
+    "sensitivities": {
+      "fleet_minus_10": {
+        "calls": 2944,
+        "forecast": {
+          "arrivals": 586.6416440217391,
+          "borough_median": {
+            "BRONX": 770.7818169236783,
+            "BROOKLYN": 991.4248160084576,
+            "MANHATTAN": 857.5436999248371,
+            "QUEENS": 916.2713678355067,
+            "RICHMOND / STATEN ISLAND": 758.5829299426173
+          },
+          "disparity": 232.8418860658403,
+          "median": 878.2239493375138,
+          "p90": 3008.4774884483054,
+          "p95": 4074.970829634852,
+          "peak_cooccurrence": 21.24694293478261
+        },
+        "passed": false,
+        "relative_errors": {
+          "arrivals": 0.03255182659042438,
+          "median": 1.1955598733437844,
+          "p90": 3.4177349316421517,
+          "p95": 4.125749471238808
+        }
+      },
+      "fleet_plus_10": {
+        "calls": 2944,
+        "forecast": {
+          "arrivals": 586.6416440217391,
+          "borough_median": {
+            "BRONX": 476.9828093614045,
+            "BROOKLYN": 563.4193454595387,
+            "MANHATTAN": 528.5514492707553,
+            "QUEENS": 481.6922660307006,
+            "RICHMOND / STATEN ISLAND": 419.371869358094
+          },
+          "disparity": 144.04747610144472,
+          "median": 506.5385672079716,
+          "p90": 1408.6531282186256,
+          "p95": 2007.4621905223953,
+          "peak_cooccurrence": 21.24694293478261
+        },
+        "passed": false,
+        "relative_errors": {
+          "arrivals": 0.03255182659042438,
+          "median": 0.266346418019929,
+          "p90": 1.0685067962094357,
+          "p95": 1.5251096736130758
+        }
+      },
+      "offload_15": {
+        "calls": 2944,
+        "forecast": {
+          "arrivals": 586.6416440217391,
+          "borough_median": {
+            "BRONX": 474.90661034906435,
+            "BROOKLYN": 568.8002163658318,
+            "MANHATTAN": 527.027326569111,
+            "QUEENS": 482.3756636940549,
+            "RICHMOND / STATEN ISLAND": 416.2255538666369
+          },
+          "disparity": 152.57466249919491,
+          "median": 506.6915306953713,
+          "p90": 1373.6185677259805,
+          "p95": 1928.5194142857852,
+          "peak_cooccurrence": 21.24694293478261
+        },
+        "passed": false,
+        "relative_errors": {
+          "arrivals": 0.03255182659042438,
+          "median": 0.26672882673842824,
+          "p90": 1.0170610392451989,
+          "p95": 1.425810584007277
+        }
+      },
+      "offload_40": {
+        "calls": 2944,
+        "forecast": {
+          "arrivals": 586.6416440217391,
+          "borough_median": {
+            "BRONX": 896.0696003637146,
+            "BROOKLYN": 1109.6397352136014,
+            "MANHATTAN": 957.050385214121,
+            "QUEENS": 1085.082287219835,
+            "RICHMOND / STATEN ISLAND": 1579.3822283800748
+          },
+          "disparity": 683.3126280163602,
+          "median": 1012.4562450991411,
+          "p90": 3300.7871684586175,
+          "p95": 4407.810098994384,
+          "peak_cooccurrence": 21.24694293478261
+        },
+        "passed": false,
+        "relative_errors": {
+          "arrivals": 0.03255182659042438,
+          "median": 1.5311406127478528,
+          "p90": 3.8469708787938584,
+          "p95": 4.544415218860861
+        }
+      },
+      "unlimited_servers": {
+        "calls": 2944,
+        "forecast": {
+          "arrivals": 586.6416440217391,
+          "borough_median": {
+            "BRONX": 575.2249104865425,
+            "BROOKLYN": 722.6461725207976,
+            "MANHATTAN": 654.5773661668023,
+            "QUEENS": 613.8651831782428,
+            "RICHMOND / STATEN ISLAND": 484.93487446323263
+          },
+          "disparity": 237.71129805756493,
+          "median": 631.9028667056316,
+          "p90": 2211.259788950666,
+          "p95": 3146.782574033169,
+          "peak_cooccurrence": 21.24694293478261
+        },
+        "passed": false,
+        "relative_errors": {
+          "arrivals": 0.03255182659042438,
+          "median": 0.579757166764079,
+          "p90": 2.2470775168144876,
+          "p95": 2.9582170742555585
+        }
+      }
+    },
+    "tolerances": {
+      "arrivals": 0.15,
+      "median": 0.15,
+      "p90": 0.2,
+      "p95": 0.25
+    },
+    "total_calls": 17664
+  },
+  "calls_conserved": true,
+  "calls_per_second": 308.2546998681159,
+  "canary": {
+    "calls": 84480,
+    "includes_ru": true,
+    "includes_setup": true,
+    "method": "IncumbentNeighborDuel",
+    "p95_seconds": {
+      "128": 0.5413353236042895,
+      "256": 0.9618709330214188
+    },
+    "trials": 200,
+    "warmups": 20
+  },
+  "checks_passed": false,
+  "code_hash": "7608131ab9187e7d6aea21b0a0c4361abb717a516ed30b1da99055fa3202d8d5",
+  "common_warmup": true,
+  "cpu": "x86_64",
+  "crn_max_abs_diff": 0.0,
+  "data": {
+    "arrival_model": "marked historical day bootstrap",
+    "cancellation_policy": "disposition 90 or CANCEL retained in demand, excluded from fit",
+    "dst": "first ambiguous occurrence, shift nonexistent times forward",
+    "fit_end": "2021-09-03",
+    "lag_days": 28,
+    "missing_zip_policy": "source modal ZIP within borough, then city",
+    "monthly": {
+      "2021-01": {
+        "audit": {
+          "cancelled": 8943,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 11931,
+          "invalid_travel": 12099,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 40440,
+            "first_on_scene_datetime": 2484,
+            "first_to_hosp_datetime": 40030,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 2566,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 948
+          },
+          "missing_id": 0,
+          "missing_response": 2566,
+          "missing_timestamp": 0,
+          "missing_zip": 948,
+          "rows": 113439
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2594125,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:32:12.058569+00:00",
+        "imputed_zone": 1655,
+        "month": "2021-01",
+        "order": "incident_datetime,incident_id",
+        "rows": 113439,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "e60459543e5605dfbfb91f281c40bd6e83764bea6887c2ef99f06a2412f226cd",
+        "started": "2026-12-27T13:31:44.393633+00:00",
+        "where": "incident_datetime >= '2021-01-01T00:00:00' AND incident_datetime < '2021-02-01T00:00:00'"
+      },
+      "2021-02": {
+        "audit": {
+          "cancelled": 8806,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 11718,
+          "invalid_travel": 11841,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 37901,
+            "first_on_scene_datetime": 2508,
+            "first_to_hosp_datetime": 37441,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 2562,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 774
+          },
+          "missing_id": 0,
+          "missing_response": 2562,
+          "missing_timestamp": 0,
+          "missing_zip": 774,
+          "rows": 108637
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2492223,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:32:41.542363+00:00",
+        "imputed_zone": 1451,
+        "month": "2021-02",
+        "order": "incident_datetime,incident_id",
+        "rows": 108637,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "38f629a61c234f531c7e6f9a87d5a2dbb31aa0a2837eceaa0ebcf0c49f25d1c4",
+        "started": "2026-12-27T13:32:12.857585+00:00",
+        "where": "incident_datetime >= '2021-02-01T00:00:00' AND incident_datetime < '2021-03-01T00:00:00'"
+      },
+      "2021-03": {
+        "audit": {
+          "cancelled": 11268,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 14574,
+          "invalid_travel": 14716,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 43780,
+            "first_on_scene_datetime": 2873,
+            "first_to_hosp_datetime": 43334,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 2916,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1095
+          },
+          "missing_id": 0,
+          "missing_response": 2916,
+          "missing_timestamp": 0,
+          "missing_zip": 1095,
+          "rows": 121697
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2776095,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:32:58.030550+00:00",
+        "imputed_zone": 1817,
+        "month": "2021-03",
+        "order": "incident_datetime,incident_id",
+        "rows": 121697,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "70bbf08ad0e91c6f45ef522784433411b8f64a5ee0eac9148c4deeb592684068",
+        "started": "2026-12-27T13:32:42.169569+00:00",
+        "where": "incident_datetime >= '2021-03-01T00:00:00' AND incident_datetime < '2021-04-01T00:00:00'"
+      },
+      "2021-04": {
+        "audit": {
+          "cancelled": 11542,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 14892,
+          "invalid_travel": 15086,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 44097,
+            "first_on_scene_datetime": 2737,
+            "first_to_hosp_datetime": 43628,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 2795,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1270
+          },
+          "missing_id": 0,
+          "missing_response": 2795,
+          "missing_timestamp": 0,
+          "missing_zip": 1270,
+          "rows": 119647
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2722973,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:33:17.852773+00:00",
+        "imputed_zone": 2059,
+        "month": "2021-04",
+        "order": "incident_datetime,incident_id",
+        "rows": 119647,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "145ced3cf769558e49743199dd5193b6adea092336cc831a043a20a3a02fa7bd",
+        "started": "2026-12-27T13:32:58.678181+00:00",
+        "where": "incident_datetime >= '2021-04-01T00:00:00' AND incident_datetime < '2021-05-01T00:00:00'"
+      },
+      "2021-05": {
+        "audit": {
+          "cancelled": 12625,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 16182,
+          "invalid_travel": 16388,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 47540,
+            "first_on_scene_datetime": 3038,
+            "first_to_hosp_datetime": 47031,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3041,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1522
+          },
+          "missing_id": 0,
+          "missing_response": 3041,
+          "missing_timestamp": 0,
+          "missing_zip": 1522,
+          "rows": 125586
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2854157,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:33:46.167511+00:00",
+        "imputed_zone": 2270,
+        "month": "2021-05",
+        "order": "incident_datetime,incident_id",
+        "rows": 125586,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "d404a00fa6a0ec2d33db90d0f72a815c8fe349c8e605d1a2c4f04557d07950a4",
+        "started": "2026-12-27T13:33:18.457283+00:00",
+        "where": "incident_datetime >= '2021-05-01T00:00:00' AND incident_datetime < '2021-06-01T00:00:00'"
+      },
+      "2021-06": {
+        "audit": {
+          "cancelled": 13259,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17253,
+          "invalid_travel": 17473,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 49863,
+            "first_on_scene_datetime": 3447,
+            "first_to_hosp_datetime": 49277,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3457,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1537
+          },
+          "missing_id": 0,
+          "missing_response": 3457,
+          "missing_timestamp": 0,
+          "missing_zip": 1537,
+          "rows": 128289
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2910900,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:34:12.456873+00:00",
+        "imputed_zone": 2393,
+        "month": "2021-06",
+        "order": "incident_datetime,incident_id",
+        "rows": 128289,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "5a918d0f9a6872a190228a41b73328d06f3c002185b3c7dcda8e951cc4120da3",
+        "started": "2026-12-27T13:33:46.820509+00:00",
+        "where": "incident_datetime >= '2021-06-01T00:00:00' AND incident_datetime < '2021-07-01T00:00:00'"
+      },
+      "2021-07": {
+        "audit": {
+          "cancelled": 13422,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17430,
+          "invalid_travel": 17669,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 50639,
+            "first_on_scene_datetime": 3561,
+            "first_to_hosp_datetime": 50023,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3564,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1512
+          },
+          "missing_id": 0,
+          "missing_response": 3564,
+          "missing_timestamp": 0,
+          "missing_zip": 1512,
+          "rows": 131297
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2983112,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:34:40.227559+00:00",
+        "imputed_zone": 2424,
+        "month": "2021-07",
+        "order": "incident_datetime,incident_id",
+        "rows": 131297,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "4c43474b9e9307e6e6f918434eb015513733c430162b89a139b1a30e31c9b4d0",
+        "started": "2026-12-27T13:34:13.134890+00:00",
+        "where": "incident_datetime >= '2021-07-01T00:00:00' AND incident_datetime < '2021-08-01T00:00:00'"
+      },
+      "2021-08": {
+        "audit": {
+          "cancelled": 13433,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17547,
+          "invalid_travel": 17742,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 50987,
+            "first_on_scene_datetime": 3517,
+            "first_to_hosp_datetime": 50725,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3524,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1554
+          },
+          "missing_id": 0,
+          "missing_response": 3524,
+          "missing_timestamp": 0,
+          "missing_zip": 1554,
+          "rows": 131939
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2997751,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:35:11.710825+00:00",
+        "imputed_zone": 2472,
+        "month": "2021-08",
+        "order": "incident_datetime,incident_id",
+        "rows": 131939,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "a0d2037ceec092352bf61248e4180713682ae6b5f283edd0bfa170f54fd6cc7b",
+        "started": "2026-12-27T13:34:40.912676+00:00",
+        "where": "incident_datetime >= '2021-08-01T00:00:00' AND incident_datetime < '2021-09-01T00:00:00'"
+      },
+      "2021-09": {
+        "audit": {
+          "cancelled": 12946,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17110,
+          "invalid_travel": 17379,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 48867,
+            "first_on_scene_datetime": 3924,
+            "first_to_hosp_datetime": 48514,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3936,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1454
+          },
+          "missing_id": 0,
+          "missing_response": 3936,
+          "missing_timestamp": 0,
+          "missing_zip": 1454,
+          "rows": 127037
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2890143,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:35:37.209370+00:00",
+        "imputed_zone": 2326,
+        "month": "2021-09",
+        "order": "incident_datetime,incident_id",
+        "rows": 127037,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "f478693fb223884c7f7ff4c06ca57603548370a4d9ab531f100b76d9b75d5fa0",
+        "started": "2026-12-27T13:35:12.420680+00:00",
+        "where": "incident_datetime >= '2021-09-01T00:00:00' AND incident_datetime < '2021-10-01T00:00:00'"
+      },
+      "2021-10": {
+        "audit": {
+          "cancelled": 12573,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 16931,
+          "invalid_travel": 17080,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 48365,
+            "first_on_scene_datetime": 4048,
+            "first_to_hosp_datetime": 48101,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 4060,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1448
+          },
+          "missing_id": 0,
+          "missing_response": 4060,
+          "missing_timestamp": 0,
+          "missing_zip": 1448,
+          "rows": 130270
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2972056,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:36:01.999542+00:00",
+        "imputed_zone": 2291,
+        "month": "2021-10",
+        "order": "incident_datetime,incident_id",
+        "rows": 130270,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "dbfc573459275cc93e107c36b64747bd5a29e843c5e678dadc3c5fea96059bc4",
+        "started": "2026-12-27T13:35:37.870180+00:00",
+        "where": "incident_datetime >= '2021-10-01T00:00:00' AND incident_datetime < '2021-11-01T00:00:00'"
+      },
+      "2021-11": {
+        "audit": {
+          "cancelled": 10789,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 14617,
+          "invalid_travel": 14743,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 43551,
+            "first_on_scene_datetime": 3522,
+            "first_to_hosp_datetime": 43261,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3553,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1224
+          },
+          "missing_id": 0,
+          "missing_response": 3553,
+          "missing_timestamp": 0,
+          "missing_zip": 1224,
+          "rows": 120301
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2749042,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:36:26.472781+00:00",
+        "imputed_zone": 2045,
+        "month": "2021-11",
+        "order": "incident_datetime,incident_id",
+        "rows": 120301,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "a9c3135196b6b0c908636a135ce232e804fc894ce634bbc626bc6c87ed96a66e",
+        "started": "2026-12-27T13:36:02.668417+00:00",
+        "where": "incident_datetime >= '2021-11-01T00:00:00' AND incident_datetime < '2021-12-01T00:00:00'"
+      },
+      "2021-12": {
+        "audit": {
+          "cancelled": 11694,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 16341,
+          "invalid_travel": 16543,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 49151,
+            "first_on_scene_datetime": 4801,
+            "first_to_hosp_datetime": 48824,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 4810,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1191
+          },
+          "missing_id": 0,
+          "missing_response": 4810,
+          "missing_timestamp": 0,
+          "missing_zip": 1191,
+          "rows": 133315
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3057390,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:37:10.378693+00:00",
+        "imputed_zone": 2128,
+        "month": "2021-12",
+        "order": "incident_datetime,incident_id",
+        "rows": 133315,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "6dce5bc3199a1d009e4907af04b9bfea4beb63e59e86d5a69ac3cf17ea294f9e",
+        "started": "2026-12-27T13:36:27.200546+00:00",
+        "where": "incident_datetime >= '2021-12-01T00:00:00' AND incident_datetime < '2022-01-01T00:00:00'"
+      },
+      "2022-01": {
+        "audit": {
+          "cancelled": 11139,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 15447,
+          "invalid_travel": 15637,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 54400,
+            "first_on_scene_datetime": 4593,
+            "first_to_hosp_datetime": 54036,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 4596,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1061
+          },
+          "missing_id": 0,
+          "missing_response": 4596,
+          "missing_timestamp": 0,
+          "missing_zip": 1061,
+          "rows": 128830
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2893240,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:38:06.971312+00:00",
+        "imputed_zone": 1900,
+        "month": "2022-01",
+        "order": "incident_datetime,incident_id",
+        "rows": 128830,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "988d705e5901fb53de8d3592a9fbca298dc0232ffcf22b4483575960fbdf547d",
+        "started": "2026-12-27T13:37:11.075943+00:00",
+        "where": "incident_datetime >= '2022-01-01T00:00:00' AND incident_datetime < '2022-02-01T00:00:00'"
+      },
+      "2022-02": {
+        "audit": {
+          "cancelled": 9430,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 12938,
+          "invalid_travel": 13148,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 40410,
+            "first_on_scene_datetime": 3505,
+            "first_to_hosp_datetime": 40123,
+            "incident_datetime": 0,
+            "incident_disposition_code": 1,
+            "incident_response_seconds_qy": 3511,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 975
+          },
+          "missing_id": 0,
+          "missing_response": 3511,
+          "missing_timestamp": 0,
+          "missing_zip": 975,
+          "rows": 108436
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2466003,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:38:45.389802+00:00",
+        "imputed_zone": 1712,
+        "month": "2022-02",
+        "order": "incident_datetime,incident_id",
+        "rows": 108436,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "58c1a0cede4f1103fec35e5c00e1abc5ec0820c762c98d038f89298a73fb5816",
+        "started": "2026-12-27T13:38:07.707142+00:00",
+        "where": "incident_datetime >= '2022-02-01T00:00:00' AND incident_datetime < '2022-03-01T00:00:00'"
+      },
+      "2022-03": {
+        "audit": {
+          "cancelled": 10901,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 14954,
+          "invalid_travel": 15155,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 45513,
+            "first_on_scene_datetime": 3901,
+            "first_to_hosp_datetime": 45214,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3915,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1092
+          },
+          "missing_id": 0,
+          "missing_response": 3915,
+          "missing_timestamp": 0,
+          "missing_zip": 1092,
+          "rows": 124116
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2827619,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:39:52.821440+00:00",
+        "imputed_zone": 1951,
+        "month": "2022-03",
+        "order": "incident_datetime,incident_id",
+        "rows": 124116,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "ed1f4b33dbb1d3e30bb139624679dcac23da25695d278eb4f11c3514e3890148",
+        "started": "2026-12-27T13:38:45.973303+00:00",
+        "where": "incident_datetime >= '2022-03-01T00:00:00' AND incident_datetime < '2022-04-01T00:00:00'"
+      },
+      "2022-04": {
+        "audit": {
+          "cancelled": 10315,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 14271,
+          "invalid_travel": 14463,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 44014,
+            "first_on_scene_datetime": 3576,
+            "first_to_hosp_datetime": 43733,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 3593,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1154
+          },
+          "missing_id": 0,
+          "missing_response": 3593,
+          "missing_timestamp": 0,
+          "missing_zip": 1154,
+          "rows": 121762
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2777481,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:41:05.854323+00:00",
+        "imputed_zone": 2036,
+        "month": "2022-04",
+        "order": "incident_datetime,incident_id",
+        "rows": 121762,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "e2ecc297657a6e1ed684128db74971d2adb294cdab8ef57c13d9a8668fabe659",
+        "started": "2026-12-27T13:39:53.490116+00:00",
+        "where": "incident_datetime >= '2022-04-01T00:00:00' AND incident_datetime < '2022-05-01T00:00:00'"
+      },
+      "2022-05": {
+        "audit": {
+          "cancelled": 13064,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17946,
+          "invalid_travel": 18224,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 51656,
+            "first_on_scene_datetime": 4784,
+            "first_to_hosp_datetime": 51364,
+            "incident_datetime": 0,
+            "incident_disposition_code": 2,
+            "incident_response_seconds_qy": 4793,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1455
+          },
+          "missing_id": 0,
+          "missing_response": 4793,
+          "missing_timestamp": 0,
+          "missing_zip": 1455,
+          "rows": 137779
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3140126,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:42:02.447728+00:00",
+        "imputed_zone": 2423,
+        "month": "2022-05",
+        "order": "incident_datetime,incident_id",
+        "rows": 137779,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "4531a4e214110ecfd2880b5c7ec71b3f5b6b5e665991ac01884d3af33412abbb",
+        "started": "2026-12-27T13:41:06.508125+00:00",
+        "where": "incident_datetime >= '2022-05-01T00:00:00' AND incident_datetime < '2022-06-01T00:00:00'"
+      },
+      "2022-06": {
+        "audit": {
+          "cancelled": 14213,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 19268,
+          "invalid_travel": 19555,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 53763,
+            "first_on_scene_datetime": 4966,
+            "first_to_hosp_datetime": 53461,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 4993,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1623
+          },
+          "missing_id": 0,
+          "missing_response": 4993,
+          "missing_timestamp": 0,
+          "missing_zip": 1623,
+          "rows": 136873
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3107209,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:42:42.999379+00:00",
+        "imputed_zone": 2698,
+        "month": "2022-06",
+        "order": "incident_datetime,incident_id",
+        "rows": 136873,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "e2a2ab7700fc8f3945545a397c043bd75c7781597b116705f805a5f85171847c",
+        "started": "2026-12-27T13:42:03.172401+00:00",
+        "where": "incident_datetime >= '2022-06-01T00:00:00' AND incident_datetime < '2022-07-01T00:00:00'"
+      },
+      "2022-07": {
+        "audit": {
+          "cancelled": 15864,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 21280,
+          "invalid_travel": 21554,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 58132,
+            "first_on_scene_datetime": 5411,
+            "first_to_hosp_datetime": 57706,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 5431,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1607
+          },
+          "missing_id": 0,
+          "missing_response": 5431,
+          "missing_timestamp": 0,
+          "missing_zip": 1607,
+          "rows": 144325
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3273393,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:44:03.199850+00:00",
+        "imputed_zone": 2667,
+        "month": "2022-07",
+        "order": "incident_datetime,incident_id",
+        "rows": 144325,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "c231f37ec69a177667ed3f71aaf640a12c3ba6cb18ea8ff252bf9ddd4c09a2c7",
+        "started": "2026-12-27T13:42:43.677817+00:00",
+        "where": "incident_datetime >= '2022-07-01T00:00:00' AND incident_datetime < '2022-08-01T00:00:00'"
+      },
+      "2022-08": {
+        "audit": {
+          "cancelled": 15073,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 19977,
+          "invalid_travel": 20221,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 55234,
+            "first_on_scene_datetime": 4769,
+            "first_to_hosp_datetime": 54881,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 4793,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1526
+          },
+          "missing_id": 0,
+          "missing_response": 4793,
+          "missing_timestamp": 0,
+          "missing_zip": 1526,
+          "rows": 139057
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3151927,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:44:59.601716+00:00",
+        "imputed_zone": 2535,
+        "month": "2022-08",
+        "order": "incident_datetime,incident_id",
+        "rows": 139057,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "472ca715ffdf273b5db30c11fc1b97c3b79165e6efd9a841df20d64a2adcee44",
+        "started": "2026-12-27T13:44:04.008547+00:00",
+        "where": "incident_datetime >= '2022-08-01T00:00:00' AND incident_datetime < '2022-09-01T00:00:00'"
+      },
+      "2022-09": {
+        "audit": {
+          "cancelled": 12942,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 18185,
+          "invalid_travel": 18427,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 51595,
+            "first_on_scene_datetime": 5056,
+            "first_to_hosp_datetime": 50979,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 5093,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1493
+          },
+          "missing_id": 0,
+          "missing_response": 5093,
+          "missing_timestamp": 0,
+          "missing_zip": 1493,
+          "rows": 131996
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 2999574,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:45:47.598929+00:00",
+        "imputed_zone": 2494,
+        "month": "2022-09",
+        "order": "incident_datetime,incident_id",
+        "rows": 131996,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "bd394817b060fcc199e5f4835960f21502b2588f8631abd216ba45f2b0d975de",
+        "started": "2026-12-27T13:45:00.385184+00:00",
+        "where": "incident_datetime >= '2022-09-01T00:00:00' AND incident_datetime < '2022-10-01T00:00:00'"
+      },
+      "2022-10": {
+        "audit": {
+          "cancelled": 12957,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 17832,
+          "invalid_travel": 18137,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 51169,
+            "first_on_scene_datetime": 5033,
+            "first_to_hosp_datetime": 50701,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 5056,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1377
+          },
+          "missing_id": 0,
+          "missing_response": 5056,
+          "missing_timestamp": 0,
+          "missing_zip": 1377,
+          "rows": 136095
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3112583,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:46:20.854564+00:00",
+        "imputed_zone": 2366,
+        "month": "2022-10",
+        "order": "incident_datetime,incident_id",
+        "rows": 136095,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "ca9e33a93ae6ac710be7c0738eb4e73fc371e706008363fda558d3c3021f30ca",
+        "started": "2026-12-27T13:45:47.775456+00:00",
+        "where": "incident_datetime >= '2022-10-01T00:00:00' AND incident_datetime < '2022-11-01T00:00:00'"
+      },
+      "2022-11": {
+        "audit": {
+          "cancelled": 11788,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 16607,
+          "invalid_travel": 16829,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 49028,
+            "first_on_scene_datetime": 5011,
+            "first_to_hosp_datetime": 48551,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 5050,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1264
+          },
+          "missing_id": 0,
+          "missing_response": 5050,
+          "missing_timestamp": 0,
+          "missing_zip": 1264,
+          "rows": 134042
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3075489,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:47:09.117676+00:00",
+        "imputed_zone": 2230,
+        "month": "2022-11",
+        "order": "incident_datetime,incident_id",
+        "rows": 134042,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "91768619c7f9d6008a60c096ef324d33ae60aba7cbb92074270677860fc90a29",
+        "started": "2026-12-27T13:46:21.555538+00:00",
+        "where": "incident_datetime >= '2022-11-01T00:00:00' AND incident_datetime < '2022-12-01T00:00:00'"
+      },
+      "2022-12": {
+        "audit": {
+          "cancelled": 13013,
+          "duplicate": 0,
+          "invalid_priority": 0,
+          "invalid_response": 18030,
+          "invalid_travel": 18239,
+          "missing_by_column": {
+            "borough": 0,
+            "cad_incident_id": 0,
+            "dispatch_response_seconds_qy": 0,
+            "first_hosp_arrival_datetime": 52225,
+            "first_on_scene_datetime": 5714,
+            "first_to_hosp_datetime": 51822,
+            "incident_datetime": 0,
+            "incident_disposition_code": 0,
+            "incident_response_seconds_qy": 5740,
+            "initial_severity_level_code": 0,
+            "valid_dispatch_rspns_time_indc": 0,
+            "valid_incident_rspns_time_indc": 0,
+            "zipcode": 1270
+          },
+          "missing_id": 0,
+          "missing_response": 5740,
+          "missing_timestamp": 0,
+          "missing_zip": 1270,
+          "rows": 140220
+        },
+        "columns": [
+          "cad_incident_id",
+          "incident_datetime",
+          "initial_severity_level_code",
+          "borough",
+          "zipcode",
+          "incident_disposition_code",
+          "valid_incident_rspns_time_indc",
+          "valid_dispatch_rspns_time_indc",
+          "dispatch_response_seconds_qy",
+          "incident_response_seconds_qy",
+          "first_on_scene_datetime",
+          "first_to_hosp_datetime",
+          "first_hosp_arrival_datetime"
+        ],
+        "compressed_bytes": 3224738,
+        "endpoint": "https://data.cityofnewyork.us/resource/76xm-jjuj.csv",
+        "finished": "2026-12-27T13:48:01.796150+00:00",
+        "imputed_zone": 2351,
+        "month": "2022-12",
+        "order": "incident_datetime,incident_id",
+        "rows": 140220,
+        "select": "incident_id AS cad_incident_id,incident_datetime,initial_severity_level_code,borough,zipcode,incident_disposition_code,valid_incident_rspns_time_indc,valid_dispatch_rspns_time_indc,dispatch_response_seconds_qy,incident_response_seconds_qy,first_on_scene_datetime,first_to_hosp_datetime,first_hosp_arrival_datetime",
+        "sha256": "e285e42612f243eecd66ca202b672ffbd573b003d03b5aa535f01f7cee3b6350",
+        "started": "2026-12-27T13:47:09.851895+00:00",
+        "where": "incident_datetime >= '2022-12-01T00:00:00' AND incident_datetime < '2023-01-01T00:00:00'"
+      }
+    },
+    "receiving": "synthetic highest-load zone in each borough, all eligible",
+    "roads_sha256": "b82595fb983847c3ec450a505153c88599704dc100e7dc1528c1cd55898ae351",
+    "roads_vintage": "2021-08-31",
+    "service_policy": "transported scene proxy for nontransport, empirical by priority",
+    "severity_policy": "unknown initial mark treated as ordinary",
+    "source_vintage": {
+      "borough": [
+        "MANHATTAN",
+        "MANHATTAN",
+        "MANHATTAN",
+        "MANHATTAN",
+        "MANHATTAN",
+        "MANHATTAN",
+        "MANHATTAN",
+        "RICHMOND / STATEN ISLAND",
+        "BRONX",
+        "BRONX",
+        "BRONX",
+        "BRONX",
+        "BRONX",
+        "QUEENS",
+        "QUEENS",
+        "BROOKLYN",
+        "BROOKLYN",
+        "BROOKLYN",
+        "BROOKLYN",
+        "BROOKLYN",
+        "BROOKLYN",
+        "QUEENS",
+        "QUEENS",
+        "QUEENS"
+      ],
+      "columns": [
+        "cad_incident_id",
+        "incident_datetime",
+        "initial_severity_level_code",
+        "borough",
+        "zipcode",
+        "incident_disposition_code",
+        "valid_incident_rspns_time_indc",
+        "valid_dispatch_rspns_time_indc",
+        "dispatch_response_seconds_qy",
+        "incident_response_seconds_qy",
+        "first_on_scene_datetime",
+        "first_to_hosp_datetime",
+        "first_hosp_arrival_datetime"
+      ],
+      "model_sha256": "a5070711a343b13759003d7091e01881aa773730fd312b951b20e0d4a48669cd",
+      "month_sha256": {
+        "2021-01": "e60459543e5605dfbfb91f281c40bd6e83764bea6887c2ef99f06a2412f226cd",
+        "2021-02": "38f629a61c234f531c7e6f9a87d5a2dbb31aa0a2837eceaa0ebcf0c49f25d1c4",
+        "2021-03": "70bbf08ad0e91c6f45ef522784433411b8f64a5ee0eac9148c4deeb592684068",
+        "2021-04": "145ced3cf769558e49743199dd5193b6adea092336cc831a043a20a3a02fa7bd",
+        "2021-05": "d404a00fa6a0ec2d33db90d0f72a815c8fe349c8e605d1a2c4f04557d07950a4",
+        "2021-06": "5a918d0f9a6872a190228a41b73328d06f3c002185b3c7dcda8e951cc4120da3",
+        "2021-07": "4c43474b9e9307e6e6f918434eb015513733c430162b89a139b1a30e31c9b4d0",
+        "2021-08": "a0d2037ceec092352bf61248e4180713682ae6b5f283edd0bfa170f54fd6cc7b",
+        "2021-09": "f478693fb223884c7f7ff4c06ca57603548370a4d9ab531f100b76d9b75d5fa0",
+        "2021-10": "dbfc573459275cc93e107c36b64747bd5a29e843c5e678dadc3c5fea96059bc4",
+        "2021-11": "a9c3135196b6b0c908636a135ce232e804fc894ce634bbc626bc6c87ed96a66e",
+        "2021-12": "6dce5bc3199a1d009e4907af04b9bfea4beb63e59e86d5a69ac3cf17ea294f9e",
+        "2022-01": "988d705e5901fb53de8d3592a9fbca298dc0232ffcf22b4483575960fbdf547d",
+        "2022-02": "58c1a0cede4f1103fec35e5c00e1abc5ec0820c762c98d038f89298a73fb5816",
+        "2022-03": "ed1f4b33dbb1d3e30bb139624679dcac23da25695d278eb4f11c3514e3890148",
+        "2022-04": "e2ecc297657a6e1ed684128db74971d2adb294cdab8ef57c13d9a8668fabe659",
+        "2022-05": "4531a4e214110ecfd2880b5c7ec71b3f5b6b5e665991ac01884d3af33412abbb",
+        "2022-06": "e2a2ab7700fc8f3945545a397c043bd75c7781597b116705f805a5f85171847c",
+        "2022-07": "c231f37ec69a177667ed3f71aaf640a12c3ba6cb18ea8ff252bf9ddd4c09a2c7",
+        "2022-08": "472ca715ffdf273b5db30c11fc1b97c3b79165e6efd9a841df20d64a2adcee44",
+        "2022-09": "bd394817b060fcc199e5f4835960f21502b2588f8631abd216ba45f2b0d975de",
+        "2022-10": "ca9e33a93ae6ac710be7c0738eb4e73fc371e706008363fda558d3c3021f30ca",
+        "2022-11": "91768619c7f9d6008a60c096ef324d33ae60aba7cbb92074270677860fc90a29",
+        "2022-12": "e285e42612f243eecd66ca202b672ffbd573b003d03b5aa535f01f7cee3b6350"
+      },
+      "roads_sha256": "b82595fb983847c3ec450a505153c88599704dc100e7dc1528c1cd55898ae351",
+      "roads_vintage": "2021-08-31",
+      "synthetic": false
+    },
+    "staffing": "local response, scene, transport, offload, 300s recovery",
+    "travel_model": "assignment-to-scene baseline plus directed LION extra leg",
+    "validation": "2021 Q4",
+    "zone_by_zip": {
+      "10001": 0,
+      "10002": 1,
+      "10003": 1,
+      "10004": 2,
+      "10005": 2,
+      "10006": 2,
+      "10007": 2,
+      "10009": 1,
+      "10010": 2,
+      "10011": 2,
+      "10012": 2,
+      "10013": 2,
+      "10014": 2,
+      "10016": 2,
+      "10017": 0,
+      "10018": 0,
+      "10019": 3,
+      "10021": 0,
+      "10022": 0,
+      "10023": 3,
+      "10024": 3,
+      "10025": 3,
+      "10026": 3,
+      "10027": 4,
+      "10028": 0,
+      "10029": 4,
+      "10030": 4,
+      "10031": 4,
+      "10032": 5,
+      "10033": 5,
+      "10034": 5,
+      "10035": 4,
+      "10036": 0,
+      "10037": 5,
+      "10038": 2,
+      "10039": 5,
+      "10040": 5,
+      "10044": 6,
+      "10065": 0,
+      "10069": 3,
+      "10075": 0,
+      "10128": 0,
+      "10280": 2,
+      "10282": 2,
+      "10301": 7,
+      "10302": 7,
+      "10303": 7,
+      "10304": 7,
+      "10305": 7,
+      "10306": 7,
+      "10307": 7,
+      "10308": 7,
+      "10309": 7,
+      "10310": 7,
+      "10312": 7,
+      "10314": 7,
+      "10451": 8,
+      "10452": 9,
+      "10453": 9,
+      "10454": 8,
+      "10455": 10,
+      "10456": 8,
+      "10457": 8,
+      "10458": 11,
+      "10459": 10,
+      "10460": 12,
+      "10461": 12,
+      "10462": 12,
+      "10463": 9,
+      "10464": 11,
+      "10465": 11,
+      "10466": 11,
+      "10467": 11,
+      "10468": 9,
+      "10469": 12,
+      "10470": 11,
+      "10471": 9,
+      "10472": 10,
+      "10473": 10,
+      "10474": 8,
+      "10475": 11,
+      "11004": 13,
+      "11101": 14,
+      "11102": 14,
+      "11103": 14,
+      "11104": 14,
+      "11105": 14,
+      "11106": 14,
+      "11109": 14,
+      "11201": 15,
+      "11203": 16,
+      "11204": 17,
+      "11205": 18,
+      "11206": 18,
+      "11207": 19,
+      "11208": 20,
+      "11209": 15,
+      "11210": 17,
+      "11211": 19,
+      "11212": 16,
+      "11213": 16,
+      "11214": 15,
+      "11215": 15,
+      "11216": 17,
+      "11217": 15,
+      "11218": 17,
+      "11219": 15,
+      "11220": 15,
+      "11221": 18,
+      "11222": 19,
+      "11223": 20,
+      "11224": 15,
+      "11225": 17,
+      "11226": 17,
+      "11228": 15,
+      "11229": 20,
+      "11230": 17,
+      "11231": 15,
+      "11232": 15,
+      "11233": 18,
+      "11234": 20,
+      "11235": 20,
+      "11236": 20,
+      "11237": 19,
+      "11238": 18,
+      "11239": 20,
+      "11354": 13,
+      "11355": 13,
+      "11356": 13,
+      "11357": 13,
+      "11358": 13,
+      "11360": 13,
+      "11361": 13,
+      "11362": 13,
+      "11363": 13,
+      "11364": 13,
+      "11365": 13,
+      "11366": 21,
+      "11367": 21,
+      "11368": 21,
+      "11369": 14,
+      "11370": 14,
+      "11372": 21,
+      "11373": 21,
+      "11374": 21,
+      "11375": 21,
+      "11377": 14,
+      "11378": 21,
+      "11379": 21,
+      "11385": 21,
+      "11411": 22,
+      "11412": 22,
+      "11413": 22,
+      "11414": 21,
+      "11415": 21,
+      "11416": 21,
+      "11417": 21,
+      "11418": 21,
+      "11419": 22,
+      "11420": 22,
+      "11421": 21,
+      "11422": 22,
+      "11423": 13,
+      "11426": 13,
+      "11427": 13,
+      "11428": 13,
+      "11429": 22,
+      "11432": 13,
+      "11433": 22,
+      "11434": 22,
+      "11435": 22,
+      "11436": 22,
+      "11691": 23,
+      "11692": 23,
+      "11693": 23,
+      "11694": 23,
+      "11697": 23
+    }
+  },
+  "diagnostics": {
+    "condition_number": 135.07911952774302,
+    "dropped": [
+      "slack_23"
+    ],
+    "effective_dimension": 22.762962222790232,
+    "max_leverage": 0.43241119748816786,
+    "rank": 87,
+    "raw_count": 88,
+    "singular_values": [
+      181.02752045209178,
+      64.18600876577557,
+      62.85757633895342,
+      61.502982000574654,
+      61.036184072019566,
+      59.54028228107625,
+      58.62750122446114,
+      58.44740140784131,
+      58.25326611922824,
+      55.966475292328646,
+      55.88678749898872,
+      54.747738257302,
+      53.93689725758089,
+      53.420723996286505,
+      52.30531173888678,
+      51.83262618910899,
+      51.29081522107382,
+      50.70025954984592,
+      50.36868184998584,
+      50.21596753015844,
+      49.09342359817759,
+      48.49260240571816,
+      48.188958197451065,
+      47.99799818720985,
+      47.203692599994696,
+      46.82616325936203,
+      46.42337732292274,
+      46.028060993567124,
+      45.56798221770275,
+      45.14496611681527,
+      44.76668424451745,
+      44.148490843994864,
+      43.63282161930056,
+      43.40135006894506,
+      42.802878845833746,
+      42.11549624684065,
+      42.04846404045595,
+      41.75215892350086,
+      41.01237007174644,
+      40.84498979623291,
+      40.73355424869899,
+      40.256828881604925,
+      40.123499026527654,
+      39.246316539417414,
+      38.65714775160986,
+      38.529102575776484,
+      38.084135034249094,
+      37.56679640023436,
+      37.257121504702724,
+      37.011788212036585,
+      36.36797797121084,
+      36.048324709555054,
+      35.61767405845451,
+      35.31797074026023,
+      34.9511604842735,
+      34.55062892179733,
+      33.882170117761575,
+      33.793309483768326,
+      33.44151247719921,
+      33.21997872985648,
+      32.804612430139834,
+      32.53198518610961,
+      32.045694980270376,
+      31.95526464584384,
+      31.565807116553472,
+      31.13314192787169,
+      30.929710978727964,
+      30.818059068633385,
+      30.525172842532807,
+      30.03011176646613,
+      29.769438454581593,
+      29.59089874583263,
+      29.22366652984478,
+      28.420754323010414,
+      28.128608452948665,
+      27.855135040503768,
+      27.332368935850088,
+      26.499398365290272,
+      26.28804122600906,
+      22.50177336131048,
+      19.934364769809168,
+      16.359580098927385,
+      10.473734478482017,
+      8.317887211365719,
+      7.208655769459189,
+      6.069085792876361,
+      1.3401591680860172
+    ]
+  },
+  "distinct_behavior": true,
+  "features": [
+    "slack_00",
+    "slack_01",
+    "slack_02",
+    "slack_03",
+    "slack_04",
+    "slack_05",
+    "slack_06",
+    "slack_07",
+    "slack_08",
+    "slack_09",
+    "slack_10",
+    "slack_11",
+    "slack_12",
+    "slack_13",
+    "slack_14",
+    "slack_15",
+    "slack_16",
+    "slack_17",
+    "slack_18",
+    "slack_19",
+    "slack_20",
+    "slack_21",
+    "slack_22",
+    "reserve_00",
+    "reserve_01",
+    "reserve_02",
+    "reserve_03",
+    "reserve_04",
+    "reserve_05",
+    "reserve_06",
+    "reserve_07",
+    "reserve_08",
+    "reserve_09",
+    "reserve_10",
+    "reserve_11",
+    "reserve_12",
+    "reserve_13",
+    "reserve_14",
+    "reserve_15",
+    "reserve_16",
+    "reserve_17",
+    "reserve_18",
+    "reserve_19",
+    "reserve_20",
+    "reserve_21",
+    "reserve_22",
+    "reserve_23",
+    "corridor_00_02",
+    "corridor_08_10",
+    "corridor_16_19",
+    "corridor_06_14",
+    "corridor_19_20",
+    "corridor_03_04",
+    "corridor_05_09",
+    "corridor_01_15",
+    "corridor_08_12",
+    "corridor_09_12",
+    "corridor_02_06",
+    "corridor_01_02",
+    "corridor_01_18",
+    "corridor_04_10",
+    "corridor_16_17",
+    "corridor_11_12",
+    "corridor_16_18",
+    "corridor_04_06",
+    "corridor_13_22",
+    "corridor_14_21",
+    "corridor_20_22",
+    "corridor_20_23",
+    "corridor_07_17",
+    "corridor_08_09",
+    "corridor_04_08",
+    "corridor_15_18",
+    "corridor_05_08",
+    "corridor_16_20",
+    "corridor_15_17",
+    "corridor_09_11",
+    "corridor_00_15",
+    "corridor_08_11",
+    "nearest_coverage",
+    "second_coverage",
+    "uncovered_8min",
+    "uncovered_12min",
+    "largest_deficit",
+    "second_deficit",
+    "backup_capacity",
+    "relocation_trigger"
+  ],
+  "fleet": 264,
+  "hardware": {
+    "affinity": [
+      0
+    ],
+    "compiler": "gcc (GCC) 9.2.0",
+    "cpu": "Intel(R) Xeon(R) Platinum 9242 CPU @ 2.30GHz",
+    "machine": "x86_64",
+    "node": "node004",
+    "threads": {
+      "MKL_NUM_THREADS": "1",
+      "OMP_NUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1"
+    }
+  },
+  "load_q75": 654.4572010869565,
+  "manifest_sha256": "d1a71e088900859637cd8442d1e98bff138a33bc3978bae3463db270f921e473",
+  "numpy": "2.2.6",
+  "online_calls": [
+    64,
+    128,
+    256
+  ],
+  "passed": false,
+  "prefix_invariant": true,
+  "projections": {
+    "1": {
+      "16": {
+        "additional_clock_hours": 10.839431867412602,
+        "archive_calls": 98304,
+        "distinct": 1,
+        "distinct_per_stress": 2,
+        "kernel_cpu_hours": 207.1886658251274,
+        "mde_in_replay_sd": 0.7494664654587774,
+        "online_calls": 162189312,
+        "ordinary_calls": 20447232,
+        "origins": 48,
+        "projected_cpu_hours": 218.02809769254,
+        "replays": 16,
+        "retained_truth_bytes": 400514088960,
+        "stress_cases_per_replay": 156,
+        "summary_payload_bytes": 138240,
+        "total_calls": 229920768,
+        "truth_calls": 47185920
+      },
+      "80": {
+        "additional_clock_hours": 54.19715933706302,
+        "archive_calls": 491520,
+        "distinct": 1,
+        "distinct_per_stress": 2,
+        "kernel_cpu_hours": 1035.9433291256369,
+        "mde_in_replay_sd": 0.31709915522752513,
+        "online_calls": 810946560,
+        "ordinary_calls": 102236160,
+        "origins": 48,
+        "projected_cpu_hours": 1090.1404884627,
+        "replays": 80,
+        "retained_truth_bytes": 2002570444800,
+        "stress_cases_per_replay": 156,
+        "summary_payload_bytes": 691200,
+        "total_calls": 1149603840,
+        "truth_calls": 235929600
+      }
+    },
+    "20": {
+      "16": {
+        "additional_clock_hours": 10.839431867412602,
+        "archive_calls": 98304,
+        "distinct": 20,
+        "distinct_per_stress": 2,
+        "kernel_cpu_hours": 314.90772633214675,
+        "mde_in_replay_sd": 0.7494664654587774,
+        "online_calls": 162189312,
+        "ordinary_calls": 20447232,
+        "origins": 48,
+        "projected_cpu_hours": 325.74715819955935,
+        "replays": 16,
+        "retained_truth_bytes": 1415149780992,
+        "stress_cases_per_replay": 156,
+        "summary_payload_bytes": 488448,
+        "total_calls": 349458432,
+        "truth_calls": 166723584
+      },
+      "80": {
+        "additional_clock_hours": 54.19715933706302,
+        "archive_calls": 491520,
+        "distinct": 20,
+        "distinct_per_stress": 2,
+        "kernel_cpu_hours": 1574.5386316607337,
+        "mde_in_replay_sd": 0.31709915522752513,
+        "online_calls": 810946560,
+        "ordinary_calls": 102236160,
+        "origins": 48,
+        "projected_cpu_hours": 1628.7357909977968,
+        "replays": 80,
+        "retained_truth_bytes": 7075748904960,
+        "stress_cases_per_replay": 156,
+        "summary_payload_bytes": 2442240,
+        "total_calls": 1747292160,
+        "truth_calls": 833617920
+      }
+    }
+  },
+  "recommend_futility": true,
+  "resource_assumptions": {
+    "cpu": "single-thread policy paths, excludes fitting and I/O, timed arms at cap",
+    "patients_per_trace": 530,
+    "roster": "all fixed-call arms plus four stress strata and separate timed allowance",
+    "storage": "truth trace or three-number summary payload only, excludes JSON overhead",
+    "stress": "three full strata and 12 high-load origins assumed, two distinct outputs",
+    "unit": "float64"
+  },
+  "rewired_links": [
+    [
+      0,
+      4
+    ],
+    [
+      0,
+      15
+    ],
+    [
+      1,
+      8
+    ],
+    [
+      1,
+      10
+    ],
+    [
+      1,
+      14
+    ],
+    [
+      2,
+      9
+    ],
+    [
+      2,
+      11
+    ],
+    [
+      2,
+      18
+    ],
+    [
+      3,
+      12
+    ],
+    [
+      4,
+      6
+    ],
+    [
+      4,
+      19
+    ],
+    [
+      4,
+      20
+    ],
+    [
+      5,
+      9
+    ],
+    [
+      5,
+      13
+    ],
+    [
+      6,
+      15
+    ],
+    [
+      6,
+      16
+    ],
+    [
+      7,
+      23
+    ],
+    [
+      8,
+      9
+    ],
+    [
+      8,
+      15
+    ],
+    [
+      8,
+      17
+    ],
+    [
+      8,
+      18
+    ],
+    [
+      8,
+      19
+    ],
+    [
+      9,
+      22
+    ],
+    [
+      10,
+      18
+    ],
+    [
+      11,
+      17
+    ],
+    [
+      11,
+      22
+    ],
+    [
+      12,
+      14
+    ],
+    [
+      12,
+      20
+    ],
+    [
+      15,
+      16
+    ],
+    [
+      16,
+      20
+    ],
+    [
+      16,
+      21
+    ],
+    [
+      17,
+      20
+    ]
+  ],
+  "source_headroom": [
+    {
+      "cross_zone_fraction": 0.37633447794773395,
+      "effective_days": 47.62175547250956,
+      "fallback": "weekday",
+      "fingerprint_count": 128,
+      "g_minus": 5.718825233865118,
+      "g_ord": 6.198433723373,
+      "incumbent": 0,
+      "origin": "2022-01-01",
+      "proxy_neighborhood": {
+        "g_minus": 5.718825233865118,
+        "g_ord": 6.198433723373,
+        "selected": 1033,
+        "size": 64
+      },
+      "ranking_controls": {
+        "additional_calls": 49152,
+        "graph_columns": 87,
+        "held_out_sites": 128,
+        "results": {
+          "mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.6684558688884819
+                },
+                "variance": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.20578877494964293
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.1992216117216117
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.089010989010989
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.6880150155649148
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.2599913019593481
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.0625,
+                  "spearman": -0.13969780219780217
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.06529304029304028
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.6844442409815051
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.24222326496978572
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.125,
+                  "spearman": -0.17673992673992672
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.11387362637362637
+                }
+              }
+            }
+          },
+          "no_mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.6033350119025819
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.3282181996277579
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.14084249084249081
+                },
+                "variance": {
+                  "precision_at_quartile": 0.5,
+                  "spearman": 0.09800464924288459
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.687683116645303
+                },
+                "variance": {
+                  "precision_at_quartile": 0.34375,
+                  "spearman": 0.3354988363214521
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.07422161172161171
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.06373280369184314
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.6320156564731734
+                },
+                "variance": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.1753133815182079
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.16657509157509157
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.08861196429908313
+                }
+              }
+            }
+          }
+        },
+        "train_sites": 128
+      },
+      "relocation_count": 1005924,
+      "scoring_calls": 16384,
+      "selected": 1033,
+      "selection_calls": 16384
+    },
+    {
+      "cross_zone_fraction": 0.6570208423201003,
+      "effective_days": 44.79087152174755,
+      "fallback": "none",
+      "fingerprint_count": 128,
+      "g_minus": -1.009893496319819,
+      "g_ord": -0.906513718561655,
+      "incumbent": 0,
+      "origin": "2022-04-01",
+      "proxy_neighborhood": {
+        "g_minus": -4.751071791957656,
+        "g_ord": -4.7201357601607015,
+        "selected": 1031,
+        "size": 64
+      },
+      "ranking_controls": {
+        "additional_calls": 49152,
+        "graph_columns": 87,
+        "held_out_sites": 128,
+        "results": {
+          "mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.59375,
+                  "spearman": 0.783664850759934
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.0525086980406519
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.22303113553113554
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.012087912087912085
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.46875,
+                  "spearman": 0.7588182109503753
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.0626144479033144
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.13086080586080584
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.11804029304029302
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.5,
+                  "spearman": 0.769267304522981
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.0029699230910089727
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.19945054945054944
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.06245421245421244
+                }
+              }
+            }
+          },
+          "no_mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.4623924189708844
+                },
+                "variance": {
+                  "precision_at_quartile": 0.125,
+                  "spearman": 0.23340066723891603
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.00022893772893772894
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.02115481480307412
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.47704747299029476
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.3155060629175383
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.029029304029304027
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.027519575100968714
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.4822720197765976
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.15835674760346488
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.06639194139194138
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": -0.02413114156108238
+                }
+              }
+            }
+          }
+        },
+        "train_sites": 128
+      },
+      "relocation_count": 527210,
+      "scoring_calls": 24576,
+      "selected": 1418,
+      "selection_calls": 16384
+    },
+    {
+      "cross_zone_fraction": 0.6830979958686095,
+      "effective_days": 45.76613335276292,
+      "fallback": "none",
+      "fingerprint_count": 128,
+      "g_minus": -1.1573829756052874,
+      "g_ord": -1.1466363328581792,
+      "incumbent": 0,
+      "origin": "2022-07-01",
+      "proxy_neighborhood": {
+        "g_minus": -1.1573829756052874,
+        "g_ord": -1.1466363328581792,
+        "selected": 1055,
+        "size": 64
+      },
+      "ranking_controls": {
+        "additional_calls": 49152,
+        "graph_columns": 87,
+        "held_out_sites": 128,
+        "results": {
+          "mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.4375,
+                  "spearman": 0.7544520234389306
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.04254600805713239
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.027472527472527472
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.09354395604395603
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.34375,
+                  "spearman": 0.7360087438198131
+                },
+                "variance": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.08736952939022156
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.04391025641025641
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.11346153846153843
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.7422232649697857
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.13226171946529938
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.05851648351648351
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.1502289377289377
+                }
+              }
+            }
+          },
+          "no_mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.565715986083135
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.34469626526063946
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.4375,
+                  "spearman": 0.1403388278388278
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.12132799163651213
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.5371211774400293
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.2987476359322483
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": -0.030311355311355308
+                },
+                "variance": {
+                  "precision_at_quartile": 0.125,
+                  "spearman": -0.16647968054143797
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.40625,
+                  "spearman": 0.590225004577916
+                },
+                "variance": {
+                  "precision_at_quartile": 0.21875,
+                  "spearman": 0.4071628245418795
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.5,
+                  "spearman": 0.25471611721611714
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": -0.11464224459785173
+                }
+              }
+            }
+          }
+        },
+        "train_sites": 128
+      },
+      "relocation_count": 478099,
+      "scoring_calls": 16384,
+      "selected": 1055,
+      "selection_calls": 16384
+    },
+    {
+      "cross_zone_fraction": 0.43843020894335066,
+      "effective_days": 45.445471609820935,
+      "fallback": "none",
+      "fingerprint_count": 128,
+      "g_minus": 12.513911250449382,
+      "g_ord": 12.550945189150298,
+      "incumbent": 0,
+      "origin": "2022-10-01",
+      "proxy_neighborhood": {
+        "g_minus": 12.513911250449382,
+        "g_ord": 12.550945189150298,
+        "selected": 1028,
+        "size": 64
+      },
+      "ranking_controls": {
+        "additional_calls": 49152,
+        "graph_columns": 87,
+        "held_out_sites": 128,
+        "results": {
+          "mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.7837792986632484
+                },
+                "variance": {
+                  "precision_at_quartile": 0.4375,
+                  "spearman": 0.5058311206738692
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.1671245421245421
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": -0.023214285714285715
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.5,
+                  "spearman": 0.8083855978758469
+                },
+                "variance": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.5193760300311298
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.375,
+                  "spearman": 0.24345238095238095
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.0662087912087912
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.40625,
+                  "spearman": 0.7858336385277421
+                },
+                "variance": {
+                  "precision_at_quartile": 0.4375,
+                  "spearman": 0.4046362845632667
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.1711996336996337
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.003983516483516483
+                }
+              }
+            }
+          },
+          "no_mutual_aid": {
+            "main_effects": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.28125,
+                  "spearman": 0.5706429683208203
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.2286213904182326
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.023305860805860803
+                },
+                "variance": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": -0.12080164835441
+                }
+              }
+            },
+            "physical": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.4887383263138619
+                },
+                "variance": {
+                  "precision_at_quartile": 0.1875,
+                  "spearman": 0.21446437232564164
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": -0.126007326007326
+                },
+                "variance": {
+                  "precision_at_quartile": 0.0625,
+                  "spearman": -0.28018920943997805
+                }
+              }
+            },
+            "rewired": {
+              "all": {
+                "cvar": {
+                  "precision_at_quartile": 0.3125,
+                  "spearman": 0.5923937923457242
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.2014262938073792
+                }
+              },
+              "proxy_neighborhood": {
+                "cvar": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": 0.024130036630036624
+                },
+                "variance": {
+                  "precision_at_quartile": 0.25,
+                  "spearman": -0.06616693056572923
+                }
+              }
+            }
+          }
+        },
+        "train_sites": 128
+      },
+      "relocation_count": 918620,
+      "scoring_calls": 16384,
+      "selected": 1028,
+      "selection_calls": 16384
+    }
+  ],
+  "source_origins": [
+    "2022-01-01",
+    "2022-01-15",
+    "2022-02-01",
+    "2022-02-15",
+    "2022-03-01",
+    "2022-03-15",
+    "2022-04-01",
+    "2022-04-15",
+    "2022-05-01",
+    "2022-05-15",
+    "2022-06-01",
+    "2022-06-15",
+    "2022-07-01",
+    "2022-07-15",
+    "2022-08-01",
+    "2022-08-15",
+    "2022-09-01",
+    "2022-09-15",
+    "2022-10-01",
+    "2022-10-15",
+    "2022-11-01",
+    "2022-11-15",
+    "2022-12-01",
+    "2022-12-15"
+  ],
+  "source_vintage": {
+    "borough": [
+      "MANHATTAN",
+      "MANHATTAN",
+      "MANHATTAN",
+      "MANHATTAN",
+      "MANHATTAN",
+      "MANHATTAN",
+      "MANHATTAN",
+      "RICHMOND / STATEN ISLAND",
+      "BRONX",
+      "BRONX",
+      "BRONX",
+      "BRONX",
+      "BRONX",
+      "QUEENS",
+      "QUEENS",
+      "BROOKLYN",
+      "BROOKLYN",
+      "BROOKLYN",
+      "BROOKLYN",
+      "BROOKLYN",
+      "BROOKLYN",
+      "QUEENS",
+      "QUEENS",
+      "QUEENS"
+    ],
+    "columns": [
+      "cad_incident_id",
+      "incident_datetime",
+      "initial_severity_level_code",
+      "borough",
+      "zipcode",
+      "incident_disposition_code",
+      "valid_incident_rspns_time_indc",
+      "valid_dispatch_rspns_time_indc",
+      "dispatch_response_seconds_qy",
+      "incident_response_seconds_qy",
+      "first_on_scene_datetime",
+      "first_to_hosp_datetime",
+      "first_hosp_arrival_datetime"
+    ],
+    "model_sha256": "a5070711a343b13759003d7091e01881aa773730fd312b951b20e0d4a48669cd",
+    "month_sha256": {
+      "2021-01": "e60459543e5605dfbfb91f281c40bd6e83764bea6887c2ef99f06a2412f226cd",
+      "2021-02": "38f629a61c234f531c7e6f9a87d5a2dbb31aa0a2837eceaa0ebcf0c49f25d1c4",
+      "2021-03": "70bbf08ad0e91c6f45ef522784433411b8f64a5ee0eac9148c4deeb592684068",
+      "2021-04": "145ced3cf769558e49743199dd5193b6adea092336cc831a043a20a3a02fa7bd",
+      "2021-05": "d404a00fa6a0ec2d33db90d0f72a815c8fe349c8e605d1a2c4f04557d07950a4",
+      "2021-06": "5a918d0f9a6872a190228a41b73328d06f3c002185b3c7dcda8e951cc4120da3",
+      "2021-07": "4c43474b9e9307e6e6f918434eb015513733c430162b89a139b1a30e31c9b4d0",
+      "2021-08": "a0d2037ceec092352bf61248e4180713682ae6b5f283edd0bfa170f54fd6cc7b",
+      "2021-09": "f478693fb223884c7f7ff4c06ca57603548370a4d9ab531f100b76d9b75d5fa0",
+      "2021-10": "dbfc573459275cc93e107c36b64747bd5a29e843c5e678dadc3c5fea96059bc4",
+      "2021-11": "a9c3135196b6b0c908636a135ce232e804fc894ce634bbc626bc6c87ed96a66e",
+      "2021-12": "6dce5bc3199a1d009e4907af04b9bfea4beb63e59e86d5a69ac3cf17ea294f9e",
+      "2022-01": "988d705e5901fb53de8d3592a9fbca298dc0232ffcf22b4483575960fbdf547d",
+      "2022-02": "58c1a0cede4f1103fec35e5c00e1abc5ec0820c762c98d038f89298a73fb5816",
+      "2022-03": "ed1f4b33dbb1d3e30bb139624679dcac23da25695d278eb4f11c3514e3890148",
+      "2022-04": "e2ecc297657a6e1ed684128db74971d2adb294cdab8ef57c13d9a8668fabe659",
+      "2022-05": "4531a4e214110ecfd2880b5c7ec71b3f5b6b5e665991ac01884d3af33412abbb",
+      "2022-06": "e2a2ab7700fc8f3945545a397c043bd75c7781597b116705f805a5f85171847c",
+      "2022-07": "c231f37ec69a177667ed3f71aaf640a12c3ba6cb18ea8ff252bf9ddd4c09a2c7",
+      "2022-08": "472ca715ffdf273b5db30c11fc1b97c3b79165e6efd9a841df20d64a2adcee44",
+      "2022-09": "bd394817b060fcc199e5f4835960f21502b2588f8631abd216ba45f2b0d975de",
+      "2022-10": "ca9e33a93ae6ac710be7c0738eb4e73fc371e706008363fda558d3c3021f30ca",
+      "2022-11": "91768619c7f9d6008a60c096ef324d33ae60aba7cbb92074270677860fc90a29",
+      "2022-12": "e285e42612f243eecd66ca202b672ffbd573b003d03b5aa535f01f7cee3b6350"
+    },
+    "roads_sha256": "b82595fb983847c3ec450a505153c88599704dc100e7dc1528c1cd55898ae351",
+    "roads_vintage": "2021-08-31",
+    "synthetic": false
+  },
+  "support_permutation": {
+    "feature_ids": [
+      "slack_00",
+      "slack_01",
+      "slack_02",
+      "slack_03",
+      "slack_04",
+      "slack_05",
+      "slack_06",
+      "slack_07",
+      "slack_08",
+      "slack_09",
+      "slack_10",
+      "slack_11",
+      "slack_12",
+      "slack_13",
+      "slack_14",
+      "slack_15",
+      "slack_16",
+      "slack_17",
+      "slack_18",
+      "slack_19",
+      "slack_20",
+      "slack_21",
+      "slack_22",
+      "reserve_00",
+      "reserve_01",
+      "reserve_02",
+      "reserve_03",
+      "reserve_04",
+      "reserve_05",
+      "reserve_06",
+      "reserve_07",
+      "reserve_08",
+      "reserve_09",
+      "reserve_10",
+      "reserve_11",
+      "reserve_12",
+      "reserve_13",
+      "reserve_14",
+      "reserve_15",
+      "reserve_16",
+      "reserve_17",
+      "reserve_18",
+      "reserve_19",
+      "reserve_20",
+      "reserve_21",
+      "reserve_22",
+      "reserve_23",
+      "corridor_00_02",
+      "corridor_08_10",
+      "corridor_16_19",
+      "corridor_06_14",
+      "corridor_19_20",
+      "corridor_03_04",
+      "corridor_05_09",
+      "corridor_01_15",
+      "corridor_08_12",
+      "corridor_09_12",
+      "corridor_02_06",
+      "corridor_01_02",
+      "corridor_01_18",
+      "corridor_04_10",
+      "corridor_16_17",
+      "corridor_11_12",
+      "corridor_16_18",
+      "corridor_04_06",
+      "corridor_13_22",
+      "corridor_14_21",
+      "corridor_20_22",
+      "corridor_20_23",
+      "corridor_07_17",
+      "corridor_08_09",
+      "corridor_04_08",
+      "corridor_15_18",
+      "corridor_05_08",
+      "corridor_16_20",
+      "corridor_15_17",
+      "corridor_09_11",
+      "corridor_00_15",
+      "corridor_08_11",
+      "nearest_coverage",
+      "second_coverage",
+      "uncovered_8min",
+      "uncovered_12min",
+      "largest_deficit",
+      "second_deficit",
+      "backup_capacity",
+      "relocation_trigger"
+    ],
+    "order": [
+      3,
+      70,
+      9,
+      61,
+      32,
+      31,
+      68,
+      29,
+      18,
+      40,
+      43,
+      12,
+      35,
+      23,
+      55,
+      26,
+      67,
+      64,
+      53,
+      62,
+      4,
+      78,
+      10,
+      42,
+      82,
+      48,
+      51,
+      2,
+      79,
+      44,
+      11,
+      49,
+      74,
+      21,
+      7,
+      54,
+      57,
+      24,
+      71,
+      45,
+      69,
+      81,
+      37,
+      73,
+      1,
+      27,
+      65,
+      59,
+      50,
+      75,
+      5,
+      39,
+      33,
+      34,
+      0,
+      6,
+      83,
+      38,
+      15,
+      56,
+      20,
+      66,
+      30,
+      58,
+      60,
+      76,
+      86,
+      47,
+      36,
+      14,
+      19,
+      85,
+      8,
+      46,
+      41,
+      80,
+      52,
+      25,
+      77,
+      17,
+      16,
+      13,
+      84,
+      28,
+      22,
+      63,
+      72
+    ],
+    "seed": {
+      "origin_id": "portfolio",
+      "replay_id": 0,
+      "role": "permutation",
+      "study_id": "p4v2",
+      "track": "ems"
+    },
+    "sha256": "0b318420d5cbe157484613bdaf3154983945fa9693cebf5a4c9d347e4a397ec2"
+  },
+  "synthetic": false,
+  "total_g0_calls": 439488,
+  "weighted_identical": true
+}
