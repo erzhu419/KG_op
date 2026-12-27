@@ -1,0 +1,35 @@
+# Round 9 Neon Triage Decision (`batch_009_v2_sivar_race_plan_review`)
+
+- **Web Reviewer**: ChatGPT Web `6.3 Astra Pro` (`max` effort, `1098.4 s`, `model_downgrade_suspected = false`, `thread_url = https://chatgpt.com/c/6b3103f0-13ec-83ee-9cfc-032347ef38ad`, canonical rolled-over alias `MetaPrior-FourPillars-code-gpt`).
+- **Web Verdict**: **`REVISE_PLAN`** — Preserve frozen v1 (`paper4-v1-or-ready-20261214`, `62310b4b`); proceed with **BOTH Track 1 (NYC EMS) AND Track 2 (Kenneth French 49-Industry Dynamic Hedging) in parallel** after locking all 6 P0 design repairs (`P0.1`–`P0.6`); make **Static-Basis `SIVAR-Race`** the sole primary method, run **R1 (Build/Gate-isolated deterministic typed-grammar recursive meta-prior)** as a separately precommitted secondary experiment, and defer **R2 (Hegel-Machine LLM symbolic proposer)** to a separate Paper 5.
+- **Independent Local Verification (Neon)**:
+  1. Executed `attachments/Paper4_V2_Analytical_Checks.py` locally (Python 3 + `mpmath` 60-digit point & 52-digit interval arithmetic) -> **`PASS` (100% reproduced)**:
+     - Verified Rüger–Morgenstern conditional rank-loss bound (`Rank checks passed`), empirical 95%-CVaR bias & zero-tail-draw probabilities (`12` scalar draws -> `54.04%` zero tail event), and exact budget checks (`64 / 128 / 256`).
+     - Verified the brand-new **Constructive Matched-CRN Purchase Theorem** (`§2.5`, $K=D=2{,}048, M=24, B_s=256, r_s=8, B_t=256, H=64, \rho=0.9, b=0.4, c=0.8$ CRN): offline $P_e < 7.251\times 10^{-8}$, sign error $< 0.00031$, 32- & 64-path paired RU errors $< 0.326877$ and $< 0.281691$, three-stage `SIVAR-Race` normalized regret **$< 0.332661$** vs. EVERY menu-confined direct policy at $C_{64}=352$ (**$\ge 0.413818$**).
+  2. Verified live public data endpoints (zero auth required):
+     - Kenneth French 49 Industry Portfolios Daily (`49_Industry_Portfolios_daily_CSV.zip`): HTTP `200`, `4,180,758` bytes.
+     - Fama-French 5 Factors Daily (`F-F_Research_Data_5_Factors_2x3_daily_CSV.zip`): HTTP `200`, `150,745` bytes.
+     - NYC Open Data EMS Incident Dispatch Data (`https://data.cityofnewyork.us/resource/76xm-jjuj.csv`): HTTP `200`, verified live CAD columns (`incident_datetime`, `initial_severity_level_code`, `dispatch_response_seconds_qy`, `incident_response_seconds_qy`, `incident_travel_tm_seconds_qy`, `first_to_hosp_datetime`, `first_hosp_arrival_datetime`, `borough`, `incident_dispatch_area`, `zipcode`), with `1,491,454` incidents in 2021 and `1,630,447` incidents in 2024.
+
+---
+
+## Neon Point-by-Point Triage of `6.3 Astra Pro`'s Ruling
+
+| Item | Web Recommendation | Neon Triage Decision | Action Locked Before Coding |
+|---|---|---|---|
+| **P0.1 (Tail underallocation)** | Replace 16-finalist race (`12` draws/policy = sample max) with protected 2- or 3-finalist screened duel/race: `B_t=64` (`4x4` + `2x24`), `B_t=128` (`8x4` + `2x48`, $k_S\le 2$), `B_t=256` (`16x4` + `2x32` + `2x64`, $k_S\le 4$); use size-biased all-patient shift estimator on EMS. | **ACCEPT (100% critical math catch)** | Adopted verbatim as `SIVAR-Race` v2 contract. |
+| **P0.2 (Variance-to-CVaR gap & new theorem)** | Adopt Conditional Rank-Loss Theorem with Protected Actions (`§2.2`–`2.4`) + Constructive Matched-CRN Separation Witness (`§2.5`), plus split-half scale-invariant projection score $Q_j = M^{-1}\sum_s Z_{s1j}Z_{s2j}$ for multi-feature operational support selection. | **ACCEPT** | Adopted verbatim; drop universal $\Omega(\Delta(1-B_t/K)_+)$ claim for feature-rich menus. |
+| **P0.3 (Toughest fair competitor)** | Mandate **Nominal-Seeded Cross-Fitted Residual-Risk Race** (top-64 proxy + 64 diverse, `.25 / .50 / 0` screening fractions, same protected duel) + strong multi-task recalibrated archive + white-box batched/vectorized controls under wall-clock parity. | **ACCEPT** | Mandatory Tier-1 & Tier-2 controls in Phase-0. |
+| **P0.4 (Simulator identification & anti-leakage)** | Track 1 (EMS): 24 contiguous ZIP zones, `2021 Q1–Q3` fit / `Q4` source-only validation (`<=15%/20%/25%`), `2022` 24 source origins, `2023` 48 dev origins, `2024` 96 sealed confirmation origins, 88 compact features, explicit offload sensitivity (`15/25/40 min` + unlimited). Track 2 (Hedging): fixed 49-ind buy-and-hold + financed 12-cluster short overlay (no unpriced options; EIA auxiliary only), `1990–1998` warm-up/QA, `1999–2010` 24 source origins, `2011–2017` 28 dev origins, `2018–2025` 32 sealed confirmation origins, past-only 1,260-day stationary bootstrap with 5-session embargo, mandatory $H=4$ (1-year) advance purchase test. | **ACCEPT** | Both Track 1 and Track 2 frozen to this exact G0 specification prior to any method comparison. |
+| **P0.5 (Inference & futility gate)** | Fixed-origin conditional simulation estimand over 80 independent whole-benchmark replays (with 1 planned futility look at 16 replays), paired $4{,}096\times 2$ truth panels, conservative gain $g_d^-$ & ordinary $g_d^{\mathrm{ord}}$ (never claim unbiasedness), 1-sided 97.5% Student lower limits + IUT conjunction + `.025` per track (FWER `.05`). Material margins: `15 s` (EMS) / `5 bp` (Hedging). | **ACCEPT (with G0 throughput audit first)** | Run source-only G0 calibration + throughput/storage audit before dispatching 16-replay futility screen & 80-replay dev run on `node001–node006`. |
+| **P0.6 (Recursive Meta-Prior R1 vs. R2)** | Make **Static-Basis `SIVAR-Race`** the primary method. Fix R1's adaptive holdout-reuse defect (Dwork et al. 2015) by confining ALL synthesis/pruning/inner folds (`8->4`, `12->4`) strictly inside `Archive-Build` (16 contexts), sealing 1 frozen candidate before evaluating ONCE on `Archive-Gate` (8 contexts), billing all build/gate costs, and ablating against `One-Shot Grammar Union` & `Build-Matched Static` on distinct sealed streams. Defer **R2 (Hegel LLM proposer)** to Paper 5. | **ACCEPT (Subject to 1-line PI sign-off)** | Keep Static `SIVAR-Race` as primary (protecting G1–G3 from R1 gate overhead), precommit fixed R1 as secondary experiment on separate sealed streams, and defer R2 LLM proposer to Paper 5. |
+
+---
+
+## Next Step (Pending Quick PI Sign-Off on Revised Contract & R1/R2 Disposition)
+
+Once PI confirms the locked `P0.1`–`P0.6` revisions (especially Static primary + fixed R1 secondary + R2 deferred to Paper 5):
+1. Dispatch **two parallel Codex `gpt-6.3-astra @ ultra` (`workspace-write`) workers in isolated git worktrees** (Scheme A):
+   - **Worker 1**: Build `src/metaprior_sivar/` + `src/metaprior_ems/` + NYC Open Data 2021–2024 cluster staging script + G0 simulator calibration & throughput audit.
+   - **Worker 2**: Build `src/metaprior_hedging/` + Kenneth French 49-Industry / FF5 data custodian + G0 1998 validation, nonconvexity/trigger audit, & throughput check.
+2. Run **Tier-L `read-only` Codex forensic audit** on both G0 builds, pass **G0** on `node001–node006`, then execute the **16-replay futility screen -> 80-replay Phase-0 Dev Gate** (never opening 2024 EMS or 2018–2025 Hedging confirmation splits until Dev G1–G3 pass and independent sign-off is obtained!).
