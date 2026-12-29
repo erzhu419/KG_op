@@ -281,14 +281,26 @@ def predictors_complete(reports, cfg=None):
         for key in (*map(str, _BUDGETS), "pooled"):
             report = reports[key]
             expected = n * len(_BUDGETS) if key == "pooled" else n
+            def _is_bool(value):
+                return isinstance(value, (bool, np.bool_))
+
             if (report["evaluated"] is not True or report["refit"] is not False
                     or type(report["n_undefined"]) is not int or report["n_undefined"] != 0
                     or type(report["n_tasks"]) is not int or report["n_tasks"] != expected or expected <= 0
-                    or not isinstance(report["predictions"], list) or len(report["predictions"]) != expected):
+                    or not isinstance(report["predictions"], list) or len(report["predictions"]) != expected
+                    or any(not isinstance(row, dict) or not _is_bool(row.get("beats_mc"))
+                           or not _is_bool(row.get("positive"))
+                           or not _is_bool(row.get("baseline_positive")) for row in report["predictions"])):
                 return False
-            for rule in ("ridge", "baseline"):
+            for rule, pred_key in (("ridge", "positive"), ("baseline", "baseline_positive")):
                 counts = [report[rule][k] for k in ("tp", "fp", "tn", "fn")]
                 if any(type(v) is not int or v < 0 for v in counts) or sum(counts) != expected:
+                    return False
+                obs = [sum(bool(row["beats_mc"]) and bool(row[pred_key]) for row in report["predictions"]),
+                       sum((not bool(row["beats_mc"])) and bool(row[pred_key]) for row in report["predictions"]),
+                       sum((not bool(row["beats_mc"])) and (not bool(row[pred_key])) for row in report["predictions"]),
+                       sum(bool(row["beats_mc"]) and (not bool(row[pred_key])) for row in report["predictions"])]
+                if counts != obs:
                     return False
         return True
     except (KeyError, TypeError):
@@ -358,8 +370,14 @@ def _rehearsal_controls(summary, keys, tasks):
     if set(nulls) != expected or len(expected) != 18 or set(shifts) != keys:
         return False
     for control in nulls.values():
+        cert, strat, inv = control["certificate"], control["stratified"], control["pilot_invariance"]
         if (control["rehearsal_controls_passed"] is not True or not _small_residual(control["orthogonality_frob"])
-                or control["certificate"]["passed"] is not True or control["pilot_invariance"]["passed"] is not True):
+                or type(control["n_replays"]) is not int or control["n_replays"] != 16
+                or cert["passed"] is not True
+                or any(not _finite(cert[m + "_upper"]) or not 0 < cert[m + "_upper"] < 1.25
+                       for m in ("p_raw", "p_cv", "cvar_99"))
+                or strat["within_analytical_bounds"] is not True
+                or inv["passed"] is not True or inv["mismatches"] != 0 or inv["replays"] != 16):
             return False
     for key, shift in shifts.items():
         domain = key.split("/")[0]
@@ -368,10 +386,13 @@ def _rehearsal_controls(summary, keys, tasks):
                 or any(set(m["task_ratios"]) != tasks[domain, "shift"] for m in metrics.values())):
             return False
     leakage = summary["ieee_leakage_diagnostics"]
+    leakage_keys = {"n_oracle", "n_hits", "p_oracle", "eps_grid", "delta_eps",
+                    "empirical_mse_ratio_vs_mc", "empirical_vrf_vs_mc"}
     for group in ("aligned", "shift"):
         for b in _BUDGETS:
             rows = leakage[group][str(b)]
-            if set(rows) != tasks[_OPF, group] or not all(isinstance(r, dict) and r for r in rows.values()):
+            if (set(rows) != tasks[_OPF, group]
+                    or not all(isinstance(r, dict) and leakage_keys <= r.keys() for r in rows.values())):
                 return False
 
     reports = c5["transfer_predictor"]

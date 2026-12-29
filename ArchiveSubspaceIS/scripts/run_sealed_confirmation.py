@@ -17,6 +17,7 @@ Replay, policy and bootstrap streams include the domain and absolute indices.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import inspect
 import json
@@ -360,15 +361,16 @@ def _durable_file(path):
         yield handle
         handle.flush()
         os.fsync(handle.fileno())
-    # The rename has completed. Some filesystems do not support directory fsync.
+    # The rename has completed. Only ignore explicitly unsupported dir fsync.
     try:
         fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.EBADF, errno.ENOSYS, getattr(errno, "EOPNOTSUPP", errno.EINVAL)):
+            raise
 
 
 def _atomic_write_json(path, obj):
@@ -773,6 +775,8 @@ def _integrity_cards(cells):
         return value if _finite_number(value) else None
 
     def clean(cell):
+        if not isinstance(cell, dict):
+            cell = {}
         z = cell.get("z")
         violations, weights = cell.get("replay_violations"), cell.get("weight_identity_passed")
         return dict(cell, z={k: finite(v) for k, v in z.items()} if isinstance(z, dict) else {},
@@ -1507,7 +1511,7 @@ def _prepare(args, cfg):
     folder = args.output_dir
     info = folder / "prepared.json"
     with dev.locked(folder / ".prepare.lock"), _stage(args, cfg, "prepare", info) as publication:
-        if not info.exists():
+        if not info.exists() or not args.dry_run_dev:
             receipt = None
             if not args.dry_run_dev:
                 receipt = domains.verify_confirmation_unlock(
@@ -1569,7 +1573,7 @@ def main(argv=None):
                 with _stage(args, cfg, path.stem, path) as publication, \
                         _prepared_banks(folder, cfg, finished.get("prepare"), needed) as (meta, batch, banks):
                     written = None
-                    if not path.exists():
+                    if not path.exists() or live:
                         items = run_shard(banks, cfg, meta, keys)
                         written = _atomic_write_json(path, dict(index=index, batch=batch, items=items))
                     _, digest = read_shard(path, batch, index, keys, cfg, meta)
