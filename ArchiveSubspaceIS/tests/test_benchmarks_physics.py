@@ -88,7 +88,7 @@ def test_reject_corrupt_data_before_parsing(monkeypatch):
     for name in (CASE118_PATH, "renamed.m", "case57.m"):
         with pytest.raises(PermissionError, match="SHA-256"):
             load_pglib_case(name)
-    monkeypatch.setattr(hashlib, "file_digest", lambda *args: hashlib.sha256(b"bad checksum"))
+    monkeypatch.setattr(books, "_stream_sha256", lambda *args: "bad checksum")
     with pytest.raises(ValueError, match="SHA-256"):
         load_kf49()
 

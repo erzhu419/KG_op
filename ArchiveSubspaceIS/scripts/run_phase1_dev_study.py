@@ -157,8 +157,11 @@ def read_json(path):
 
 
 def file_sha256(path):
+    hasher = hashlib.sha256()
     with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def source_provenance():

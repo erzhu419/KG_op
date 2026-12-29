@@ -98,6 +98,14 @@ def _spread(long: str, short: str) -> np.ndarray:
     return basket(long) - basket(short)
 
 
+def _stream_sha256(handle) -> str:
+    """Compute SHA-256 over a binary stream (Python 3.10+ compatible)."""
+    hasher = hashlib.sha256()
+    for chunk in iter(lambda: handle.read(1 << 20), b""):
+        hasher.update(chunk)
+    return hasher.hexdigest()
+
+
 def load_kf49(
     data_dir: str | os.PathLike | None = None,
     *,
@@ -122,7 +130,7 @@ def load_kf49(
         # Authenticate the compressed container on the same handle used
         # for bounded CSV access. Never materialize a full return series.
         with (Path(folder) / KF49_FILENAME).open("rb") as archive:
-            digest = hashlib.file_digest(archive, "sha256").hexdigest()
+            digest = _stream_sha256(archive)
             if digest != KF49_SHA256:
                 raise ValueError("KF49 ZIP failed SHA-256 verification")
             archive.seek(0)
