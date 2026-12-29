@@ -1,0 +1,23 @@
+# Round 2 Neon Triage Decision (`batch_002_phase1_core_build`)
+
+- **Reviewed `HEAD`**: `27ffed306318db99304eb7fcb34a9c5ec90af407` (Run SHA `343f1f58`, Batch `50d1912e`)
+- **Web Referee Verdict (`6.3 Astra Pro` max, `ArchiveSubspaceIS-code-gpt`)**: `GO_PHASE2_DEV_FIX_FIRST | HOLD_SEALED_CONFIRMATION`
+- **Neon Independent Verification**: Re-executed both `ArchiveSubspaceIS_R2_bounds.py` and `ArchiveSubspaceIS_R2_replay.py --aligned` locally against our pinned source (`343f1f58`). Every single mathematical and empirical claim reproduced bit-for-bit (`Maxima RU3=2.0711 -> RU_new=1.2297 < 1.25` on `27/27` cells; `99.70%` of activated IEEE exact-null CVaR SSE came from tail underfill `hat_eta=0`; `G-C` kept pair masses frozen at `b=(0.1387, 0.2518, 0.6095)` while `C1` sqrt / `C2` adaptive pair totals raised raw per-draw VRF on Target 3 from `1.759x` to `2.111x`/`2.034x` and Target 5 from `2.436x` to `2.632x`/`2.551x`).
+
+## 1. Item-by-Item Triage Decisions
+
+| Audit ID | Referee Finding | Neon Verdict | Concrete Phase 2 (`v2.1`) Action |
+| :--- | :--- | :--- | :--- |
+| **R2-P0-01** | Exact-null CVaR blowup (`2.041`) was 99.70% **tail underfill** (`sum_{L>0} W_i < nt -> hat_eta=0`), not saturation (`W_max >= nt` needs `alpha > 1/(nt)`). | **ACCEPT (Verified)** | Correct causal diagnosis everywhere; add tail-fill fraction, underfill rate (`hat_eta==0`), positive-loss `W_max`, and effective tail sample count diagnostics; prove and integrate **Theorem 5** (uniform active-state RU bound $A = C^2 + \mathbb{E}[(L^2-2CL)_+]/t$). |
+| **R2-P0-02** | `G-C` kept pair totals frozen at `b_j` (never starved secondary modes via pilot); `G-A` won IEEE-118 because it adapted pair totals. | **ACCEPT (Verified)** | Implement two clean zero-domain-tuning challengers keeping `G-C` orientation `u_j`: **`G_C_sqrt` (`C1`)** ($b'_j \propto \sqrt{b_j}$) and **`G_C_adapt` (`C2`)** ($b'_j = 0.5 b_j + 0.5 a_j$), evaluated head-to-head against frozen `G_C` on **fresh** dev split (`suite_seed=2027`). |
+| **R2-P0-03** | Replace infeasible `R=200, U95<=1.25` test with finite-sample exact-null certificate under $h=(3,4,4)$ + activation-stratified `H=k` simulation verification. | **ACCEPT (Verified)** | Adopt $h_{\min}=(3,4,4)$ at $B=(128,256,512)$ (`27/27` cells `<= 1.230 < 1.25`, `Pr(active) <= 0.369%`); build `safety_certificates.py` with explicit quadrature/outer-tail error enclosures AND exact binomial-stratified `H=k` replay verifier; also benchmark `alpha_adaptive` ($\alpha=0.25$ for $H \in \{4,5\}$, $0.10$ for $H \ge 6$). |
+| **R2-P0-04** | Fix Supply leakage attribution (static-proposal ceiling ≠ gated `p_cv` bound), clarify KF49 OMC (`S=0.1783` covering union, not exact oracle), reconcile cross-domain `CVaR` harmonic table (`5.71x` vs `4.68x` Sym0), never claim equivalence from CI crossing zero. | **ACCEPT (Verified)** | Separate static-proposal vs per-pilot raw leakage diagnostics; export all common arms in cross-domain summary; adopt formal operational equivalence margin (`TOST`) when claiming R&S ties; preserve Phase 1 (`v1`/`v2`) failures transparently without relabeling. |
+| **R2-P0-05** | Freeze prospective `v2.1` promotion protocol before running Phase 2 dev. | **ACCEPT** | Freeze `workflow/02_plan/protocol_manifest_v2_1.json` BEFORE coding/running Phase 2. |
+| **R2-P1-01..06** | Repair `P1-04` (IEEE off-trigger feasibility witness + OMC support), `P1-05` (published Deo & Murthy SSIS + rename quadratic variant), add KF49 pair-intersection OMC, extend R&S to `G-A`, `G-B`, `C1`, `C2`, and validate a pre-outcome transfer-benefit predictor. | **ACCEPT** | Implement all 6 cleanly inside Phase 2 (`v2.1`) before unlocking sealed `IEEE-300` & KF49 `2018–2025` confirmation! |
+
+## 2. Competitive Hypotheses Tracked in Phase 2 (`suite_seed=2027` Fresh Dev Split)
+- **Reference**: `focused_G_C` with $h=(3,4,4)$, $\alpha=0.10$
+- **Challenger 1 (`C1`)**: `focused_G_C_sqrt` ($b'_j \propto \sqrt{b_j}$, parameter-free KL midpoint, `G-C` signs, $h=(3,4,4)$, $\alpha=0.10$)
+- **Challenger 2 (`C2`)**: `focused_G_C_adapt` ($b'_j = 0.5 b_j + 0.5 a_j$ using exposure-normalized smoothed hit rates, `G-C` signs, $h=(3,4,4)$, $\alpha=0.10$)
+- **Challenger 3 (`C2+adaptAlpha`)**: `focused_G_C_adapt_alpha` (`C2` + pilot-measurable $\alpha(H)=0.25$ for $h_{\min} \le H \le 5$, $0.10$ for $H \ge 6$)
+- **Winner Selection Rule (Pre-Registered)**: Pick **ONE single frozen rule** across all 3 domains on fresh dev (`suite_seed=2027`) — ZERO per-domain hyperparameter switching! Sealed confirmation (`IEEE-300`, KF49 `2018–2025`) remains **STRICTLY LOCKED** until Phase 2 passes Codex `read-only` (`P0=0`) + Round 3 ChatGPT Web `6.3 Astra Pro` sign-off.

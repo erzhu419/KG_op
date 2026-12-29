@@ -1,0 +1,99 @@
+{
+  "protocol_version": "2.1",
+  "project": "ArchiveSubspaceIS",
+  "branch": "paper8/archive-subspace-is",
+  "working_title": "When Should a Simulation Archive Guide Rare-Event Sampling? Projection Error and Transfer Tests under Small Budgets",
+  "frozen_phase1_reference": {
+    "batch": "50d1912e3229473ae6f333de7327f7844817e8320ea71b90a6bcaff76e22cede",
+    "code_sha": "343f1f58b407a5af2ae3838728d718c8a821e12e",
+    "dossier_sha": "27ffed306318db99304eb7fcb34a9c5ec90af407",
+    "historical_scorecard_preserved": true,
+    "historical_v1_gates": {
+      "G1": "PASS",
+      "G2": "FAIL",
+      "G3": "PASS",
+      "G4": "FAIL (Supply80 PASS 14/14; IEEE 12/14; KF49 11/14)",
+      "G5": "FAIL (15/27 strict v2 cells; 27/27 CP abstention PASS)"
+    }
+  },
+  "prospective_phase2_dev_design": {
+    "fresh_dev_suite_seed": 2027,
+    "fresh_dev_stream_seed": 20261230,
+    "archive_tasks_per_domain": 12,
+    "target_tasks_per_domain": 12,
+    "n_archive_draws": 4096,
+    "budgets": [128, 256, 512],
+    "dev_replays": 80,
+    "null_unconditional_replays": 200,
+    "null_stratified_replays_per_stratum": 250,
+    "null_stratified_k_range": [3, 4, 5, 6],
+    "domains": ["ieee118", "kf49", "supply80"],
+    "sealed_confirmation_strictly_locked": true,
+    "forbidden_dev_assets": ["pglib_opf_case300_ieee.m", "KF49 dates >= 2011-01-01"]
+  },
+  "primary_and_challenger_rules": {
+    "pilot_sizes": {"128": 16, "256": 24, "512": 24},
+    "activation_h_min_schedule": {"128": 3, "256": 4, "512": 4},
+    "candidates": {
+      "focused_G_C_h344": {
+        "pair_mass_rule": "archive_b",
+        "sign_rule": "G_C_global_local_model_averaging",
+        "alpha_rule": "fixed_0.10"
+      },
+      "focused_G_C_sqrt": {
+        "pair_mass_rule": "sqrt_archive_b",
+        "sign_rule": "G_C_global_local_model_averaging",
+        "alpha_rule": "fixed_0.10"
+      },
+      "focused_G_C_adapt": {
+        "pair_mass_rule": "half_archive_half_hierarchical_rate_adapted",
+        "sign_rule": "G_C_global_local_model_averaging",
+        "alpha_rule": "fixed_0.10"
+      },
+      "focused_G_C_adapt_alpha": {
+        "pair_mass_rule": "half_archive_half_hierarchical_rate_adapted",
+        "sign_rule": "G_C_global_local_model_averaging",
+        "alpha_rule": "adaptive_0.25_if_H_le_5_else_0.10"
+      }
+    },
+    "single_winner_rule": "Select ONE frozen rule across all 3 domains on fresh dev (suite_seed=2027); ZERO per-domain tuning."
+  },
+  "required_repairs_before_confirmation": {
+    "P1_04_ieee_off_trigger_feasibility": "Require verified feasible balanced ramp-box redispatch witness before returning zero loss; solve corrective LP otherwise; ensure OMC support includes feasibility failure or full defense.",
+    "P1_05_faithful_ssis": "Implement published Deo & Murthy (2023) scaling transformation with exact Jacobian and tail-risk calibration as deo_murthy_ssis_published; retain prior quadratic variant explicitly named quadratic_ssis_variant.",
+    "kf49_stronger_omc": "Add omc_kf49_pair_intersection exploiting 2-call liquidation condition alongside covering-union omc_structural_trigger_is.",
+    "leakage_attribution": "Separate static_proposal_leakage from realized per-pilot raw second moment and cross-fit CV gain.",
+    "rs_arm_coverage": "Extend 6-policy R&S matrix to include focused_G_A, focused_G_B, focused_G_C_h344, focused_G_C_sqrt, focused_G_C_adapt, focused_G_C_adapt_alpha, omc_kf49_pair_intersection, deo_murthy_ssis_published, and quadratic_ssis_variant.",
+    "prospective_transfer_predictor": "Evaluate a pre-outcome transfer-benefit predictor (using archive spectral sharpness + focused pilot hit rate / ESS proxy before target outcomes) predicting when archive IS beats crude MC on held-out dev tasks."
+  },
+  "prospective_v2_1_promotion_gates": {
+    "G1_v21_unbiasedness": "Exact probability unbiasedness (|z| <= 2.58 across all 9 domain-budget cells), fitted RU CVaR upper-expectation bracketing, and target zero-mass accuracy.",
+    "G2_v21_estimation_dominance": {
+      "budget": 256,
+      "per_domain_cvar_harmonic_vs_mc_lcl95_gt": 1.0,
+      "per_domain_cvar_harmonic_vs_archive_ce_lcl95_gt": 1.0,
+      "cross_domain_cvar_harmonic_vs_sym0_lcl95_gt": 1.0,
+      "ieee118_vs_omc_p_cv_and_cvar_gt": 2.0,
+      "kf49_vs_omc_directional_interaction_reported": true,
+      "export_all_common_arms": true
+    },
+    "G3_v21_rotation": "Non-axis-aligned domains (IEEE-118, KF49) paired harmonic VRF >= 2.0x vs axis_aligned_matched_rank on p_raw, p_cv, and cvar_99 at B=256.",
+    "G4_v21_rs_decisions": {
+      "budget": 256,
+      "ieee118_and_supply80_paired_regret_reduction_vs_mc_and_omc": "positive 95% CI (upper < 0)",
+      "kf49_vs_omc_equivalence_margin_tost": "prespecified operational margin = 15% of crude_mc regret (0.030)",
+      "report_tie_aware_regret_and_pcs_tol": true
+    },
+    "G5_v21_certified_exact_null_safety": {
+      "threshold": 1.25,
+      "fitted_subspace_orthogonality_max_frob": 1e-10,
+      "unconditional_abstention_cp_lcl95_min": 0.95,
+      "analytical_p_raw_upper_max": 1.25,
+      "analytical_p_cv_upper_max": 1.25,
+      "validated_finite_sample_ru_cvar_upper_max": 1.25,
+      "quadrature_and_outer_tail_errors_rigorously_enclosed": true,
+      "activation_stratified_H_k_verification_passes": true,
+      "empirical_shifts_reported_separately_beating_ungated_proposals": true
+    }
+  }
+}

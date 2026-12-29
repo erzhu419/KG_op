@@ -1,4 +1,4 @@
-# Research Roadmap (`v2.0`) — `ArchiveSubspaceIS` (Target: *Operations Research*)
+# Research Roadmap (`v2.1`) — `ArchiveSubspaceIS` (Target: *Operations Research*)
 
 > **Working Title (Adopted after Round 1 `6.3 Astra Pro` Audit)**: *When Should a Simulation Archive Guide Rare-Event Sampling? Projection Error and Transfer Tests under Small Budgets*
 
@@ -72,5 +72,10 @@
   2. `subspace.py` (`M1` SW, `M1b` capped task-weighted, `M2` independent-block symmetrized squared-excess, Conditional Weighted-Wishart Interlacing Rank Test);
   3. `gates_and_estimators.py` (Broad vs Focused pilot factorial × `G-A` Hierarchical / `G-B` Pairwise / `G-C` Global-Local Model Averaging at $h_{\min}=3$ + clipped two-fold $(W-1)$ CV + weighted RU CVaR + expectation brackets);
   4. `baselines.py` (all 10 comparators including exact `omc_ptdf_trigger_is`, faithful componentwise `deo_murthy_ssis`, gradient-free `cold_projected_ce_is`, and matched-info `archive_projected_ce_is`).
-- **Step 3 (Tier-L Forensic Audit + Cluster Dev Sweep on `node001–node006`)**: Independent `read-only` Codex audit -> 200-replay null safety power check + 40-replay full 3-domain dev sweep via `scheduleurm` -> Plan-Fidelity Gate -> Round 2 `6.3 Astra Pro` milestone review.
-- **Step 4 (Sealed Confirmation — HOLD until Phase 2 passes ALL promotion gates)**: Frozen `HEAD` single-shot evaluation on sealed `PGLib IEEE-300` & sealed `2018–2025` KF49 -> Dual-Model Convergence -> `paper-writing-relay`.
+- **Step 3 (Phase 1 Completed — `batch 50d1912e`, SHA `343f1f58`, `P0=0`)**: Independent `read-only` Codex re-audit (`P0_COUNT: 0`), full 96-shard 3-domain cluster dev sweep (`dev_replays=80`, `null_replays=200`), Plan-Fidelity Dossier (`27ffed30`), and Round 2 `6.3 Astra Pro` (max) audit (`GO_PHASE2_DEV_FIX_FIRST | HOLD_SEALED_CONFIRMATION`). Historical v1/v2 scorecard preserved intact (`G1 PASS`, `G3 PASS`, `G2/G4/G5 FAIL` documented transparently).
+- **Step 3B (Phase 2 Prospective Dev `v2.1` — Active, `protocol_manifest_v2_1.json`)**:
+  - Add **Theorem 5 (Finite-Sample Exact-Null RU CVaR Risk Certificate)**: uniform active-state bound $A = C^2 + \mathbb{E}[(L^2-2CL)_+]/t$, tail-underfill vs saturation dichotomy, and gated ratio $[(1-a)M_{B-n_0}+aA]/M_B \le 1.230 < 1.25$ across **27/27 exact-null cells** under $h_{\min}=(3,4,4)$ with quadrature/tail enclosures + binomial activation-stratified `H=k` verifier.
+  - Benchmark pair-mass challengers `focused_G_C_sqrt` (`C1`, parameter-free $\sqrt{b_j}$ KL midpoint), `focused_G_C_adapt` (`C2`, $0.5 b_j + 0.5 a_j$ exposure-normalized hierarchical adaptation), and `focused_G_C_adapt_alpha` ($\alpha(H)=0.25$ for $H \le 5$, $0.10$ for $H \ge 6$) vs frozen `focused_G_C_h344` on **fresh independent dev split (`suite_seed=2027`)** to select **ONE single frozen winner** across all 3 domains.
+  - Repair `P1-04` (IEEE off-trigger balanced ramp-box feasibility witness + OMC support), `P1-05` (faithful published Deo & Murthy SSIS `deo_murthy_ssis_published` + explicit `quadratic_ssis_variant`), add `omc_kf49_pair_intersection`, fix static-vs-gated leakage attribution, extend R&S to `G-A`/`G-B`/`C1`/`C2` with TOST equivalence margin, and validate a pre-outcome transfer-benefit predictor.
+  - Pass clean `read-only` Codex `P0=0` audit + full cluster Phase 2 dev sweep + Round 3 `6.3 Astra Pro` sign-off before unlocking Step 4.
+- **Step 4 (Sealed Confirmation — STRICT HOLD until Phase 2 `v2.1` passes ALL promotion gates)**: Frozen `HEAD` single-shot evaluation of the single winning rule on sealed `PGLib IEEE-300` & sealed `2018–2025` KF49 -> Dual-Model Convergence -> `paper-writing-relay`.
