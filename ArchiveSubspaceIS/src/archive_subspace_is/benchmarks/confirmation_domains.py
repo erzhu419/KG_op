@@ -820,7 +820,7 @@ def _solve_peak_overload_fallback(signed, rhs_row, r_vec, lower, upper, total) -
     rhs = (rhs_row - signed @ lower) / scale
     balance = np.r_[span / span_sum, 0.0][None, :]
     bounds = [(0.0, 1.0)] * len(lower) + [(0.0, 1.0 + 1e-6)]
-    for method, options in _SCALED_ATTEMPTS:
+    for idx, (method, options) in enumerate(_SCALED_ATTEMPTS):
         res = linprog(cost, A, rhs, balance, [fraction], bounds, method=method, options=options)
         if not res.success:
             last_message = res.message
@@ -831,10 +831,11 @@ def _solve_peak_overload_fallback(signed, rhs_row, r_vec, lower, upper, total) -
         pg = lower + span * res.x[:-1]
         t_val = max(0.0, float(s_t * res.x[-1]))
         t_actual = overload(pg)
-        if (abs(pg.sum() - total) <= 1e-5 * max(1.0, abs(total))
-                and np.all(pg >= lower - 1e-6 * np.maximum(1.0, np.abs(lower)))
-                and np.all(pg <= upper + 1e-6 * np.maximum(1.0, np.abs(upper)))
-                and abs(t_actual - t_val) <= 1e-5 * max(1.0, t_val)):
+        tol = 1e-8 if idx < len(_HIGHS_ATTEMPTS) else 1e-6
+        if (abs(pg.sum() - total) <= tol * max(1.0, abs(total))
+                and np.all(pg >= lower - tol * np.maximum(1.0, np.abs(lower)))
+                and np.all(pg <= upper + tol * np.maximum(1.0, np.abs(upper)))
+                and abs(t_actual - t_val) <= tol * max(1.0, t_val)):
             return float(max(t_val, t_actual))
         last_message = "Scaled solution failed original dispatch checks."
     raise RuntimeError(f"Corrective dispatch failed after all scaled HiGHS fallbacks. {last_message}")
