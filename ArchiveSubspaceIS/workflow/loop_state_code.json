@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_fe65ce53f7",
-  "state_version": 6,
+  "state_version": 15,
   "project_name": "ArchiveSubspaceIS",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 2,
-  "rounds_since_human_ack": 1,
+  "current_round": 3,
+  "rounds_since_human_ack": 2,
   "open_issues": [],
   "rounds": [
     {
@@ -46,6 +46,54 @@
       "summary": "",
       "recorded_at": "2026-12-29T16:18:18+0800",
       "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
+    },
+    {
+      "round": 2,
+      "batch": "03_diagnosis/batch_002_phase1_core_build",
+      "verdict": "needs_targeted_fix",
+      "p0_count": 5,
+      "p1_count": 6,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "minor",
+      "goal_achieved": false,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "1ba2648ec24eb8318155f8fb6d84d88d38afa72f",
+      "tests_verified": true,
+      "tier1_verdict": "needs_targeted_fix",
+      "tier2_verdict": "needs_targeted_fix",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_002_phase1_core_build/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 4677,
+          "sha256": "f8932f1e8dac49555e0885397397f4476ffdff0bf4f75f9d8bb219752a4c6a99",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_002_phase1_core_build/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 19800,
+          "sha256": "35145bfce0e816fa82b12be54a9abe277a31dd30c9344e464dfc17d5a593ef30",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "",
+      "recorded_at": "2026-12-29T19:23:45+0800",
+      "p0_escalation_stage": "codex_astra_ultra",
       "perf_detour_stage": "normal"
     }
   ],
@@ -145,10 +193,10 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-29T16:18:29+0800",
+  "updated_at": "2026-12-29T20:19:49+0800",
   "last_seen_skill_name": "research-relay-workflow",
   "last_seen_skill_sha256": "3cebed49b429c86d8a23539df3e072af6e0cab7af3066cea2295e8981d45e57b",
-  "active_batch": "03_diagnosis/batch_002_phase1_core_build",
+  "active_batch": "03_diagnosis/batch_003_phase2_dev_v21",
   "codex_routing_last": {
     "selected": {
       "alias": "erzhu419-gmail",
@@ -156,9 +204,9 @@
       "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 9.0,
-      "reserved_pct": 30.0,
-      "remaining_pct": 61.0,
+      "used_pct": 21.0,
+      "reserved_pct": 15.0,
+      "remaining_pct": 64.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
       "effective_deadline": 1799106602.0,
@@ -166,39 +214,39 @@
       "resets_at": 1799106602,
       "resets_at_str": "01-05 07:50",
       "wave_index": 0,
-      "rho_natural_per_day": 0.0918,
+      "rho_natural_per_day": 0.0987,
       "rho_voucher_chain_per_day": 0.0,
-      "score": 100.9177,
+      "score": 100.9868,
       "available_vouchers": 0,
       "credits_balance": 34865.72968,
       "alerts": [],
-      "reason": "[MANUAL_OVERRIDE:priority] wave 0 NATURAL_EXPIRY (01-05 07:50), burn_rate=9.2%/d (rem 61%) [reserved=30%]",
+      "reason": "wave 0 NATURAL_EXPIRY (01-05 07:50), burn_rate=9.9%/d (rem 64%) [reserved=15%]",
       "error": null
     },
     "ranked_summary": [
       {
-        "alias": "erzhu419-gmail",
-        "email": "erzhu419@gmail.com",
-        "used_pct": 9.0,
-        "reserved_pct": 30.0,
-        "remaining_pct": 61.0,
-        "tier_label": "OPTIMAL_FREE",
-        "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "01-05 07:50"
-      },
-      {
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
-        "used_pct": 17.0,
+        "used_pct": 21.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 83.0,
+        "remaining_pct": 79.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "01-05 07:35"
+      },
+      {
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 21.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 64.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "NATURAL_EXPIRY",
+        "effective_deadline_str": "01-05 07:50"
       }
     ],
-    "expected_demand_windows": 1.575,
-    "auth_epoch": 1850,
+    "expected_demand_windows": 1.35,
+    "auth_epoch": 1871,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -213,21 +261,25 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-29T16:18:29+0800"
+    "resolved_at": "2026-12-29T20:10:40+0800"
   },
   "last_stop_reasons": [],
   "p0_escalation": {
-    "triggered": false,
-    "stage": "normal",
+    "triggered": true,
+    "stage": "codex_astra_ultra",
     "loop_type": "code",
     "primary_coder": "neon_harness_codex_astra_ultra",
     "max_carbon_p0_attempts": 0,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 1,
+    "consecutive_p0_rounds": 2,
     "failed_carbon_cycles": 0,
-    "astra_failed_cycles": 0,
-    "triggers": [],
-    "reasons": [],
+    "astra_failed_cycles": 1,
+    "triggers": [
+      "consecutive_p0_round_streak"
+    ],
+    "reasons": [
+      "2 consecutive rounds ended with P0 > 0 (1 consecutive fix cycle(s) failed to clear P0s)"
+    ],
     "stuck_p0_ids": [],
     "recommended_fixer": "codex_workspace_write",
     "recommended_model": "gpt-6.3-astra",
@@ -256,5 +308,50 @@
     "irreducible_waived": false,
     "profile_command": null,
     "resume_main_loop": true
+  },
+  "plan_fidelity_audit": {
+    "head_sha": "e4e410bdacdde3bc27279b340cf004e4ef458a64",
+    "dirty_code_lines_at_audit": 0,
+    "plan_compared_ok": true,
+    "no_cheating_ok": true,
+    "mechanism_active_ok": true,
+    "mechanism_activations": 2848,
+    "baseline_beat_ok": true,
+    "primary_metric": "all_domains_B256_cvar99_equal_task_harmonic_vrf",
+    "method_score": 5.71,
+    "best_baseline_score": 4.68,
+    "lower_is_better": false,
+    "primary_metric_gain": 1.03,
+    "baseline_arms": [
+      "crude_mc",
+      "omc_structural_trigger_is",
+      "omc_kf49_pair_intersection",
+      "archive_projected_ce_is",
+      "deo_murthy_ssis_published",
+      "quadratic_ssis_variant",
+      "axis_aligned_matched_rank",
+      "axis_aligned_tuned_rank",
+      "rot_static_dis_nopilot",
+      "as_dis_sym0_nopilot",
+      "unimodal_antipodal",
+      "cold_projected_ce_is",
+      "cold_full_ce_is",
+      "zerosim_proxy_best_is"
+    ],
+    "baseline_waiver_reason": null,
+    "omissions_count": 0,
+    "compromises_count": 0,
+    "dossier_file": "workflow/03_diagnosis/batch_003_phase2_dev_v21/05_pre_sweep_fidelity_audit.md",
+    "dossier_abs_path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_003_phase2_dev_v21/05_pre_sweep_fidelity_audit.md",
+    "dossier_sha256": "32416cf8311586f307610612cc38ba7707b0e594d4afd2b3338503837d623847",
+    "dossier_bytes": 1733,
+    "trace_file": null,
+    "trace_abs_path": null,
+    "trace_sha256": null,
+    "trace_bytes": null,
+    "web_reviewed": false,
+    "all_passed": true,
+    "notes": "Pre-sweep Phase 2 (v2.1) verification on clean P0=0 re-audited HEAD f7cea7c3 (plus 1e-9 OMC cushion): 152/152 tests pass on Python 3.10 & 3.12, Theorem 5 certifies 27/27 exact-null cells <= 1.2297 < 1.25, literal Deo-Murthy Algorithm 1 SSIS verified. Launching full 96-shard Phase 2 dev cluster sweep (suite_seed=2027); sealed confirmation remains strictly locked.",
+    "recorded_at": "2026-12-29T20:19:49+0800"
   }
 }
