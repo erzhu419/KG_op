@@ -25,7 +25,6 @@ from collections import Counter
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
-from zipfile import ZipFile
 
 import numpy as np
 from scipy.optimize import minimize
@@ -38,12 +37,13 @@ sys.path.insert(0, str(PROJECT / "src"))
 import archive_subspace_is as core
 from archive_subspace_is import baselines, gates_and_estimators
 from archive_subspace_is.benchmarks import make_ieee118_suite, make_kf49_suite, make_supply80_suite
-from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE118_SHA256, IEEE118Task
+from archive_subspace_is.benchmarks import kf49_nonlinear as kf
+from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE118_PATH, CASE118_SHA256, IEEE118Task
 from archive_subspace_is.benchmarks.kf49_nonlinear import KF49_SHA256
 
 
 DOMAINS = ("ieee118", "kf49", "supply80")
-MANIFEST_SHA256 = "b9e8e74615bce6924b638f424997d400d3b63c344d17ca9e61a6b4f3aa65ee03"
+MANIFEST_SHA256 = "bb457d5aed1a765202d8c6413aa28ef4fc80c442cd812070169fbaff0d371da9"
 SEED = 20261231
 SUITE_SEED = 2028
 BOOTSTRAP_SEED = 2026123101
@@ -123,13 +123,31 @@ def parse_args():
     return args
 
 
+def development_input(args, domain):
+    """Check the entire path before either hashing or invoking the benchmark loader."""
+    if domain == "ieee118":
+        path = args.ieee_case_path or CASE118_PATH
+        expected = "pglib_opf_case118_ieee.m"
+    elif domain == "kf49":
+        folder = args.kf49_data_dir
+        if folder is None:
+            folder = os.getenv("KF49_DATA_DIR", kf._DEFAULT_DIR)
+        path = Path(folder) / kf.KF49_FILENAME
+        expected = "49_Industry_Portfolios_daily_CSV.zip"
+    else:
+        raise ValueError(f"No external input for {domain}")
+    if (path.name != expected or "case300" in str(path).lower()
+            or any(p.is_symlink() for p in (path, *path.parents))
+            or "case300" in str(path.resolve()).lower()):
+        raise PermissionError(f"Expected {expected} on a development path without symlinks")
+    return path
+
+
 def configuration(args):
     if args.use_kf49_fixture and not args.smoke:
         raise ValueError("--use-kf49-fixture requires --smoke")
     if args.ieee_case_path is not None:
-        case = args.ieee_case_path
-        if (case.name != "pglib_opf_case118_ieee.m" or case.is_symlink()
-                or file_sha256(case) != CASE118_SHA256):
+        if file_sha256(development_input(args, "ieee118")) != CASE118_SHA256:
             raise PermissionError("Only the pinned IEEE-118 development case is allowed")
     protocol = read_json(MANIFEST)
     design = protocol["prospective_v2_2_dev_design"]
@@ -140,6 +158,7 @@ def configuration(args):
             or design["fresh_dev_suite_seed"] != SUITE_SEED
             or design["fresh_dev_stream_seed"] != SEED or design["bootstrap_seed"] != BOOTSTRAP_SEED
             or design["shift_replays_by_domain"] != SHIFT_REPLAYS
+            or design.get("bootstrap_percentile_convention") != {"lower": "lower", "upper": "higher"}
             or design["rs_aligned_tasks_by_domain"] != RS_TASKS
             or rules["primary_arm"] != PRIMARY or rules["automatic_challenger_promotion"]
             or set(rules["labeled_ablations_only"]) != set(ABLATIONS) - {CE_MATCHED}
@@ -225,13 +244,18 @@ def file_sha256(path):
     return hasher.hexdigest()
 
 
-def source_provenance():
+def source_provenance(use_kf49_fixture=False):
     # Keep this list restricted to the development implementation.
     package = PROJECT / "src" / "archive_subspace_is"
     paths = [Path(__file__).resolve(), *(package / (name + ".py") for name in
              ("__init__", "baselines", "gates_and_estimators", "subspace", "safety_certificates"))]
+    paths.extend(package / "benchmarks" / (name + ".py") for name in
+                 ("__init__", "ieee_corrective_opf", "kf49_nonlinear", "supply_recourse"))
     hashes = {str(path.relative_to(PROJECT)): file_sha256(path) for path in paths}
-    return dict(manifest_sha256=file_sha256(MANIFEST), source_sha256=hashes,
+    inputs = {"ieee118": CASE118_SHA256}
+    if not use_kf49_fixture:
+        inputs["kf49"] = KF49_SHA256
+    return dict(manifest_sha256=file_sha256(MANIFEST), source_sha256=hashes, input_sha256=inputs,
                 source_code_sha=hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest())
 
 
@@ -241,12 +265,12 @@ def make_suite(args, cfg, domain, *, archive=False, basis=None, near_tie=False, 
                    n_targets=cfg["n_targets"] if n_targets is None else n_targets)
     if domain == "ieee118":
         # The development OPF factory passes threads=1 to HiGHS via linprog.
-        if args.ieee_case_path is not None:
-            options["path"] = args.ieee_case_path
+        options["path"] = development_input(args, domain)
         return make_ieee118_suite(**options)
     if domain == "kf49":
         # The development factory restricts the checked archive to 1999–2010.
-        suite = make_kf49_suite(**options, data_dir=args.kf49_data_dir,
+        folder = None if cfg["use_kf49_fixture"] else development_input(args, domain).parent
+        suite = make_kf49_suite(**options, data_dir=folder,
                                 use_fixture=cfg["use_kf49_fixture"])
         if not cfg["use_kf49_fixture"] and suite.target_tasks[0].data.sha256 != KF49_SHA256:
             raise ValueError("Unexpected KF49 development input")
@@ -289,17 +313,14 @@ def fit_archive(suite, cfg, domain):
     meta = dict(d=suite.archive_tasks[0].d, k_wishart=k, k_wishart_m1b=kb,
                 k_mp=core.select_rank_mp(ops["m1"], k_max=cfg["k_max"]),
                 archive_calls=calls, amortization_ratio=calls / 256, operators={})
-    arrays = {"archive_" + name: np.stack(rows)
-              for name, rows in zip(("Z", "loss", "ids"), zip(*archive))}
+    arrays = {"tail_m1": ops["m1"].tail_Z}
     for name, op in ops.items():
         # All pooling ablations use the primary rank. M2 can have fewer positive roots.
         U = core.leading_subspace(op, k)
         modes, weights, radii = core.fit_archive_modes_with_cluster_radii(op.tail_Z, U)
         if name == "m1":
             arrays["q75_m1"] = radii
-        arrays.update({name.upper() if name != "m1b" else "M1b": op.matrix,
-                       "tail_" + name: op.tail_Z, "group_weights_" + name: op.group_weights,
-                       "U_" + name: U, "modes_" + name: modes, "weights_" + name: weights})
+        arrays.update({"U_" + name: U, "modes_" + name: modes, "weights_" + name: weights})
         meta["operators"][name] = dict(n_tail=op.n_tail, task_counts=op.task_counts,
                                        rank=U.shape[1], n_modes=len(modes),
                                        eigenvalues=np.linalg.eigvalsh(op.matrix)[::-1])
@@ -392,7 +413,7 @@ def shift_marginal_truth(task):
     return None
 
 
-def oracle(task, Z, model, group, near, save):
+def oracle(task, Z, model, group, near):
     """Use nominal independent rows. The RU standard error uses the fitted hinge."""
     if (group == "exact_null") != task.is_exact_null:
         raise ValueError("Exact-null labels disagree with the task group")
@@ -404,20 +425,16 @@ def oracle(task, Z, model, group, near, save):
             raise ValueError(f"{task.task_id} is not orthogonal to the fitted archive")
     if group == "rs":
         costs = task.evaluate_policies(Z)
-        save("policies", costs)
         truth = dict(task_id=task.task_id, domain=task.domain, signs=task.signs, **policy_truth(costs))
         if near is not None:
             close = near.evaluate_policies(Z)
-            save("near_tie_policies", close)
             truth["near_tie"] = policy_truth(close)
-        return truth
+        return truth, None
     if group == "aligned" and task.domain != "kf49":
         costs = task.evaluate_policies(Z)
-        save("policies", costs)
         losses = costs[:, 0] if task.domain == "ieee118" else task.evaluate(Z)
     else:
         losses = task.evaluate(Z)
-    save("loss", losses)
     hit = losses > task.gamma
     n = len(Z)
     p = hit.mean()
@@ -456,13 +473,12 @@ def oracle(task, Z, model, group, near, save):
         truth["static_proposal_leakage"] = projection(Z, hit, model)
         if task.domain == "kf49":
             truth["signs"] = task.signs
-            return truth
+            return truth, losses
         truth.update(policy_truth(costs))
         if near is not None:
             close = near.evaluate_policies(Z)
-            save("near_tie_policies", close)
             truth["near_tie"] = policy_truth(close)
-    return truth
+    return truth, losses
 
 
 def partial_overlap_sweep(task, model, B, replays):
@@ -536,39 +552,30 @@ def prepare_domain(args, cfg, domain, path):
         meta["partial_overlap"] = {str(B): partial_overlap_sweep(
             suite.target_tasks[0], model, B, cfg["overlap_replays"]) for B in cfg["budgets"]}
     meta["truths"] = {}
-    # Stream individual NPY entries into the NPZ. Workers load only the fitted
-    # proposal arrays, even when the oracle banks are several gigabytes.
-    with atomic_file(path) as handle, ZipFile(handle, "w") as bank:
-        def save(name, value):
-            with bank.open(name + ".npy", "w") as entry:
-                np.save(entry, value, allow_pickle=False)
-
-        for name, value in model.items():
-            save(name, value)
-        for group, tasks in task_groups(args, cfg, domain, suite):
-            if group == "rs":
-                meta["rs_sign_counts"] = kf49_balance(tasks)
-                if {t.task_id for t in tasks} & {t.task_id for t in suite.target_tasks}:
-                    raise ValueError("Scalar tasks reused in KF49 decision panel")
-            truths = meta["truths"][group] = []
-            for i, task in enumerate(tasks):
-                prefix = f"{group}_{i}_"
-                rng = np.random.default_rng(stream(domain, 4, group_id(group), i))
-                Z = rng.standard_normal((cfg["n_oracle"][domain], task.d))
-                save(prefix + "Z", Z)
-                close = near[i] if group == rs_group(domain) and i < len(near) else None
-                def save_task(key, value):
-                    save(prefix + key, value)
-                    if key == "loss" and group in ("aligned", "shift"):
-                        if task.gamma != 0:
-                            raise ValueError("The bank bootstrap requires gamma zero")
-                        if group == "shift" and shift_marginal_truth(task) is not None:
-                            return
-                        draws = cfg[group + "_bootstrap_draws"]
-                        seed = [BOOTSTRAP_SEED, 0, DOMAINS.index(domain), group_id(group), i]
-                        save(prefix + "bootstrap", bootstrap_oracle(value, draws, np.random.default_rng(seed)))
-
-                truths.append(oracle(task, Z, model, group, close, save_task))
+    # Only proposal parameters and the shared bootstrap references cross stages.
+    # Raw Gaussian draws and policy costs are local to a single oracle evaluation.
+    references = {}
+    for group, tasks in task_groups(args, cfg, domain, suite):
+        if group == "rs":
+            meta["rs_sign_counts"] = kf49_balance(tasks)
+            if {t.task_id for t in tasks} & {t.task_id for t in suite.target_tasks}:
+                raise ValueError("Scalar tasks reused in KF49 decision panel")
+        truths = meta["truths"][group] = []
+        for i, task in enumerate(tasks):
+            rng = np.random.default_rng(stream(domain, 4, group_id(group), i))
+            Z = rng.standard_normal((cfg["n_oracle"][domain], task.d))
+            close = near[i] if group == rs_group(domain) and i < len(near) else None
+            truth, losses = oracle(task, Z, model, group, close)
+            truths.append(truth)
+            if group in ("aligned", "shift") and truth["truth_source"] == "oracle_mc":
+                if task.gamma != 0:
+                    raise ValueError("The bank bootstrap requires gamma zero")
+                draws = cfg[group + "_bootstrap_draws"]
+                seed = [BOOTSTRAP_SEED, 0, DOMAINS.index(domain), group_id(group), i]
+                references[f"{group}_{i}_bootstrap"] = bootstrap_oracle(
+                    losses, draws, np.random.default_rng(seed))
+    with atomic_file(path) as handle:
+        np.savez(handle, **model, **references)
     return meta
 
 
@@ -594,7 +601,7 @@ def prepared_files(args, cfg, sources):
             meta = read_json(info)
             if meta["spec"] != spec:
                 raise ValueError(f"Incompatible {info}. Use a separate output directory.")
-        # Hash outside the preparation lock so workers can verify large banks concurrently.
+        # Workers can verify their compact banks concurrently.
         if meta.get("npz_sha256") != file_sha256(data):
             raise ValueError(f"Prepared NPZ SHA-256 mismatch for {domain}")
         prepared[domain] = meta
@@ -1437,7 +1444,7 @@ def estimation_gates(summary):
                     direction=None if value is None else int(np.sign(value - 1.0)),
                 )
                 if domain == "ieee118":
-                    g2[f"{domain}/{metric}/vs_omc"] = value is not None and 2.0 <= value < np.inf
+                    g2[f"{domain}/{metric}/vs_omc"] = value is not None and 2.0 < value < np.inf
                 else:
                     pair = harmonic(cell, metric, PAIR_OMC)
                     interaction[domain][metric].update(harmonic_vrf_vs_pair_omc=pair,
@@ -1779,7 +1786,12 @@ def read_shard(path, identity, index, expected, prepared):
 def main():
     args = parse_args()
     cfg = configuration(args)
-    sources = source_provenance()
+    sources = source_provenance(cfg["use_kf49_fixture"])
+    # Verify selected external inputs even on reducers and workers that reuse
+    # an existing shard and therefore never reconstruct a benchmark suite.
+    for domain, digest in sources["input_sha256"].items():
+        if domain in args.domains and file_sha256(development_input(args, domain)) != digest:
+            raise PermissionError(f"Unexpected {domain} development input")
     prepared = prepared_files(args, cfg, sources)
     if args.stage == "prepare":
         return
@@ -1789,6 +1801,8 @@ def main():
     identity = batch_identity(cfg, prepared, sources)
     work = list(work_plan(cfg, prepared))
     paths = [args.output_dir / "shards" / f"shard_{i:04d}.json" for i in range(args.num_shards)]
+    output = args.output_dir / "phase2_v22_summary.json"
+    predictor = args.output_dir / "frozen_transfer_predictor_v22.json"
     if args.stage in ("shard", "run", "all"):
         index = args.shard_index
         path = paths[index]
@@ -1796,28 +1810,40 @@ def main():
         with locked(path.with_suffix(".lock")):
             if path.exists():
                 read_shard(path, identity, index, expected, prepared)
+            elif output.exists():
+                raise ValueError(f"Missing released shard {path}")
             else:
                 items = run_items(args, cfg, prepared, expected)
                 write_json(path, dict(identity, shard_index=index, items=items))
 
     with locked(args.output_dir / ".reduce.lock"):
+        released = output.exists()
+        if released != predictor.exists():
+            raise ValueError("Incomplete frozen release. Expected both summary and predictor.")
         for path in paths:
             if not path.exists():
+                if released:
+                    raise ValueError(f"Missing released shard {path}")
                 if args.stage == "reduce":
                     raise FileNotFoundError(f"Cannot reduce without {path}")
                 return
-        blocks = []
-        for index, path in enumerate(paths):
-            blocks.extend(read_shard(path, identity, index, work[index::args.num_shards], prepared))
-        output = args.output_dir / "phase2_v22_summary.json"
-        if output.exists():
+        shard_sha256 = {path.name: file_sha256(path) for path in paths}
+        if released:
             previous = read_json(output)
             if any(previous.get(k) != v for k, v in identity.items()):
                 raise ValueError(f"Incompatible summary {output}. Use a separate output directory.")
+            if previous.get("release_digests") != dict(
+                    shard_sha256=shard_sha256, frozen_predictor_sha256=file_sha256(predictor)):
+                raise ValueError("Released shard or frozen predictor SHA-256 mismatch")
+            return
+        blocks = []
+        for index, path in enumerate(paths):
+            blocks.extend(read_shard(path, identity, index, work[index::args.num_shards], prepared))
         summary, frozen = reduce_results(cfg, prepared, merge_replay_blocks(blocks, cfg),
                                          args.output_dir, sources["source_code_sha"])
-        write_json(args.output_dir / "frozen_transfer_predictor_v22.json", frozen)
-        summary.update(identity)
+        write_json(predictor, frozen)
+        summary.update(identity, release_digests=dict(
+            shard_sha256=shard_sha256, frozen_predictor_sha256=file_sha256(predictor)))
         write_json(output, summary)
 
 

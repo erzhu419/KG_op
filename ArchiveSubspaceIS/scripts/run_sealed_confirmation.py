@@ -3,8 +3,8 @@
 
 Omitting --stage runs all three steps locally. Use the same flags and output
 directory across stages. Sealed execution requires a completed development
-rehearsal (--dry-run-summary), a promoted v2.2 summary and its frozen predictor.
-The release directory holds a single reservation for the live run. No stage
+rehearsal (--dry-run-dev --rehearsal), a promoted v2.2 summary and its frozen predictor.
+The protocol directory holds the single reservation for the live run. No stage
 reopens the raw assets after preparation. Inference conditions on one fitted
 archive per domain. A scientific failure is a result, never a retry signal.
 """
@@ -17,6 +17,8 @@ import inspect
 import json
 import os
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
@@ -27,7 +29,6 @@ from scipy.special import expit
 from scipy.stats import beta, rankdata, t
 
 PROJECT = Path(__file__).resolve().parents[1]
-MANIFEST = PROJECT / "workflow/02_plan/protocol_manifest_confirm_v1.json"
 sys.path[:0] = [str(PROJECT / "src"), str(PROJECT / "scripts")]
 
 import run_phase2_dev_study as dev
@@ -45,7 +46,9 @@ BUDGETS = (128, 256, 512)
 N0 = {128: 16, 256: 24, 512: 24}
 H_MIN = {128: 3, 256: 4, 512: 4}
 SEEDS = dict(suite_seed=202901, stream_seed=20290101, bootstrap_seed=20290102)
-FEATURES = ("k_wishart_over_d", "top_eigenvalue_gap", "pilot_hit_rate", "max_sign_margin")
+FEATURES = domains.FEATURES
+MANIFEST = domains.CONFIRM_MANIFEST
+RESERVATION_REGISTRY = domains.RESERVATION_REGISTRY
 CASE57 = PROJECT / "data/pglib_opf_case57_ieee.m"
 OPF, KF = "ieee300", "kf49_2018_2025"
 GROUPS = ("aligned", "shift", "exact_null", "rs", "near_tie")
@@ -64,19 +67,34 @@ def parse_args(argv=None):
     parser.add_argument("--dry-run-opf-case", type=Path)
     parser.add_argument("--use-kf49-fixture", action="store_true")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--rehearsal", action="store_true",
+                        help="Use the registered development replay counts for live eligibility")
     parser.add_argument("--v22-summary", type=Path)
     parser.add_argument("--frozen-predictor", type=Path)
     parser.add_argument("--dry-run-summary", type=Path)
+    parser.add_argument("--reservation-registry", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--infrastructure-retry", metavar="INCIDENT",
                         help="Document a scheduler or node crash interrupting this sealed stage")
     args = parser.parse_args(argv)
+    if args.reservation_registry is not None:
+        # Test registries can exercise bookkeeping but cannot authorize raw loaders.
+        root = Path(tempfile.gettempdir()).resolve()
+        registry = args.reservation_registry.resolve()
+        if (argv is None or "pytest" not in sys.modules or not registry.is_relative_to(root)
+                or registry.is_relative_to(PROJECT) or not args.output_dir.resolve().is_relative_to(root)):
+            raise PermissionError("The reservation registry override is restricted to isolated unit tests")
+    else:
+        args.reservation_registry = RESERVATION_REGISTRY
+    if args.infrastructure_retry is not None and (args.dry_run_dev or not args.infrastructure_retry.strip()):
+        raise PermissionError("--infrastructure-retry requires a documented live incident")
     if not args.dry_run_dev:
         if args.use_kf49_fixture:
             raise PermissionError("--use-kf49-fixture is forbidden with --execute-sealed")
-        if args.smoke or args.dry_run_opf_case:
-            raise PermissionError("Smoke and development cases cannot be used for sealed execution")
+        if args.smoke or args.rehearsal or args.dry_run_opf_case:
+            raise PermissionError("Smoke, rehearsal and development cases cannot be used for sealed execution")
         if not args.v22_summary or not args.frozen_predictor:
             raise PermissionError("--execute-sealed requires --v22-summary and --frozen-predictor")
+        args.dry_run_summary = args.dry_run_summary or args.v22_summary.parent / "confirmation_summary.json"
     else:
         args.dry_run_opf_case = args.dry_run_opf_case or CASE57
         if "case300" in str(args.dry_run_opf_case).lower():
@@ -90,18 +108,19 @@ def parse_args(argv=None):
 
 def _predictor(args):
     if not args.dry_run_dev:
-        receipt = domains.verify_confirmation_unlock(args.v22_summary, args.frozen_predictor)
-        model = receipt["frozen_predictor"]
-    else:
-        receipt = None
-        model = domains.load_frozen_predictor(args.frozen_predictor) if args.frozen_predictor else None
-    if model and set(model["feature_names"]) - set(FEATURES):
-        raise PermissionError("Unknown frozen predictor features")
-    return model, receipt
+        return domains._live_evidence(args.v22_summary, args.frozen_predictor, args.dry_run_summary)
+    if not args.frozen_predictor:
+        return None, {}
+    document, digest = domains._document_digest(args.frozen_predictor, "frozen predictor")
+    model = domains._validated_predictor(document)
+    if set(model["feature_names"]) != set(FEATURES):
+        raise PermissionError("Expected the four registered frozen predictor features")
+    return model, dict(frozen_predictor_sha256=digest)
 
 
-def configuration(args, predictor):
-    manifest = dev.read_json(MANIFEST)
+def configuration(args, predictor, evidence=None):
+    manifest = domains.confirmation_manifest()
+    evidence = evidence or {}
     frozen = manifest["frozen_algorithm_under_test"]
     expected = dict(primary_arm=PRIMARY, pair_mass_rule="sqrt_archive_b",
                     sign_rule="G_C_global_local_model_averaging", pilot="focused",
@@ -117,6 +136,7 @@ def configuration(args, predictor):
             or any(frozen[k] != v for k, v in expected.items())):
         raise ValueError("Runner disagrees with the frozen confirmation manifest")
     smoke = args.smoke
+    requirements = manifest["unlock_preconditions"]["release_eligible_rehearsal_requirements"]
     design = {}
     for domain, settings in spec.items():
         panels = settings["target_panels"]
@@ -133,19 +153,24 @@ def configuration(args, predictor):
             comparators=[s.split()[0] for s in manifest["confirmation_comparators"]
                          if " (" not in s or s.endswith(f"({domain})")],
         )
-    sources = [Path(__file__), Path(dev.__file__)]
-    sources.extend(p for p in sorted((PROJECT / "src").rglob("*.py")) if p.name != "supply_recourse.py")
+        if args.rehearsal and not smoke:
+            design[domain].update(dev_replays=requirements["rehearsal_replays_per_task"],
+                                  shift_replays=requirements["rehearsal_shift_replays"],
+                                  null_replays=requirements["rehearsal_null_replays"])
+    sources = domains.confirmation_sources()
     return dict(
         protocol_version=manifest["protocol_version"], dry_run_dev=args.dry_run_dev,
-        smoke=smoke, use_kf49_fixture=args.use_kf49_fixture, num_shards=args.num_shards,
+        smoke=smoke, rehearsal=args.rehearsal, use_kf49_fixture=args.use_kf49_fixture, num_shards=args.num_shards,
         case=str(args.dry_run_opf_case.resolve()) if args.dry_run_dev else None,
         design=design, budgets=list(BUDGETS), algorithm=expected, seeds=SEEDS,
         n_archive=2 if smoke else 12, n_archive_draws=2048 if smoke else 4096,
         q0=0.05, k_max=8, n_mc=400, alpha_rank=0.05, stratified_replays=4 if smoke else 250,
         aligned_bootstraps=128 if smoke else 2000, shift_bootstraps=20000,
-        predictor=predictor, manifest_sha256=dev.file_sha256(MANIFEST),
-        source_sha256={str(p.resolve().relative_to(PROJECT)): dev.file_sha256(p) for p in sources},
-        release_sha256=None if args.dry_run_dev else dev.file_sha256(args.v22_summary),
+        predictor=predictor, manifest_sha256=domains.CONFIRM_MANIFEST_SHA256,
+        source_sha256=sources, code_sha=domains._code_sha(sources),
+        frozen_predictor_sha256=evidence.get("frozen_predictor_sha256"),
+        release_sha256=evidence.get("v22_summary_sha256"),
+        dry_run_summary_sha256=evidence.get("dry_run_summary_sha256"),
     )
 
 
@@ -294,8 +319,9 @@ def prepare_domain(cfg, domain, data, path):
                     corr_heat_sha256=data.corr_heat_sha256)
     else:
         arrays.update({k: getattr(data, k) for k in ("covariance", "L_std", "V_true", "V_adv", "pca")})
+        window = domains._DEV_WINDOW if cfg["dry_run_dev"] else domains._SEALED_WINDOW
         meta.update(asset_sha256=data.sha256, name="kf49_dryrun" if cfg["dry_run_dev"] else KF,
-                    observations=len(data.returns))
+                    observations=len(data.returns), window=list(map(str, window)) if data.sha256 else None)
     n = cfg["design"][domain]["n_oracle"]
     meta["truths"] = {
         group: [oracle(domain, group, i, task, n, arrays["U"], arrays) for i, task in enumerate(tasks)]
@@ -799,8 +825,9 @@ def reduce_results(cfg, meta, items, banks):
                            and x["pilot_invariance"]["passed"] for x in nulls.values()),
         predictor_applied=all(p["evaluated"] and not p["refit"] for p in predictor.values()),
     )
-    return dict(
+    summary = dict(
         config=cfg, prepared_archives=meta, aligned_results=stats, endpoints=endpoints,
+        frozen_predictor_sha256=cfg["frozen_predictor_sha256"], confirm_manifest_sha256=cfg["manifest_sha256"],
         primary_arm=PRIMARY, all_passed=not cfg["dry_run_dev"] and all(e["passed"] for e in endpoints.values()),
         dry_run_dev_passed=cfg["dry_run_dev"] and all(rehearsal.values()),
         rehearsal_checks=rehearsal if cfg["dry_run_dev"] else None,
@@ -808,82 +835,154 @@ def reduce_results(cfg, meta, items, banks):
                   "fixed tasks for shifts. Oracle resampling uses eight shared blocks per task. "
                   "Lower and upper percentiles round outwards. Decision tests use paired task means.",
     )
+    summary["rehearsal_eligible_for_live_unlock"] = domains.rehearsal_eligible(summary)
+    return summary
 
 
 def _digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+def _binding(args, cfg):
+    return dict(execute_sealed=True, v22_summary_sha256=cfg["release_sha256"],
+                frozen_predictor_sha256=cfg["frozen_predictor_sha256"],
+                dry_run_summary_sha256=cfg["dry_run_summary_sha256"],
+                confirm_manifest_sha256=cfg["manifest_sha256"], output_dir=str(args.output_dir.resolve()),
+                seeds=cfg["seeds"], code_sha=cfg["code_sha"], config_sha256=_digest(cfg))
+
+
+def _active_record(args, cfg):
+    record = domains._read_document(args.reservation_registry, "sealed reservation")
+    if record.get("state") == "completed":
+        raise PermissionError("The single sealed confirmation has already completed")
+    if (record.get("state") not in ("preparing", "sharding", "reducing", "interrupted_infra")
+            or any(record.get(k) != v for k, v in _binding(args, cfg).items())):
+        raise PermissionError("Incompatible sealed confirmation reservation")
+    return record
+
+
 def _reservation(args, cfg):
-    """Anchor the one live batch at the promoted release, independent of output path."""
-    proof = args.dry_run_summary or args.v22_summary.parent / "confirmation_summary.json"
-    rehearsal = domains._read_document(proof, "development rehearsal")
-    previous = rehearsal.get("config", {})
-    checks = rehearsal.get("rehearsal_checks")
-    if (rehearsal.get("dry_run_dev_passed") is not True or not isinstance(previous, dict)
-            or previous.get("dry_run_dev") is not True
-            or not isinstance(checks, dict) or not all(checks.get(key) is True for key in
-                ("complete_panels", "replay_bracket", "exact_controls", "predictor_applied"))
-            or any(previous.get(k) != cfg[k] for k in ("source_sha256", "manifest_sha256", "predictor"))
-            or set(rehearsal.get("endpoints", {})) != {"C1", "C2", "C3", "C4", "C5"}):
-        raise PermissionError("Require a completed --dry-run-summary for this code and predictor")
-    prepared = args.output_dir / "prepared.json"
-    if prepared.exists() and dev.read_json(prepared).get("config") != cfg:
-        raise PermissionError("Use a dedicated output directory for the single sealed run")
-    path = args.v22_summary.resolve().parent / ".sealed_confirmation_v1.json"
-    record = dict(output_dir=str(args.output_dir.resolve()), config_sha256=_digest(cfg),
-                  dry_run_sha256=dev.file_sha256(proof))
+    """Reserve once, before issuing a receipt. Never recreate a missing retry record."""
+    path = args.reservation_registry
+    if path.is_symlink() or path.with_suffix(".lock").is_symlink():
+        raise PermissionError("Symlinked reservation registry or lock")
     with dev.locked(path.with_suffix(".lock")):
         if path.exists():
-            if dev.read_json(path) != record:
-                raise PermissionError("This release already has a sealed confirmation reservation")
-        elif args.stage in (None, "prepare"):
-            dev.write_json(path, record)
-        else:
-            raise PermissionError("No sealed preparation reservation")
+            record = _active_record(args, cfg)
+            if not args.infrastructure_retry and (args.stage in (None, "prepare")
+                                                  or record["state"] == "interrupted_infra"):
+                raise PermissionError("Incomplete live work requires --infrastructure-retry INCIDENT")
+            return record
+        if args.infrastructure_retry or args.stage not in (None, "prepare"):
+            raise PermissionError("No existing sealed preparation reservation")
+        if any((args.output_dir / name).exists() for name in ("prepared.json", "confirmation_summary.json")):
+            raise PermissionError("Use a dedicated output directory for the single sealed run")
+        record = dict(_binding(args, cfg), state="preparing", pending=[], finished={}, incidents=[])
+        dev.write_json(path, record)
+        return record
 
 
-def _begin(args, stage, batch):
-    """Refuse unrecorded retries of incomplete live work, including preparation."""
+@contextmanager
+def _stage(args, cfg, stage, output):
+    """Keep a persistent stage ledger without serializing the shard computations."""
     if args.dry_run_dev:
+        yield
         return
-    path = args.output_dir / f".{stage}.started.json"
-    if path.exists():
-        previous = dev.read_json(path)
-        if previous["batch"] != batch or not (args.infrastructure_retry or "").strip():
-            raise PermissionError("Incomplete live stage requires identical inputs and --infrastructure-retry INCIDENT")
-        previous["incidents"].append(args.infrastructure_retry)
-        dev.write_json(path, previous)
-    else:
-        dev.write_json(path, dict(batch=batch, incidents=[]))
+    registry = args.reservation_registry
+    lock = registry.with_suffix(".lock")
+    state = {"prepare": "preparing", "reduce": "reducing"}.get(stage, "sharding")
+    with dev.locked(lock):
+        record = _active_record(args, cfg)
+        current = record.get("resume_state", record["state"])
+        if record["state"] == "interrupted_infra" and stage not in record["pending"]:
+            raise PermissionError("Retry the interrupted stage before starting new work")
+        if stage in record["finished"] or (current != state and not (
+                state == "reducing" and current == "sharding")):
+            raise PermissionError(f"Invalid or completed sealed stage {stage}")
+        if stage == "reduce" and (record["pending"] not in ([], ["reduce"]) or
+                any(f"shard_{i:04d}" not in record["finished"] for i in range(args.num_shards))):
+            raise PermissionError("All reserved shards must finish before reduction")
+        if stage in record["pending"]:
+            if not args.infrastructure_retry:
+                raise PermissionError("Incomplete live stage requires --infrastructure-retry INCIDENT")
+        elif output.exists():
+            raise PermissionError("Unexpected output for an unstarted sealed stage")
+        else:
+            record["pending"].append(stage)
+        if args.infrastructure_retry:
+            record["incidents"].append(dict(stage=stage, incident=args.infrastructure_retry))
+            args.infrastructure_retry = None
+        record.pop("resume_state", None)
+        record["state"] = state
+        dev.write_json(registry, record)
+    try:
+        yield
+        digest = dev.file_sha256(output)
+    except OSError as exc:
+        if not isinstance(exc, PermissionError):
+            with dev.locked(lock):
+                record = _active_record(args, cfg)
+                record.update(state="interrupted_infra", resume_state=state)
+                dev.write_json(registry, record)
+        raise
+    with dev.locked(lock):
+        record = _active_record(args, cfg)
+        record["pending"].remove(stage)
+        record["finished"][stage] = digest
+        if stage == "prepare":
+            record["state"] = "sharding"
+        elif stage == "reduce":
+            record["state"] = "completed"
+        dev.write_json(registry, record)
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    predictor, receipt = _predictor(args)
-    cfg = configuration(args, predictor)
+def _checked_preparation(info, cfg):
+    prepared = dev.read_json(info)
+    if prepared["config"] != cfg:
+        raise ValueError("Incompatible preparation, code, settings or predictor")
+    for domain in (OPF, KF):
+        if dev.file_sha256(info.parent / f"{domain}.npz") != prepared["domains"][domain]["sha256"]:
+            raise ValueError(f"Prepared data SHA-256 mismatch for {domain}")
+    return prepared
+
+
+def _preparation(args, cfg, finished):
     folder = args.output_dir
     info = folder / "prepared.json"
-    output = folder / "confirmation_summary.json"
-    if not args.dry_run_dev:
-        _reservation(args, cfg)
-    with dev.locked(folder / ".prepare.lock"):
+    if "prepare" in finished:
+        if args.stage == "prepare" or dev.file_sha256(info) != finished["prepare"]:
+            raise PermissionError("Sealed preparation is already frozen")
+        return _checked_preparation(info, cfg)
+    if args.stage not in (None, "prepare"):
+        if not args.dry_run_dev or not info.exists():
+            raise FileNotFoundError("Run --stage prepare first")
+        return _checked_preparation(info, cfg)
+    with dev.locked(folder / ".prepare.lock"), _stage(args, cfg, "prepare", info):
         if not info.exists():
-            if args.stage not in (None, "prepare"):
-                raise FileNotFoundError("Run --stage prepare first")
-            _begin(args, "prepare", _digest(cfg))
+            receipt = None
+            if not args.dry_run_dev:
+                receipt = domains.verify_confirmation_unlock(
+                    args.v22_summary, args.frozen_predictor, dry_run_summary_path=args.dry_run_summary,
+                    reservation_path=args.reservation_registry)
             options = dict(dry_run_dev=args.dry_run_dev, unlock_receipt=receipt)
             grid = domains.load_pglib_confirmation_case(args.dry_run_opf_case or domains.CASE300_PATH, **options)
             data = domains.load_kf49_confirmation(use_fixture=args.use_kf49_fixture, **options)
             meta = {d: prepare_domain(cfg, d, x, folder / f"{d}.npz") for d, x in ((OPF, grid), (KF, data))}
             dev.write_json(info, dict(config=cfg, domains=meta))
-        prepared = dev.read_json(info)
-        if prepared["config"] != cfg:
-            raise ValueError("Incompatible preparation, code, settings or predictor")
+        # Also verify an interrupted publication before committing its digest.
+        return _checked_preparation(info, cfg)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    predictor, evidence = _predictor(args)
+    cfg = configuration(args, predictor, evidence)
+    folder = args.output_dir
+    output = folder / "confirmation_summary.json"
+    live = not args.dry_run_dev
+    finished = _reservation(args, cfg)["finished"] if live else {}
+    prepared = _preparation(args, cfg, finished)
     meta, batch = prepared["domains"], _digest(prepared)
-    for d in (OPF, KF):
-        if dev.file_sha256(folder / f"{d}.npz") != meta[d]["sha256"]:
-            raise ValueError(f"Prepared data SHA-256 mismatch for {d}")
     if args.stage == "prepare":
         return
     work = plan(cfg)
@@ -893,11 +992,15 @@ def main(argv=None):
         path = paths[index]
         keys = work[index::args.num_shards]
         with dev.locked(path.with_suffix(".lock")):
-            if not path.exists():
-                _begin(args, path.stem, batch)
-                items = run_shard(folder, cfg, meta, keys)
-                dev.write_json(path, dict(index=index, batch=batch, items=items))
-            read_shard(path, batch, index, keys, cfg, meta)
+            if live and path.stem in finished:
+                if args.stage == "shard" or dev.file_sha256(path) != finished[path.stem]:
+                    raise PermissionError("Sealed shard is already frozen")
+            else:
+                with _stage(args, cfg, path.stem, path):
+                    if not path.exists():
+                        items = run_shard(folder, cfg, meta, keys)
+                        dev.write_json(path, dict(index=index, batch=batch, items=items))
+                    read_shard(path, batch, index, keys, cfg, meta)
         if args.stage == "shard":
             return
     with dev.locked(folder / ".reduce.lock"):
@@ -905,16 +1008,20 @@ def main(argv=None):
         for index, path in enumerate(paths):
             items.update(read_shard(path, batch, index, work[index::args.num_shards], cfg, meta))
         hashes = {p.name: dev.file_sha256(p) for p in paths}
-        if output.exists():
-            previous = dev.read_json(output)
-            if previous["batch"] != batch or previous["shard_sha256"] != hashes:
-                raise ValueError("Incompatible summary or changed shards")
-            return
-        _begin(args, "reduce", batch)
-        with np.load(folder / f"{OPF}.npz", allow_pickle=False) as grid_bank, \
-                np.load(folder / f"{KF}.npz", allow_pickle=False) as desk_bank:
-            summary = reduce_results(cfg, meta, items, {OPF: grid_bank, KF: desk_bank})
-        dev.write_json(output, dict(summary, batch=batch, shard_sha256=hashes))
+        if live:
+            finished = _active_record(args, cfg)["finished"]
+            if any(finished.get(p.stem) != hashes[p.name] for p in paths):
+                raise ValueError("Sealed shard differs from reservation")
+        with _stage(args, cfg, "reduce", output):
+            if output.exists():
+                previous = dev.read_json(output)
+                if previous["batch"] != batch or previous["shard_sha256"] != hashes:
+                    raise ValueError("Incompatible summary or changed shards")
+                return
+            with np.load(folder / f"{OPF}.npz", allow_pickle=False) as grid_bank, \
+                    np.load(folder / f"{KF}.npz", allow_pickle=False) as desk_bank:
+                summary = reduce_results(cfg, meta, items, {OPF: grid_bank, KF: desk_bank})
+            dev.write_json(output, dict(summary, batch=batch, shard_sha256=hashes))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Custody, development physics and end-to-end checks for the two-domain protocol."""
 
+import copy
 import json
 import subprocess
 import sys
@@ -17,6 +18,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 RUNNER = PROJECT / "scripts" / "run_sealed_confirmation.py"
 CASE57 = PROJECT / "data" / "pglib_opf_case57_ieee.m"
 sys.path[:0] = [str(PROJECT / "src"), str(RUNNER.parent)]
+import run_phase2_v22_study as study
 import run_sealed_confirmation as runner
 from archive_subspace_is.benchmarks import confirmation_domains as domains
 from archive_subspace_is.benchmarks import ieee_corrective_opf as opf, kf49_nonlinear as books
@@ -27,17 +29,22 @@ from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE57_SHA256
 def unlock_files(tmp_path):
     summary = tmp_path / "v22.json"
     predictor = tmp_path / "frozen_transfer_predictor_v22.json"
-    summary.write_text(json.dumps({
-        "config": {"protocol_version": "2.2"},
-        "v2_2_promotion_scorecard": {"all_passed": True, "primary_arm": "focused_G_C_sqrt"},
-    }))
+    provenance = study.source_provenance()
     # Put features in a different order from the dev runner to test name-based lookup.
     predictor.write_text(json.dumps({
+        "source_code_sha": provenance["source_code_sha"],
         "feature_names": ["max_sign_margin", "pilot_hit_rate", "k_wishart_over_d",
                           "top_eigenvalue_gap"],
         "means": [0.3, 0.25, 0.1, 1.0], "stds": [0.2, 0.3, 0.5, 4.0],
         "coef": [-0.3, 0.4, 0.8, -0.2], "intercept": 0.15, "threshold": 0.6,
     }))
+    card = dict(all_passed=True, full_dev_design=True, primary_arm=study.PRIMARY)
+    card.update({f"G{i}": dict(passed=True) for i in range(1, 6)})
+    summary.write_text(json.dumps(dict(
+        config=dict(protocol_version="2.2", smoke=False), provenance=provenance,
+        v2_2_promotion_scorecard=card,
+        release_digests=dict(frozen_predictor_sha256=study.file_sha256(predictor)),
+    )))
     return summary, predictor
 
 
@@ -45,26 +52,46 @@ def test_unlock_requires_promotion_and_finite_predictor(unlock_files):
     summary, predictor = unlock_files
     original = json.loads(summary.read_text())
     card = original["v2_2_promotion_scorecard"]
+
+    def check():
+        return domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+
+    assert check()["verified"] is True
+    with pytest.raises(PermissionError, match="rehearsal"):
+        domains.verify_confirmation_unlock(summary, predictor)
     for bad_summary in (
-        {}, dict(original, config={"protocol_version": "2.1"}),
+        {}, dict(original, config={"protocol_version": "2.1", "smoke": False}),
+        dict(original, config={"protocol_version": "2.2", "smoke": True}),
+        dict(original, config={"protocol_version": "2.2", "smoke": False, "use_kf49_fixture": True}),
+        dict(original, config={"protocol_version": "2.2"}),
+        dict(original, release_digests={}), dict(original, provenance={}),
+        dict(original, v2_2_promotion_scorecard=dict(card, full_dev_design=False)),
+        *(dict(original, v2_2_promotion_scorecard=dict(card, **{f"G{i}": {"passed": 1}}))
+          for i in range(1, 6)),
         dict(original, v2_2_promotion_scorecard=dict(card, all_passed=1)),
         dict(original, v2_2_promotion_scorecard=dict(card, primary_arm="focused_G_C_adapt")),
     ):
         summary.write_text(json.dumps(bad_summary))
         with pytest.raises(PermissionError):
-            domains.verify_confirmation_unlock(summary, predictor)
+            check()
 
-    summary.write_text(json.dumps(dict(protocol_version="2.2", v2_2_promotion_scorecard=card)))
-    assert domains.verify_confirmation_unlock(summary, predictor)["verified"] is True
+    summary.write_text(json.dumps(original))
+    predictor.write_bytes(predictor.read_bytes() + b" ")
+    with pytest.raises(PermissionError, match="predictor"):
+        check()
     frozen = json.loads(predictor.read_text())
     for change in (
+        dict(source_code_sha="0" * 64), dict(feature_names=["x", "y", "z", "w"]),
+        dict(smoke=True), dict(primary="focused_G_C_adapt"), dict(protocol="2.1"),
         dict(feature_names=["x", "x", "z", "w"]), dict(means=[0.0] * 3),
         dict(stds=[1, 0, 1, 1]), dict(coef=[1, 2, 3, float("nan")]),
         dict(intercept=float("inf")), dict(threshold=None),
     ):
         predictor.write_text(json.dumps(dict(frozen, **change)))
+        original["release_digests"]["frozen_predictor_sha256"] = study.file_sha256(predictor)
+        summary.write_text(json.dumps(original))
         with pytest.raises(PermissionError):
-            domains.verify_confirmation_unlock(summary, predictor)
+            check()
     predictor.write_text("{")
     with pytest.raises(PermissionError):
         domains.verify_confirmation_unlock(summary, predictor)
@@ -77,13 +104,13 @@ def _forbidden_open(*args, **kwargs):
 
 
 def test_loaders_deny_access_before_open(monkeypatch, unlock_files):
-    receipt = domains.verify_confirmation_unlock(*unlock_files)
+    receipt = domains.verify_confirmation_unlock(*unlock_files, require_live_release=False)
     monkeypatch.setattr(Path, "open", _forbidden_open)
     monkeypatch.setattr("builtins.open", _forbidden_open)
     for path in (domains.CASE300_PATH, "CASE300/renamed.m"):
         with pytest.raises(PermissionError):
             domains.load_pglib_confirmation_case(path, dry_run_dev=True)
-    for fake in (None, {"verified": True}, dict(receipt)):
+    for fake in (None, {"verified": True}, dict(receipt), receipt):
         with pytest.raises(PermissionError):
             domains.load_pglib_confirmation_case(
                 domains.CASE300_PATH, dry_run_dev=False, unlock_receipt=fake
@@ -98,7 +125,7 @@ def test_loaders_deny_access_before_open(monkeypatch, unlock_files):
 
 
 def test_gap_is_unconditionally_forbidden_even_after_unlock(unlock_files):
-    assert domains.verify_confirmation_unlock(*unlock_files)["verified"] is True
+    assert domains.verify_confirmation_unlock(*unlock_files, require_live_release=False)["verified"] is True
     validate = domains._validate_confirmation_dates
     validate("1999-01-01", "20101231", True)
     validate("20180101", "2025-12-31", False)
@@ -117,10 +144,73 @@ def test_gap_is_unconditionally_forbidden_even_after_unlock(unlock_files):
 
 
 def test_dev_grid_rejects_unauthenticated_bytes_before_parsing(tmp_path):
-    case = tmp_path / "case57.m"
+    case = tmp_path / CASE57.name
     case.write_bytes(b"\xff")
     with pytest.raises(PermissionError):
         domains.load_pglib_confirmation_case(case)
+
+
+def test_matpower_active_cost_rows_and_network_schema():
+    bus = np.array([[10, 3], [20, 1]])
+    gen = np.zeros((3, 10))
+    gen[:, 7:9] = [[1, 50], [0, 60], [1, 70]]
+    branch = np.zeros((2, 11))
+    branch[0, [3, 10]] = [0.2, 1]  # An out-of-service zero reactance is ignored.
+    cost = np.array([[2, 0, 0, 2, 11, 1, 0], [2, 0, 0, 3, 1, 22, 2],
+                     [2, 0, 0, 3, 2, 33, 3]], dtype=float)
+    for rows in (cost, np.vstack((cost, np.zeros_like(cost)))):
+        active, lines, prices = domains._active_power_tables(bus, gen, branch, rows)
+        np.testing.assert_array_equal(active, gen[[0, 2]])
+        np.testing.assert_array_equal(lines, branch[:1])
+        np.testing.assert_array_equal(domains._linear_costs(prices), [11, 33])
+    with pytest.raises(ValueError, match="row"):
+        domains._active_power_tables(bus, gen, branch, cost[:2])
+    for column, value in ((0, 1), (3, 1), (3, 2.5), (3, 4), (4, np.nan)):
+        invalid = cost.copy()
+        invalid[0, column] = value
+        with pytest.raises(ValueError):
+            domains._active_power_tables(bus, gen, branch, invalid)
+    for reactance in (0, np.nan, np.inf):
+        invalid = branch.copy()
+        invalid[0, 3] = reactance
+        with pytest.raises(ValueError, match="reactance"):
+            domains._active_power_tables(bus, gen, invalid, cost)
+    for kind in (1, 3):
+        invalid = bus.copy()
+        invalid[:, 1] = kind
+        with pytest.raises(ValueError, match="reference bus"):
+            domains._active_power_tables(invalid, gen, branch, cost)
+
+
+def test_maintenance_skips_vertex_disjoint_cut_set():
+    # Two triangles connected only by the two highest-rated lines.
+    bus = np.zeros((6, 10))
+    bus[:, 0] = [10, 20, 30, 40, 50, 60]
+    bus[:, 9] = 100
+    bus[0, 1], bus[1, 2] = 3, 1
+    branch = np.zeros((8, 11))
+    branch[:, :2] = [(10, 40), (20, 50), (10, 20), (40, 50),
+                     (20, 30), (30, 10), (50, 60), (60, 40)]
+    branch[:, 3] = 0.1
+    branch[:, 5] = [100, 90, 80, 70, 10, 10, 10, 10]
+    branch[:, 10] = 1
+    grid = opf._grid(bus, np.array([[10]]), branch, np.array([[2, 0, 0, 2, 1, 0]]), "test")
+    outage = domains.topology_agnostic_maintenance(grid)
+    np.testing.assert_array_equal(outage.branch, np.delete(branch, [2, 3], axis=0))
+
+
+def test_generator_sensitivity_weights_volatility_and_breaks_ties_by_index():
+    from types import SimpleNamespace
+
+    grid = SimpleNamespace(rateA=np.array([1., 100.]), Pmin=np.zeros(3), Pmax=np.full(3, 100.))
+    task = SimpleNamespace(grid=grid, flow0=np.zeros(2), pg0=np.full(3, 50.), ramp_frac=0.2,
+                           _G=np.array([[0.9, 0., 0.], [0., 0.5, -0.5]]),
+                           flow_slope=np.array([[1., 0.], [3., 4.]]))
+    assert np.argmax(np.abs(task._G).max(axis=0)) == 0
+    policies = domains.GeneralOPFTask._reinforcements(task, near_tie=False)
+    # Weighted scores (0.9, 2.5, 2.5) promote generator 1 before generator 2.
+    np.testing.assert_allclose(policies[1].upper, [70., 71., 70.])
+    np.testing.assert_allclose(policies[3].upper, [70., 71.6, 71.6])
 
 
 def test_case57_maintenance_dispatch_and_controls():
@@ -146,7 +236,8 @@ def test_case57_maintenance_dispatch_and_controls():
         assert [np.sum(p.ratings > task.grid.rateA) for p in task.policies] == [0, 1, 1, 2, 3, 5]
 
     task = suite.target_tasks[0]
-    order = np.argsort(-abs(task._G).max(axis=0), kind="stable")
+    score = (abs(task._G) * np.linalg.norm(task.flow_slope, axis=1)[:, None]).max(axis=0)
+    order = np.argsort(-score, kind="stable")
     for policy, n_gen, extra in zip(task.policies, (0, 1, 1, 2, 3, 4),
                                     (0.0, 0.05, 0.10, 0.08, 0.10, 0.10), strict=True):
         ramp = 0.26 * grid.Pmax
@@ -221,6 +312,69 @@ def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
     assert 1 < len(attempts) <= 64
 
 
+def _synthetic_kf49(lines, start="20180101", end="20251231", *, newline=b"\n",
+                    title=b"Average Value Weighted Returns -- Daily"):
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    header = ("," + ",".join(books._INDUSTRIES)).encode("ascii")
+    data = BytesIO()
+    with ZipFile(data, "w", ZIP_DEFLATED) as zf:
+        zf.writestr("synthetic.csv", newline.join([title, header, *lines]))
+    with ZipFile(data) as zf, zf.open("synthetic.csv") as stream:
+        return domains._sealed_returns(stream, start, end)
+
+
+def _synthetic_day(day):
+    return day.strftime("%Y%m%d").encode("ascii") + b",1.25" * 49
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+@pytest.mark.parametrize("boundary", [b"", b"Average Equal Weighted Returns -- Daily",
+                                      b"20260102" + b",9.0" * 49])
+def test_sealed_returns_skip_gap_and_stop_at_first_boundary(monkeypatch, newline, boundary):
+    fromstring = np.fromstring
+    parsed = []
+
+    def record_values(values, **kwargs):
+        parsed.append(values)
+        assert values.rstrip() == b"1.25" + b",1.25" * 48
+        return fromstring(values, **kwargs)
+
+    monkeypatch.setattr(np, "fromstring", record_values)
+    start = date(2025, 9, 1)
+    lines = [b"19990104,short", b"20110103,skip without parsing", b"20171229" + b",9.0" * 49]
+    lines.extend(_synthetic_day(start + timedelta(days=i)) for i in range(55))
+    lines.extend([boundary, b"20251103" + b",9.0" * 49])
+    daily = _synthetic_kf49(lines, start=start, newline=newline)
+    assert len(parsed) == 55 and daily.shape == (55, 49)
+    np.testing.assert_allclose(daily, 0.0125)
+
+
+@pytest.mark.parametrize("offset", [53, 54])
+def test_sealed_returns_reject_out_of_order_and_duplicate_dates(offset):
+    start = date(2018, 1, 1)
+    lines = [_synthetic_day(start + timedelta(days=i)) for i in range(55)]
+    with pytest.raises(ValueError, match="strictly increasing"):
+        _synthetic_kf49([*lines, lines[offset]], end="20180401")
+
+
+def test_sealed_returns_require_value_weighted_block_and_complete_coverage():
+    start, end = date(2018, 1, 1), date(2025, 12, 31)
+    weekdays = [_synthetic_day(d) for i in range((end - start).days + 1)
+                if (d := start + timedelta(days=i)).weekday() < 5]
+    assert _synthetic_kf49(weekdays).shape == (len(weekdays), 49)
+    for partial in (weekdays[:55], weekdays[:-1], weekdays[:400] + weekdays[500:]):
+        with pytest.raises(ValueError, match="coverage"):
+            _synthetic_kf49(partial)
+    with pytest.raises(ValueError, match="Too few"):
+        _synthetic_kf49(weekdays[:49], end="20180401")
+    with pytest.raises(ValueError, match="value-weighted"):
+        _synthetic_kf49(weekdays, title=b"Average Equal Weighted Returns -- Daily")
+    with pytest.raises(PermissionError, match="always forbidden"):
+        domains._validate_confirmation_dates(b"20110103", b"20171229", False)
+
+
 def test_fixture_uses_dev_window_and_balanced_disjoint_panels(monkeypatch):
     load = books.load_kf49
 
@@ -271,6 +425,239 @@ def test_missing_rehearsal_stops_before_preparation(tmp_path, unlock_files, monk
         runner.main(["--stage", "prepare", "--execute-sealed", "--output-dir", str(folder),
                      "--v22-summary", str(summary), "--frozen-predictor", str(predictor)])
     assert not folder.exists()
+
+
+@pytest.fixture
+def rehearsal_file(tmp_path, unlock_files):
+    _, predictor = unlock_files
+    args = runner.parse_args(["--output-dir", str(tmp_path), "--dry-run-dev", "--rehearsal",
+                              "--frozen-predictor", str(predictor)])
+    cfg = runner.configuration(args, *runner._predictor(args))
+    proof = dict(
+        config=cfg, dry_run_dev_passed=True, rehearsal_eligible_for_live_unlock=True,
+        frozen_predictor_sha256=study.file_sha256(predictor),
+        confirm_manifest_sha256=study.file_sha256(runner.MANIFEST),
+        rehearsal_checks=dict(complete_panels=True, replay_bracket=True, exact_controls=True,
+                              predictor_applied=True),
+        prepared_archives={
+            runner.OPF: dict(asset_sha256=CASE57_SHA256),
+            runner.KF: dict(asset_sha256=books.KF49_SHA256, window=["1999-01-01", "2010-12-31"]),
+        },
+        endpoints={f"C{i}": {"passed": False} for i in range(1, 6)},
+    )
+    path = tmp_path / "rehearsal.json"
+    path.write_text(json.dumps(proof))
+    return path
+
+
+def test_rehearsal_requires_registered_replays_and_inputs(rehearsal_file, unlock_files):
+    proof = json.loads(rehearsal_file.read_text())
+    assert domains.rehearsal_eligible(proof)
+    for domain, plan in proof["config"]["design"].items():
+        assert (plan["dev_replays"], plan["shift_replays"], plan["null_replays"]) == (8, 16, 16)
+        for key in ("dev_replays", "shift_replays", "null_replays"):
+            changed = copy.deepcopy(proof)
+            changed["config"]["design"][domain][key] -= 1
+            assert not domains.rehearsal_eligible(changed)
+    for key in ("dry_run_dev", "rehearsal", "smoke", "use_kf49_fixture"):
+        changed = copy.deepcopy(proof)
+        changed["config"][key] = not changed["config"][key]
+        assert not domains.rehearsal_eligible(changed)
+    for domain, changes in ((runner.OPF, dict(asset_sha256=opf.CASE118_SHA256)),
+                            (runner.KF, dict(asset_sha256=None)), (runner.KF, dict(window=[]))):
+        changed = copy.deepcopy(proof)
+        changed["prepared_archives"][domain].update(changes)
+        assert not domains.rehearsal_eligible(changed)
+    for key, value in (("dry_run_dev_passed", False), ("rehearsal_eligible_for_live_unlock", 1),
+                       ("confirm_manifest_sha256", "0" * 64), ("frozen_predictor_sha256", "0" * 64)):
+        rehearsal_file.write_text(json.dumps(dict(proof, **{key: value})))
+        with pytest.raises(PermissionError, match="rehearsal"):
+            domains.verify_confirmation_unlock(*unlock_files, dry_run_summary_path=rehearsal_file)
+
+
+def _live_options(unlock_files, proof, registry, folder):
+    summary, predictor = unlock_files
+    return ["--execute-sealed", "--v22-summary", str(summary), "--frozen-predictor", str(predictor),
+            "--dry-run-summary", str(proof), "--reservation-registry", str(registry),
+            "--output-dir", str(folder)]
+
+
+def test_receipt_requires_current_reservation(tmp_path, rehearsal_file, unlock_files, monkeypatch):
+    registry = tmp_path / "registry.json"
+    options = _live_options(unlock_files, rehearsal_file, registry, tmp_path / "output")
+    args = runner.parse_args(options)
+    cfg = runner.configuration(args, *runner._predictor(args))
+
+    def verify():
+        return domains.verify_confirmation_unlock(*unlock_files, dry_run_summary_path=rehearsal_file,
+                                                   reservation_path=registry)
+
+    with pytest.raises(PermissionError, match="reservation"):
+        verify()
+    record = runner._reservation(args, cfg)
+    with pytest.raises(PermissionError, match="reservation"):
+        verify()
+    record["pending"] = ["prepare"]
+    registry.write_text(json.dumps(record))
+    receipt = verify()
+    # An alternate test registry can never authorize an actual data loader.
+    with pytest.raises(PermissionError):
+        domains._require_unlock(receipt)
+    monkeypatch.setattr(domains, "RESERVATION_REGISTRY", registry)
+    domains._require_unlock(receipt)
+    receipt["frozen_predictor"]["coef"][0] += 1
+    with pytest.raises(PermissionError):
+        domains._require_unlock(receipt)
+    receipt = verify()
+    for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
+                "confirm_manifest_sha256", "seeds", "code_sha", "execute_sealed", "output_dir"):
+        registry.write_text(json.dumps(dict(record, **{key: None})))
+        with pytest.raises(PermissionError, match="reservation"):
+            verify()
+    registry.write_text(json.dumps(dict(record, state="completed")))
+    with pytest.raises(PermissionError, match="reservation"):
+        verify()
+    with pytest.raises(PermissionError):
+        domains._require_unlock(receipt)
+
+
+def test_invalid_preparation_cannot_advance_registry(tmp_path, rehearsal_file, unlock_files, monkeypatch):
+    folder, registry = tmp_path / "output", tmp_path / "registry.json"
+    options = _live_options(unlock_files, rehearsal_file, registry, folder)
+
+    def corrupt_preparation(cfg, domain, data, path):
+        np.savez(path, synthetic=[0])
+        return dict(sha256="0" * 64)
+
+    monkeypatch.setattr(domains, "load_pglib_confirmation_case", lambda *a, **kw: object())
+    monkeypatch.setattr(domains, "load_kf49_confirmation", lambda **kw: object())
+    monkeypatch.setattr(runner, "prepare_domain", corrupt_preparation)
+    for extra in ([], ["--infrastructure-retry", "node interruption"]):
+        with pytest.raises(ValueError, match="data SHA-256 mismatch"):
+            runner.main([*options, "--stage", "prepare", *extra])
+        record = json.loads(registry.read_text())
+        assert record["state"] == "preparing" and not record["finished"]
+
+
+def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_files, monkeypatch):
+    folder, registry = tmp_path / "output", tmp_path / "registry.json"
+    options = _live_options(unlock_files, rehearsal_file, registry, folder)
+    retry = ["--infrastructure-retry", "Scheduler event 123, node unavailable"]
+
+    def record():
+        return json.loads(registry.read_text())
+
+    def load(*args, **kwargs):
+        assert kwargs["unlock_receipt"]["live"] is True
+        assert record()["state"] == "preparing"
+        if not record()["incidents"]:
+            raise OSError("node unavailable")
+        return object()
+
+    def prepare(cfg, domain, data, path):
+        np.savez(path, synthetic=[0])
+        return dict(sha256=study.file_sha256(path))
+
+    def run_shard(*args):
+        if len(record()["incidents"]) == 1:
+            raise KeyboardInterrupt  # Simulate a scheduler kill without a failure record.
+        return []
+
+    decisions = []
+
+    def reduce(*args):
+        assert record()["state"] == "reducing"
+        decisions.append(False)
+        return dict(all_passed=False)
+
+    file_sha256 = runner.dev.file_sha256
+
+    def interrupt_after_publication(path):
+        if path.name == "confirmation_summary.json" and len(record()["incidents"]) == 2:
+            raise OSError("node failure after publishing the decision")
+        return file_sha256(path)
+
+    monkeypatch.setattr(runner.dev, "file_sha256", interrupt_after_publication)
+    monkeypatch.setattr(domains, "load_pglib_confirmation_case", load)
+    monkeypatch.setattr(domains, "load_kf49_confirmation", load)
+    monkeypatch.setattr(runner, "prepare_domain", prepare)
+    monkeypatch.setattr(runner, "plan", lambda cfg: [])
+    monkeypatch.setattr(runner, "run_shard", run_shard)
+    monkeypatch.setattr(runner, "reduce_results", reduce)
+    with pytest.raises(PermissionError, match="No existing"):
+        runner.main([*options, *retry])
+    assert not registry.exists()
+    with pytest.raises(OSError, match="node unavailable"):
+        runner.main([*options, "--stage", "prepare"])
+    interrupted = record()
+    assert interrupted["state"] == "interrupted_infra"
+    with pytest.raises(PermissionError, match="infrastructure-retry"):
+        runner.main(options)
+    for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
+                "confirm_manifest_sha256", "output_dir", "seeds", "code_sha"):
+        registry.write_text(json.dumps(dict(interrupted, **{key: "different"})))
+        with pytest.raises(PermissionError, match="Incompatible"):
+            runner.main([*options, *retry])
+    registry.write_text(json.dumps(interrupted))
+    runner.main([*options, "--stage", "prepare", *retry])
+    assert record()["state"] == "sharding"
+    assert record()["incidents"] == [dict(stage="prepare", incident=retry[-1])]
+    with pytest.raises(KeyboardInterrupt):
+        runner.main([*options, "--stage", "shard"])
+    with pytest.raises(PermissionError, match="infrastructure-retry"):
+        runner.main([*options, "--stage", "shard"])
+    runner.main([*options, "--stage", "shard", *retry])
+    assert record()["state"] == "sharding"
+    with pytest.raises(PermissionError):
+        runner.main([*options, "--stage", "shard", *retry])
+    with pytest.raises(OSError, match="after publishing"):
+        runner.main([*options, "--stage", "reduce"])
+    assert record()["state"] == "interrupted_infra" and record()["resume_state"] == "reducing"
+    runner.main([*options, "--stage", "reduce", *retry])
+    assert decisions == [False]
+    assert [event["stage"] for event in record()["incidents"]] == ["prepare", "shard_0000", "reduce"]
+    assert record()["state"] == "completed"
+    assert set(record()["finished"]) == {"prepare", "shard_0000", "reduce"}
+    assert json.loads((folder / "confirmation_summary.json").read_text())["all_passed"] is False
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    copies = [relocated / f.name for f in unlock_files]
+    for src, dest in zip(unlock_files, copies, strict=True):
+        dest.write_bytes(src.read_bytes())
+    for extra in ([], retry):
+        for cli in (options, _live_options(copies, rehearsal_file, registry, relocated)):
+            with pytest.raises(PermissionError, match="completed"):
+                runner.main([*cli, *extra])
+
+
+def test_cli_registry_override_is_test_only(tmp_path, monkeypatch):
+    options = ["--output-dir", str(tmp_path)]
+    assert runner.parse_args(options).reservation_registry == (
+        PROJECT / "workflow/02_plan/.sealed_confirmation_v1_reservation.json")
+    monkeypatch.setattr(sys, "argv", [str(RUNNER), *options, "--reservation-registry", str(tmp_path / "r")])
+    with pytest.raises(PermissionError, match="unit tests"):
+        runner.parse_args()
+
+
+def test_input_path_guards_precede_authentication(tmp_path, monkeypatch):
+    directory = tmp_path / "data"
+    directory.mkdir()
+    (tmp_path / "linked").symlink_to(directory, target_is_directory=True)
+    for name in (CASE57.name, books.KF49_FILENAME):
+        (directory / name).symlink_to(tmp_path / "unused")
+    monkeypatch.setattr(Path, "open", _forbidden_open)
+    monkeypatch.setattr(domains, "_require_unlock", _forbidden_open)
+    for dry in (True, False):
+        for folder in (directory, tmp_path / "linked", tmp_path / "case300"):
+            with pytest.raises(PermissionError):
+                domains.load_kf49_confirmation(folder, dry_run_dev=dry)
+        for path in (directory / CASE57.name, tmp_path / "renamed.m", tmp_path / "linked" / CASE57.name):
+            with pytest.raises(PermissionError):
+                domains.load_pglib_confirmation_case(path, dry_run_dev=dry)
+        with monkeypatch.context() as patch:
+            patch.setattr(books, "KF49_FILENAME", "renamed.zip")
+            with pytest.raises(PermissionError):
+                domains.load_kf49_confirmation(tmp_path, dry_run_dev=dry)
 
 
 def test_reference_resampling_matches_explicit_bank_and_preserves_atoms():
@@ -351,6 +738,11 @@ def test_confirmation_smoke(tmp_path, unlock_files):
     summary = json.loads((folder / "confirmation_summary.json").read_text())
     json.dumps(summary, allow_nan=False)
     assert summary["dry_run_dev_passed"] and not summary["all_passed"]
+    assert summary["rehearsal_eligible_for_live_unlock"] is False
+    assert summary["frozen_predictor_sha256"] == study.file_sha256(predictor)
+    assert summary["confirm_manifest_sha256"] == study.file_sha256(runner.MANIFEST)
+    with pytest.raises(PermissionError, match="rehearsal"):
+        domains.verify_confirmation_unlock(*unlock_files, dry_run_summary_path=folder / "confirmation_summary.json")
     assert summary["prepared_archives"][runner.OPF]["asset_sha256"] == CASE57_SHA256
     assert summary["prepared_archives"][runner.KF]["asset_sha256"] is None
     endpoints = summary["endpoints"]

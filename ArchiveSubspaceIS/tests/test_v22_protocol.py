@@ -142,6 +142,43 @@ def full_config():
     return study.configuration(args)
 
 
+def test_pinned_design_and_complete_development_provenance(monkeypatch):
+    sources = study.source_provenance()
+    assert sources["manifest_sha256"] == study.MANIFEST_SHA256
+    assert sources["input_sha256"] == {"ieee118": study.CASE118_SHA256, "kf49": study.KF49_SHA256}
+    assert study.source_provenance(True)["input_sha256"] == {"ieee118": study.CASE118_SHA256}
+    for name in ("__init__", "ieee_corrective_opf", "kf49_nonlinear", "supply_recourse"):
+        path = f"src/archive_subspace_is/benchmarks/{name}.py"
+        assert sources["source_sha256"][path] == study.file_sha256(PROJECT / path)
+
+    manifest = study.read_json(study.MANIFEST)
+    design = manifest["prospective_v2_2_dev_design"]
+    assert design["bootstrap_percentile_convention"] == {"lower": "lower", "upper": "higher"}
+    design["bootstrap_percentile_convention"]["upper"] = "linear"
+    monkeypatch.setattr(study, "read_json", lambda path: manifest)
+    with pytest.raises(ValueError, match="manifest"):
+        full_config()
+
+
+def test_kf49_rejects_unapproved_paths_before_open(tmp_path, monkeypatch):
+    cfg = full_config()
+    linked_folder = tmp_path / "linked"
+    linked_folder.symlink_to(tmp_path, target_is_directory=True)
+    linked_file = tmp_path / "folder"
+    linked_file.mkdir()
+    (linked_file / study.kf.KF49_FILENAME).symlink_to(tmp_path / "untrusted")
+    monkeypatch.setattr(Path, "open", lambda *a, **kw: pytest.fail("unexpected file open"))
+    for folder in (linked_folder, linked_file, tmp_path / "CASE300" / "other"):
+        with pytest.raises(PermissionError):
+            study.make_suite(SimpleNamespace(kf49_data_dir=folder), cfg, "kf49")
+    monkeypatch.setenv("KF49_DATA_DIR", str(linked_folder))
+    with pytest.raises(PermissionError):
+        study.make_suite(SimpleNamespace(kf49_data_dir=None), cfg, "kf49")
+    monkeypatch.setattr(study.kf, "KF49_FILENAME", "renamed.zip")
+    with pytest.raises(PermissionError):
+        study.make_suite(SimpleNamespace(kf49_data_dir=tmp_path), cfg, "kf49")
+
+
 @pytest.mark.parametrize("budget,n0,h", [(128, 16, 3), (256, 24, 4), (512, 24, 4)])
 def test_frozen_arm_matrix_matches_axis_and_separates_ce_radii(budget, n0, h):
     model = {"tail_m1": np.ones((4, 4)), "q75_m1": np.array([3.7])}
@@ -290,7 +327,8 @@ def passing_evidence():
                    exact_null_certificate=core.certify_all_27_exact_nulls(study.H_SCHEDULE))
     scalar = dict(n_tasks=12, replays_per_task=80)
     for metric in study.METRICS:
-        scalar[metric] = dict(bias_zscore=0., **{"equal_task_harmonic_vrf_vs_" + a: 2.
+        scalar[metric] = dict(bias_zscore=0., **{"equal_task_harmonic_vrf_vs_" + a:
+                              (2.01 if a == study.OMC else 2.)
                               for a in (study.AXIS, study.OMC, study.PAIR_OMC)})
     scalar["cvar_99"].update(
         harmonic_vrf_lcl95={a: 1.01 for a in study.BOOTSTRAP_REFS},
@@ -339,6 +377,18 @@ def passing_evidence():
     return summary
 
 
+@pytest.mark.parametrize("metric", ["p_cv", "cvar_99"])
+def test_ieee118_omc_g2_is_strict_but_g3_includes_equality(metric):
+    evidence = passing_evidence()
+    cell = evidence["aligned_results"]["ieee118"]["256"][study.PRIMARY][metric]
+    key = "equal_task_harmonic_vrf_vs_" + study.OMC
+    cell[key] = 2.0
+    score = study.v2_2_promotion_scorecard(evidence)
+    assert score["G3"]["passed"] and not score["G2"]["passed"] and not score["all_passed"]
+    cell[key] = np.nextafter(2., np.inf)
+    assert study.v2_2_promotion_scorecard(evidence)["all_passed"]
+
+
 def test_no_promotion_when_only_the_ablation_passes():
     evidence = passing_evidence()
     score = study.v2_2_promotion_scorecard
@@ -358,16 +408,42 @@ def test_no_promotion_when_only_the_ablation_passes():
     assert score(evidence)["all_passed"] is False
 
 
-def test_staged_smoke(tmp_path):
+def test_staged_smoke(tmp_path, monkeypatch):
     # Exercise both analytical and resampled shift banks, disjoint R&S tasks,
     # replay chunk merging and explicit reduction without real KF data.
-    cli = [sys.executable, str(PROJECT / "scripts/run_phase2_v22_study.py"),
-           "--smoke", "--domains", "kf49,supply80", "--use-kf49-fixture",
-           "--num-shards", "2", "--ieee-replay-block-size", "3", "--output-dir", str(tmp_path)]
-    for stage, index in [("prepare", 0), ("shard", 1), ("shard", 0), ("reduce", 0)]:
+    common = [sys.executable, str(PROJECT / "scripts/run_phase2_v22_study.py"),
+              "--smoke", "--domains", "kf49,supply80", "--use-kf49-fixture",
+              "--ieee-replay-block-size", "3"]
+    single = tmp_path / "single"
+    subprocess.run([*common, "--output-dir", str(single), "--num-shards", "1"], check=True)
+    cli = [*common, "--num-shards", "4", "--output-dir", str(tmp_path)]
+    for stage, index in [("prepare", 0), *(("shard", i) for i in (3, 1, 2, 0)), ("reduce", 0)]:
         subprocess.run([*cli, "--stage", stage, "--shard-index", str(index)], check=True)
-    summary = json.loads((tmp_path / "phase2_v22_summary.json").read_text())
-    frozen = json.loads((tmp_path / "frozen_transfer_predictor_v22.json").read_text())
+    output = tmp_path / "phase2_v22_summary.json"
+    frozen_path = tmp_path / "frozen_transfer_predictor_v22.json"
+    assert frozen_path.read_bytes() == (single / frozen_path.name).read_bytes()
+
+    def scientific_bytes(path):
+        # Only timings, partition metadata and the dependent digests may differ.
+        skip = {"archive_wall_sec", "wall_sec_total", "rs_wall_sec",
+                "batch", "num_shards", "release_digests"}
+        def strip(record):
+            return {key: value for key, value in record.items() if key not in skip}
+        return json.dumps(json.loads(path.read_bytes(), object_hook=strip), sort_keys=True).encode()
+
+    assert scientific_bytes(output) == scientific_bytes(single / output.name)
+    summary = study.read_json(output)
+    frozen = study.read_json(frozen_path)
+    shards = sorted((tmp_path / "shards").glob("shard_*.json"))
+    assert len(shards) == 4
+    assert summary["release_digests"] == dict(
+        shard_sha256={p.name: study.file_sha256(p) for p in shards},
+        frozen_predictor_sha256=study.file_sha256(frozen_path))
+    for path in (tmp_path / "prepared").glob("*.npz"):
+        with np.load(path, allow_pickle=False) as bank:
+            assert {"tail_m1", "q75_m1", "aligned_0_bootstrap"} <= set(bank.files)
+            assert all(key in ("tail_m1", "q75_m1") or key.startswith(("U_", "modes_", "weights_"))
+                       or key.endswith("_bootstrap") for key in bank.files)
     score = summary["v2_2_promotion_scorecard"]
     assert not score["all_passed"] and not score["full_dev_design"]
     assert score["G5"]["checks"]["all_27_certificates"]
@@ -396,3 +472,22 @@ def test_staged_smoke(tmp_path):
     for group in ("all_tasks", "excluding_exact_null"):
         for model in ("ridge", "hit_threshold"):
             assert set(predictor[group][model]) >= {"auc", "accuracy", "positive_vrf_precision"}
+
+    # A queued worker may verify the frozen output, but cannot recompute or replace it.
+    monkeypatch.setattr(study, "reduce_results", lambda *args: pytest.fail("repeated reduction"))
+    monkeypatch.setattr(study, "write_json", lambda *args: pytest.fail("overwritten release"))
+    monkeypatch.setattr(sys, "argv", [*cli[1:], "--stage", "reduce"])
+    study.main()
+    for path in (*shards, frozen_path):
+        original = path.read_bytes()
+        path.write_bytes(original + b"\n")  # valid JSON and identical dimensions
+        with pytest.raises(ValueError, match="SHA-256"):
+            study.main()
+        path.write_bytes(original)
+    original_hash = study.file_sha256
+    monkeypatch.setattr(study, "file_sha256", lambda p: "0" * 64 if p.name == "supply_recourse.py"
+                        else original_hash(p))
+    for stage in ("shard", "reduce"):
+        monkeypatch.setattr(sys, "argv", [*cli[1:], "--stage", stage])
+        with pytest.raises(ValueError, match="Incompatible"):
+            study.main()
