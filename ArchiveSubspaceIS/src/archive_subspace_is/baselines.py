@@ -9,7 +9,7 @@ from functools import lru_cache
 from itertools import combinations
 
 import numpy as np
-from scipy.special import gamma, ndtr, ndtri, roots_legendre
+from scipy.special import ndtr, ndtri, roots_legendre
 
 from .gates_and_estimators import (
     EstimatorOutput,
@@ -281,77 +281,101 @@ def quadratic_ssis_variant(task, B, rng, *, alpha=0.10) -> EstimatorOutput:
 deo_murthy_ssis = quadratic_ssis_variant
 
 
-def _ssis_power_transform(X, coeff, eta=0.5):
-    """Sign-preserving componentwise expansion with nonnegative coefficients."""
-    return X * (1 + coeff * np.abs(X)**eta)
+def _ssis_kappa(X):
+    """Logarithmic exponents for rho = 1, with zero stretch at the origin."""
+    logged = np.log1p(np.abs(X))
+    M = logged.max(axis=-1, keepdims=True)
+    M = np.where(M > 0, M, 1.0)
+    return logged / M, M
 
 
-def _ssis_power_inverse(Z, coeff, eta=0.5):
-    """Return the preimage and log absolute determinant of the inverse map."""
+def _ssis_transform(X, r_beta):
+    """Deo and Murthy, arXiv:2106.10236, Algorithm 1 and equation (4)."""
+    kappa, _ = _ssis_kappa(X)
+    return X * r_beta**kappa
+
+
+def _ssis_log_jacobian(X, r_beta):
+    """Log of the forward determinant in equation (8), summed by row."""
+    kappa, M = _ssis_kappa(X)
+    log_r = np.log(r_beta)
+    u = np.abs(X)
+    log_j = np.log1p(log_r * (u / (1 + u) / M))
+    return (log_j + log_r * kappa).sum(axis=-1) - log_j.max(axis=-1)
+
+
+def _ssis_inverse(Z, r_beta):
+    """Invert the multiplicative map on every row by safeguarded Newton steps."""
+    if r_beta == 1:
+        return Z.copy()
     target = np.abs(Z)
-    x = target.copy()
-    # On the positive half-line T is convex and T' >= 1. Starting at |z|
-    # gives a monotone Newton iteration from above, including for c_j = 0.
-    for _ in range(50):
-        power = coeff * x**eta
-        delta = (x * (1 + power) - target) / (1 + (1 + eta) * power)
-        x -= delta
-        if np.all(np.abs(delta) <= 4 * np.finfo(float).eps * (1 + x)):
-            break
-    else:
-        raise ArithmeticError("SSIS power inverse did not converge")
-    log_det = -np.log1p((1 + eta) * coeff * x**eta).sum(axis=-1)
-    return np.copysign(x, Z), log_det
+    # The largest magnitude is stretched by exactly r_beta. This fixes M
+    # and collapses the bracket for every maximizing coordinate, even ties.
+    lo = target / r_beta
+    xmax = lo.max(axis=-1, keepdims=True)
+    hi = np.minimum(target, xmax)
+    M = np.where(xmax > 0, np.log1p(xmax), 1.0)
+    log_r = np.log(r_beta)
+    u = hi
+    # u (1+u)^(log_r/M) is increasing and convex on the bracket.
+    for _ in range(16):
+        scale = np.exp(log_r * (np.log1p(u) / M))
+        residual = u * scale - target
+        if np.all(np.abs(residual) <= 4 * np.finfo(float).eps * target):
+            return np.copysign(u, Z)
+        lo = np.where(residual < 0, u, lo)
+        hi = np.where(residual > 0, u, hi)
+        slope = scale * (1 + log_r * (u / (1 + u) / M))
+        trial = u - residual / slope
+        u = np.where((lo <= trial) & (trial <= hi), trial, (lo + hi) / 2)
+    raise ArithmeticError("SSIS inverse did not converge")
 
 
-def _fit_ssis_power(Z0, L0, eta):
-    """Match marginal second moments to the pilot's loss-weighted upper decile."""
-    if len(L0) == 0 or np.ptp(L0) == 0:
-        return None
-    tail = (L0 > 0) & (L0 >= np.quantile(L0, 0.90))
-    if not tail.any():
-        return None
-    rms = np.sqrt(np.average(Z0[tail]**2, weights=L0[tail], axis=0))
-    stretch = np.maximum(rms - 1, 0)
-    if not stretch.any():
-        return None
-    # Limit total RMS expansion to one nominal standard deviation so a
-    # single pilot extreme cannot stretch every coordinate independently.
-    stretch /= max(1.0, np.linalg.norm(stretch))
-    excess = stretch * (2 + stretch)
-    # E[T_j(X)^2] = 1 + 2 c_j E|X|^(2+eta) + c_j^2 E|X|^(2+2 eta).
-    powers = np.array([2 + eta, 2 + 2 * eta])
-    a, b = 2**(powers / 2) * gamma((1 + powers) / 2) / np.sqrt(np.pi)
-    return excess / (a + np.sqrt(a * a + b * excess))
+def _calibrate_ssis(task, n0, rng):
+    """Minimize the pilot second moment of weighted loss over four disjoint groups."""
+    if not n0:
+        return 1.0
+    grid = (1.10, 1.25, 1.45, 1.75)
+    groups = np.array_split(np.arange(n0), len(grid))
+    levels = np.repeat(grid, [len(rows) for rows in groups])[:, None]
+    X = rng.standard_normal((n0, task.d))
+    Z = _ssis_transform(X, levels)
+    losses = np.asarray(task.evaluate(Z), dtype=float)
+    log_w = _ssis_log_jacobian(X, levels) - 0.5 * ((Z - X) * (Z + X)).sum(axis=1)
+    best_r, best_score = 1.0, np.inf
+    for r, rows in zip(grid, groups):
+        hits = rows[losses[rows] > 0]
+        if len(hits):
+            # Keep the full group denominator, including all zero losses.
+            terms = 2 * (log_w[hits] + np.log(losses[hits]))
+            score = np.logaddexp.reduce(terms) - np.log(len(rows))
+            if score < best_score:
+                best_r, best_score = r, score
+    return best_r
 
 
 def deo_murthy_ssis_published(task, B, rng, *, n0=None, alpha=0.10, clip_cv=True) -> EstimatorOutput:
-    """Pilot-calibrated power-map variant of Deo and Murthy's self-structuring IS.
+    """Deo and Murthy's Algorithm 1 map with a charged pilot and nominal defense.
 
-    The protocol uses x_j (1 + c_j |x_j|^eta) with fitted coefficients in
-    place of the common extrapolation parameter of Algorithm 1 in
-    arXiv:2102.07060 and arXiv:2106.10236. A disjoint nominal pilot fixes
-    the map before any integration row is drawn.
+    At a 1% tail probability the pilot selects h via r_beta = h log log(100).
+    A pilot without positive losses leaves the integration law nominal.
     """
     n0 = pilot_size(B, n0)
     if not 0 <= alpha <= 1:
         raise ValueError("alpha must be in [0, 1]")
-    eta = 0.5
-    Z0 = rng.standard_normal((n0, task.d))
-    L0 = np.asarray(task.evaluate(Z0), dtype=float) if n0 else np.empty(0)
-    coeff = _fit_ssis_power(Z0, L0, eta)
-    if coeff is None:
-        return _fallback(task, B, rng, n0, clip_cv=clip_cv)
+    r_beta = _calibrate_ssis(task, n0, rng)
+    extra = dict(r_beta=r_beta, h=r_beta / np.log(np.log(100.0)), beta_tail=0.01, alpha=alpha)
+    if r_beta == 1:
+        return _fallback(task, B, rng, n0, clip_cv=clip_cv, **extra)
 
     Z = rng.standard_normal((B - n0, task.d))
     tilted = rng.random(len(Z)) >= alpha
-    Z[tilted] = _ssis_power_transform(Z[tilted], coeff, eta)
-    # Every row, including a nominal one, has the same marginal density
-    # alpha phi(z) + (1-alpha) phi(T^{-1}z) |det D T^{-1}(z)|.
-    X, log_det = _ssis_power_inverse(Z, coeff, eta)
-    log_ratio = 0.5 * ((Z - X) * (Z + X)).sum(axis=1) + log_det
+    Z[tilted] = _ssis_transform(Z[tilted], r_beta)
+    # Log of phi(T^{-1}z) / (J(T^{-1}z) phi(z)), including nominal rows.
+    X = _ssis_inverse(Z, r_beta)
+    log_ratio = 0.5 * ((Z - X) * (Z + X)).sum(axis=1) - _ssis_log_jacobian(X, r_beta)
     W = _defensive_weights(log_ratio, alpha)
-    return _finish(task, B, Z, W, clip_cv=clip_cv, coeff=coeff, eta=eta, alpha=alpha)
+    return _finish(task, B, Z, W, clip_cv=clip_cv, **extra)
 
 
 def _gated_gaussian(

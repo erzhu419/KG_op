@@ -16,6 +16,7 @@ from scipy.special import ndtr
 # The benchmark worktree can be tested before the package is installed.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from archive_subspace_is.baselines import omc_structural_trigger_is
 from archive_subspace_is.benchmarks import (
     TaskSpec,
     make_ieee118_suite,
@@ -198,7 +199,7 @@ def test_ieee_dispatch_and_n_minus_two(ieee):
         assert not np.allclose(shifted.pg0, base.pg0)
 
 
-def _full_corrective_lp(task, demand, policy):
+def _full_peak_overload(task, demand, policy):
     """Independent reference using every signed thermal constraint."""
     g = task.grid
     G = g.PTDF @ g.Cg
@@ -217,7 +218,20 @@ def _full_corrective_lp(task, demand, policy):
         options={"threads": 1},
     )
     assert result.success
-    return 0.0 if result.fun <= 0.05 else 100.0 + 1000.0 * result.fun
+    return result.fun
+
+
+def _full_corrective_lp(task, demand, policy):
+    t = _full_peak_overload(task, demand, policy)
+    return 0.0 if t <= 0.05 else 100.0 + 1000.0 * t
+
+
+def _assert_severe_blackout_coverage(task, costs, triggered):
+    assert task.omc_trigger_covers_severe_blackouts
+    assert len(task.policies) == costs.shape[1] == 6
+    severe = costs > np.array([p.cost for p in task.policies])
+    assert severe.any(axis=0).all()
+    assert not severe[~triggered].any()
 
 
 def test_ieee_agc_trigger_and_corrective_dispatch(ieee):
@@ -237,7 +251,7 @@ def test_ieee_agc_trigger_and_corrective_dispatch(ieee):
     assert 0.60 < called.mean() < 0.80
     costs = task.evaluate_policies(Z)
     loss = costs[:, 0]
-    assert np.all((Z[loss > 0] @ U.T > b).any(axis=1))
+    _assert_severe_blackout_coverage(task, costs, (Z @ U.T > b).any(axis=1))
     assert 0.004 <= (loss > 0).mean() <= 0.015
     assert np.all(loss[loss > 0] > 100.0)
 
@@ -262,7 +276,7 @@ def test_ieee_agc_trigger_and_corrective_dispatch(ieee):
     assert _relative_gap(close.evaluate_policies(Z)) < 0.05 < _relative_gap(costs)
 
 
-def test_ieee_off_trigger_infeasible_balance_and_thermal_cover():
+def test_ieee_off_agc_infeasible_balance_and_severe_thermal_cover():
     task = make_ieee118_suite(seed=2027, n_archive=0, n_targets=1).target_tasks[0]
     policies = task.policies
     # Keep AGC inside 99% of every rating while crossing each aggregate
@@ -293,6 +307,7 @@ def test_ieee_off_trigger_infeasible_balance_and_thermal_cover():
     assert_array_equal(triggered[:, -2:], [[0, 1], [1, 0], [0, 0], [1, 0]])
     assert triggered[2, 372:-2].any()
     costs = task.evaluate_policies(Z)
+    _assert_severe_blackout_coverage(task, costs, triggered.any(axis=1))
     assert_allclose(task.evaluate(Z), costs[:, 0])
     demands = np.tile(task.Pd, (len(Z), 1))
     demands[:, task.grid.active] += Z @ task._shock.T
@@ -302,6 +317,59 @@ def test_ieee_off_trigger_infeasible_balance_and_thermal_cover():
             loss = 100 + 20 * shed if shed else _full_corrective_lp(task, demands[i], policy)
             assert loss > 0
             assert costs[i, j] == pytest.approx(policy.cost + loss, abs=1e-6)
+
+
+def test_ieee_mild_overload_outside_omc_union_pays_only_premiums():
+    task = make_ieee118_suite(seed=2027, n_archive=0, n_targets=1).target_tasks[0]
+    assert task.sev_thresh == 0.05
+    assert not task.omc_trigger_covers_all_thermal_infeasibilities
+    U, b = task.omc_halfspaces()
+    # Stress the first 77-80 circuit in reverse near the lower ramp limit.
+    # Stay strictly outside the trigger union with positive demand at each load.
+    line = np.flatnonzero((task.grid.branch[:, :2] == [77, 80]).all(axis=1))[0]
+    change = 0.999 * (task.policies[0].lower.sum() - task.Pd.sum())
+    probe = linprog(
+        task.flow_slope[line],
+        np.vstack((U, -task._shock)), np.r_[b - 1e-4, task.Pd[task.grid.active] - 0.5],
+        task._shock.sum(axis=0, keepdims=True), [change],
+        bounds=(None, None), method="highs", options={"threads": 1},
+    )
+    assert probe.success and (U @ probe.x < b).all()
+    demand = task.Pd.copy()
+    demand[task.grid.active] += task._shock @ probe.x
+    assert (demand[task.grid.active] > 0).all()
+    for policy in task.policies:
+        assert 0 < _full_peak_overload(task, demand, policy) <= task.sev_thresh
+    assert_array_equal(task.evaluate_policies(probe.x[None])[0], [p.cost for p in task.policies])
+
+
+def test_ieee_thermal_severity_threshold_is_strict(ieee, monkeypatch):
+    task = ieee.target_tasks[0]
+    above = np.nextafter(0.05, np.inf)
+    monkeypatch.setattr(grid_model, "_peak_overloads", lambda *args: np.array([0.05, above]))
+    assert_array_equal(task.evaluate(np.zeros((2, task.d))), [0.0, 100.0 + 1000.0 * above])
+
+
+def test_ieee_defensive_omc_has_full_support(ieee, monkeypatch):
+    task = ieee.target_tasks[0]
+    U, b = task.omc_halfspaces()
+    evaluate = task.evaluate
+    draws = []
+
+    def record(Z):
+        draws.append(Z)
+        return evaluate(Z)
+
+    monkeypatch.setattr(task, "evaluate", record)
+    alpha = task.omc_defensive_alpha
+    assert alpha == 0.10
+    result = omc_structural_trigger_is(task, 512, np.random.default_rng(44), defensive_alpha=alpha)
+    counts = (draws[0] @ U.T > b).sum(axis=1)
+    assert counts.min() == 0 < counts.max()
+    # q/phi is bounded below by alpha, with equality everywhere outside the union.
+    weights = 1 / (alpha + (1 - alpha) * counts / ndtr(-b).sum())
+    assert result.extra["mean_weight"] == pytest.approx(weights.mean())
+    assert result.extra["max_weight"] == pytest.approx(1 / alpha)
 
 
 def test_ieee_off_trigger_balanced_witness_needs_no_lp(ieee, monkeypatch):

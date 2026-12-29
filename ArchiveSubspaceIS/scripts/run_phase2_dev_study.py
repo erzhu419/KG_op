@@ -36,6 +36,7 @@ sys.path.insert(0, str(PROJECT / "src"))
 import archive_subspace_is as core
 from archive_subspace_is import baselines, gates_and_estimators
 from archive_subspace_is.benchmarks import make_ieee118_suite, make_kf49_suite, make_supply80_suite
+from archive_subspace_is.benchmarks.ieee_corrective_opf import IEEE118Task
 
 
 DOMAINS = ("ieee118", "kf49", "supply80")
@@ -136,7 +137,7 @@ def configuration(args):
     return dict(
         protocol="2.1", seed=SEED, suite_seed=SUITE_SEED, smoke=smoke,
         h_schedule=h, n0_schedule=n0, k_values=list(K_VALUES),
-        # The requested runner override is explicit in every batch identity.
+        # Keep the full-design count explicit even in reduced smoke runs.
         manifest_stratified_replays_per_k=design["null_stratified_replays_per_stratum"],
         stratified_replays_per_k=20 if smoke else design["null_stratified_replays_per_stratum"],
         ieee_replay_block_size=args.ieee_replay_block_size,
@@ -333,7 +334,11 @@ def oracle(task, Z, model, group, near, save):
             raise ValueError("IEEE structural trigger lacks aggregate ramp coverage")
         lines = 2 * len(task.grid.rateA)
         truth.update(omc_S_ptdf=masses[:lines].sum(), omc_S_aggregate=masses[-2:].sum(),
-                     omc_S_thermal_cover=masses[lines:-2].sum())
+                     omc_S_thermal_cover=masses[lines:-2].sum(),
+                     thermal_severity_threshold=task.sev_thresh,
+                     omc_trigger_covers_severe_blackouts=task.omc_trigger_covers_severe_blackouts,
+                     omc_trigger_covers_all_thermal_infeasibilities=task.omc_trigger_covers_all_thermal_infeasibilities,
+                     omc_full_support_arm=DEFENSIVE_OMC, omc_defensive_alpha=task.omc_defensive_alpha)
     if task.is_exact_null:
         truth.update(p_true=task.p_null, p_se=0.0, frac_zero_bank=truth["frac_zero"],
                      frac_zero=1.0 - task.p_null, archive_overlap=np.linalg.norm(overlap),
@@ -478,7 +483,8 @@ def arm_matrix(domain, model, B):
         **{name: gated(name) for name in RULES},
     }
     if domain == "ieee118":
-        arms[DEFENSIVE_OMC] = (baselines.omc_structural_trigger_is, (), dict(defensive_alpha=0.10))
+        arms[DEFENSIVE_OMC] = (baselines.omc_structural_trigger_is, (),
+                               dict(defensive_alpha=IEEE118Task.omc_defensive_alpha))
     if domain == "kf49":
         arms[PAIR_OMC] = (baselines.omc_kf49_pair_intersection, (), defensive)
     return arms
@@ -968,12 +974,14 @@ def held_out_scores(X, y, clusters):
 
 
 def transfer_predictor(prepared, items, budget, candidate):
-    """Extract one pre-integration feature vector per task. Outcomes only supply labels.
+    """Reserve replay zero for features and use later paired replays for labels.
 
-    Replay zero's pilot is available before the first target integration draw.
+    With common random numbers, the focused pilot can share outcomes with MC
+    on exact nulls. Drop the entire feature replay from both arms' label MSEs.
     Keep matched operating days and their empirical shifts in the same fold.
     """
     observations = []
+    label_ranges = {}
     for domain, meta in prepared.items():
         spectrum = meta["operators"]["m1"]["eigenvalues"]
         for group in ("aligned", "shift", "exact_null"):
@@ -987,23 +995,35 @@ def transfer_predictor(prepared, items, budget, candidate):
                 cluster = group
                 if group == "shift" and domain in ("ieee118", "supply80"):
                     cluster = "aligned"
-                # The held-out label uses the same per-task VRF as the scorecard.
-                def mse(name):
-                    return np.mean((np.asarray(arms[name]["cvar_99"]) - truth["cvar_99_true"]) ** 2)
+                nr = len(pilot["cvar_99"])
+                label_ranges[group] = [1, nr]
 
-                vrf = ratio(mse(MC), mse(candidate))
+                def label_vrf(metric, target):
+                    if nr < 2:
+                        return None
+                    mc_error = np.asarray(arms[MC][metric][1:]) - target
+                    candidate_error = np.asarray(pilot[metric][1:]) - target
+                    return ratio(np.mean(mc_error**2), np.mean(candidate_error**2))
+
+                vrf = label_vrf("cvar_99", truth["cvar_99_true"])
                 observations.append(dict(task_id=truth["task_id"], group=group, domain=domain,
                                          fold=f"{domain}/{cluster}/{index}", features=features,
-                                         vrf_cvar=vrf, score=None))
+                                         feature_replay_index=0, label_replay_range=label_ranges[group],
+                                         vrf_cvar=vrf, beats_mc_cvar=None if vrf is None else vrf > 1.0,
+                                         vrf_p_cv=label_vrf("p_cv", truth["p_true"]), score=None))
 
     valid = [row for row in observations if row["vrf_cvar"] is not None]
+    # Ranges are half-open. Exact nulls have more replays than aligned tasks.
     result = dict(method="Leave one task cluster out, ridge logistic regression",
-                  pilot_replay=0, n_tasks=len(observations), n_undefined=len(observations) - len(valid),
+                  pilot_replay=0, feature_replay_index=0,
+                  label_replay_range=label_ranges.get("aligned", next(iter(label_ranges.values()), None)),
+                  label_replay_range_by_group=label_ranges,
+                  n_tasks=len(observations), n_undefined=len(observations) - len(valid),
                   auc=None, accuracy=None, positive_vrf_precision=None, predictions=observations)
     if not valid:
         return result
     X = np.array([list(row["features"].values()) for row in valid], dtype=float)
-    y = np.array([row["vrf_cvar"] > 1.0 for row in valid], dtype=int)
+    y = np.array([row["beats_mc_cvar"] for row in valid], dtype=int)
     scores = held_out_scores(X, y, np.array([row["fold"] for row in valid]))
     for row, score in zip(valid, scores, strict=True):
         row["score"] = score
@@ -1084,25 +1104,36 @@ def estimation_gates(summary, arm):
 
 
 def decision_gate(summary, arm):
-    checks = {}
+    """Gate on 12 aligned tasks per domain and report two-task near ties separately."""
+    aligned, near_tie, diagnostics = {}, {}, {}
     for domain in DOMAINS:
-        for regime in ("aligned", "near_tie"):
+        for regime, expected, checks in (("aligned", 12, aligned), ("near_tie", 2, near_tie)):
             key = f"{domain}/{regime}"
             rows = summary["rs_results"].get(domain, {}).get(regime, {})
             checks[key + "/complete_matrix"] = set(rows) == set(rs_arms(domain))
             if arm not in rows:
                 continue
             row = rows[arm]
+            checks[key + "/task_count"] = row["n_tasks"] == expected
             checks[key + "/tie_metrics"] = (0 <= row["pcs_exact"] <= row["pcs_tol"] <= 1
                                             and 0 <= row["mean_tie_aware_regret"] <= row["mean_cvar_regret"])
             comparisons = row["paired_vs_baselines"]
+            if regime == "near_tie":
+                diagnostics[domain] = dict(
+                    n_tasks=row["n_tasks"], df=row["n_tasks"] - 1,
+                    mean_cvar_regret=row["mean_cvar_regret"],
+                    mean_tie_aware_regret=row["mean_tie_aware_regret"],
+                    pcs_exact=row["pcs_exact"], pcs_tol=row["pcs_tol"],
+                    paired_vs_baselines={ref: comparisons[ref] for ref in (MC, OMC)},
+                )
             if domain == "kf49":
                 checks[key + "/tost_vs_omc"] = comparisons[OMC]["tost"]["equivalent"]
             else:
                 for ref in (MC, OMC):
                     ci = comparisons[ref]["regret_diff_ci95"]
                     checks[key + "/regret_vs_" + ref] = ci is not None and ci[1] < 0.0
-    return gate_result(checks)
+    return dict(gate_result(aligned),
+                near_tie_diagnostic=dict(gate_result(near_tie), by_domain=diagnostics))
 
 
 def exact_null_certificate():
@@ -1204,7 +1235,8 @@ def promotion_scorecard(summary):
     cfg = summary["config"]
     full = (not cfg["smoke"] and tuple(cfg["domains"]) == DOMAINS
             and cfg["budgets"] == list(H_SCHEDULE) and cfg["dev_replays"] == 80
-            and cfg["null_replays"] == 200 and cfg["stratified_replays_per_k"] == 200)
+            and cfg["null_replays"] == 200
+            and cfg["stratified_replays_per_k"] == cfg["manifest_stratified_replays_per_k"])
 
     def score(name):
         return summary["all_domains"]["256"][name]["cvar_99"]["harmonic_vrf_lcl95"][MC]
@@ -1223,13 +1255,14 @@ def promotion_scorecard(summary):
     winner = max(eligible, key=score, default=None)
     return dict(
         candidates=candidates, full_dev_design=full, smoke_only=cfg["smoke"],
-        selected_rule=winner, passed=winner is not None, sealed_confirmation_locked=True,
+        selected_rule=winner, passed=winner is not None, promotion=winner is not None,
+        sealed_confirmation_locked=True,
         selection_rule="Highest global CVaR harmonic VRF lower bound vs MC among passing rules. "
                        "Break ties in manifest order.",
         bootstrap="1000 paired draws of tasks within domains and replays within tasks. "
                   "Undefined ratios invalidate the lower bound.",
         zero_mass_test="Full-support weighted zero mass, absolute z at most 2.58.",
-        decision_regimes=["aligned", "near_tie"],
+        decision_regimes=["aligned"], diagnostic_regimes=["near_tie"],
         empirical_shift_test="Harmonic VRF above one vs both ungated proposals for each "
                              "domain, budget and metric.",
         stratified_test="Require active strata, ratios within the analytical bounds "

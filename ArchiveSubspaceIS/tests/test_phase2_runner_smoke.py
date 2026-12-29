@@ -125,6 +125,28 @@ def test_full_replay_work_plan(monkeypatch, tmp_path):
     assert plan == expected
 
 
+def test_manifest_replay_counts_allow_one_global_winner(monkeypatch, tmp_path):
+    cfg = _config(monkeypatch, tmp_path)
+    assert (cfg["dev_replays"], cfg["null_replays"], cfg["stratified_replays_per_k"]) == (80, 200, 250)
+    monkeypatch.setattr(runner, "estimation_gates", lambda summary, arm: {
+        gate: {"passed": True} for gate in ("G1", "G2", "G3")
+    })
+    for gate in ("decision_gate", "safety_gate"):
+        monkeypatch.setattr(runner, gate, lambda summary, arm: {"passed": True})
+    scores = {arm: {"cvar_99": {"harmonic_vrf_lcl95": {
+        runner.MC: 2.0 if arm == runner.ADAPT_ALPHA else 1.5
+    }}} for arm in CANDIDATES}
+    summary = dict(config=cfg, all_domains={"256": scores})
+    card = runner.promotion_scorecard(summary)
+    assert card["full_dev_design"] is True
+    assert card["promotion"] is card["passed"] is True
+    assert card["selected_rule"] == runner.ADAPT_ALPHA
+    cfg["stratified_replays_per_k"] = 200
+    stale = runner.promotion_scorecard(summary)
+    assert not stale["full_dev_design"] and not stale["promotion"]
+    assert stale["selected_rule"] is None
+
+
 def test_gate_options_are_shared_across_domains(monkeypatch):
     monkeypatch.setattr(runner, "gates_and_estimators",
                         SimpleNamespace(default_h_min=lambda b: 3 if b <= 128 else 4))
@@ -170,6 +192,46 @@ def test_tost_requires_both_one_sided_tests():
     assert not runner.paired_tost([0.0, 0.0], 0.0)["equivalent"]
 
 
+def test_near_tie_ci_is_diagnostic_even_when_it_crosses_zero():
+    def rows(domain, regret):
+        ledger = dict(n_calls_used=256, n0=0, n2=256)
+        arms = {}
+        for name in runner.rs_arms(domain):
+            value = regret if name == runner.PRIMARY else 1.0
+            arms[name] = dict(ledger, **runner.policy_ledger(ledger), rs_wall_sec=0,
+                              regret=[value], tie_aware_regret=[max(value - 0.1, 0)],
+                              pcs_exact=[value == 0], pcs_tol=[value <= 0.1])
+        return arms
+
+    results = {}
+    for domain in DOMAINS:
+        items = []
+        for i in range(12):
+            rs = {"aligned": rows(domain, 1.0 if domain == "kf49" else 0.5)}
+            if i < 2:
+                # Same mean improvement, but the two-task interval has df=1.
+                rs["near_tie"] = rows(domain, 1.0 if domain == "kf49" else (0.1, 0.9)[i])
+            items.append(dict(domain=domain, rs=rs))
+        results[domain] = {regime: runner.summarize_rs(items, regime)
+                           for regime in ("aligned", "near_tie")}
+
+    gate = runner.decision_gate({"rs_results": results}, runner.PRIMARY)
+    assert gate["passed"] and all("/aligned/" in key for key in gate["checks"])
+    diagnostic = gate["near_tie_diagnostic"]
+    assert not diagnostic["passed"]
+    near = diagnostic["by_domain"]["ieee118"]
+    assert (near["n_tasks"], near["df"]) == (2, 1)
+    assert (near["mean_cvar_regret"], near["mean_tie_aware_regret"]) == (0.5, 0.4)
+    assert (near["pcs_exact"], near["pcs_tol"]) == (0.0, 0.5)
+    for ref in (runner.MC, runner.OMC):
+        paired = near["paired_vs_baselines"][ref]
+        assert paired["regret_diff"] == -0.5 and paired["regret_diff_ci95"][1] > 0
+    kf49 = diagnostic["by_domain"]["kf49"]
+    assert kf49["paired_vs_baselines"][runner.OMC]["tost"]["equivalent"]
+    results["ieee118"]["aligned"][runner.PRIMARY]["n_tasks"] = 2
+    assert not runner.decision_gate({"rs_results": results}, runner.PRIMARY)["passed"]
+
+
 def test_predictor_uses_only_pilot_features_and_training_fold_labels():
     pilot = dict(H=4, n0=16, hp=[3, 0], hm=[0, 1], np_=[4, 4], nm=[4, 4])
     assert runner.pilot_features(pilot) == (0.25, 0.75)
@@ -181,6 +243,45 @@ def test_predictor_uses_only_pilot_features_and_training_fold_labels():
     y[:2] = 1 - y[:2]
     after = runner.held_out_scores(X, y, groups)
     np.testing.assert_array_equal(before[:2], after[:2])
+
+
+def test_predictor_reserves_replay_zero_for_features_only():
+    counts = {"aligned": 80, "shift": 80, "exact_null": 200}
+    truths = {g: [dict(task_id=g, cvar_99_true=0.25, p_true=0.125)] for g in counts}
+    prepared = {"supply80": dict(k_wishart=2, d=80, operators={"m1": {"eigenvalues": [2, 1]}},
+                                truths=truths)}
+    items = {}
+    for group, nr in counts.items():
+        mc = dict(cvar_99=[1.25] * nr, p_cv=[0.25] * nr)
+        candidate = dict(cvar_99=[0.75] * nr, p_cv=[0.375] * nr,
+                         pilot_hit_rate=[0.25] * nr, max_sign_margin=[0.75] * nr)
+        items["supply80", group, 0] = {
+            "budgets": {"256": {runner.MC: mc, runner.PRIMARY: candidate}}
+        }
+
+    def evaluate():
+        return runner.transfer_predictor(prepared, items, "256", runner.PRIMARY)
+
+    before = evaluate()
+    assert before["feature_replay_index"] == 0 and before["label_replay_range"] == [1, 80]
+    assert before["label_replay_range_by_group"] == {g: [1, nr] for g, nr in counts.items()}
+    for row in before["predictions"]:
+        assert row["label_replay_range"] == [1, counts[row["group"]]]
+        assert row["vrf_cvar"] == 4.0 and row["beats_mc_cvar"] and row["vrf_p_cv"] == 0.25
+    for item in items.values():
+        for arm in item["budgets"]["256"].values():
+            arm["cvar_99"][0] = 100.0
+            arm["p_cv"][0] = 1.0
+    assert evaluate() == before
+
+    for item in items.values():
+        candidate = item["budgets"]["256"][runner.PRIMARY]
+        for key, value in (("pilot_hit_rate", 1.0), ("max_sign_margin", 0.0),
+                           ("cvar_99", 2.25), ("p_cv", 0.25)):
+            candidate[key][1:] = [value] * (len(candidate[key]) - 1)
+    for old, new in zip(before["predictions"], evaluate()["predictions"], strict=True):
+        assert new["features"] == old["features"]
+        assert new["vrf_cvar"] == 0.25 and not new["beats_mc_cvar"] and new["vrf_p_cv"] == 1.0
 
 
 def test_certificate_requires_every_cell_and_enclosed_errors():
@@ -376,6 +477,13 @@ def test_two_shard_smoke_matches_unpartitioned_bit_for_bit(monkeypatch, tmp_path
     for domain in DOMAINS:
         truths = summary["prepared_archives"][domain]["truths"]["aligned"]
         assert all(truth["static_proposal_leakage"] for truth in truths)
+        if domain == "ieee118":
+            for truth in truths:
+                assert truth["thermal_severity_threshold"] == 0.05
+                assert truth["omc_trigger_covers_severe_blackouts"]
+                assert not truth["omc_trigger_covers_all_thermal_infeasibilities"]
+                assert truth["omc_full_support_arm"] == "omc_structural_trigger_defensive"
+                assert truth["omc_defensive_alpha"] == 0.10
         for regime in ("aligned", "near_tie"):
             policies = summary["rs_results"][domain][regime]
             assert set(policies) == RS_COMMON | SPECIAL[domain]

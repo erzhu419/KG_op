@@ -250,13 +250,22 @@ class Reinforcement:
 
 
 class IEEE118Task:
-    """One fixed operating day. Only the real-time demand varies across draws."""
+    """One fixed operating day with variable real-time demand.
+
+    A policy incurs a severe blackout loss above its fixed premium if aggregate
+    demand is outside its ramp bounds or the minimum peak thermal overload t
+    exceeds sev_thresh (5% by default). A balanced dispatch with 0 < t <= 5%
+    at the default threshold violates a thermal limit but pays only the premium.
+    """
 
     domain = "ieee118"
     d = 99
     gamma = 0.0
     is_exact_null = False
     omc_trigger_covers_aggregate_bounds = True
+    omc_trigger_covers_severe_blackouts = True
+    omc_trigger_covers_all_thermal_infeasibilities = False
+    omc_defensive_alpha = 0.10
 
     def __init__(
         self,
@@ -324,12 +333,18 @@ class IEEE118Task:
         return tuple(policies)
 
     def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
-        """Cover positive losses of every policy using the tightest ramp box.
+        """Cover every severe blackout (policy loss > policy.cost) across all six policies.
+
+        Reinforcements expand the base ramp box and weakly raise line ratings.
+        A base dispatch within the severity threshold therefore suffices for
+        every policy. The union used by omc_structural_trigger_is can exclude
+        mild overloads. The omc_structural_trigger_defensive comparator mixes
+        in 10% nominal Gaussian draws, giving full support on R^99.
 
         Keep both signed AGC triggers first. AGC can violate generator limits
         even when demand is in the box. For each sign of the demand change,
         interpolate from pg0 to the corresponding box endpoint. A positive
-        thermal loss requires this feasible dispatch to exceed (1 + severity)
+        thermal loss requires this balanced dispatch to exceed (1 + severity)
         times a rating. Outside the AGC union this also requires a discrepancy
         exceeding severity times that rating. Either necessary condition covers
         the line, so use the one with smaller Gaussian mass. The last two rows
@@ -380,6 +395,7 @@ class IEEE118Task:
         return np.linalg.svd(self._margin_sensitivities(), full_matrices=False)[2][:k].T
 
     def _blackout(self, policy, load_flows, totals):
+        """Return severe blackout loss excluding the premium, zero for mild overloads."""
         # AGC is a sampling trigger only. Every balanced row goes through
         # the batched feasible-witness check and, if needed, the corrective LP.
         shed = np.maximum(totals - policy.upper.sum(), 0) + np.maximum(policy.lower.sum() - totals, 0)
@@ -424,6 +440,7 @@ class IEEE118Task:
         return self._evaluate(Z, self.policies[:1])[:, 0]
 
     def evaluate_policies(self, Z: np.ndarray) -> np.ndarray:
+        """Return each policy's fixed premium plus severe blackout loss."""
         return self._evaluate(Z, self.policies)
 
 

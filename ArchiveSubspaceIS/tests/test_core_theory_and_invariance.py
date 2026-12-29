@@ -630,44 +630,92 @@ def test_pair_omc_unbiasedness_and_variance_reduction_on_kf49_fixture():
         assert np.var([getattr(r, field) for r in cover]) > 2 * np.var(estimates)
 
 
-def test_published_ssis_power_inverse_and_log_jacobian():
-    X = np.array([[-4., -0.4, 0., 0.1], [1., -1.5, 2.3, 4.]])
-    coeff = np.array([0., 0.1, 0.5, 1.])
-    Z = baselines._ssis_power_transform(X, coeff)
-    recovered, log_det = baselines._ssis_power_inverse(Z, coeff)
-    assert_allclose(recovered, X, rtol=0, atol=1e-13)
-    # Evaluate the central difference away from the power law's origin.
+@pytest.mark.parametrize("r", [1., 1.10, 1.25, 1.45, 1.75])
+def test_published_ssis_inverse_and_forward_log_jacobian(r):
+    Z = np.random.default_rng(SEED).normal(size=(128, 99))
+    Z[0] = 0
+    Z[1, :3] = [-5., 5., 0.]
+    Z[2] *= 1e-15
+    X = baselines._ssis_inverse(Z, r)
+    assert np.max(np.abs(baselines._ssis_transform(X, r) - Z)) < 1e-13
+    assert_array_equal(X[0], Z[0])
+    assert_array_equal(X[1, :3], Z[1, :3] / r)
+    if r == 1:
+        assert_array_equal(X, Z)
+        assert_array_equal(baselines._ssis_log_jacobian(X, r), np.zeros(len(X)))
+
+    # Perturb every coordinate, including the one that sets the common denominator.
     step = 1e-5 * np.eye(4)
-    plus = baselines._ssis_power_inverse(Z[1] + step, coeff)[0]
-    minus = baselines._ssis_power_inverse(Z[1] - step, coeff)[0]
-    numerical = np.linalg.det((plus - minus) / (2e-5))
-    assert abs(np.log(numerical) - log_det[1]) < 1e-7
+    for x in (np.array([-4., -0.4, 0.8, 0.1]), np.array([1., -1.5, 2.3, 4.])):
+        plus = baselines._ssis_transform(x + step, r)
+        minus = baselines._ssis_transform(x - step, r)
+        sign, numerical = np.linalg.slogdet((plus - minus) / 2e-5)
+        assert sign == 1
+        assert abs(numerical - baselines._ssis_log_jacobian(x, r)) < 1e-8
 
 
-def test_published_ssis_density_on_every_integration_row():
+def _reference_ssis(X, r):
+    """Direct products for small, nonzero test draws from Algorithm 1."""
+    u = np.abs(X)
+    M = np.log1p(u.max(axis=1, keepdims=True))
+    kappa = np.log1p(u) / M
+    factors = 1 + np.log(r) / M * u / (1 + u)
+    J = factors.prod(axis=1) * r**kappa.sum(axis=1) / factors.max(axis=1)
+    return X * r**kappa, J
+
+
+@pytest.mark.parametrize("n0,positive_only", [(64, False), (64, True), (23, True)])
+def test_published_ssis_pilot_and_every_mixture_weight(monkeypatch, n0, positive_only):
     class RecordingTask(GaussianTask):
         def evaluate(self, Z):
-            self.Z = Z
+            batches.append(Z.copy())
             return super().evaluate(Z)
 
-    task = RecordingTask(d=3, p=0.1)
-    out = core.deo_murthy_ssis_published(task, 512, np.random.default_rng(SEED), n0=64, alpha=0.3)
-    assert not out.abstained and task.calls == [64, 448]
-    coeff, eta = out.extra["coeff"], out.extra["eta"]
-    assert np.any(coeff > 0) and 0 < eta <= 1
+    def record(losses, W, *args, **kwargs):
+        observed.append(W.copy())
+        return summarize_stage2(losses, W, *args, **kwargs)
+
+    batches, observed = [], []
+    monkeypatch.setattr(baselines, "summarize_stage2", record)
+    task = RecordingTask(d=3, p=0.1, positive_only=positive_only)
+    out = core.deo_murthy_ssis_published(task, 512, np.random.default_rng(SEED), n0=n0, alpha=0.3)
+    assert not out.abstained and task.calls == [n0, 512 - n0]
+    pilot, Z = batches
+    actual, = observed
     rng = np.random.default_rng(SEED)
-    rng.standard_normal((64, task.d))
-    base = rng.standard_normal((448, task.d))
-    tilted = rng.random(448) >= 0.3
-    assert_array_equal(task.Z[~tilted], base[~tilted])
-    assert_allclose(task.Z[tilted], base[tilted] * (1 + coeff * np.abs(base[tilted])**eta))
-    X, _ = baselines._ssis_power_inverse(task.Z, coeff, eta)
-    assert_allclose(X[tilted], base[tilted], rtol=0, atol=1e-13)
-    jac = (1 + (1 + eta) * coeff * np.abs(X)**eta).prod(axis=1)
-    nominal = norm.pdf(task.Z).prod(axis=1)
+    X0 = rng.standard_normal((n0, task.d))
+    scores = {}
+    for r, rows in zip((1.10, 1.25, 1.45, 1.75), np.array_split(np.arange(n0), 4)):
+        Z0, jac = _reference_ssis(X0[rows], r)
+        assert_allclose(pilot[rows], Z0, rtol=0, atol=1e-14)
+        L0 = np.maximum(Z0[:, 0] - task.offset, 0)
+        if L0.any():
+            W0 = norm.pdf(Z0).prod(axis=1) / norm.pdf(X0[rows]).prod(axis=1) * jac
+            scores[r] = np.mean((W0 * L0)**2)
+    r = min(scores, key=scores.get)
+    assert out.extra["r_beta"] == r
+    assert out.extra["h"] * np.log(np.log(100)) == pytest.approx(r)
+
+    base = rng.standard_normal((512 - n0, task.d))
+    tilted = rng.random(len(base)) >= 0.3
+    assert tilted.any() and (~tilted).any()
+    assert_array_equal(Z[~tilted], base[~tilted])
+    assert_allclose(Z[tilted], _reference_ssis(base[tilted], r)[0], rtol=0, atol=1e-14)
+    # Independently invert all rows by bisection, without the production Newton solver.
+    hi = np.abs(Z)
+    lo = np.zeros_like(hi)
+    a = np.log(r) / np.log1p(hi.max(axis=1, keepdims=True) / r)
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        below = mid * (1 + mid)**a < np.abs(Z)
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    X = np.copysign(mid, Z)
+    jac = _reference_ssis(X, r)[1]
+    nominal = norm.pdf(Z).prod(axis=1)
     W = nominal / (0.3 * nominal + 0.7 * norm.pdf(X).prod(axis=1) / jac)
-    hit = task.Z[:, 0] > task.gamma
-    assert out.extra["mean_weight"] == pytest.approx(W.mean(), abs=1e-13)
+    assert_allclose(actual, W, rtol=0, atol=1e-13)
+    assert np.all(actual <= 1 / 0.3)
+    hit = Z[:, 0] > task.b
     assert out.p_raw == pytest.approx(np.mean(W * hit), abs=1e-13)
     assert out.p_cv == pytest.approx(core.crossfit_prob_cv(hit, W), abs=1e-13)
 
@@ -737,6 +785,8 @@ def test_zero_loss_pilots_are_charged_and_discarded(method, n1):
     task = EmptyTask()
     out = getattr(core, method)(task, 256, np.random.default_rng(19))
     assert task.calls == [n1, 256 - n1]
+    if method == "deo_murthy_ssis_published":
+        assert out.extra["r_beta"] == 1.0
     assert out.abstained and out.ess == 256 - n1
     assert out.p_raw == out.p_cv == out.cvar_99 == out.cvar_upper == 0
     assert out.extra["frac_zero"] == out.extra["mean_weight"] == 1
