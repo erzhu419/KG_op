@@ -25,10 +25,15 @@ from .ieee_corrective_opf import (
 
 PROJECT = Path(__file__).resolve().parents[3]
 PLAN = PROJECT / "workflow/02_plan"
-CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1.json"
-CONFIRM_MANIFEST_SHA256 = "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098"
+CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1.json"
+CONFIRM_MANIFEST_SHA256 = "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72"
+CONFIRM_V1_0_MANIFEST = PLAN / "protocol_manifest_confirm_v1.json"
+CONFIRM_V1_0_MANIFEST_SHA256 = "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098"
 V22_MANIFEST_SHA256 = "bb457d5aed1a765202d8c6413aa28ef4fc80c442cd812070169fbaff0d371da9"
+ROUND4 = PROJECT / "workflow/03_diagnosis/batch_004_phase2_dev_v22_and_confirm_prep"
 RESERVATION_REGISTRY = PLAN / ".sealed_confirmation_v1_reservation.json"
+LIVE_SEEDS = dict(suite_seed=202901, stream_seed=20290101, bootstrap_seed=20290102)
+REHEARSAL_SEEDS = dict(suite_seed=20290199, stream_seed=2029019901, bootstrap_seed=2029019902)
 FEATURES = ("k_wishart_over_d", "top_eigenvalue_gap", "pilot_hit_rate", "max_sign_margin")
 CASE300_PATH = PROJECT / "data" / "pglib_opf_case300_ieee.m"
 _DEV_CASE_NAMES = ("pglib_opf_case57_ieee.m", "pglib_opf_case118_ieee.m")
@@ -38,6 +43,9 @@ _PRIMARY = "focused_G_C_sqrt"
 _NULL_P = (0.005, 0.010, 0.020)
 _DEV_WINDOW = (date(1999, 1, 1), date(2010, 12, 31))
 _SEALED_WINDOW = (date(2018, 1, 1), date(2025, 12, 31))
+_OPF, _KF = "ieee300", "kf49_2018_2025"
+_BUDGETS = (128, 256, 512)
+_SCALAR_GROUPS = ("aligned", "shift", "exact_null")
 
 
 class ConfirmationSuite(NamedTuple):
@@ -82,7 +90,9 @@ def _document_digest(path, label):
                 digest.update(chunk)
                 data.extend(chunk)
         obj = json.loads(data)
-    except (OSError, TypeError, ValueError, RuntimeError) as exc:
+    # Preserve transient I/O errors for the stage ledger. Absent, unauthorized
+    # and malformed evidence are terminal custody failures.
+    except (FileNotFoundError, PermissionError, TypeError, ValueError, RuntimeError) as exc:
         raise PermissionError(f"Cannot read {label} JSON: {exc}") from exc
     if not isinstance(obj, dict):
         raise PermissionError(f"Expected a JSON object for {label}")
@@ -97,12 +107,25 @@ def confirmation_manifest():
     spec, digest = _document_digest(CONFIRM_MANIFEST, "confirmation manifest")
     if digest != CONFIRM_MANIFEST_SHA256:
         raise PermissionError("Confirmation manifest SHA-256 mismatch")
+    original, original_digest = _document_digest(CONFIRM_V1_0_MANIFEST, "original confirmation manifest")
+    if (original_digest != CONFIRM_V1_0_MANIFEST_SHA256
+            or original_digest != spec["supersedes_manifest"]["sha256"]
+            or original["protocol_version"] != "confirm_v1.0"):
+        raise PermissionError("Original confirmation manifest SHA-256 mismatch")
+    if (spec["protocol_version"] != "confirm_v1.1" or spec["confirmation_seeds"] != LIVE_SEEDS
+            or spec["rehearsal_seeds"] != REHEARSAL_SEEDS
+            or not set(LIVE_SEEDS.values()).isdisjoint(REHEARSAL_SEEDS.values())):
+        raise PermissionError("Expected confirm_v1.1 with disjoint registered random streams")
     return spec
 
 
 def _sha256(path):
     with path.open("rb") as handle:
         return kf._stream_sha256(handle)
+
+
+def _valid_digest(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
 
 def confirmation_sources():
@@ -158,7 +181,35 @@ def _prepared_spec(cfg, domain, sources):
     return spec
 
 
+def _verify_round4(root, prov):
+    """Authenticate each file in the registered review directory before release."""
+    for name, key in (
+        ("05_plan_fidelity_and_integrity_audit.md", "round4_dossier_sha256"),
+        ("03_web_diagnosis.md", "round4_web_diagnosis_sha256"),
+        ("attachments/ArchiveSubspaceIS_R4_delta.md", "round4_ruling_delta_sha256"),
+    ):
+        path = root / name
+        try:
+            _guard_path(path)
+            if not path.is_file() or path.resolve() != path.absolute() or _sha256(path) != prov[key]:
+                raise PermissionError("missing, redirected or altered review artifact")
+        except (FileNotFoundError, PermissionError, RuntimeError) as exc:
+            raise PermissionError(f"Cannot authenticate Round 4 {name}: {exc}") from exc
+
+
+def _verify_v22_pins(summary, summary_sha, predictor_sha, prov):
+    """An internally consistent alternative development release is ineligible."""
+    if (summary_sha != prov["v2_2_summary_sha256"]
+            or summary["batch"] != prov["v2_2_batch_id"]
+            or summary["provenance"]["source_code_sha"] != prov["v2_2_source_code_sha"]
+            or V22_MANIFEST_SHA256 != prov["v2_2_manifest_sha256"]
+            or predictor_sha != prov["frozen_predictor_v22_sha256"]):
+        raise PermissionError("Require the exact pinned v2.2 summary, batch, sources and predictor")
+
+
 def _promotion_evidence(summary_path, predictor_path):
+    prov = confirmation_manifest()["amendment_provenance"]
+    _verify_round4(ROUND4, prov)
     summary, summary_sha = _document_digest(summary_path, "v2.2 summary")
     cfg = summary.get("config")
     if (not isinstance(cfg, dict) or cfg.get("smoke") is not False
@@ -173,9 +224,6 @@ def _promotion_evidence(summary_path, predictor_path):
         sys.path.insert(0, str(PROJECT / "scripts"))
     import run_phase2_v22_study as study
 
-    def valid_digest(value):
-        return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
-
     try:
         if not study.full_design(cfg):
             raise PermissionError("Require the full v2.2 development design")
@@ -183,17 +231,18 @@ def _promotion_evidence(summary_path, predictor_path):
         # Compare the entire card, including every gate's checks and diagnostics.
         # JSON equality distinguishes a boolean from a numeric 0 or 1.
         card = summary["v2_2_promotion_scorecard"]
-        if (recomputed["all_passed"] is not True or recomputed["primary_arm"] != _PRIMARY
+        if (recomputed["all_passed"] is not False or recomputed["primary_arm"] != _PRIMARY
+                or "incomplete_evidence" in recomputed
                 or json.dumps(card, sort_keys=True, allow_nan=False)
                 != json.dumps(recomputed, sort_keys=True, allow_nan=False)):
-            raise PermissionError("Failed or inconsistent v2.2 promotion scorecard")
+            raise PermissionError("Require the original, complete, failed v2.2 promotion scorecard")
 
         prepared = summary["prepared_archives"]
         provenance = summary["provenance"]
         sources = study.source_provenance()
         identity = study.batch_identity(cfg, prepared, sources)
         if (set(prepared) != set(study.DOMAINS)
-                or any(not valid_digest(meta["npz_sha256"]) or meta["spec"] != _prepared_spec(cfg, d, sources)
+                or any(not _valid_digest(meta["npz_sha256"]) or meta["spec"] != _prepared_spec(cfg, d, sources)
                        for d, meta in prepared.items())
                 or provenance != identity["provenance"] or summary["batch"] != identity["batch"]
                 or provenance["manifest_sha256"] != V22_MANIFEST_SHA256
@@ -202,7 +251,7 @@ def _promotion_evidence(summary_path, predictor_path):
         release = summary["release_digests"]
         shards = release["shard_sha256"]
         if (not isinstance(shards, dict) or len(shards) != cfg["num_shards"]
-                or any(not valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(len(shards)))
+                or any(not _valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(len(shards)))
                 or len(set(shards.values())) != len(shards)):
             raise PermissionError("Incomplete or invalid development shard digests")
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError) as exc:
@@ -215,36 +264,195 @@ def _promotion_evidence(summary_path, predictor_path):
             or model.get("smoke", False) is not False or model.get("protocol", "2.2") != "2.2"
             or model.get("primary", _PRIMARY) != _PRIMARY
             or set(model["feature_names"]) != set(FEATURES)):
-        raise PermissionError("Frozen predictor does not match the promoted development release")
-    return model, dict(v22_summary_sha256=summary_sha, frozen_predictor_sha256=predictor_sha)
+        raise PermissionError("Frozen predictor does not match the development release")
+    _verify_v22_pins(summary, summary_sha, predictor_sha, prov)
+    return model, dict(v22_summary_sha256=summary_sha, frozen_predictor_sha256=predictor_sha,
+                       confirm_v1_0_manifest_sha256=CONFIRM_V1_0_MANIFEST_SHA256,
+                       round4_ruling_delta_sha256=prov["round4_ruling_delta_sha256"],
+                       v22_original_all_passed=recomputed["all_passed"])
+
+
+def predictors_complete(reports, cfg=None):
+    """Require one prediction and a defined label per task at each budget and in the pool."""
+    try:
+        n = 45
+        if cfg is not None and "design" in cfg:
+            n = sum(cfg["design"][d]["counts"][g] for d in (_OPF, _KF) for g in _SCALAR_GROUPS)
+        for key in (*map(str, _BUDGETS), "pooled"):
+            report = reports[key]
+            expected = n * len(_BUDGETS) if key == "pooled" else n
+            if (report["evaluated"] is not True or report["refit"] is not False
+                    or type(report["n_undefined"]) is not int or report["n_undefined"] != 0
+                    or type(report["n_tasks"]) is not int or report["n_tasks"] != expected or expected <= 0
+                    or not isinstance(report["predictions"], list) or len(report["predictions"]) != expected):
+                return False
+            for rule in ("ridge", "baseline"):
+                counts = [report[rule][k] for k in ("tp", "fp", "tn", "fn")]
+                if any(type(v) is not int or v < 0 for v in counts) or sum(counts) != expected:
+                    return False
+        return True
+    except (KeyError, TypeError):
+        return False
+
+
+def _rehearsal_tasks(cfg, meta, spec, req):
+    """Derive unique task identities from the full prepared panels."""
+    tasks = {}
+    for domain in (_OPF, _KF):
+        design, truths = cfg["design"][domain], meta[domain]["truths"]
+        settings = spec["sealed_domains"][domain]
+        panels = settings["target_panels"]
+        counts = dict(aligned=panels.get("aligned_scalar_tasks", panels.get("aligned_scalar_and_rs_tasks")),
+                      shift=panels["empirical_shift_tasks"], exact_null=panels["exact_null_tasks"],
+                      near_tie=panels["near_tie_diagnostic_tasks"], rs=panels.get("rs_aligned_balanced_tasks", 0))
+        if (design["counts"] != counts or set(truths) != set(counts)
+                or design["n_oracle"] != settings["n_oracle"]
+                or any(type(design[k]) is not int or design[k] != req[r] or design[k] != expected
+                       for k, r, expected in (("dev_replays", "rehearsal_replays_per_task", 8),
+                                              ("shift_replays", "rehearsal_shift_replays", 16),
+                                              ("null_replays", "rehearsal_null_replays", 16)))):
+            raise ValueError("Incomplete rehearsal design")
+        for group, n in counts.items():
+            rows = truths[group]
+            ids = {x["task_id"] for x in rows}
+            if (type(design["counts"][group]) is not int or not isinstance(rows, list)
+                    or len(rows) != n or len(ids) != n or not all(isinstance(i, str) and i for i in ids)):
+                raise ValueError("Incomplete rehearsal task panel")
+            tasks[domain, group] = ids
+    return tasks
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _small_residual(value):
+    return _finite(value) and 0 <= value <= 1e-10
+
+
+def _rehearsal_integrity(summary, keys):
+    c1 = summary["endpoints"]["C1"]
+    cells = c1["cells"]
+    weights = summary["weight_identity_diagnostics"]
+    if c1["weight_identity_passed"] is not True or set(cells) != keys or set(weights) != {
+            f"{d}/{g}/{b}" for d in (_OPF, _KF) for g in _SCALAR_GROUPS for b in _BUDGETS}:
+        return False
+    for cell in cells.values():
+        if (type(cell["replay_violations"]) is not int or cell["replay_violations"] != 0
+                or cell["oracle_blocks"] != 8
+                or not _finite(cell["z_L"]) or cell["z_L"] > 2
+                or not _finite(cell["z_U"]) or cell["z_U"] < -2
+                or cell["weight_identity_passed"] is not True or not _small_residual(cell["max_abs_err"])
+                or set(cell["z"]) != {"p_raw", "p_cv", "target_zero_mass"}
+                or not all(map(_finite, cell["z"].values()))):
+            return False
+    return all(w["passed"] is True and _small_residual(w["max_abs_err"])
+               and _small_residual(w["all_full_support_max_abs_err"])
+               and w["max_abs_err"] <= w["all_full_support_max_abs_err"] for w in weights.values())
+
+
+def _rehearsal_controls(summary, keys, tasks):
+    c5 = summary["endpoints"]["C5"]
+    nulls, shifts = c5["exact_null"], c5["empirical_shift"]
+    expected = {f"{d}/{b}/{i}" for d in (_OPF, _KF) for b in _BUDGETS for i in tasks[d, "exact_null"]}
+    if set(nulls) != expected or len(expected) != 18 or set(shifts) != keys:
+        return False
+    for control in nulls.values():
+        if (control["rehearsal_controls_passed"] is not True or not _small_residual(control["orthogonality_frob"])
+                or control["certificate"]["passed"] is not True or control["pilot_invariance"]["passed"] is not True):
+            return False
+    for key, shift in shifts.items():
+        domain = key.split("/")[0]
+        metrics = shift["metrics"]
+        if (set(metrics) != {"p_raw", "p_cv", "cvar_99"}
+                or any(set(m["task_ratios"]) != tasks[domain, "shift"] for m in metrics.values())):
+            return False
+    leakage = summary["ieee_leakage_diagnostics"]
+    for group in ("aligned", "shift"):
+        for b in _BUDGETS:
+            rows = leakage[group][str(b)]
+            if set(rows) != tasks[_OPF, group] or not all(isinstance(r, dict) and r for r in rows.values()):
+                return False
+
+    reports = c5["transfer_predictor"]
+    if not predictors_complete(reports, summary["config"]):
+        return False
+    task_keys = {(d, g, i) for d in (_OPF, _KF) for g in _SCALAR_GROUPS for i in tasks[d, g]}
+    pooled = []
+    for b in _BUDGETS:
+        rows = reports[str(b)]["predictions"]
+        if ({(x["domain"], x["group"], x["task_id"]) for x in rows} != task_keys
+                or any(x["budget"] != b or type(x["beats_mc"]) is not bool
+                       or not _finite(x["score"]) or not 0 <= x["score"] <= 1 for x in rows)):
+            return False
+        pooled.extend(rows)
+    return reports["pooled"]["predictions"] == pooled
+
+
+def _rehearsal_cards(summary):
+    amended, original = summary["confirm_v1_1_scorecard"], summary["confirm_v1_0_original_scorecard"]
+    for card, binding, version in ((amended, True, "confirm_v1.1"), (original, False, "confirm_v1.0")):
+        endpoints = card["endpoints"]
+        if (card["binding"] is not binding or card["protocol_version"] != version
+                or set(endpoints) != {"C1", "C2", "C3", "C4", "C5"}
+                or any(type(e["passed"]) is not bool for e in endpoints.values())
+                or card["all_passed"] is not all(e["passed"] for e in endpoints.values())
+                or not endpoints["C2"]["lcl95"] or not endpoints["C3"]["harmonic_vrf"] or not endpoints["C4"]["panels"]):
+            return False
+    # Both rulings use the same measurements. Only their decision rules differ.
+    a, o = amended["endpoints"], original["endpoints"]
+    if (summary["endpoints"] != a or a["C3"] != o["C3"] or a["C4"] != o["C4"]
+            or any(a["C5"][k] != o["C5"][k] for k in ("exact_null", "empirical_shift", "transfer_predictor"))):
+        return False
+
+    def observations(report):
+        return {k: v for k, v in report.items() if k != "passed"}
+
+    return (observations(a["C2"]) == observations(o["C2"])
+            and {k: observations(v) for k, v in a["C1"]["cells"].items()}
+            == {k: observations(v) for k, v in o["C1"]["cells"].items()})
 
 
 def rehearsal_eligible(summary, *, manifest=None):
-    """Apply the same frozen fixture, replay and pipeline checks at export and unlock."""
-    spec = manifest or confirmation_manifest()
-    req = spec["unlock_preconditions"]["release_eligible_rehearsal_requirements"]
+    """Verify the actual rehearsal evidence at export and again before live unlock."""
+    spec = confirmation_manifest() if manifest is None else manifest
     try:
-        cfg = summary["config"]
-        meta = summary["prepared_archives"]
-        checks = summary["rehearsal_checks"]
-        return (
-            summary["dry_run_dev_passed"] is True and cfg["rehearsal"] is True
-            and cfg["seeds"] == spec["confirmation_seeds"]
-            and all(cfg[k] is req[k] for k in ("dry_run_dev", "smoke", "use_kf49_fixture"))
-            and cfg["predictor"] is not None and bool(cfg["frozen_predictor_sha256"])
-            and meta["ieee300"]["asset_sha256"] == req["opf_case_sha256"]
-            and meta["kf49_2018_2025"]["asset_sha256"] == kf.KF49_SHA256
-            and meta["kf49_2018_2025"]["window"] == req["kf49_window"]
-            and all(cfg["design"][domain][key] == req[requirement]
-                    for domain in ("ieee300", "kf49_2018_2025")
-                    for key, requirement in (("dev_replays", "rehearsal_replays_per_task"),
-                                              ("shift_replays", "rehearsal_shift_replays"),
-                                              ("null_replays", "rehearsal_null_replays")))
-            and all(checks[k] is True for k in
-                    ("complete_panels", "replay_bracket", "exact_controls", "predictor_applied"))
-            and set(summary["endpoints"]) == {"C1", "C2", "C3", "C4", "C5"}
-        )
-    except (KeyError, TypeError):
+        req = spec["unlock_preconditions"]["release_eligible_rehearsal_requirements"]
+        cfg, meta, checks = summary["config"], summary["prepared_archives"], summary["rehearsal_checks"]
+        required = {"complete_panels", "replay_bracket", "exact_controls", "predictor_applied",
+                    "mean_weight_identity", "ieee_leakage_diagnostics", "dual_scorecards_present"}
+        if not (
+            cfg["protocol_version"] == summary["protocol_version"] == spec["protocol_version"] == "confirm_v1.1"
+            and summary["dry_run_dev_passed"] is True and cfg["rehearsal"] is True
+            and cfg["seeds"] == spec["rehearsal_seeds"] == REHEARSAL_SEEDS
+            and spec["confirmation_seeds"] == LIVE_SEEDS and cfg["seeds"] != spec["confirmation_seeds"]
+            and cfg["dry_run_dev"] is req["dry_run_dev"] is True
+            and cfg["smoke"] is req["smoke"] is False
+            and cfg["use_kf49_fixture"] is req["use_kf49_fixture"] is False
+            and cfg["budgets"] == spec["budgets"] == list(_BUDGETS)
+            and set(cfg["design"]) == set(meta) == {_OPF, _KF}
+            and meta[_OPF]["asset_sha256"] == req["opf_case_sha256"] == CASE57_SHA256
+            and meta[_KF]["asset_sha256"] == kf.KF49_SHA256
+            and meta[_KF]["window"] == req["kf49_window"] == list(map(str, _DEV_WINDOW))
+            and required <= checks.keys() and all(value is True for value in checks.values())
+        ):
+            return False
+        model = _validated_predictor(cfg["predictor"])
+        shards, count = summary["shard_sha256"], cfg["num_shards"]
+        if (set(model["feature_names"]) != set(FEATURES)
+                or not _valid_digest(cfg["frozen_predictor_sha256"])
+                or cfg["frozen_predictor_sha256"] != summary["frozen_predictor_sha256"]
+                or cfg["frozen_predictor_sha256"] != spec["amendment_provenance"]["frozen_predictor_v22_sha256"]
+                or not all(_valid_digest(m["sha256"]) for m in meta.values())
+                or summary["batch"] != _code_sha(dict(config=cfg, domains=meta))
+                or type(count) is not int or count < 1 or not isinstance(shards, dict) or len(shards) != count
+                or any(not _valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(count))):
+            return False
+        tasks = _rehearsal_tasks(cfg, meta, spec, req)
+        keys = {f"{d}/{b}" for d in meta for b in _BUDGETS}
+        return (_rehearsal_cards(summary) and _rehearsal_integrity(summary, keys)
+                and _rehearsal_controls(summary, keys, tasks))
+    except (AttributeError, KeyError, TypeError, ValueError, PermissionError, OverflowError):
         return False
 
 
@@ -265,7 +473,8 @@ def _live_evidence(summary_path, predictor_path, rehearsal_path):
             or rehearsal["config"].get("source_sha256") != sources):
         raise PermissionError("Require a release-eligible rehearsal for this code, manifest and predictor")
     evidence.update(dry_run_summary_sha256=rehearsal_sha, confirm_manifest_sha256=CONFIRM_MANIFEST_SHA256,
-                    seeds=manifest["confirmation_seeds"], code_sha=code_sha)
+                    seeds=manifest["confirmation_seeds"], rehearsal_seeds=manifest["rehearsal_seeds"],
+                    code_sha=code_sha)
     return model, evidence
 
 
@@ -276,6 +485,7 @@ class _VerifiedReceipt(dict):
 def _check_reservation(path, evidence):
     record, digest = _document_digest(path, "live reservation")
     if (record.get("state") != "running_prepare" or record.get("execute_sealed") is not True
+            or record.get("v22_original_all_passed") is not False
             or record.get("pending") != ["prepare"] or record.get("finished") != {}
             or not isinstance(record.get("output_dir"), str) or not Path(record["output_dir"]).is_absolute()
             or any(record.get(k) != v for k, v in evidence.items())):
@@ -305,7 +515,7 @@ def _require_unlock(receipt):
                  and receipt._issued == json.dumps(receipt, sort_keys=True)
                  and receipt["registry"] == str(RESERVATION_REGISTRY)
                  and receipt["reservation_sha256"] == _check_reservation(RESERVATION_REGISTRY, receipt["evidence"]))
-    except (AttributeError, TypeError, ValueError, KeyError, OSError):
+    except (AttributeError, TypeError, ValueError, KeyError, FileNotFoundError, PermissionError):
         valid = False
     if not valid:
         raise PermissionError("A current live unlock receipt from verify_confirmation_unlock is required")
