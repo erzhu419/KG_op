@@ -202,7 +202,8 @@ def _promotion_evidence(summary_path, predictor_path):
         release = summary["release_digests"]
         shards = release["shard_sha256"]
         if (not isinstance(shards, dict) or len(shards) != cfg["num_shards"]
-                or any(not valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(len(shards)))):
+                or any(not valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(len(shards)))
+                or len(set(shards.values())) != len(shards)):
             raise PermissionError("Incomplete or invalid development shard digests")
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError) as exc:
         raise PermissionError(f"Incomplete or malformed development evidence: {exc}") from exc

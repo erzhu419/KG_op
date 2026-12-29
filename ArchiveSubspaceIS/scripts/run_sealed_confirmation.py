@@ -931,7 +931,13 @@ def _stage(args, cfg, stage, output):
             record["incidents"].append(dict(stage=stage, incident=args.infrastructure_retry))
             args.infrastructure_retry = None
         elif args.infrastructure_retry:
-            raise PermissionError("Cannot retry an unstarted sealed stage")
+            if stage == "prepare" and current == "preparing" and not record["pending"]:
+                _validate_incident(args.infrastructure_retry)
+                record["incidents"].append(dict(stage=stage, incident=args.infrastructure_retry))
+                record["pending"].append(stage)
+                args.infrastructure_retry = None
+            else:
+                raise PermissionError("Cannot retry an unstarted sealed stage")
         elif output.exists():
             raise PermissionError("Unexpected output for an unstarted sealed stage")
         else:
