@@ -10,10 +10,13 @@ from .subspace import (
     select_rank_mp,
     leading_subspace,
     fit_archive_modes,
+    fit_archive_modes_with_cluster_radii,
     fit_axis_aligned_subspace,
 )
 from .gates_and_estimators import (
     EstimatorOutput,
+    V22_PILOT_RADIUS_MULT,
+    V22_PILOT_RADIUS_CAP,
     default_h_min,
     draw_subspace_mixture,
     pilot_arm_weights,
@@ -23,6 +26,9 @@ from .gates_and_estimators import (
     crossfit_prob_cv,
     weighted_ru_cvar,
     cvar_upper_bracket,
+    check_replay_ru_inequality,
+    eight_block_ru_reference,
+    gaussian_tv_overlap_bound,
     select_policy,
     compute_projection_and_leakage_diagnostics,
 )

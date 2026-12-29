@@ -8,7 +8,11 @@ Only fresh integration draws contribute to probability and risk estimates.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import expit, logsumexp
+from scipy.special import erf, expit, logsumexp
+
+
+V22_PILOT_RADIUS_MULT = 1.45
+V22_PILOT_RADIUS_CAP = 4.0
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,29 @@ def _probe_arms(weights, n0, rng):
     return assigned
 
 
-def _draw_pilot(U, centers, n0, rng, pilot, comp_scale, radius_mult, pilot_width):
+def _checked_radii(radii, count):
+    radii = np.asarray(radii, dtype=float)
+    if radii.shape != (count,) or not np.isfinite(radii).all() or np.any(radii < 0):
+        raise ValueError("Expected one finite nonnegative pilot radius per center")
+    return radii
+
+
+def _focused_centers(centers, radius_mult, pilot_radii=None):
+    """Apply the focused pilot geometry without changing integration centers."""
+    if pilot_radii is None:
+        scaled = radius_mult * centers
+        scaled /= np.maximum(1.0, np.linalg.norm(scaled, axis=-1, keepdims=True)
+                             / V22_PILOT_RADIUS_CAP)
+        return scaled
+    rows = np.atleast_2d(np.asarray(centers, dtype=float))
+    radii = _checked_radii(pilot_radii, len(rows))
+    norms = np.linalg.norm(rows, axis=1, keepdims=True)
+    unit = np.divide(rows, norms, out=np.zeros_like(rows), where=norms > 0)
+    return (unit * np.minimum(radii[:, None], V22_PILOT_RADIUS_CAP)).reshape(np.shape(centers))
+
+
+def _draw_pilot(U, centers, n0, rng, pilot, comp_scale, radius_mult, pilot_width,
+                *, pilot_radii: np.ndarray | None = None):
     """Draw one independent probe per center, broadcasting a single CE center."""
     if pilot not in ("broad", "focused") or pilot_width <= 0 or radius_mult <= 0:
         raise ValueError("Invalid pilot geometry")
@@ -128,8 +154,7 @@ def _draw_pilot(U, centers, n0, rng, pilot, comp_scale, radius_mult, pilot_width
         return Z
     width = _scale(comp_scale, U.shape[1])
     if pilot == "focused":
-        centers = radius_mult * centers
-        centers /= np.maximum(1.0, np.linalg.norm(centers, axis=-1, keepdims=True) / 4.0)
+        centers = _focused_centers(centers, radius_mult, pilot_radii)
         width = pilot_width
     # Each row keeps its own independent nominal orthogonal complement.
     return Z + (centers + (width - 1.0) * (Z @ U)) @ U.T
@@ -220,6 +245,7 @@ def run_as_dis_estimator(
     task, B, rng, U_hat, modes, weights, *, pilot="focused",
     sign_rule="G_C_global_local_model_averaging", n0=None, h_min=3, alpha=0.10,
     alpha_rule="fixed", comp_scale=1.15, radius_mult=1.20, pilot_width=0.35, clip_cv=True,
+    pilot_radii: np.ndarray | None = None,
 ):
     """Probe both signs, freeze the proposal, and integrate on fresh rows.
 
@@ -228,6 +254,8 @@ def run_as_dis_estimator(
     scheduled pilot on nominal draws and abstains unconditionally. Pass
     h_min=None for the Phase 2 schedule. With adaptive_h the defensive
     mass depends only on the number of pilot hits (zero without a pilot).
+    Optional focused radii replace the multiplier for both signs of each
+    base center, subject to the same cap. A zero center stays at zero.
     """
     U = _basis(U_hat)
     d, k = U.shape
@@ -257,9 +285,15 @@ def run_as_dis_estimator(
         info = dict(proposal_weights=pi, alpha_eff=_effective_alpha(0, alpha, alpha_rule, abstained))
     else:
         arms = _probe_arms(b, n0, rng) if k else np.empty(0, dtype=int)
-        Z0 = _draw_pilot(U, centers[arms], n0, rng, pilot, comp_scale, radius_mult, pilot_width)
+        radii = None
+        if pilot == "focused" and pilot_radii is not None:
+            base_radii = _checked_radii(pilot_radii, len(b))
+            radii = base_radii[arms % len(b)] if k else base_radii
+        Z0 = _draw_pilot(U, centers[arms], n0, rng, pilot, comp_scale, radius_mult, pilot_width,
+                         pilot_radii=radii)
         hit = np.asarray(task.evaluate(Z0)) > task.gamma if n0 else np.empty(0, bool)
         abstained, info = _pilot_proposal(arms, hit, b, sign_rule, h_min, alpha, alpha_rule)
+        info["pilot_hits"] = hit
 
     info.update(pilot=None if static else pilot, sign_rule=sign_rule, alpha_rule=alpha_rule)
     Z, W = draw_subspace_mixture(
@@ -357,6 +391,55 @@ def cvar_upper_bracket(losses, W, tail_prob=0.01):
     first = _ru_objective(L[:m], W[:m], eta2, tail_prob)
     second = _ru_objective(L[m:], W[m:], eta1, tail_prob)
     return (m * first + (len(L) - m) * second) / len(L)
+
+
+def check_replay_ru_inequality(cvar_fitted, cvar_upper, rtol=1e-10):
+    """Check the pooled RU minimum against the held-out objective on one replay."""
+    if not np.isfinite([cvar_fitted, cvar_upper, rtol]).all() or rtol < 0:
+        return False
+    slack = rtol * max(1.0, abs(cvar_fitted), abs(cvar_upper))
+    return bool(cvar_fitted <= cvar_upper + slack)
+
+
+def eight_block_ru_reference(losses, n_blocks=8):
+    """Compute independent block RU brackets and the naive full-bank reference.
+
+    Block variances are sample variances across disjoint blocks. Divide by
+    n_blocks once to get variances of the corresponding reference means.
+    The full-bank sensitivity SE uses the hinge at the fitted minimizer.
+    """
+    losses = np.asarray(losses, dtype=float)
+    if (losses.ndim != 1 or not isinstance(n_blocks, (int, np.integer))
+            or n_blocks < 2 or len(losses) < 2 * n_blocks or len(losses) % n_blocks):
+        raise ValueError("Expected at least two equal blocks of at least two observations")
+    blocks = losses.reshape(n_blocks, -1)
+    weights = np.ones(blocks.shape[1])
+    lower = np.array([weighted_ru_cvar(block, weights) for block in blocks])
+    upper = np.array([cvar_upper_bracket(block, weights) for block in blocks])
+    full_cvar, eta = weighted_ru_cvar(losses, np.ones(len(losses)), return_eta=True)
+    full_se = np.maximum(losses - eta, 0).std(ddof=1) / (0.01 * np.sqrt(len(losses)))
+    return dict(block_lower_mean=float(lower.mean()), block_lower_var=float(lower.var(ddof=1)),
+                block_upper_mean=float(upper.mean()), block_upper_var=float(upper.var(ddof=1)),
+                full_cvar=full_cvar, full_se=float(full_se), n_blocks=int(n_blocks))
+
+
+def gaussian_tv_overlap_bound(V_target, U_hat, centers_old, centers_new, pilot_width=0.35):
+    """Bound the activation probability change for a fixed sequence of probes.
+
+    Each row specifies one signed probe center in archive coordinates.
+    Whiten projected mean shifts with a Cholesky factor of their common
+    covariance. Their joint norm D gives TV = 2 Phi(D / 2) - 1.
+    """
+    V, U = _basis(V_target), _basis(U_hat)
+    old, new = np.asarray(centers_old, dtype=float), np.asarray(centers_new, dtype=float)
+    if (V.shape[0] != U.shape[0] or old.ndim != 2 or old.shape != new.shape
+            or old.shape[1] != U.shape[1] or not np.isfinite(old).all()
+            or not np.isfinite(new).all() or not np.isfinite(pilot_width) or pilot_width <= 0):
+        raise ValueError("Expected compatible bases, paired probe rows and a positive width")
+    R = V.T @ U
+    S = np.eye(V.shape[1]) - (1 - pilot_width**2) * (R @ R.T)
+    whitened = np.linalg.solve(np.linalg.cholesky(S), R @ (new - old).T)
+    return float(erf(np.linalg.norm(whitened) / np.sqrt(8.0)))
 
 
 def _effective_sample_size(weights):

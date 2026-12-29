@@ -297,12 +297,30 @@ def fit_archive_modes(Z_tail, U_hat, max_modes=6, seed=0):
     uses the base centers and their negatives as distinct arms. A zero
     center stays at the origin when shrinkage removes the entire shift.
     """
+    return _archive_fit(Z_tail, U_hat, max_modes, seed)[:2]
+
+
+def fit_archive_modes_with_cluster_radii(Z_tail, U, max_modes=6, quantile=0.75, *, seed=0):
+    """Return the usual fit plus one projected radial quantile per original ray.
+
+    Labels come directly from the antipodal fit. Reassigning points to the
+    oriented, shrunken and capped modes can change cluster membership.
+    """
+    if not 0 <= quantile <= 1:
+        raise ValueError("quantile must be in [0, 1]")
+    modes, weights, Y, labels = _archive_fit(Z_tail, U, max_modes, seed)
+    norms = np.linalg.norm(Y, axis=1)
+    radii = np.array([np.quantile(norms[labels == j], quantile) for j in range(len(modes))])
+    return modes, weights, radii
+
+
+def _archive_fit(Z_tail, U_hat, max_modes, seed):
     if max_modes < 1:
         raise ValueError("max_modes must be positive")
     Y = np.asarray(Z_tail, dtype=float) @ np.asarray(U_hat, dtype=float)
     n, k = Y.shape
     if not k or not n:
-        return np.empty((0, k)), np.empty(0)
+        return np.empty((0, k)), np.empty(0), Y, np.empty(0, dtype=int)
     if not np.isfinite(Y).all():
         raise ValueError("Projected tail rows must be finite")
     centers, labels, counts = _fit_rays(Y, max_modes, np.random.default_rng(seed))
@@ -313,4 +331,4 @@ def fit_archive_modes(Z_tail, U_hat, max_modes=6, seed=0):
     centers *= shrink[:, None]
     centers /= np.maximum(1.0, np.linalg.norm(centers, axis=1, keepdims=True) / 3.0)
     weights = (counts + 0.5) / (n + 0.5 * len(counts))
-    return centers, weights
+    return centers, weights, Y, labels
