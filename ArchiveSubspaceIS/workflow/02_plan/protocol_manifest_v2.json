@@ -1,0 +1,109 @@
+{
+  "manifest_version": "2.0",
+  "project": "ArchiveSubspaceIS",
+  "working_title": "When Should a Simulation Archive Guide Rare-Event Sampling? Projection Error and Transfer Tests under Small Budgets",
+  "target_venue": "Operations Research",
+  "branch": "paper8/archive-subspace-is",
+  "supersedes_v1_conflicts": [
+    "Reconciled sample-weighted pooling (M1) vs capped task-weighted (M1b) vs independent-block symmetrized squared-excess (M2)",
+    "Standardized independent focused/broad pilot (n0=16 at B=128; n0=24 at B=256,512) with h_min=3 across p in [0.003, 0.02]",
+    "Adopted 4 corrected theorems with Projection-Error vs Proposal-Mismatch Decomposition as centerpiece",
+    "Expanded baseline matrix to 10 comparators including Owen-Maximov-Chertkov conditional PTDF trigger and matched-information archive projected CE",
+    "Specified sealed IEEE-300 as on-grid algorithm generalization with fresh disjoint archive and full amortization accounting",
+    "Clarified R&S budget units (both per-policy and total K*B calls, pilot charged strictly inside budget)"
+  ],
+  "datasets": {
+    "pglib_case118_dev": {
+      "file": "ArchiveSubspaceIS/data/pglib_opf_case118_ieee.m",
+      "url": "https://raw.githubusercontent.com/power-grid-lib/pglib-opf/master/pglib_opf_case118_ieee.m",
+      "sha256": "b1af0833849040c04babc3700631cff0d9afa66b79c5d3e13ae79bdf516cec78",
+      "ratings_provenance": "Official PGLib-OPF v23.07 TL-Stat statistically constructed benchmark thermal limits (186/186 positive rateA; 19 active Pmax>0 generators + 35 synchronous condensers)",
+      "spatial_covariance": {
+        "type": "normalized_graph_heat_kernel",
+        "tau": 2.5,
+        "strictly_pd_verified": true,
+        "min_eigenvalue_case118": 0.04487
+      },
+      "physics": "real_time_ramp_constrained_corrective_dc_opf"
+    },
+    "pglib_case300_sealed_confirmation": {
+      "url": "https://raw.githubusercontent.com/power-grid-lib/pglib-opf/master/pglib_opf_case300_ieee.m",
+      "sha256": "7ecf056d5942135765200ad7ae8791c28f0d35fb1dc888ba2c32dfc950f3c2f5",
+      "access_policy": "SEALED_UNTIL_ALL_DEV_GATES_PASS",
+      "transfer_protocol": "fresh_disjoint_on_grid_archive_with_frozen_algorithm_and_full_amortization_ledger"
+    },
+    "kf49_daily": {
+      "url": "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/49_Industry_Portfolios_daily_CSV.zip",
+      "sha256": "40f34cf571d1f6ae4aed9474ef4445adfdd06a34f6bd826b5830853d50d68353",
+      "cholesky_order": "standard_unpermuted_original_columns",
+      "dev_split": "1999-01-01..2010-12-31",
+      "sealed_confirmation_split": "2018-01-01..2025-12-31",
+      "access_guard": "PermissionError on >= 2011-01-01 during dev"
+    }
+  },
+  "budgets": {
+    "online_target_budgets": [128, 256, 512],
+    "pilot_calls_inside_budget": {"128": 16, "256": 24, "512": 24},
+    "abstention_threshold_h_min": 3,
+    "target_rarity_class": [0.003, 0.02],
+    "defensive_alpha": 0.10,
+    "integration_component_scale": 1.15,
+    "focused_pilot_radius_mult": 1.20,
+    "focused_pilot_width": 0.35,
+    "cv_probability_slope_clip": [0.0, 0.01],
+    "rs_accounting": {
+      "unit": "B_per_policy_and_K_times_B_total_both_reported",
+      "pilot_charged_inside_budget": true,
+      "n_policies": 6
+    }
+  },
+  "spectral_candidates": [
+    "M1_sample_weighted_delta",
+    "M1b_capped_task_weighted_delta",
+    "M2_indep_block_symmetrized_sq_excess"
+  ],
+  "rank_selection": {
+    "primary": "conditional_weighted_wishart_interlacing_test_alpha_0.05",
+    "ablation": "raw_mp_bulk_edge",
+    "rank_range": [0, 8]
+  },
+  "gate_factorial": {
+    "pilot_widths": ["broad", "focused"],
+    "sign_rules": ["G_A_hierarchical", "G_B_pairwise", "G_C_global_local_model_averaging"],
+    "primary_candidate": "focused_G_C_global_local_model_averaging_h3"
+  },
+  "baselines": [
+    "crude_mc",
+    "omc_structural_trigger_is",
+    "cold_full_ce_is",
+    "cold_projected_ce_is",
+    "deo_murthy_ssis",
+    "archive_projected_ce_is",
+    "naive_warm_is",
+    "zerosim_proxy_best_is",
+    "axis_aligned_archive_dis_matched_rank",
+    "axis_aligned_archive_dis_tuned_rank",
+    "unimodal_archive_dis_single",
+    "unimodal_archive_dis_antipodal",
+    "rot_static_dis_nopilot",
+    "as_dis_sym0_nopilot"
+  ],
+  "statistical_power": {
+    "dev_replays_per_task": 80,
+    "null_safety_replays_per_cell": 200,
+    "safety_clopper_pearson_onesided_95_lcl_target": 0.95
+  },
+  "v1_original_gates_preserved": {
+    "G1_unbiasedness": "rare_event |BiasZ| < 3.0; CVaR |bias| <= max(3*SE, |MC bias|)",
+    "G2_vrf_dominance": "at B=256, VRF >= 5x vs crude_mc AND >= 3x vs best baseline",
+    "G3_rotation_ablation": "AS-DIS >= 2x vs axis_aligned on non-axis-aligned domains",
+    "G4_rs_decision": ">= 1.5x lower mean CVaR regret AND higher exact PCS than every baseline",
+    "G5_adversarial_safety": "abstention >= 90% and MSE/MC <= 1.25 at B in {256, 512}"
+  },
+  "v2_scorecard_additions": {
+    "G1_v2": "Probability exact unbiasedness separated from fitted RU CVaR MSE & upper/lower expectation brackets + mass-at-zero reporting",
+    "G2_v2": "Report BOTH pooled MSE ratio AND equal-task harmonic VRF across all target tasks (zero selective subset reporting), including against OMC structural trigger and archive_projected_ce_is",
+    "G4_v2": "Paired difference CIs on CVaR regret & exact/tolerance PCS + near-tie sensitivity",
+    "G5_v2": "Exact-null one-sided 95% Clopper-Pearson abstention LCL >= 95% and upper CI on MSE/MC <= 1.25 at B in {128, 256, 512}, plus empirical N-2 / topology shift stress tests reported separately from exact null"
+  }
+}

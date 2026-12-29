@@ -1,0 +1,100 @@
+{
+  "job_id": "0abcb543c4cb40b0",
+  "kind": "send",
+  "site": "chatgpt",
+  "tab_id": 1622410586,
+  "thread_url": "https://chatgpt.com/c/6b3367a8-3294-83ec-b037-3a6e85d7c55f",
+  "client_id": "prof-mx01rcqe-o3jy3ctc",
+  "expected_model": "6.3 Astra Pro",
+  "select_effort": "max",
+  "model_label": "6.3 Astra Pro",
+  "turn_model_slug": null,
+  "thinking_sec": null,
+  "downgrade_notice": null,
+  "model_downgrade_suspected": false,
+  "model_downgrade_severity": null,
+  "model_downgrade_reason": null,
+  "refusal_suspected": false,
+  "refusal_kind": null,
+  "refusal_reason": null,
+  "tab_hidden_at_submit": true,
+  "stream_stalled": false,
+  "stream_stall_reason": null,
+  "auto_failover_used": false,
+  "failover_from_client_id": null,
+  "failover_from_site": null,
+  "fallback_site": null,
+  "alternate_profiles": [],
+  "failover_recommended": false,
+  "attachment_download_failed": false,
+  "failed_downloads": [],
+  "backup_link_requested": false,
+  "repo_context": null,
+  "repo_context_injected": false,
+  "repo_context_warning": null,
+  "thread_limit_reached": false,
+  "suggested_new_thread_url": "https://chatgpt.com/",
+  "target": {
+    "alias": "ArchiveSubspaceIS-code-gpt",
+    "site": "chatgpt",
+    "tab_id": 1622410586,
+    "client_id": "prof-mx01rcqe-o3jy3ctc",
+    "thread_url": "https://chatgpt.com/",
+    "open_new_tab": false
+  },
+  "delivery_mode": "attach:file_input",
+  "attachment_paths": [
+    "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/02_plan/PREREGISTERED_RESEARCH_PLAN.md",
+    "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ROADMAP.md",
+    "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ORIGIN_GENESIS.md"
+  ],
+  "downloaded_attachments": [
+    {
+      "name": "ArchiveSubspaceIS_R1_Review.md",
+      "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_001_preregistered_plan_review/attachments/ArchiveSubspaceIS_R1_Review.md",
+      "size_bytes": 47876,
+      "sha256": "637bb054de8d5193ce71e3fd1a73f2e60f0b977efdcdc932a13b807967c0a589",
+      "mime": "text/markdown"
+    },
+    {
+      "name": "ArchiveSubspaceIS_R1_checks.py",
+      "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_001_preregistered_plan_review/attachments/ArchiveSubspaceIS_R1_checks.py",
+      "size_bytes": 8221,
+      "sha256": "9c854e159f051504ea91ee99ce8bbc40ae6e2dfa03dcf0b28b9f1fb2eea5ef26",
+      "mime": "text/x-python"
+    }
+  ],
+  "output_md": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_001_preregistered_plan_review/03_web_diagnosis.md",
+  "response_chars": 31318,
+  "response_sha256": "a3b89c314ae91e683e0397e8e30bfab4a15f5d89c8d70342b865f9fd04129d63",
+  "duration_sec": 829.5,
+  "captured_at": "2026-12-29T16:10:10+0800",
+  "assistant_turns_count": 1,
+  "download_debug": [
+    {
+      "summary": {
+        "clicked": 2,
+        "directCount": 0,
+        "hookedCount": 2,
+        "interceptedCount": 0,
+        "sandboxLinksCount": 0,
+        "toastErrors": [],
+        "failedCount": 0
+      }
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/e33f3ef1-29ad-4bd3-b5a8-928cb49fca97",
+      "attempts": [
+        "tab(include):ok:47876B"
+      ]
+    },
+    {
+      "source": "anchor_hook",
+      "url": "blob://https://chatgpt.com/c9b1a46e-9980-4e9c-bcf3-12bf901f87b9",
+      "attempts": [
+        "tab(include):ok:8221B"
+      ]
+    }
+  ]
+}
