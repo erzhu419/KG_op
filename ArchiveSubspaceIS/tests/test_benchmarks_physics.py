@@ -4,6 +4,7 @@ import hashlib
 import sys
 from contextlib import nullcontext
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +72,10 @@ def test_sealed_requests_fail_before_reading(monkeypatch):
             load_pglib_case("pglib_opf_CASE300_ieee.m", allow_sealed_confirmation=override)
         with pytest.raises(PermissionError):
             load_kf49(end_date="20110101", allow_sealed_confirmation=override)
+    with pytest.raises(PermissionError):
+        load_kf49(allow_sealed_confirmation=True, use_fixture=True)
+    with pytest.raises(PermissionError):
+        load_pglib_case(CASE118_PATH, allow_sealed_confirmation=True)
     for dates in (
         {"start_date": "1998-12-31"},
         {"start_date": "2018-01-01"},
@@ -84,7 +89,7 @@ def test_sealed_requests_fail_before_reading(monkeypatch):
 
 def test_reject_corrupt_data_before_parsing(monkeypatch):
     # Invalid UTF-8 would fail immediately if the loader decoded untrusted data.
-    monkeypatch.setattr(Path, "read_bytes", lambda path: b"\xff")
+    monkeypatch.setattr(Path, "open", lambda *args: BytesIO(b"\xff"))
     for name in (CASE118_PATH, "renamed.m", "case57.m"):
         with pytest.raises(PermissionError, match="SHA-256"):
             load_pglib_case(name)
@@ -209,6 +214,7 @@ def _full_corrective_lp(task, demand, policy):
         [demand.sum()],
         bounds,
         method="highs",
+        options={"threads": 1},
     )
     assert result.success
     return 0.0 if result.fun <= 0.05 else 100.0 + 1000.0 * result.fun
@@ -219,21 +225,21 @@ def test_ieee_agc_trigger_and_corrective_dispatch(ieee):
     grid = task.grid
     Z = np.random.default_rng(44).standard_normal((10_000, task.d))
     U, b = task.omc_halfspaces()
-    assert U.shape == (372, 99)
+    assert U.shape == (len(b), 99) and len(b) >= 374
     delta = 0.20 * task.Pd[grid.active] * (Z @ grid.L_heat.T)
     demand = np.tile(task.Pd, (len(Z), 1))
     demand[:, grid.active] += delta
     agc = task.pg0 + delta.sum(axis=1)[:, None] * grid.Pmax / grid.Pmax.sum()
     raw = (agc @ grid.Cg.T - demand) @ grid.PTDF.T
     triggers = np.column_stack((raw > grid.rateA, -raw > grid.rateA))
-    assert_array_equal(Z @ U.T > b, triggers)
+    assert_array_equal(Z @ U[:372].T > b[:372], triggers)
     called = triggers.any(axis=1)
     assert 0.60 < called.mean() < 0.80
     costs = task.evaluate_policies(Z)
     loss = costs[:, 0]
-    assert np.all(loss[~called] == 0)
+    assert np.all((Z[loss > 0] @ U.T > b).any(axis=1))
     assert 0.004 <= (loss > 0).mean() <= 0.015
-    assert np.all(loss[loss > 0] > 150.0)
+    assert np.all(loss[loss > 0] > 100.0)
 
     nominal = task.policies[0]
     assert_allclose(nominal.lower, np.maximum(grid.Pmin, task.pg0 - 0.26 * grid.Pmax))
@@ -241,19 +247,75 @@ def test_ieee_agc_trigger_and_corrective_dispatch(ieee):
     feasible = (demand.sum(axis=1) >= nominal.lower.sum()) & (
         demand.sum(axis=1) <= nominal.upper.sum()
     )
+    assert_array_equal((Z @ U[-2:].T > b[-2:]).any(axis=1), ~feasible)
+    assert np.all(loss[feasible & (loss > 0)] > 150.0)
     failures = np.flatnonzero(called & feasible & (loss > 0))[:5]
     successes = np.flatnonzero(called & feasible & (loss == 0))[:5]
     assert len(failures) == len(successes) == 5
     for i in np.r_[failures, successes]:
         for j, policy in enumerate(task.policies):
-            expected = policy.cost
-            if np.any(np.abs(raw[i]) > policy.ratings):
-                expected += _full_corrective_lp(task, demand[i], policy)
+            expected = policy.cost + _full_corrective_lp(task, demand[i], policy)
             assert costs[i, j] == pytest.approx(expected, abs=1e-6)
     assert task.evaluate(np.full((1, 99), 5.0))[0] > 150.0
     assert _cvar99(costs).argmin() != _cvar99(ieee.target_tasks[2].evaluate_policies(Z)).argmin()
     close = make_ieee118_suite(n_archive=1, n_targets=1, near_tie=True).target_tasks[0]
     assert _relative_gap(close.evaluate_policies(Z)) < 0.05 < _relative_gap(costs)
+
+
+def test_ieee_off_trigger_infeasible_balance_and_thermal_cover():
+    task = make_ieee118_suite(seed=2027, n_archive=0, n_targets=1).target_tasks[0]
+    policies = task.policies
+    # Keep AGC inside 99% of every rating while crossing each aggregate
+    # limit or nearly exhausting upward reserves on a stressed line.
+    upper = policies[0].upper
+    drift = task._G @ (upper - task.pg0) - task._agc_flow * (upper.sum() - task.Pd.sum())
+    hot = np.argmax(np.abs(drift) / task.grid.rateA)
+    cap = 0.99 * task.grid.rateA
+    totals = [min(p.lower.sum() for p in policies) - 4,
+              max(p.upper.sum() for p in policies) + 4,
+              upper.sum() - 1, upper.sum() + 1]
+    draws = []
+    for total in totals:
+        probe = linprog(
+            -np.sign(drift[hot]) * task.flow_slope[hot],
+            np.vstack((task.flow_slope, -task.flow_slope)),
+            np.r_[cap - task.flow0, cap + task.flow0],
+            task._shock.sum(axis=0, keepdims=True), [total - task.Pd.sum()],
+            bounds=(None, None), method="highs", options={"threads": 1},
+        )
+        assert probe.success
+        draws.append(probe.x)
+    Z = np.stack(draws)
+    assert np.all(np.abs(task.flow0 + Z @ task.flow_slope.T) < task.grid.rateA)
+    assert task.omc_trigger_covers_aggregate_bounds
+    U, b = task.omc_halfspaces()
+    triggered = Z @ U.T > b
+    assert_array_equal(triggered[:, -2:], [[0, 1], [1, 0], [0, 0], [1, 0]])
+    assert triggered[2, 372:-2].any()
+    costs = task.evaluate_policies(Z)
+    assert_allclose(task.evaluate(Z), costs[:, 0])
+    demands = np.tile(task.Pd, (len(Z), 1))
+    demands[:, task.grid.active] += Z @ task._shock.T
+    for j, policy in enumerate(policies):
+        for i, total in enumerate(totals):
+            shed = max(0, total - policy.upper.sum(), policy.lower.sum() - total)
+            loss = 100 + 20 * shed if shed else _full_corrective_lp(task, demands[i], policy)
+            assert loss > 0
+            assert costs[i, j] == pytest.approx(policy.cost + loss, abs=1e-6)
+
+
+def test_ieee_off_trigger_balanced_witness_needs_no_lp(ieee, monkeypatch):
+    task = ieee.target_tasks[0]
+    Z = np.random.default_rng(18).normal(0, 0.05, (256, task.d))
+    assert np.all(np.abs(task.flow0 + Z @ task.flow_slope.T) < task.grid.rateA)
+
+    def unexpected_lp(*args, **kwargs):
+        pytest.fail("A feasible batch needed a corrective LP")
+
+    monkeypatch.setattr(grid_model, "linprog", unexpected_lp)
+    assert_array_equal(task.evaluate(Z), np.zeros(len(Z)))
+    expected = np.tile([p.cost for p in task.policies], (len(Z), 1))
+    assert_array_equal(task.evaluate_policies(Z), expected)
 
 
 def test_ieee_cost_sweep_and_fitted_archive_basis(ieee):
@@ -312,6 +374,30 @@ def test_kf49_fixture_is_explicit_and_reproducible(monkeypatch):
     assert_array_equal(a.L_std, load_kf49(use_fixture=True).L_std)
 
 
+def test_kf49_public_pair_intersection_metadata(kf):
+    for group in kf:
+        for task in group:
+            U, b = task.omc_halfspaces()
+            assert isinstance(task.call_threshold, float)
+            assert task.book_normals.shape == (4, task.d)
+            assert task.book_signs.shape == (4,)
+            assert np.isin(task.book_signs, [-1, 1]).all()
+            assert_allclose(np.linalg.norm(task.book_normals, axis=1), 1.0, atol=1e-14)
+            assert_array_equal(task.book_signs, task.signs)
+            expected = task.V_true if task.shift_kind == "aligned" else task.V_adv
+            assert_array_equal(task.book_normals, expected)
+            assert_array_equal(task.trigger_normals, task.book_signs[:, None] * task.book_normals)
+            assert_array_equal(task.trigger_thresholds, np.full(4, task.call_threshold))
+            assert_array_equal(U, task.trigger_normals)
+            assert_array_equal(b, task.trigger_thresholds)
+            with pytest.raises(ValueError):
+                task.book_signs[0] *= -1
+            with pytest.raises(ValueError):
+                task.book_normals[0, 0] = 0
+            with pytest.raises(AttributeError):
+                task.call_threshold = 0.0
+
+
 def test_kf49_cross_margin_requires_both_triggers(kf):
     Z = np.random.default_rng(431).standard_normal((60_000, 49))
     winners = set()
@@ -353,6 +439,7 @@ def test_supply_cut_formula_against_independent_flow_lp():
             np.r_[row, 1.0],
             bounds=[(0, 1), (0, limit), (0, limit), (0, 1)],
             method="highs",
+            options={"threads": 1},
         )
         assert result.success
         assert unmet == pytest.approx(1 + result.fun, abs=1e-12)
