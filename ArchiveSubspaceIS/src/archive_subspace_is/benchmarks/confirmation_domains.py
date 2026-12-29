@@ -19,7 +19,7 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.optimize import linprog
 
-from . import TaskSpec, kf49_nonlinear as kf
+from . import TaskSpec, ieee_corrective_opf as opf, kf49_nonlinear as kf
 from .ieee_corrective_opf import (
     CASE57_SHA256, CASE118_SHA256, Grid, IEEE118Task, IEEEExactNull,
     Reinforcement, _table, load_pglib_case,
@@ -27,19 +27,30 @@ from .ieee_corrective_opf import (
 
 PROJECT = Path(__file__).resolve().parents[3]
 PLAN = PROJECT / "workflow/02_plan"
-CONFIRM_VERSION = "confirm_v1.1a"
-CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1a.json"
-CONFIRM_MANIFEST_SHA256 = "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6"
+CONFIRM_VERSION = "confirm_v1.1b"
+CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1b.json"
+CONFIRM_MANIFEST_SHA256 = "eaf4ce1205a3e20c270406d3842c69baec76d1cf41636c9e32ef1a89bbe40732"
 CONFIRM_V1_0_MANIFEST = PLAN / "protocol_manifest_confirm_v1.json"
 CONFIRM_V1_0_MANIFEST_SHA256 = "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098"
 CONFIRM_V1_1_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1.json"
 CONFIRM_V1_1_MANIFEST_SHA256 = "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72"
+CONFIRM_V1_1A_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1a.json"
+CONFIRM_V1_1A_MANIFEST_SHA256 = "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6"
 PRIOR_FAILED_RECEIPT = (PROJECT / "workflow/03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal"
                         / "03_failed_terminal_prepare_receipt_confirm_v1_1.json")
 PRIOR_FAILED_RECEIPT_SHA256 = "4acdf0008c3da942a7d2c8700430571cf0f97111556af9748213f45dbe3323d8"
+PRIOR_V1_1A_FAILED_RECEIPT = PRIOR_FAILED_RECEIPT.parent / "03b_failed_terminal_shard0088_receipt_confirm_v1_1a.json"
+PRIOR_V1_1A_FAILED_RECEIPT_SHA256 = "e7f7d7f86d02476ae0bbebcb3476c985e059557444099df554144c6d3ab29614"
+PRIOR_CONFIRMATION_PINS = dict(
+    confirm_v1_0_manifest_sha256=CONFIRM_V1_0_MANIFEST_SHA256,
+    confirm_v1_1_manifest_sha256=CONFIRM_V1_1_MANIFEST_SHA256,
+    confirm_v1_1a_manifest_sha256=CONFIRM_V1_1A_MANIFEST_SHA256,
+    prior_failed_receipt_sha256=PRIOR_FAILED_RECEIPT_SHA256,
+    prior_v1_1a_failed_receipt_sha256=PRIOR_V1_1A_FAILED_RECEIPT_SHA256,
+)
 V22_MANIFEST_SHA256 = "bb457d5aed1a765202d8c6413aa28ef4fc80c442cd812070169fbaff0d371da9"
 ROUND4 = PROJECT / "workflow/03_diagnosis/batch_004_phase2_dev_v22_and_confirm_prep"
-RESERVATION_REGISTRY = PLAN / ".sealed_confirmation_v1_1a_reservation.json"
+RESERVATION_REGISTRY = PLAN / ".sealed_confirmation_v1_1b_reservation.json"
 LIVE_SEEDS = dict(suite_seed=202901, stream_seed=20290101, bootstrap_seed=20290102)
 REHEARSAL_SEEDS = dict(suite_seed=20290199, stream_seed=2029019901, bootstrap_seed=2029019902)
 FEATURES = ("k_wishart_over_d", "top_eigenvalue_gap", "pilot_hit_rate", "max_sign_margin")
@@ -135,6 +146,23 @@ def confirmation_manifest():
             or receipt.get("state") != "failed_terminal" or receipt.get("finished") != {}
             or not isinstance(failure, dict) or failure.get("stage") != "prepare"):
         raise PermissionError("Expected a failed_terminal prepare receipt with no finished stages")
+
+    solver = spec["solver_numerical_fallback_addendum"]
+    v1_1a, v1_1a_digest = _document_digest(CONFIRM_V1_1A_MANIFEST, "confirm_v1.1a manifest")
+    if (v1_1a_digest != CONFIRM_V1_1A_MANIFEST_SHA256
+            or v1_1a_digest != solver["supersedes_v1_1a_manifest_sha256"]
+            or v1_1a.get("protocol_version") != "confirm_v1.1a"):
+        raise PermissionError("Prior confirm_v1.1a manifest SHA-256 mismatch")
+    receipt, receipt_digest = _document_digest(PRIOR_V1_1A_FAILED_RECEIPT, "prior v1.1a failed receipt")
+    if (receipt_digest != PRIOR_V1_1A_FAILED_RECEIPT_SHA256
+            or receipt_digest != solver["preserved_failed_terminal_v1_1a_receipt_sha256"]):
+        raise PermissionError("Prior v1.1a failed receipt SHA-256 mismatch")
+    finished, failure = receipt.get("finished"), receipt.get("failure")
+    if (receipt.get("confirm_manifest_sha256") != v1_1a_digest
+            or receipt.get("state") != "failed_terminal" or not isinstance(finished, dict) or "reduce" in finished
+            or not isinstance(failure, dict) or failure.get("stage") != solver["failed_stage"]
+            or not isinstance(failure.get("message"), str) or "HiGHS Status 15" not in failure["message"]):
+        raise PermissionError("Expected an unreduced failed_terminal shard receipt with HiGHS Status 15")
     if (spec["protocol_version"] != CONFIRM_VERSION or spec["confirmation_seeds"] != LIVE_SEEDS
             or spec["rehearsal_seeds"] != REHEARSAL_SEEDS
             or not set(LIVE_SEEDS.values()).isdisjoint(REHEARSAL_SEEDS.values())):
@@ -290,9 +318,7 @@ def _promotion_evidence(summary_path, predictor_path):
         raise PermissionError("Frozen predictor does not match the development release")
     _verify_v22_pins(summary, summary_sha, predictor_sha, prov)
     return model, dict(v22_summary_sha256=summary_sha, frozen_predictor_sha256=predictor_sha,
-                       confirm_v1_0_manifest_sha256=CONFIRM_V1_0_MANIFEST_SHA256,
-                       confirm_v1_1_manifest_sha256=CONFIRM_V1_1_MANIFEST_SHA256,
-                       prior_failed_receipt_sha256=PRIOR_FAILED_RECEIPT_SHA256,
+                       **PRIOR_CONFIRMATION_PINS,
                        round4_ruling_delta_sha256=prov["round4_ruling_delta_sha256"],
                        v22_original_all_passed=recomputed["all_passed"])
 
@@ -469,6 +495,7 @@ def rehearsal_eligible(summary, *, manifest=None):
                     "mean_weight_identity", "ieee_leakage_diagnostics", "dual_scorecards_present"}
         if not (
             cfg["protocol_version"] == summary["protocol_version"] == spec["protocol_version"] == CONFIRM_VERSION
+            and all(cfg.get(key) == digest for key, digest in PRIOR_CONFIRMATION_PINS.items())
             and summary["dry_run_dev_passed"] is True and cfg["rehearsal"] is True
             and cfg["seeds"] == spec["rehearsal_seeds"] == REHEARSAL_SEEDS
             and spec["confirmation_seeds"] == LIVE_SEEDS and cfg["seeds"] != spec["confirmation_seeds"]
@@ -727,28 +754,124 @@ def topology_agnostic_maintenance(grid: Grid) -> ShiftedGrid:
                               grid.gencost, grid.source_sha256, base_mva=getattr(grid, "base_mva", 100.0))
 
 
+_HIGHS_ATTEMPTS = (
+    ("highs", {"threads": 1}),
+    ("highs", {"threads": 1, "presolve": False}),
+    ("highs-ipm", {"threads": 1}),
+    ("highs-ipm", {"threads": 1, "presolve": False}),
+)
+_SCALED_ATTEMPTS = (*_HIGHS_ATTEMPTS, (
+    "highs-ds", {"threads": 1, "presolve": False, "primal_feasibility_tolerance": 1e-6,
+                 "dual_feasibility_tolerance": 1e-6},
+))
+
+
+class _InfeasibleDayAhead(RuntimeError):
+    """Only a solver finding of infeasibility permits drawing a new day."""
+
+
 def _day_ahead_shifted(grid: Grid, Pd: np.ndarray, cost: np.ndarray) -> np.ndarray:
     f_shift = getattr(grid, "f_shift", np.zeros(len(grid.branch)))
     G = grid.PTDF @ grid.Cg
     load = grid.PTDF @ Pd - f_shift
     cap = 0.92 * grid.rateA
-    result = linprog(
-        cost,
+    problem = dict(
         A_ub=np.vstack((G, -G)),
         b_ub=np.r_[cap + load, cap - load],
         A_eq=np.ones((1, len(cost))),
         b_eq=[Pd.sum()],
         bounds=np.column_stack((grid.Pmin, grid.Pmax)),
-        method="highs",
-        options={"threads": 1},
     )
-    if not result.success:
-        raise RuntimeError(f"Day-ahead dispatch failed. {result.message}")
-    return result.x
+    for method, options in _HIGHS_ATTEMPTS:
+        result = linprog(cost, **problem, method=method, options=options)
+        if result.success:
+            return result.x
+        if result.status == 2:
+            raise _InfeasibleDayAhead(f"Day-ahead dispatch failed. {result.message}")
+        # SciPy reports an unknown HiGHS model status (15) as numerical status 4.
+        if result.status not in (4, 15):
+            break
+    raise RuntimeError(f"Day-ahead dispatch failed. {result.message}")
+
+
+def _solve_peak_overload_fallback(signed, rhs_row, r_vec, lower, upper, total) -> float:
+    """Rescale one failed corrective LP and check its solution in the original units."""
+    def overload(pg):
+        return max(0.0, float(np.max((signed @ pg - rhs_row) / r_vec, initial=0.0)))
+
+    span = upper - lower
+    span_sum = span.sum()
+    if span_sum <= 0:
+        return overload(lower)
+
+    # A balanced point in the ramp box bounds the optimal overload from above.
+    fraction = (total - lower.sum()) / span_sum
+    pg_feas = lower + np.clip(fraction, 0.0, 1.0) * span
+    t_ub = overload(pg_feas)
+    if t_ub <= 0.0:
+        return 0.0
+
+    # pg = lower + span * u and t = s_t * t_tilde. Each thermal row
+    # has coefficient -1 on t_tilde, including lines with very small ratings.
+    s_t = max(1.0, t_ub)
+    scale = r_vec * s_t
+    cost = np.r_[np.zeros(len(lower)), 1.0]
+    A = np.column_stack(((signed * span[None, :]) / scale[:, None], -np.ones(len(signed))))
+    rhs = (rhs_row - signed @ lower) / scale
+    balance = np.r_[span / span_sum, 0.0][None, :]
+    bounds = [(0.0, 1.0)] * len(lower) + [(0.0, 1.0 + 1e-6)]
+    for method, options in _SCALED_ATTEMPTS:
+        res = linprog(cost, A, rhs, balance, [fraction], bounds, method=method, options=options)
+        if not res.success:
+            last_message = res.message
+            continue
+        if not (np.isfinite(res.fun) and res.x is not None and np.isfinite(res.x).all()):
+            last_message = "Nonfinite or missing scaled solution."
+            continue
+        pg = lower + span * res.x[:-1]
+        t_val = max(0.0, float(s_t * res.x[-1]))
+        t_actual = overload(pg)
+        if (abs(pg.sum() - total) <= 1e-5 * max(1.0, abs(total))
+                and np.all(pg >= lower - 1e-6 * np.maximum(1.0, np.abs(lower)))
+                and np.all(pg <= upper + 1e-6 * np.maximum(1.0, np.abs(upper)))
+                and abs(t_actual - t_val) <= 1e-5 * max(1.0, t_val)):
+            return float(max(t_val, t_actual))
+        last_message = "Scaled solution failed original dispatch checks."
+    raise RuntimeError(f"Corrective dispatch failed after all scaled HiGHS fallbacks. {last_message}")
+
+
+def _peak_overloads_robust(G, ratings, lower, upper, load_flows, totals) -> np.ndarray:
+    """Match the frozen batch filter and LP, rescaling only rows that fail."""
+    center = G @ ((upper + lower) * 0.5)
+    width = np.abs(G) @ ((upper - lower) * 0.5)
+    pos = center + width >= ratings + load_flows.min(axis=0)
+    neg = -center + width >= ratings - load_flows.max(axis=0)
+    values = np.zeros(len(totals))
+    signed = np.vstack((G[pos], -G[neg]))
+    rhs = np.column_stack((ratings[pos] + load_flows[:, pos], ratings[neg] - load_flows[:, neg]))
+    pending = opf._unresolved(signed, rhs, lower, upper, totals)
+    if not len(pending):
+        return values
+
+    cost = np.r_[np.zeros(len(lower)), 1.0]
+    r_vec = np.r_[ratings[pos], ratings[neg]]
+    A = np.column_stack((signed, -r_vec))
+    balance = (1.0 - cost)[None, :]
+    bounds = np.vstack((np.column_stack((lower, upper)), [0.0, np.inf]))
+    for i in pending:
+        result = linprog(
+            cost, A, rhs[i], balance, totals[i : i + 1], bounds,
+            method="highs", options={"threads": 1},
+        )
+        if result.success:
+            values[i] = result.fun
+        else:
+            values[i] = _solve_peak_overload_fallback(signed, rhs[i], r_vec, lower, upper, float(totals[i]))
+    return values
 
 
 class GeneralOPFTask(IEEE118Task):
-    """Use the shifted DC flows with the inherited corrective LP and triggers."""
+    """Use shifted DC flows and retry failed corrective LPs in scaled units."""
 
     def __init__(self, task_id, grid, Pd, cost, *, domain_name=None, shift_kind="aligned",
                  rel_sigma=0.20, ramp_frac=0.26, sev_thresh=0.05, near_tie=False):
@@ -770,6 +893,17 @@ class GeneralOPFTask(IEEE118Task):
         self._agc_flow = self._G @ grid.Pmax / grid.Pmax.sum()
         self.flow_slope = (self._agc_flow[:, None] - grid.PTDF[:, grid.active]) @ self._shock
         self.policies = self._reinforcements(near_tie)
+
+    def _blackout(self, policy, load_flows, totals):
+        shed = np.maximum(totals - policy.upper.sum(), 0) + np.maximum(policy.lower.sum() - totals, 0)
+        loss = 100.0 + 20.0 * shed
+        solve = shed == 0
+        if solve.any():
+            t = _peak_overloads_robust(
+                self._G, policy.ratings, policy.lower, policy.upper, load_flows[solve], totals[solve],
+            )
+            loss[solve] = np.where(t > self.sev_thresh, 100.0 + 1000.0 * t, 0.0)
+        return loss
 
     def _reinforcements(self, near_tie):
         grid = self.grid
@@ -851,9 +985,8 @@ def make_opf_confirmation_suite(grid, *, seed, domain_name, n_archive=12, n_targ
                 shift = (GeneralOPFTask(f"{domain_name}-n2-{i}", outage, shift_kind="empirical_shift",
                                         **options) if shifted else None)
                 return target, shift
-            except RuntimeError as exc:
-                if "infeasible" not in str(exc).lower():
-                    raise
+            except _InfeasibleDayAhead:
+                continue
         raise RuntimeError(f"No feasible day-ahead dispatch in 64 attempts for {label} {i}")
 
     archives = [day(archive_rng, "archive", i)[0] for i in range(n_archive)]

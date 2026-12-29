@@ -31,10 +31,13 @@ from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE57_SHA256
 
 
 def test_pinned_confirmation_manifests_and_frozen_source():
-    assert domains.CONFIRM_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1a.json"
+    assert domains.CONFIRM_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1b.json"
+    assert domains.CONFIRM_V1_1A_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1a.json"
     assert domains.CONFIRM_V1_1_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1.json"
     assert domains.CONFIRM_V1_0_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1.json"
     assert study.file_sha256(domains.CONFIRM_MANIFEST) == domains.CONFIRM_MANIFEST_SHA256 == (
+        "eaf4ce1205a3e20c270406d3842c69baec76d1cf41636c9e32ef1a89bbe40732")
+    assert study.file_sha256(domains.CONFIRM_V1_1A_MANIFEST) == domains.CONFIRM_V1_1A_MANIFEST_SHA256 == (
         "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6")
     assert study.file_sha256(domains.CONFIRM_V1_1_MANIFEST) == domains.CONFIRM_V1_1_MANIFEST_SHA256 == (
         "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72")
@@ -42,10 +45,14 @@ def test_pinned_confirmation_manifests_and_frozen_source():
         "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098")
     assert study.file_sha256(domains.PRIOR_FAILED_RECEIPT) == domains.PRIOR_FAILED_RECEIPT_SHA256 == (
         "4acdf0008c3da942a7d2c8700430571cf0f97111556af9748213f45dbe3323d8")
+    assert study.file_sha256(domains.PRIOR_V1_1A_FAILED_RECEIPT) == domains.PRIOR_V1_1A_FAILED_RECEIPT_SHA256 == (
+        "e7f7d7f86d02476ae0bbebcb3476c985e059557444099df554144c6d3ab29614")
     amendment = domains.confirmation_manifest()
+    parser = study.read_json(domains.CONFIRM_V1_1A_MANIFEST)
     prior = study.read_json(domains.CONFIRM_V1_1_MANIFEST)
     original = study.read_json(domains.CONFIRM_V1_0_MANIFEST)
-    assert amendment["protocol_version"] == "confirm_v1.1a"
+    assert amendment["protocol_version"] == domains.CONFIRM_VERSION == "confirm_v1.1b"
+    assert parser["protocol_version"] == "confirm_v1.1a"
     assert prior["protocol_version"] == "confirm_v1.1"
     assert original["protocol_version"] == "confirm_v1.0"
     assert original["unlock_preconditions"]["requires_v2_2_all_passed"] is True
@@ -55,11 +62,17 @@ def test_pinned_confirmation_manifests_and_frozen_source():
     assert addendum["preserved_failed_terminal_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
     assert addendum["preserved_failed_terminal_receipt_path"] == (
         "ArchiveSubspaceIS/" + str(domains.PRIOR_FAILED_RECEIPT.relative_to(PROJECT)))
+    solver = amendment["solver_numerical_fallback_addendum"]
+    assert solver["supersedes_v1_1a_manifest_sha256"] == domains.CONFIRM_V1_1A_MANIFEST_SHA256
+    assert solver["preserved_failed_terminal_v1_1a_receipt_sha256"] == domains.PRIOR_V1_1A_FAILED_RECEIPT_SHA256
+    assert solver["preserved_failed_terminal_v1_1a_receipt_path"] == (
+        "ArchiveSubspaceIS/" + str(domains.PRIOR_V1_1A_FAILED_RECEIPT.relative_to(PROJECT)))
     registry = amendment["unlock_preconditions"]["canonical_reservation_registry"]
     assert registry == "ArchiveSubspaceIS/" + str(domains.RESERVATION_REGISTRY.relative_to(PROJECT))
-    assert registry != prior["unlock_preconditions"]["canonical_reservation_registry"]
-    assert prior["confirmation_seeds"] == amendment["confirmation_seeds"]
-    assert prior["rehearsal_seeds"] == amendment["rehearsal_seeds"]
+    for previous in (prior, parser):
+        assert registry != previous["unlock_preconditions"]["canonical_reservation_registry"]
+        assert previous["confirmation_seeds"] == amendment["confirmation_seeds"]
+        assert previous["rehearsal_seeds"] == amendment["rehearsal_seeds"]
     prov = amendment["amendment_provenance"]
     sources = study.source_provenance()
     assert sources["source_code_sha"] == prov["v2_2_source_code_sha"] == (
@@ -159,7 +172,9 @@ def test_real_v22_release_and_byte_level_tampering(tmp_path):
     assert receipt["verified"] is True and receipt["live"] is False
     evidence = receipt["evidence"]
     assert evidence["confirm_v1_1_manifest_sha256"] == domains.CONFIRM_V1_1_MANIFEST_SHA256
+    assert evidence["confirm_v1_1a_manifest_sha256"] == domains.CONFIRM_V1_1A_MANIFEST_SHA256
     assert evidence["prior_failed_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
+    assert evidence["prior_v1_1a_failed_receipt_sha256"] == domains.PRIOR_V1_1A_FAILED_RECEIPT_SHA256
     assert evidence["v22_summary_sha256"] == prov["v2_2_summary_sha256"]
     assert evidence["frozen_predictor_sha256"] == prov["frozen_predictor_v22_sha256"]
     assert evidence["v22_original_all_passed"] is False
@@ -188,14 +203,14 @@ def unlock_files(synthetic_release, monkeypatch):
     return synthetic_release
 
 
-@pytest.mark.parametrize("constant", ["CONFIRM_MANIFEST", "CONFIRM_V1_0_MANIFEST",
-                                      "CONFIRM_V1_1_MANIFEST", "PRIOR_FAILED_RECEIPT"])
-def test_promotion_authenticates_manifests_and_receipt(tmp_path, unlock_files, monkeypatch, constant):
+@pytest.mark.parametrize("constant", ["CONFIRM_MANIFEST", "CONFIRM_V1_0_MANIFEST", "CONFIRM_V1_1_MANIFEST",
+                                      "CONFIRM_V1_1A_MANIFEST", "PRIOR_FAILED_RECEIPT", "PRIOR_V1_1A_FAILED_RECEIPT"])
+def test_promotion_authenticates_manifests_and_receipts(tmp_path, unlock_files, monkeypatch, constant):
     original = getattr(domains, constant)
     changed = tmp_path / original.name
     changed.write_bytes(original.read_bytes() + b" ")
     monkeypatch.setattr(domains, constant, changed)
-    with pytest.raises(PermissionError, match="receipt" if constant == "PRIOR_FAILED_RECEIPT" else "manifest"):
+    with pytest.raises(PermissionError, match="receipt" if constant.endswith("RECEIPT") else "manifest"):
         domains.verify_confirmation_unlock(*unlock_files, require_live_release=False)
 
 
@@ -215,6 +230,29 @@ def test_prior_receipt_requires_failed_prepare_with_no_finished_stages(monkeypat
 
     monkeypatch.setattr(domains, "_document_digest", changed_receipt)
     with pytest.raises(PermissionError, match="failed_terminal prepare receipt"):
+        domains.confirmation_manifest()
+
+
+@pytest.mark.parametrize("key,value", [
+    ("state", "completed"), ("confirm_manifest_sha256", "0" * 64),
+    ("finished", None), ("finished", []), ("finished", {"reduce": "0" * 64}),
+    ("failure", {}), ("failure", {"stage": "shard_0088", "message": "other failure"}),
+    ("failure", {"stage": "shard_0045", "message": "HiGHS Status 15"}),
+])
+def test_prior_v1_1a_receipt_requires_unreduced_status_15_failure(monkeypatch, key, value):
+    read = domains._document_digest
+
+    def changed_receipt(path, label):
+        doc, digest = read(path, label)
+        if path == domains.PRIOR_V1_1A_FAILED_RECEIPT:
+            if value is None:
+                del doc[key]
+            else:
+                doc[key] = value
+        return doc, digest
+
+    monkeypatch.setattr(domains, "_document_digest", changed_receipt)
+    with pytest.raises(PermissionError, match="failed_terminal"):
         domains.confirmation_manifest()
 
 
@@ -537,18 +575,166 @@ def test_case57_maintenance_dispatch_and_controls():
         np.testing.assert_allclose(null.V_adv @ null.V_adv.T, np.eye(2), atol=1e-12)
 
 
-def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
-    grid = domains.load_pglib_confirmation_case(CASE57)
-    dispatch = domains._day_ahead_shifted
+def test_peak_overloads_match_unscaled_lp_across_extreme_shocks():
+    rng = np.random.default_rng(115)
+    ratings = np.geomspace(6.0, 9900.0, 24)
+    r_vec = np.tile(ratings, 2)
+    amplitudes = np.repeat([0.01, 0.1, 1.0, 15.0], 6)
+    for _ in range(12):
+        G = rng.uniform(-1.0, 1.0, (len(ratings), 8))
+        lower = rng.uniform(0.0, 200.0, G.shape[1])
+        upper = lower + rng.uniform(10.0, 1000.0, G.shape[1])
+        upper[0] = lower[0]  # One fixed generator among the dispatchable ones.
+        pg = rng.uniform(lower, upper, (len(amplitudes), len(lower)))
+        Z = rng.uniform(-1.0, 1.0, (len(pg), len(ratings))) * amplitudes[:, None]
+        # Include a feasible zero-shock row and a known optimum of 5000.
+        # The last dispatch already maximizes flow on the 6 MW line.
+        Z[[0, -1]] = 0.0
+        Z[-1, 0] = 15.0
+        pg[-1] = np.where(G[0] > 0, upper, lower)
+        totals = pg.sum(axis=1)
+        flows = pg @ G.T + Z * (5001.0 * ratings[0] / 15.0)
+
+        # Reference LP keeps both signs of every line, without batch screening.
+        signed = np.vstack((G, -G))
+        expected, scaled = [], []
+        for flow, total in zip(flows, totals, strict=True):
+            rhs = np.r_[ratings + flow, ratings - flow]
+            result = linprog(
+                np.r_[np.zeros(len(lower)), 1.0], np.c_[signed, -r_vec], rhs,
+                [np.r_[np.ones(len(lower)), 0.0]], [total],
+                np.vstack((np.c_[lower, upper], [0.0, np.inf])),
+                method="highs", options={"threads": 1},
+            )
+            assert result.success, result.message
+            expected.append(result.fun)
+            scaled.append(domains._solve_peak_overload_fallback(signed, rhs, r_vec, lower, upper, total))
+        robust = domains._peak_overloads_robust(G, ratings, lower, upper, flows, totals)
+        np.testing.assert_allclose([expected[0], expected[-1]], [0.0, 5000.0], rtol=0, atol=1e-10)
+        np.testing.assert_allclose(scaled, expected, rtol=0, atol=1e-10)
+        np.testing.assert_allclose(robust, expected, rtol=0, atol=1e-10)
+
+
+def test_peak_overload_closed_forms_skip_solver(monkeypatch):
+    def unexpected_solve(*args, **kwargs):
+        pytest.fail("A fixed dispatch or zero-overload witness needs no scaled LP")
+
+    monkeypatch.setattr(domains, "linprog", unexpected_solve)
+    signed = np.array([[1., 0.], [0., -1.]])
+    ratings = np.array([6., 12.])
+    lower = np.array([7., 6.])
+    solve = domains._solve_peak_overload_fallback
+    assert solve(signed, np.array([-5., -18.]), ratings, lower, lower, 13.) == 2.0
+    assert solve(signed, np.array([8., -7.]), ratings, lower, lower + 2., 15.) == 0.0
+
+
+@pytest.mark.parametrize("failures", [1, 5])
+def test_peak_overload_status_15_recovers_and_verifies_original_dispatch(monkeypatch, failures):
+    # One positive and one negative constraint bind at pg = (30, 60).
+    G = np.array([[1., 0.], [0., -1.], [0.4, -0.2]])
+    ratings = np.array([6., 12., 9900.])
+    lower, upper = np.array([10., 20.]), np.array([50., 80.])
+    flows, totals = np.array([[-60., 120., 0.]]), np.array([90.])
+    expected = opf._peak_overloads(G, ratings, lower, upper, flows, totals)
+    calls = []
+
+    def simulate_stall(cost, A, rhs, balance, demand, bounds, *, method, options):
+        calls.append((method, options))
+        if len(calls) == 1:
+            np.testing.assert_array_equal(A, [[1., 0., -6.], [0., 1., -12.]])
+            np.testing.assert_array_equal(rhs, [-54., -108.])
+            np.testing.assert_array_equal(bounds, [[10., 50.], [20., 80.], [0., np.inf]])
+        else:
+            np.testing.assert_array_equal(A[:, -1], [-1., -1.])
+            np.testing.assert_array_equal(balance, [[.4, .6, 0.]])
+            np.testing.assert_array_equal(demand, [.6])
+            np.testing.assert_array_equal(bounds, [[0., 1.], [0., 1.], [0., 1. + 1e-6]])
+        if len(calls) <= failures:
+            return SimpleNamespace(success=False, status=15, message="HiGHS Status 15: model_status is Unknown")
+        result = linprog(cost, A, rhs, balance, demand, bounds, method=method, options=options)
+        assert result.success
+        pg = lower + (upper - lower) * result.x[:-1]
+        t = (88. / 6.) * result.x[-1]  # The balanced witness is (34, 56).
+        assert abs(pg.sum() - totals[0]) < 1e-10
+        assert np.all((lower <= pg) & (pg <= upper))
+        assert np.all(np.abs(G @ pg - flows[0]) <= (1. + t) * ratings + 1e-10)
+        assert abs(t - expected[0]) < 1e-10
+        return result
+
+    monkeypatch.setattr(domains, "linprog", simulate_stall)
+    recovered = domains._peak_overloads_robust(G, ratings, lower, upper, flows, totals)
+    assert abs(recovered[0] - expected[0]) < 1e-10
+    attempts = [
+        ("highs", {"threads": 1}),
+        ("highs", {"threads": 1}),
+        ("highs", {"threads": 1, "presolve": False}),
+        ("highs-ipm", {"threads": 1}),
+        ("highs-ipm", {"threads": 1, "presolve": False}),
+        ("highs-ds", {"threads": 1, "presolve": False, "primal_feasibility_tolerance": 1e-6,
+                      "dual_feasibility_tolerance": 1e-6}),
+    ]
+    assert calls == attempts[:failures + 1]
+
+
+@pytest.mark.parametrize("fun,x", [
+    (np.nan, [.5, .5, 1.]), (1., None), (1., [np.inf, .5, 1.]),
+    (.75, [0., 0., .75]),  # Wrong balance.
+    (1., [-.5, 1., 1.]), (1., [1.5, 0., 1.]),  # Outside the original generator bounds.
+    (.5, [.5, .5, .5]),  # Understates the thermal overload.
+])
+def test_scaled_dispatch_rejects_invalid_success_and_exhausts_retries(monkeypatch, fun, x):
     attempts = []
 
-    def dispatch_with_failures(grid, demand, cost):
-        attempts.append(demand)
-        if len(attempts) == 1 or always_fail:
-            raise RuntimeError("Day-ahead dispatch failed. Model is infeasible.")
-        return dispatch(grid, demand, cost)
+    def invalid_solution(*args, method, **kwargs):
+        attempts.append(method)
+        return SimpleNamespace(success=True, fun=fun, x=None if x is None else np.array(x))
 
-    monkeypatch.setattr(domains, "_day_ahead_shifted", dispatch_with_failures)
+    monkeypatch.setattr(domains, "linprog", invalid_solution)
+    with pytest.raises(RuntimeError, match="Corrective dispatch failed after all scaled HiGHS fallbacks"):
+        domains._solve_peak_overload_fallback(
+            np.ones((1, 2)), np.array([-7.]), np.array([6.]), np.ones(2), np.array([3., 5.]), 5.,
+        )
+    assert attempts == ["highs", "highs", "highs-ipm", "highs-ipm", "highs-ds"]
+
+
+def test_day_ahead_numerical_retries_keep_the_draw(monkeypatch):
+    grid = domains.load_pglib_confirmation_case(CASE57)
+    Pd, cost = grid.bus[:, 2], domains._linear_costs(grid.gencost)
+    expected = domains._day_ahead_shifted(grid, Pd, cost)
+    calls = []
+
+    def simulate_stall(c, *, method, options, **problem):
+        calls.append((method, options))
+        if len(calls) < 4 or always_fail:
+            return SimpleNamespace(success=False, status=4,
+                                   message="HiGHS Status 15: model_status is Unknown; primal_status is Infeasible")
+        return linprog(c, **problem, method=method, options=options)
+
+    monkeypatch.setattr(domains, "linprog", simulate_stall)
+    always_fail = False
+    actual = domains._day_ahead_shifted(grid, Pd, cost)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-8)
+    assert calls == [("highs", {"threads": 1}), ("highs", {"threads": 1, "presolve": False}),
+                     ("highs-ipm", {"threads": 1}), ("highs-ipm", {"threads": 1, "presolve": False})]
+    always_fail = True
+    calls.clear()
+    with pytest.raises(RuntimeError, match="HiGHS Status 15"):
+        domains.make_opf_confirmation_suite(grid, seed=202901, domain_name="ieee57_dryrun",
+                                            n_archive=1, n_targets=0, n_shift=0)
+    assert len(calls) == 4
+
+
+def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
+    grid = domains.load_pglib_confirmation_case(CASE57)
+    attempts = []
+
+    def dispatch_with_failures(cost, **kwargs):
+        attempts.append(kwargs["b_eq"][0])
+        if len(attempts) == 1 or always_fail:
+            return SimpleNamespace(success=False, status=2, message="Model is infeasible.")
+        return linprog(cost, **kwargs)
+
+    monkeypatch.setattr(domains, "linprog", dispatch_with_failures)
 
     def build():
         return domains.make_opf_confirmation_suite(
@@ -557,14 +743,14 @@ def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
 
     always_fail = False
     first = build().archive_tasks[0]
-    assert not np.array_equal(first.Pd, attempts[0])
+    assert first.Pd.sum() == attempts[1] != attempts[0]
     attempts.clear()
     np.testing.assert_array_equal(first.Pd, build().archive_tasks[0].Pd)
     always_fail = True
     attempts.clear()
     with pytest.raises(RuntimeError):
         build()
-    assert 1 < len(attempts) <= 64
+    assert len(attempts) == len(set(attempts)) == 64
 
 
 def _synthetic_kf49(lines, start="20180101", end="20251231", *, newline=b"\n",
@@ -868,10 +1054,10 @@ def test_rehearsal_needs_disjoint_streams_checks_and_both_cards(rehearsal_file):
     assert not proof["confirm_v1_1_scorecard"]["all_passed"]
     for seeds in (runner.LIVE_SEEDS, {}, dict(runner.REHEARSAL_SEEDS, stream_seed=20290101)):
         _assert_invalid_preparation(dict(proof, config=dict(proof["config"], seeds=seeds)))
-    for section in (None, "config", "confirm_v1_1_scorecard"):
+    for section, version in product((None, "config", "confirm_v1_1_scorecard"), ("confirm_v1.1", "confirm_v1.1a")):
         changed = json.loads(raw)
         target = changed[section] if section else changed
-        target["protocol_version"] = "confirm_v1.1"
+        target["protocol_version"] = version
         _assert_invalid_preparation(changed)
     for key in proof["rehearsal_checks"]:
         changed = json.loads(raw)
@@ -977,6 +1163,10 @@ def test_rehearsal_requires_registered_replays_and_inputs(rehearsal_file, unlock
         changed = json.loads(raw)
         changed["config"][key] = not changed["config"][key]
         _assert_invalid_preparation(changed)
+    for key in ("confirm_v1_1a_manifest_sha256", "prior_v1_1a_failed_receipt_sha256"):
+        changed = json.loads(raw)
+        changed["config"][key] = "0" * 64
+        _assert_invalid_preparation(changed)
     for model in (None, {}, dict(proof["config"]["predictor"], coef=[])):
         _assert_invalid_preparation(dict(proof, config=dict(proof["config"], predictor=model)))
     for domain, changes in ((runner.OPF, dict(asset_sha256=opf.CASE118_SHA256)),
@@ -1016,6 +1206,9 @@ def test_rehearsal_and_live_seed_routing(tmp_path, rehearsal_file, unlock_files,
     assert binding["confirm_v1_0_manifest_sha256"] == domains.CONFIRM_V1_0_MANIFEST_SHA256
     assert binding["confirm_v1_1_manifest_sha256"] == domains.CONFIRM_V1_1_MANIFEST_SHA256
     assert binding["prior_failed_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
+    for record in (rehearsal, live, binding):
+        assert record["confirm_v1_1a_manifest_sha256"] == domains.CONFIRM_V1_1A_MANIFEST_SHA256
+        assert record["prior_v1_1a_failed_receipt_sha256"] == domains.PRIOR_V1_1A_FAILED_RECEIPT_SHA256
     assert binding["round4_ruling_delta_sha256"] == manifest["amendment_provenance"]["round4_ruling_delta_sha256"]
 
     def panels(data, *, seed, n_targets, n_shift, **kwargs):
@@ -1026,7 +1219,7 @@ def test_rehearsal_and_live_seed_routing(tmp_path, rehearsal_file, unlock_files,
     observed = []
     monkeypatch.setattr(domains, "make_opf_confirmation_suite", panels)
     for cfg, seeds in ((rehearsal, runner.REHEARSAL_SEEDS), (live, runner.LIVE_SEEDS)):
-        assert cfg["seeds"] == seeds and cfg["protocol_version"] == "confirm_v1.1a"
+        assert cfg["seeds"] == seeds and cfg["protocol_version"] == "confirm_v1.1b"
         assert cfg["algorithm"]["cv_clip_bounds"] == [0.0, 0.01]
         runner.make_panels(cfg, runner.OPF, SimpleNamespace(source_sha256=CASE57_SHA256))
         assert observed.pop() == seeds["suite_seed"]
@@ -1042,6 +1235,7 @@ def test_configuration_rejects_protocol_seed_and_clip_drift(tmp_path, monkeypatc
     manifest = domains.confirmation_manifest()
     monkeypatch.setattr(domains, "confirmation_manifest", lambda: amended)
     for key, value in (("protocol_version", "confirm_v1.0"), ("protocol_version", "confirm_v1.1"),
+                       ("protocol_version", "confirm_v1.1a"),
                        ("confirmation_seeds", runner.REHEARSAL_SEEDS),
                        ("rehearsal_seeds", runner.LIVE_SEEDS),
                        ("frozen_algorithm_under_test",
@@ -1082,6 +1276,7 @@ def test_receipt_requires_current_reservation(tmp_path, rehearsal_file, unlock_f
     for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
                 "confirm_manifest_sha256", "confirm_v1_0_manifest_sha256", "round4_ruling_delta_sha256",
                 "confirm_v1_1_manifest_sha256", "prior_failed_receipt_sha256",
+                "confirm_v1_1a_manifest_sha256", "prior_v1_1a_failed_receipt_sha256",
                 "v22_original_all_passed", "seeds", "rehearsal_seeds", "code_sha", "execute_sealed", "output_dir"):
         registry.write_text(json.dumps(dict(record, **{key: None})))
         with pytest.raises(PermissionError, match="reservation"):
@@ -1201,6 +1396,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
     for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
                 "confirm_manifest_sha256", "confirm_v1_0_manifest_sha256", "round4_ruling_delta_sha256",
                 "confirm_v1_1_manifest_sha256", "prior_failed_receipt_sha256",
+                "confirm_v1_1a_manifest_sha256", "prior_v1_1a_failed_receipt_sha256",
                 "v22_original_all_passed", "output_dir", "seeds", "rehearsal_seeds", "code_sha"):
         registry.write_text(json.dumps(dict(interrupted, **{key: "different"})))
         with pytest.raises(PermissionError, match="Incompatible"):
@@ -1261,7 +1457,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
 def test_cli_registry_override_is_test_only(tmp_path, monkeypatch):
     options = ["--output-dir", str(tmp_path)]
     assert runner.parse_args(options).reservation_registry == (
-        PROJECT / "workflow/02_plan/.sealed_confirmation_v1_1a_reservation.json")
+        PROJECT / "workflow/02_plan/.sealed_confirmation_v1_1b_reservation.json")
     monkeypatch.setattr(sys, "argv", [str(RUNNER), *options, "--reservation-registry", str(tmp_path / "r")])
     with pytest.raises(PermissionError, match="unit tests"):
         runner.parse_args()
@@ -1461,7 +1657,7 @@ def test_confirmation_smoke(tmp_path, unlock_files):
     summary = _run_smoke(folder, args, num_shards=1, block_size=100)
     json.dumps(summary, allow_nan=False)
     assert summary["dry_run_dev_passed"] and not summary["all_passed"]
-    assert summary["protocol_version"] == "confirm_v1.1a"
+    assert summary["protocol_version"] == "confirm_v1.1b"
     assert summary["config"]["seeds"] == runner.REHEARSAL_SEEDS
     assert summary["rehearsal_eligible_for_live_unlock"] is False
     assert summary["frozen_predictor_sha256"] == study.file_sha256(predictor)
@@ -1764,7 +1960,7 @@ def _serialized_cards(inputs):
     result = runner._scorecards(**inputs)
     result = json.loads(json.dumps(result, allow_nan=False, default=runner.dev.json_value))
     amended, original = result["confirm_v1_1_scorecard"], result["confirm_v1_0_original_scorecard"]
-    assert result["protocol_version"] == amended["protocol_version"] == "confirm_v1.1a"
+    assert result["protocol_version"] == amended["protocol_version"] == "confirm_v1.1b"
     assert original["protocol_version"] == "confirm_v1.0"
     assert amended["binding"] is True and original["binding"] is False
     assert result["endpoints"] == amended["endpoints"]
@@ -2234,7 +2430,7 @@ def test_shifted_dispatch_corrective_overload_and_omc_coverage():
     assert not np.any(loss[~covered] > [policy.cost for policy in task.policies])
 
 
-def test_zero_shift_case57_bitwise_matches_frozen_opf():
+def test_zero_shift_case57_bitwise_matches_frozen_opf(monkeypatch):
     original = opf.load_pglib_case(CASE57)
     grid = domains._confirmation_grid(original.bus, original.gen, original.branch,
                                       original.gencost, original.source_sha256)
@@ -2252,5 +2448,18 @@ def test_zero_shift_case57_bitwise_matches_frozen_opf():
         assert getattr(task, field).tobytes() == getattr(reference, field).tobytes()
     Z = np.random.default_rng(941).standard_normal((128, task.d))
     assert task.evaluate(Z).tobytes() == reference.evaluate(Z).tobytes()
+    # Stress all six policies on the same balanced and out-of-ramp rows.
+    def unexpected_fallback(*args):
+        pytest.fail("Successful case57 dispatches must retain the unscaled objective")
+
+    monkeypatch.setattr(domains, "_solve_peak_overload_fallback", unexpected_fallback)
+    delta = (3.0 * Z) @ task._shock.T
+    flows = task._load + delta @ grid.PTDF[:, grid.active].T
+    totals = Pd.sum() + delta.sum(axis=1)
+    for policy in task.policies:
+        actual = task._blackout(policy, flows, totals)
+        balanced = (policy.lower.sum() <= totals) & (totals <= policy.upper.sum())
+        assert (~balanced).any() and (actual[balanced] > 0).any() and (actual == 0).any()
+        assert actual.tobytes() == reference._blackout(policy, flows, totals).tobytes()
     for actual, expected in zip(task.omc_halfspaces(), reference.omc_halfspaces(), strict=True):
         assert actual.shape == expected.shape and actual.tobytes() == expected.tobytes()

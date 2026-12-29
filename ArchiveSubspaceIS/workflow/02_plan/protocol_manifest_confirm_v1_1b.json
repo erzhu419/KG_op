@@ -1,0 +1,217 @@
+{
+  "protocol_version": "confirm_v1.1b",
+  "project": "ArchiveSubspaceIS",
+  "branch": "paper8/archive-subspace-is",
+  "purpose": "Prospective, dated single-shot sealed confirmation protocol testing the frozen v2.2 estimator (focused_G_C_sqrt + pilot radius_mult=1.45) on a narrowed CVaR, decision, rotation, and exact-null/shift hypothesis across two genuinely external held-out domains (PGLib IEEE-300 and Kenneth French 2018-2025), while publishing the unamended confirm_v1.0 scorecard in parallel on identical outputs.",
+  "supersedes_manifest": {
+    "path": "ArchiveSubspaceIS/workflow/02_plan/protocol_manifest_confirm_v1.json",
+    "sha256": "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098",
+    "status": "PRESERVED_UNMODIFIED_ORIGINAL_CLEARANCE_UNMET"
+  },
+  "amendment_provenance": {
+    "amendment_date": "2026-12-30",
+    "registered_before_any_live_access": true,
+    "algorithm_frozen_after_v2_2": true,
+    "v2_3_development_rejected": true,
+    "v2_2_original_all_passed_preserved": false,
+    "v2_2_summary_sha256": "a0b8b530c73d9c5e94da23b8b6863fc98cc67cb0282696bd25d34e01317fe3c0",
+    "v2_2_batch_id": "cff3072c14183694a450aaee6e2c908ca17b33c36d9a106de65fcc308b9bda9b",
+    "v2_2_source_code_sha": "1b7fd67c690b9f9c161508efeff1f22d8c8d340c1c4891cbde00aa4dae0ac360",
+    "v2_2_manifest_sha256": "bb457d5aed1a765202d8c6413aa28ef4fc80c442cd812070169fbaff0d371da9",
+    "frozen_predictor_v22_sha256": "3f00c15a4a57bf5d2acedcbe96826bea24459e9e92e176f64c8001538d6fe2e6",
+    "round4_dossier_sha256": "2cd60bad17319fe3582fa9b32189b9e5a046d3c34e50ad14d318152a9475f447",
+    "round4_web_diagnosis_sha256": "120e9bef8b173c0c7d4a1d29a2b83de3761b6b8cbc1cbb159f6fbb206b8622b3",
+    "round4_ruling_delta_sha256": "5217c8bb21156d07ab11c83832c8a9898776a25852a902152f88092e880a3c3f",
+    "round4_ruling_verdict": "PATH_A_CONDITIONAL_GO",
+    "rationale": "Original v2.2 joint probability-and-severity promotion failed honestly (all_passed=false: G1 1/27 unadjusted z=2.627; G2 IEEE p_cv vs OMC 1.66x and IEEE archive_ce LCL95=0.936; G5 IEEE N-2 day-9 partial-overlap p_raw/p_cv leakage while CVaR achieved 5.2x-8.3x). Independent replication, the clipped-CV lower bound MSE(p_cv)>=0.9801*MSE(p_raw), and optimal projected density split q_f* proportional to phi*max(alpha, c*sqrt(E[f^2|y])) showed the probability-vs-CVaR dichotomy under partial overlap is structural rather than a bug. Development is frozen (no v2.3). This dated amendment registers a narrower prospective CVaR-and-decision confirmation test while mandating parallel publication of the unamended confirm_v1.0 scorecard on identical outputs."
+  },
+  "unlock_preconditions": {
+    "requires_v2_2_all_passed": false,
+    "requires_pinned_v2_2_evidence_exact": true,
+    "requires_v2_2_original_scorecard_consistent_and_preserved_false": true,
+    "requires_round4_ruling_verified": true,
+    "requires_frozen_primary_only": "focused_G_C_sqrt",
+    "requires_dry_run_dev_passed": true,
+    "release_eligible_rehearsal_requirements": {
+      "dry_run_dev": true,
+      "smoke": false,
+      "use_kf49_fixture": false,
+      "opf_case_sha256": "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb22",
+      "kf49_window": [
+        "1999-01-01",
+        "2010-12-31"
+      ],
+      "rehearsal_replays_per_task": 8,
+      "rehearsal_shift_replays": 16,
+      "rehearsal_null_replays": 16,
+      "requires_disjoint_rehearsal_seeds": true
+    },
+    "canonical_reservation_registry": "ArchiveSubspaceIS/workflow/02_plan/.sealed_confirmation_v1_1b_reservation.json",
+    "requires_explicit_cli_unlock_flag": "--execute-sealed",
+    "max_live_confirmation_runs": 1,
+    "infrastructure_retry_policy": "Permitted ONLY for documented scheduler/node crash with identical seeds, code SHA, and zero result-dependent edits.",
+    "requires_prior_failed_receipt_zero_finished": true,
+    "requires_prior_v1_1a_failed_receipt_unreduced": true
+  },
+  "frozen_algorithm_under_test": {
+    "primary_arm": "focused_G_C_sqrt",
+    "pair_mass_rule": "sqrt_archive_b",
+    "sign_rule": "G_C_global_local_model_averaging",
+    "pilot": "focused",
+    "pilot_radius_mult": 1.45,
+    "pilot_radius_cap": 4.0,
+    "pilot_width": 0.35,
+    "comp_scale": 1.15,
+    "pilot_sizes": {
+      "128": 16,
+      "256": 24,
+      "512": 24
+    },
+    "activation_h_min_schedule": {
+      "128": 3,
+      "256": 4,
+      "512": 4
+    },
+    "alpha": 0.1,
+    "clip_cv": true,
+    "cv_clip_bounds": [
+      0.0,
+      0.01
+    ],
+    "transfer_predictor_policy": "Apply frozen normalization, coefficients, and threshold from frozen_transfer_predictor_v22.json alongside the simple H>=h_min rule with ZERO refitting on confirmation labels."
+  },
+  "sealed_domains": {
+    "ieee300": {
+      "asset_path": "ArchiveSubspaceIS/data/pglib_opf_case300_ieee.m",
+      "expected_sha256": "7ecf056d5942135765200ad7ae8791c28f0d35fb1dc888ba2c32dfc950f3c2f5",
+      "dry_run_fixture_path": "ArchiveSubspaceIS/data/pglib_opf_case57_ieee.m",
+      "dry_run_fixture_sha256": "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb22",
+      "expected_dimensions": {
+        "buses": 300,
+        "demand_buses_d": 191,
+        "branches": 411
+      },
+      "correlation_kernel": "Normalized unweighted graph Laplacian heat kernel exp(-2.5 * L_norm) restricted to active demand buses, strict min_eig > 0.01.",
+      "physics_and_solver": "Day-ahead DC-OPF (0.92 * rateA) + real-time ramp-constrained corrective DC-OPF redispatch with exact MATPOWER makeBdc DC phase-shift injections f_shift=(PTDF @ incidence.T - I) @ (baseMVA * b * deg2rad(shift)) (HiGHS threads=1, verified balanced ramp-box feasibility witness before returning zero loss, sev_thresh=0.05).",
+      "topology_agnostic_reinforcements": "6 policies indexed by generator sensitivity score max_line(|(PTDF @ Cg)_{l,g}| * ||flow_slope_l||_2) with deterministic index tie-break (top 0%, 15%, 25%, 40%, 60%, 80% active generators) and top-utilized corridors, identical formula across case57 dry-run and case300 sealed confirmation.",
+      "topology_agnostic_maintenance_shift": "Outage two vertex-disjoint branches of maximum combined rateA that preserve full graph connectivity within the highest voltage class having degree >= 3 at both endpoints (fallback: highest combined rateA connectivity-preserving vertex-disjoint branches with degree >= 3).",
+      "archive_construction": "Fresh disjoint on-grid archive (12 archive operating days x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Conditional Weighted-Wishart Interlacing Rank Test alpha_rank=0.05).",
+      "target_panels": {
+        "aligned_scalar_and_rs_tasks": 12,
+        "near_tie_diagnostic_tasks": 2,
+        "empirical_shift_tasks": 12,
+        "exact_null_tasks": 3
+      },
+      "n_oracle": 20000,
+      "dev_replays": 80,
+      "shift_replays": 80,
+      "null_replays": 200
+    },
+    "kf49_2018_2025": {
+      "asset_filename": "49_Industry_Portfolios_daily_CSV.zip",
+      "expected_sha256": "40f34cf571d1f6ae4aed9474ef4445adfdd06a34f6bd826b5830853d50d68353",
+      "date_window": {
+        "start": "2018-01-01",
+        "end": "2025-12-31"
+      },
+      "strictly_forbidden_gap": {
+        "start": "2011-01-01",
+        "end": "2017-12-31",
+        "policy": "Single authenticated upstream Kenneth French ZIP container (SHA-256 = 40f34cf...); container authentication and sequential stream skipping past pre-2018 records without parsing floats are permitted, while ZERO numerical returns from 2011-01-01..2017-12-31 are ever parsed, materialized, or entered into any covariance/task/statistic; any date request inside 2011-2017 unconditionally raises PermissionError."
+      },
+      "dry_run_window": {
+        "start": "1999-01-01",
+        "end": "2010-12-31"
+      },
+      "covariance_rule": "Sample covariance of complete value-weighted daily simple returns strictly within 2018-01-01..2025-12-31, original unpermuted 49-industry Cholesky factor, same 4 spread books and 4 rotated empirical-shift books.",
+      "archive_construction": "Fresh disjoint archive on the 2018-2025 covariance (12 archive tasks x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Wishart interlacing alpha_rank=0.05).",
+      "target_panels": {
+        "aligned_scalar_tasks": 12,
+        "rs_aligned_balanced_tasks": 48,
+        "near_tie_diagnostic_tasks": 2,
+        "empirical_shift_tasks": 3,
+        "exact_null_tasks": 3
+      },
+      "n_oracle": 80000,
+      "dev_replays": 80,
+      "shift_replays": 320,
+      "null_replays": 200
+    }
+  },
+  "confirmation_seeds": {
+    "suite_seed": 202901,
+    "stream_seed": 20290101,
+    "bootstrap_seed": 20290102
+  },
+  "rehearsal_seeds": {
+    "suite_seed": 20290199,
+    "stream_seed": 2029019901,
+    "bootstrap_seed": 2029019902
+  },
+  "budgets": [
+    128,
+    256,
+    512
+  ],
+  "confirmation_comparators": [
+    "crude_mc",
+    "focused_G_C_sqrt",
+    "focused_G_C_adapt",
+    "as_dis_sym0_nopilot",
+    "rot_static_dis_nopilot",
+    "archive_projected_ce_is",
+    "archive_projected_ce_is_r145",
+    "axis_aligned_matched_rank",
+    "axis_aligned_tuned_rank",
+    "unimodal_antipodal",
+    "zerosim_proxy_best_is",
+    "cold_projected_ce_is",
+    "cold_full_ce_is",
+    "deo_murthy_ssis_published",
+    "quadratic_ssis_variant",
+    "omc_structural_trigger_is",
+    "omc_structural_trigger_defensive (ieee300)",
+    "omc_kf49_pair_intersection (kf49_2018_2025)"
+  ],
+  "confirmatory_endpoints_C1_to_C5": {
+    "C1_integrity": "Across the 6 domain-budget cells, form 18 two-sided normal p-values from oracle-aware z statistics for p_raw, p_cv, and target_zero_mass and require zero Holm rejections at familywise alpha=0.05 (first cutoff |z|~=2.9913). Preserve zero replay violations of L<=U+1e-10*max(1,|L|,|U|), every 8-block z_L<=2.0 and z_U>=-2.0, and fail closed on missing required statistics. Verify per-replay p_raw+target_frac_zero_is==mean_weight on nonnegative gamma=0 tasks and report mean_weight drift from 1.0.",
+    "C2_estimation": "At B=256, focused_G_C_sqrt clears paired one-sided 95% lower bound LCL95 > 1.0 on cvar_99 vs crude_mc AND archive_projected_ce_is separately on BOTH IEEE-300 and KF49-2018-2025, clears paired LCL95 > 1.0 vs as_dis_sym0_nopilot on the equal-domain two-domain aggregate, and clears harmonic VRF >= 2.0x vs omc_structural_trigger_is on IEEE-300 cvar_99. Publish IEEE-300 p_cv vs omc_structural_trigger_is and the unamended v1.0 C2 outcome as mandatory secondary results.",
+    "C3_rotation": "At B=256, focused_G_C_sqrt achieves harmonic VRF >= 2.0x vs radius-and-pair-matched axis_aligned_matched_rank on p_raw, p_cv, and cvar_99 separately in BOTH IEEE-300 and KF49-2018-2025 (all 6 checks).",
+    "C4_decisions": "At B=256, IEEE-300 aligned R&S paired two-sided 95% regret CI upper bound < 0 vs crude_mc AND omc_structural_trigger_is; KF49-2018-2025 balanced 48-task R&S passes relative 15% TOST (U95(D-0.15M)<0 and U95(-D-0.15M)<0 vs omc_structural_trigger_is), reporting omc_kf49_pair_intersection prominently alongside.",
+    "C5_safety_and_predictor": "All 18 confirmation exact-null cells pass orthogonality<=1e-10, CP-LCL95>=0.95, recertified Theorem 5 & stratified < 1.25, and common-noise 1.20 vs 1.45 pilot invariance. Unified 20,000-bootstrap shift conjunction U95(x_G)<=1.25 and [U975(x_G-1)<0 or (U975(x_G-x_S)<0 and U975(x_G-x_Y)<0)] is binding on 12 prespecified cells: all 9 KF49 shift cells plus all 3 IEEE-300 cvar_99 shift cells. All 6 IEEE-300 p_raw/p_cv shift cells are published with their original v1.0 pass flags, task-level ratios, and worst days. Both frozen transfer predictors (v2.2 ridge and simple H>=h_min) are evaluated zero-shot on CVaR transfer labels without refitting or undefined labels."
+  },
+  "parallel_unamended_v1_0_reporting": {
+    "required": true,
+    "policy": "Compute and serialize both confirm_v1_1_scorecard (binding amended ruling) and confirm_v1_0_original_scorecard (unamended v1.0 ruling) from the identical immutable confirmation outputs. No second attempt and no post-hoc switching between scorecards."
+  },
+  "mandatory_p1_diagnostics": {
+    "ieee_hit_likelihood_ratio_leakage": "Persist compact hit-only (Y_hits, loss_hits) in prepared IEEE oracle bank plus per-replay signed pilot proposal weights and alpha_eff; compute actual pilot-conditioned hit weights (m, W_low, share_low, frac_W_gt_9, share_small, hinge_second_moment_ratio, delta_eps) and per-task MSE/VRF breakdown for every IEEE aligned and shift task with zero extra simulator calls.",
+    "transfer_predictor_breakdown": "Report CVaR-transfer confusion counts by domain and shift class (aligned, shift, exact_null), metrics excluding exact nulls, partial-overlap errors, and task-clustered bootstrap uncertainty (grouping the 3 budgets within each task). Do not infer probability safety from the CVaR label."
+  },
+  "failure_reporting_policy": "Report all confirm_v1.1b and parallel confirm_v1.0 C1-C5 outcomes and every adverse task honestly without post-hoc re-running, seed changing, or method switching. Any failure becomes an honest scientific boundary result in the Operations Research manuscript.",
+  "pre_simulation_parser_addendum": {
+    "addendum_date": "2026-12-30",
+    "supersedes_v1_1_manifest_sha256": "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72",
+    "preserved_failed_terminal_receipt_path": "ArchiveSubspaceIS/workflow/03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal/03_failed_terminal_prepare_receipt_confirm_v1_1.json",
+    "preserved_failed_terminal_receipt_sha256": "4acdf0008c3da942a7d2c8700430571cf0f97111556af9748213f45dbe3323d8",
+    "failed_stage": "prepare",
+    "finished_stages_before_crash": {},
+    "scientific_results_exposed": false,
+    "kf49_sealed_opened": false,
+    "case300_simulations_run": 0,
+    "cause": "PGLib-OPF v23.07 case300_ieee contains 1 phase-shifting transformer (branch[:,9]=-11.4 deg, baseMVA=100.0); blind dev parser confirmation_domains._active_power_tables rejected nonzero branch[:,9] before any archive/oracle/replay simulation or KF49 read.",
+    "fix": "Implement exact MATPOWER makeBdc DC phase-shift flow offset f_shift=(PTDF @ incidence.T - I) @ (baseMVA * b * deg2rad(shift)) inside confirmation_domains.py only (bit-for-bit identical when shift==0; zero changes to v2.2 source_provenance, frozen estimator, C1-C5 endpoints, or live confirmation seeds)."
+  },
+  "solver_numerical_fallback_addendum": {
+    "addendum_date": "2026-12-30",
+    "supersedes_v1_1a_manifest_sha256": "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6",
+    "preserved_failed_terminal_v1_1a_receipt_path": "ArchiveSubspaceIS/workflow/03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal/03b_failed_terminal_shard0088_receipt_confirm_v1_1a.json",
+    "preserved_failed_terminal_v1_1a_receipt_sha256": "e7f7d7f86d02476ae0bbebcb3476c985e059557444099df554144c6d3ab29614",
+    "failed_stage": "shard_0088",
+    "failure_message": "Corrective dispatch failed. The HiGHS status code was not recognized. (HiGHS Status 15: model_status is Unknown; primal_status is Feasible)",
+    "confirmation_summary_generated": false,
+    "scientific_results_viewed_or_reduced": false,
+    "cause": "On IEEE-300 (6.0 MW to 9900.0 MW ratings, 1650x spread), 3 of 120 live shards (shard_0045, shard_0086, shard_0088) hit HiGHS Status 15 (kUnknown numerical scaling stall) on extreme importance-sampling LP rows out of ~15M corrective LP solves; 117/120 shards had zero solver errors, and reduction never ran (zero scientific outputs viewed).",
+    "fix": "Add mathematically equivalent diagonal row/column rescaling (u in [0,1], thermal rows divided by rating) + deterministic HiGHS fallback chain (highs -> rescaled highs -> rescaled highs presolve=False -> rescaled highs-ipm -> rescaled highs-ipm presolve=False, with strict primal feasibility verification on original unscaled constraints) ONLY inside confirmation_domains.py when default linprog fails. Zero changes to LP problem definition, physics, frozen estimator, C1-C5 endpoints, live seeds, or v2.2 source_code_sha."
+  }
+}

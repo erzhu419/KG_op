@@ -4,7 +4,7 @@
 Omitting --stage runs all three steps locally. Use the same flags and output
 directory across stages. Sealed execution requires a completed development
 rehearsal (--dry-run-dev --rehearsal --frozen-predictor PATH), the pinned failed v2.2 study, its frozen
-predictor, the verified Round 4 amendment and the preserved failed preparation receipt.
+predictor, the verified Round 4 amendment and both preserved failure receipts.
 The protocol directory holds the single reservation for the live run. No stage
 reopens the raw assets after preparation. Inference conditions on one fitted
 archive per domain. A scientific failure is a result, never a retry signal.
@@ -164,7 +164,9 @@ def configuration(args, predictor, evidence=None):
                     pilot_sizes={str(b): N0[b] for b in BUDGETS},
                     activation_h_min_schedule={str(b): H_MIN[b] for b in BUDGETS})
     spec = manifest["sealed_domains"]
+    registry = "ArchiveSubspaceIS/" + RESERVATION_REGISTRY.relative_to(PROJECT).as_posix()
     if (manifest["protocol_version"] != domains.CONFIRM_VERSION or manifest["budgets"] != list(BUDGETS)
+            or manifest["unlock_preconditions"]["canonical_reservation_registry"] != registry
             or manifest["confirmation_seeds"] != LIVE_SEEDS or manifest["rehearsal_seeds"] != REHEARSAL_SEEDS
             or not set(LIVE_SEEDS.values()).isdisjoint(REHEARSAL_SEEDS.values()) or set(spec) != {OPF, KF}
             or spec[OPF]["expected_sha256"] != domains.CASE300_SHA256
@@ -205,9 +207,7 @@ def configuration(args, predictor, evidence=None):
         q0=0.05, k_max=8, n_mc=400, alpha_rank=0.05, stratified_replays=4 if smoke else 250,
         aligned_bootstraps=128 if smoke else 2000, shift_bootstraps=20000,
         predictor=predictor, manifest_sha256=domains.CONFIRM_MANIFEST_SHA256,
-        confirm_v1_0_manifest_sha256=domains.CONFIRM_V1_0_MANIFEST_SHA256,
-        confirm_v1_1_manifest_sha256=domains.CONFIRM_V1_1_MANIFEST_SHA256,
-        prior_failed_receipt_sha256=domains.PRIOR_FAILED_RECEIPT_SHA256,
+        **domains.PRIOR_CONFIRMATION_PINS,
         round4_ruling_delta_sha256=manifest["amendment_provenance"]["round4_ruling_delta_sha256"],
         v22_original_all_passed=evidence.get("v22_original_all_passed"),
         rehearsal_seeds=manifest["rehearsal_seeds"],
@@ -1379,9 +1379,7 @@ def _digest(obj):
 def _binding(args, cfg):
     return dict(execute_sealed=True, v22_summary_sha256=cfg["release_sha256"],
                 v22_original_all_passed=cfg["v22_original_all_passed"],
-                confirm_v1_0_manifest_sha256=cfg["confirm_v1_0_manifest_sha256"],
-                confirm_v1_1_manifest_sha256=cfg["confirm_v1_1_manifest_sha256"],
-                prior_failed_receipt_sha256=cfg["prior_failed_receipt_sha256"],
+                **{key: cfg[key] for key in domains.PRIOR_CONFIRMATION_PINS},
                 round4_ruling_delta_sha256=cfg["round4_ruling_delta_sha256"],
                 rehearsal_seeds=cfg["rehearsal_seeds"],
                 frozen_predictor_sha256=cfg["frozen_predictor_sha256"],
