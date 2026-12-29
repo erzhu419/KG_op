@@ -31,21 +31,35 @@ from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE57_SHA256
 
 
 def test_pinned_confirmation_manifests_and_frozen_source():
-    assert domains.CONFIRM_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1.json"
+    assert domains.CONFIRM_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1a.json"
+    assert domains.CONFIRM_V1_1_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1_1.json"
     assert domains.CONFIRM_V1_0_MANIFEST == domains.PLAN / "protocol_manifest_confirm_v1.json"
     assert study.file_sha256(domains.CONFIRM_MANIFEST) == domains.CONFIRM_MANIFEST_SHA256 == (
+        "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6")
+    assert study.file_sha256(domains.CONFIRM_V1_1_MANIFEST) == domains.CONFIRM_V1_1_MANIFEST_SHA256 == (
         "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72")
     assert study.file_sha256(domains.CONFIRM_V1_0_MANIFEST) == domains.CONFIRM_V1_0_MANIFEST_SHA256 == (
         "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098")
+    assert study.file_sha256(domains.PRIOR_FAILED_RECEIPT) == domains.PRIOR_FAILED_RECEIPT_SHA256 == (
+        "4acdf0008c3da942a7d2c8700430571cf0f97111556af9748213f45dbe3323d8")
     amendment = domains.confirmation_manifest()
+    prior = study.read_json(domains.CONFIRM_V1_1_MANIFEST)
     original = study.read_json(domains.CONFIRM_V1_0_MANIFEST)
-    assert amendment["protocol_version"] == "confirm_v1.1"
+    assert amendment["protocol_version"] == "confirm_v1.1a"
+    assert prior["protocol_version"] == "confirm_v1.1"
     assert original["protocol_version"] == "confirm_v1.0"
     assert original["unlock_preconditions"]["requires_v2_2_all_passed"] is True
     assert amendment["supersedes_manifest"]["sha256"] == domains.CONFIRM_V1_0_MANIFEST_SHA256
-    for doc in (original, amendment):
-        registry = doc["unlock_preconditions"]["canonical_reservation_registry"]
-        assert registry == "ArchiveSubspaceIS/" + str(domains.RESERVATION_REGISTRY.relative_to(PROJECT))
+    addendum = amendment["pre_simulation_parser_addendum"]
+    assert addendum["supersedes_v1_1_manifest_sha256"] == domains.CONFIRM_V1_1_MANIFEST_SHA256
+    assert addendum["preserved_failed_terminal_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
+    assert addendum["preserved_failed_terminal_receipt_path"] == (
+        "ArchiveSubspaceIS/" + str(domains.PRIOR_FAILED_RECEIPT.relative_to(PROJECT)))
+    registry = amendment["unlock_preconditions"]["canonical_reservation_registry"]
+    assert registry == "ArchiveSubspaceIS/" + str(domains.RESERVATION_REGISTRY.relative_to(PROJECT))
+    assert registry != prior["unlock_preconditions"]["canonical_reservation_registry"]
+    assert prior["confirmation_seeds"] == amendment["confirmation_seeds"]
+    assert prior["rehearsal_seeds"] == amendment["rehearsal_seeds"]
     prov = amendment["amendment_provenance"]
     sources = study.source_provenance()
     assert sources["source_code_sha"] == prov["v2_2_source_code_sha"] == (
@@ -141,7 +155,11 @@ def test_real_v22_release_and_byte_level_tampering(tmp_path):
     if not summary.exists() and not predictor.exists():
         pytest.skip("Local v2.2 release artifacts unavailable")
     prov = domains.confirmation_manifest()["amendment_provenance"]
-    _, evidence = domains._promotion_evidence(summary, predictor)
+    receipt = domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+    assert receipt["verified"] is True and receipt["live"] is False
+    evidence = receipt["evidence"]
+    assert evidence["confirm_v1_1_manifest_sha256"] == domains.CONFIRM_V1_1_MANIFEST_SHA256
+    assert evidence["prior_failed_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
     assert evidence["v22_summary_sha256"] == prov["v2_2_summary_sha256"]
     assert evidence["frozen_predictor_sha256"] == prov["frozen_predictor_v22_sha256"]
     assert evidence["v22_original_all_passed"] is False
@@ -170,14 +188,34 @@ def unlock_files(synthetic_release, monkeypatch):
     return synthetic_release
 
 
-@pytest.mark.parametrize("constant", ["CONFIRM_MANIFEST", "CONFIRM_V1_0_MANIFEST"])
-def test_promotion_authenticates_both_manifests(tmp_path, unlock_files, monkeypatch, constant):
+@pytest.mark.parametrize("constant", ["CONFIRM_MANIFEST", "CONFIRM_V1_0_MANIFEST",
+                                      "CONFIRM_V1_1_MANIFEST", "PRIOR_FAILED_RECEIPT"])
+def test_promotion_authenticates_manifests_and_receipt(tmp_path, unlock_files, monkeypatch, constant):
     original = getattr(domains, constant)
     changed = tmp_path / original.name
     changed.write_bytes(original.read_bytes() + b" ")
     monkeypatch.setattr(domains, constant, changed)
-    with pytest.raises(PermissionError, match="manifest"):
-        domains._promotion_evidence(*unlock_files)
+    with pytest.raises(PermissionError, match="receipt" if constant == "PRIOR_FAILED_RECEIPT" else "manifest"):
+        domains.verify_confirmation_unlock(*unlock_files, require_live_release=False)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(state="interrupted_infra"), dict(finished={"prepare": True}), dict(finished=None),
+    dict(failure={"stage": "shard"}), dict(failure=None), dict(confirm_manifest_sha256="0" * 64),
+])
+def test_prior_receipt_requires_failed_prepare_with_no_finished_stages(monkeypatch, changes):
+    # Exercise the semantic checks independently of the byte-level pin.
+    read = domains._document_digest
+
+    def changed_receipt(path, label):
+        doc, digest = read(path, label)
+        if path == domains.PRIOR_FAILED_RECEIPT:
+            doc.update(changes)
+        return doc, digest
+
+    monkeypatch.setattr(domains, "_document_digest", changed_receipt)
+    with pytest.raises(PermissionError, match="failed_terminal prepare receipt"):
+        domains.confirmation_manifest()
 
 
 def test_v22_pass_cannot_replace_the_registered_failure(unlock_files):
@@ -501,7 +539,7 @@ def test_case57_maintenance_dispatch_and_controls():
 
 def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
     grid = domains.load_pglib_confirmation_case(CASE57)
-    dispatch = opf._day_ahead
+    dispatch = domains._day_ahead_shifted
     attempts = []
 
     def dispatch_with_failures(grid, demand, cost):
@@ -510,7 +548,7 @@ def test_day_ahead_retries_are_deterministic_and_bounded(monkeypatch):
             raise RuntimeError("Day-ahead dispatch failed. Model is infeasible.")
         return dispatch(grid, demand, cost)
 
-    monkeypatch.setattr(opf, "_day_ahead", dispatch_with_failures)
+    monkeypatch.setattr(domains, "_day_ahead_shifted", dispatch_with_failures)
 
     def build():
         return domains.make_opf_confirmation_suite(
@@ -830,10 +868,10 @@ def test_rehearsal_needs_disjoint_streams_checks_and_both_cards(rehearsal_file):
     assert not proof["confirm_v1_1_scorecard"]["all_passed"]
     for seeds in (runner.LIVE_SEEDS, {}, dict(runner.REHEARSAL_SEEDS, stream_seed=20290101)):
         _assert_invalid_preparation(dict(proof, config=dict(proof["config"], seeds=seeds)))
-    for in_config in (False, True):
+    for section in (None, "config", "confirm_v1_1_scorecard"):
         changed = json.loads(raw)
-        target = changed["config"] if in_config else changed
-        target["protocol_version"] = "confirm_v1.0"
+        target = changed[section] if section else changed
+        target["protocol_version"] = "confirm_v1.1"
         _assert_invalid_preparation(changed)
     for key in proof["rehearsal_checks"]:
         changed = json.loads(raw)
@@ -976,6 +1014,8 @@ def test_rehearsal_and_live_seed_routing(tmp_path, rehearsal_file, unlock_files,
     assert binding["rehearsal_seeds"] == runner.REHEARSAL_SEEDS
     assert binding["v22_original_all_passed"] is False
     assert binding["confirm_v1_0_manifest_sha256"] == domains.CONFIRM_V1_0_MANIFEST_SHA256
+    assert binding["confirm_v1_1_manifest_sha256"] == domains.CONFIRM_V1_1_MANIFEST_SHA256
+    assert binding["prior_failed_receipt_sha256"] == domains.PRIOR_FAILED_RECEIPT_SHA256
     assert binding["round4_ruling_delta_sha256"] == manifest["amendment_provenance"]["round4_ruling_delta_sha256"]
 
     def panels(data, *, seed, n_targets, n_shift, **kwargs):
@@ -986,7 +1026,7 @@ def test_rehearsal_and_live_seed_routing(tmp_path, rehearsal_file, unlock_files,
     observed = []
     monkeypatch.setattr(domains, "make_opf_confirmation_suite", panels)
     for cfg, seeds in ((rehearsal, runner.REHEARSAL_SEEDS), (live, runner.LIVE_SEEDS)):
-        assert cfg["seeds"] == seeds and cfg["protocol_version"] == "confirm_v1.1"
+        assert cfg["seeds"] == seeds and cfg["protocol_version"] == "confirm_v1.1a"
         assert cfg["algorithm"]["cv_clip_bounds"] == [0.0, 0.01]
         runner.make_panels(cfg, runner.OPF, SimpleNamespace(source_sha256=CASE57_SHA256))
         assert observed.pop() == seeds["suite_seed"]
@@ -1001,7 +1041,7 @@ def test_configuration_rejects_protocol_seed_and_clip_drift(tmp_path, monkeypatc
     args = runner.parse_args(["--output-dir", str(tmp_path)])
     manifest = domains.confirmation_manifest()
     monkeypatch.setattr(domains, "confirmation_manifest", lambda: amended)
-    for key, value in (("protocol_version", "confirm_v1.0"),
+    for key, value in (("protocol_version", "confirm_v1.0"), ("protocol_version", "confirm_v1.1"),
                        ("confirmation_seeds", runner.REHEARSAL_SEEDS),
                        ("rehearsal_seeds", runner.LIVE_SEEDS),
                        ("frozen_algorithm_under_test",
@@ -1041,6 +1081,7 @@ def test_receipt_requires_current_reservation(tmp_path, rehearsal_file, unlock_f
     receipt = verify()
     for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
                 "confirm_manifest_sha256", "confirm_v1_0_manifest_sha256", "round4_ruling_delta_sha256",
+                "confirm_v1_1_manifest_sha256", "prior_failed_receipt_sha256",
                 "v22_original_all_passed", "seeds", "rehearsal_seeds", "code_sha", "execute_sealed", "output_dir"):
         registry.write_text(json.dumps(dict(record, **{key: None})))
         with pytest.raises(PermissionError, match="reservation"):
@@ -1159,6 +1200,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
         runner.main(options)
     for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
                 "confirm_manifest_sha256", "confirm_v1_0_manifest_sha256", "round4_ruling_delta_sha256",
+                "confirm_v1_1_manifest_sha256", "prior_failed_receipt_sha256",
                 "v22_original_all_passed", "output_dir", "seeds", "rehearsal_seeds", "code_sha"):
         registry.write_text(json.dumps(dict(interrupted, **{key: "different"})))
         with pytest.raises(PermissionError, match="Incompatible"):
@@ -1219,7 +1261,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
 def test_cli_registry_override_is_test_only(tmp_path, monkeypatch):
     options = ["--output-dir", str(tmp_path)]
     assert runner.parse_args(options).reservation_registry == (
-        PROJECT / "workflow/02_plan/.sealed_confirmation_v1_reservation.json")
+        PROJECT / "workflow/02_plan/.sealed_confirmation_v1_1a_reservation.json")
     monkeypatch.setattr(sys, "argv", [str(RUNNER), *options, "--reservation-registry", str(tmp_path / "r")])
     with pytest.raises(PermissionError, match="unit tests"):
         runner.parse_args()
@@ -1419,7 +1461,7 @@ def test_confirmation_smoke(tmp_path, unlock_files):
     summary = _run_smoke(folder, args, num_shards=1, block_size=100)
     json.dumps(summary, allow_nan=False)
     assert summary["dry_run_dev_passed"] and not summary["all_passed"]
-    assert summary["protocol_version"] == "confirm_v1.1"
+    assert summary["protocol_version"] == "confirm_v1.1a"
     assert summary["config"]["seeds"] == runner.REHEARSAL_SEEDS
     assert summary["rehearsal_eligible_for_live_unlock"] is False
     assert summary["frozen_predictor_sha256"] == study.file_sha256(predictor)
@@ -1427,6 +1469,8 @@ def test_confirmation_smoke(tmp_path, unlock_files):
     with pytest.raises(PermissionError, match="rehearsal"):
         domains.verify_confirmation_unlock(*unlock_files, dry_run_summary_path=folder / "confirmation_summary.json")
     assert summary["prepared_archives"][runner.OPF]["asset_sha256"] == CASE57_SHA256
+    assert summary["prepared_archives"][runner.OPF]["base_mva"] == 100.0
+    assert summary["prepared_archives"][runner.OPF]["f_shift_max_abs_mw"] == 0.0
     assert summary["prepared_archives"][runner.KF]["asset_sha256"] is None
     endpoints = summary["endpoints"]
     assert set(endpoints) == {"C1", "C2", "C3", "C4", "C5"}
@@ -1720,7 +1764,7 @@ def _serialized_cards(inputs):
     result = runner._scorecards(**inputs)
     result = json.loads(json.dumps(result, allow_nan=False, default=runner.dev.json_value))
     amended, original = result["confirm_v1_1_scorecard"], result["confirm_v1_0_original_scorecard"]
-    assert result["protocol_version"] == amended["protocol_version"] == "confirm_v1.1"
+    assert result["protocol_version"] == amended["protocol_version"] == "confirm_v1.1a"
     assert original["protocol_version"] == "confirm_v1.0"
     assert amended["binding"] is True and original["binding"] is False
     assert result["endpoints"] == amended["endpoints"]
@@ -2037,3 +2081,176 @@ def test_predictor_completeness_requires_full_design_and_observations():
     assert runner._predictors_complete(small, cfg)
     small["pooled"]["predictions"].pop()
     assert not runner._predictors_complete(small, cfg)
+
+
+def _phase_shift_case():
+    """Four buses, with cheap generation at bus 10 and a shifted 10–30 line."""
+    bus = np.zeros((4, 10))
+    bus[:, 0], bus[:, 1], bus[:, 2], bus[:, 9] = [10, 20, 30, 40], [3, 2, 1, 1], [0, 0, 85, 65], 230
+    gen = np.zeros((2, 10))
+    gen[:, 0], gen[:, 7], gen[:, 8] = [10, 20], 1, 160
+    cost = np.array([[2, 0, 0, 2, 10, 0], [2, 0, 0, 2, 20, 0]], dtype=float)
+    branch = np.zeros((6, 11))
+    branch[:, :2] = [(10, 30), (10, 20), (30, 40), (10, 40), (20, 30), (20, 40)]
+    branch[:, 3] = [.20, .22, .30, .27, .25, .21]
+    branch[:, 5] = [95, 200, 210, 120, 120, 120]
+    branch[0, 8:10] = [1.1, -11.4]
+    branch[:, 10] = 1
+    return bus, gen, branch, cost
+
+
+def _incidence(grid):
+    return ((grid.branch[:, 0, None] == grid.bus[:, 0]).astype(float)
+            - (grid.branch[:, 1, None] == grid.bus[:, 0]))
+
+
+def _angle_flows(grid, injections):
+    """Solve directly in radians at fixed reference angle theta[0] = 0, with MW injections."""
+    C = _incidence(grid)
+    tap = grid.branch[:, 8].copy()
+    tap[tap == 0] = 1
+    mw_per_rad = grid.base_mva / grid.branch[:, 3] / tap
+    phi = grid.branch[:, 9] * np.pi / 180
+    Bbus = C.T @ np.diag(mw_per_rad) @ C
+    rhs = injections + C.T @ (mw_per_rad * phi)
+    theta = np.zeros_like(rhs)
+    theta[..., 1:] = np.linalg.solve(Bbus[1:, 1:], rhs[..., 1:].T).T
+    return mw_per_rad * (theta @ C.T - phi)
+
+
+def test_matpower_base_and_shift_validation():
+    assert domains._base_mva("mpc.baseMVA = +1.25e2 ;") == 125
+    for source in ("", "mpc.baseMVA = 0;", "mpc.baseMVA = -10;", "mpc.baseMVA = 1e999;"):
+        with pytest.raises(ValueError):
+            domains._base_mva(source)
+    bus, gen, branch, cost = _phase_shift_case()
+    _, lines, _ = domains._active_power_tables(bus, gen, branch, cost)
+    np.testing.assert_array_equal(lines, branch)
+    for base in (0, -1, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            domains._confirmation_grid(bus, gen, branch, cost, "synthetic", base_mva=base)
+    for column, value in ((3, 0), (3, np.inf), (5, 0), (5, -1), (9, np.inf), (9, np.nan)):
+        invalid = branch.copy()
+        invalid[0, column] = value
+        with pytest.raises(ValueError):
+            domains._confirmation_grid(bus, gen, invalid, cost, "synthetic")
+        if column == 9:
+            with pytest.raises(ValueError):
+                domains._active_power_tables(bus, gen, invalid, cost)
+
+
+def test_phase_shifter_on_tree_has_no_circulating_flow():
+    bus, gen, branch, cost = _phase_shift_case()
+    tree = domains._confirmation_grid(bus, gen, branch[:3], cost, "tree")
+    assert np.max(np.abs(tree.f_shift)) < 1e-12
+
+
+def test_shifted_cycle_matches_direct_angles_and_kirchhoff():
+    grid = domains._confirmation_grid(*_phase_shift_case(), "cycle", base_mva=100.)
+    assert np.max(np.abs(grid.f_shift)) > 1
+    assert np.max(np.abs(_incidence(grid).T @ grid.f_shift)) < 1e-12
+    rng = np.random.default_rng(415)
+    Pd = rng.uniform(20, 80, (64, 2))
+    pg = Pd.sum(axis=1, keepdims=True) * rng.dirichlet([1, 1], size=len(Pd))
+    injections = np.c_[pg, -Pd]
+    flows = injections @ grid.PTDF.T + grid.f_shift
+    assert np.max(np.abs(flows - _angle_flows(grid, injections))) < 1e-11
+
+
+def test_shifted_maintenance_rebuilds_circulation_at_original_base():
+    grid = domains._confirmation_grid(*_phase_shift_case(), "cycle", base_mva=125.)
+    outage = domains.topology_agnostic_maintenance(grid)
+    assert outage.base_mva == 125
+    np.testing.assert_array_equal(outage.branch, np.delete(grid.branch, [1, 2], axis=0))
+    assert not np.allclose(outage.f_shift, np.delete(grid.f_shift, [1, 2]))
+    expected = _angle_flows(outage, np.zeros(4))
+    assert np.max(np.abs(expected)) > 1
+    assert np.max(np.abs(outage.f_shift - expected)) < 1e-11
+
+
+def test_shifted_grid_prepare_and_restore(tmp_path, monkeypatch):
+    grid = domains._confirmation_grid(*_phase_shift_case(), "cycle", base_mva=125.)
+    cfg = {"design": {runner.OPF: {"n_oracle": 0}}}
+    path = tmp_path / "grid.npz"
+    grids = []
+
+    # Isolate the real archive I/O from the fit and oracle simulations.
+    def panels(cfg, domain, data, basis=None):
+        grids.append(data)
+        return [SimpleNamespace(domain="cycle")], {}
+
+    def fit(cfg, domain, tasks):
+        return {}, dict(U=np.eye(2), modes=np.eye(2), weights=np.ones(2), tail=[], k_axis=1)
+
+    monkeypatch.setattr(runner, "make_panels", panels)
+    monkeypatch.setattr(runner, "fit_archive", fit)
+    meta = runner.prepare_domain(cfg, runner.OPF, grid, path)
+    assert meta["base_mva"] == 125.
+    assert meta["f_shift_max_abs_mw"] == np.abs(grid.f_shift).max() > 0
+    with np.load(path, allow_pickle=False) as bank:
+        runner.restore(cfg, runner.OPF, meta, bank)
+        restored = grids[-1]
+        assert isinstance(restored, domains.ShiftedGrid) and restored.base_mva == grid.base_mva
+        np.testing.assert_array_equal(restored.f_shift, grid.f_shift)
+        # Older bank metadata omits the base and uses 100 MVA.
+        del meta["base_mva"], meta["f_shift_max_abs_mw"]
+        runner.restore(cfg, runner.OPF, meta, bank)
+        assert grids[-1].base_mva == 100.
+        np.testing.assert_allclose(grids[-1].f_shift, grid.f_shift * (100 / 125), rtol=0, atol=1e-12)
+
+
+def test_shifted_dispatch_corrective_overload_and_omc_coverage():
+    grid = domains._confirmation_grid(*_phase_shift_case(), "cycle")
+    Pd = grid.bus[:, 2]
+    task = domains.GeneralOPFTask("shifted", grid, Pd, domains._linear_costs(grid.gencost))
+    # Increasing output of the cheaper generator increases the 10–30 flow.
+    # Its 92% limit therefore determines the optimum when all other lines are slack.
+    slope = _angle_flows(grid, np.array([1., -1., 0., 0.])) - _angle_flows(grid, np.zeros(4))
+    assert slope[0] > 0 and np.all(task.pg0 > 0)
+    assert task.pg0.sum() == pytest.approx(Pd.sum())
+    day = _angle_flows(grid, np.r_[task.pg0, -Pd[2:]])
+    np.testing.assert_allclose(task.flow0, day, rtol=0, atol=1e-11)
+    assert day[0] == pytest.approx(.92 * grid.rateA[0])
+    assert np.all(np.abs(day[1:]) < .92 * grid.rateA[1:])
+
+    Z = np.random.default_rng(113).standard_normal((2000, task.d))
+    loss = task.evaluate_policies(Z)
+    base = task.policies[0]
+    demand = Pd[2:] + Z @ task._shock.T
+    total = demand.sum(axis=1)
+    feasible = (total >= base.lower.sum()) & (total <= base.upper.sum())
+    # The least feasible output at bus 10 minimizes flow on the only line
+    # that can overload at this dispatch. This solves the min-max LP directly.
+    pg1 = np.maximum(base.lower[0], total[feasible] - base.upper[1])
+    flows = _angle_flows(grid, np.c_[pg1, total[feasible] - pg1, -demand[feasible]])
+    assert np.all(flows[:, 0] > 0) and np.all(np.abs(flows[:, 1:]) < grid.rateA[1:])
+    t = np.maximum(0., flows[:, 0] / grid.rateA[0] - 1)
+    assert np.any(t > task.sev_thresh) and np.any(~feasible)
+    expected = np.where(t > task.sev_thresh, 100 + 1000 * t, 0)
+    np.testing.assert_allclose(loss[feasible, 0], expected, rtol=0, atol=1e-9)
+    normals, bounds = task.omc_halfspaces()
+    covered = (Z @ normals.T > bounds).any(axis=1)
+    assert (~covered).any()
+    assert not np.any(loss[~covered] > [policy.cost for policy in task.policies])
+
+
+def test_zero_shift_case57_bitwise_matches_frozen_opf():
+    original = opf.load_pglib_case(CASE57)
+    grid = domains._confirmation_grid(original.bus, original.gen, original.branch,
+                                      original.gencost, original.source_sha256)
+    dev = domains.load_pglib_confirmation_case(CASE57)
+    for candidate in (grid, dev):
+        assert isinstance(candidate, domains.ShiftedGrid) and candidate.base_mva == 100.
+        assert candidate.f_shift.tobytes() == np.zeros(len(original.branch)).tobytes()
+        for field in ("PTDF", "Corr_heat", "L_heat"):
+            assert getattr(candidate, field).tobytes() == getattr(original, field).tobytes()
+    Pd, cost = original.bus[:, 2], domains._linear_costs(original.gencost)
+    reference = opf.IEEE118Task("reference", original, Pd, cost)
+    reference.d = len(original.active)  # The frozen task class defaults to IEEE-118's dimension.
+    task = domains.GeneralOPFTask("case57", grid, Pd, cost)
+    for field in ("pg0", "flow0", "flow_slope"):
+        assert getattr(task, field).tobytes() == getattr(reference, field).tobytes()
+    Z = np.random.default_rng(941).standard_normal((128, task.d))
+    assert task.evaluate(Z).tobytes() == reference.evaluate(Z).tobytes()
+    for actual, expected in zip(task.omc_halfspaces(), reference.omc_halfspaces(), strict=True):
+        assert actual.shape == expected.shape and actual.tobytes() == expected.tobytes()

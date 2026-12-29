@@ -4,7 +4,7 @@
 Omitting --stage runs all three steps locally. Use the same flags and output
 directory across stages. Sealed execution requires a completed development
 rehearsal (--dry-run-dev --rehearsal --frozen-predictor PATH), the pinned failed v2.2 study, its frozen
-predictor and the verified Round 4 amendment.
+predictor, the verified Round 4 amendment and the preserved failed preparation receipt.
 The protocol directory holds the single reservation for the live run. No stage
 reopens the raw assets after preparation. Inference conditions on one fitted
 archive per domain. A scientific failure is a result, never a retry signal.
@@ -164,7 +164,7 @@ def configuration(args, predictor, evidence=None):
                     pilot_sizes={str(b): N0[b] for b in BUDGETS},
                     activation_h_min_schedule={str(b): H_MIN[b] for b in BUDGETS})
     spec = manifest["sealed_domains"]
-    if (manifest["protocol_version"] != "confirm_v1.1" or manifest["budgets"] != list(BUDGETS)
+    if (manifest["protocol_version"] != domains.CONFIRM_VERSION or manifest["budgets"] != list(BUDGETS)
             or manifest["confirmation_seeds"] != LIVE_SEEDS or manifest["rehearsal_seeds"] != REHEARSAL_SEEDS
             or not set(LIVE_SEEDS.values()).isdisjoint(REHEARSAL_SEEDS.values()) or set(spec) != {OPF, KF}
             or spec[OPF]["expected_sha256"] != domains.CASE300_SHA256
@@ -206,6 +206,8 @@ def configuration(args, predictor, evidence=None):
         aligned_bootstraps=128 if smoke else 2000, shift_bootstraps=20000,
         predictor=predictor, manifest_sha256=domains.CONFIRM_MANIFEST_SHA256,
         confirm_v1_0_manifest_sha256=domains.CONFIRM_V1_0_MANIFEST_SHA256,
+        confirm_v1_1_manifest_sha256=domains.CONFIRM_V1_1_MANIFEST_SHA256,
+        prior_failed_receipt_sha256=domains.PRIOR_FAILED_RECEIPT_SHA256,
         round4_ruling_delta_sha256=manifest["amendment_provenance"]["round4_ruling_delta_sha256"],
         v22_original_all_passed=evidence.get("v22_original_all_passed"),
         rehearsal_seeds=manifest["rehearsal_seeds"],
@@ -388,8 +390,11 @@ def prepare_domain(cfg, domain, data, path):
     # Workers need the checked physical model, never the historical return rows.
     if domain == OPF:
         arrays.update(bus=data.bus, gen=data.gen, branch=data.branch, cost=data.gencost)
+        f_shift = getattr(data, "f_shift", np.zeros(len(data.branch)))
         meta.update(asset_sha256=data.source_sha256, name=tasks[0].domain,
-                    corr_heat_sha256=data.corr_heat_sha256)
+                    corr_heat_sha256=data.corr_heat_sha256,
+                    base_mva=float(getattr(data, "base_mva", 100.0)),
+                    f_shift_max_abs_mw=float(np.max(np.abs(f_shift))))
     else:
         arrays.update({k: getattr(data, k) for k in ("covariance", "L_std", "V_true", "V_adv", "pca")})
         window = domains._DEV_WINDOW if cfg["dry_run_dev"] else domains._SEALED_WINDOW
@@ -408,7 +413,9 @@ def prepare_domain(cfg, domain, data, path):
 def restore(cfg, domain, meta, bank):
     model = {name: bank[name] for name in ("U", "modes", "weights", "tail", "k_axis")}
     if domain == OPF:
-        data = opf._grid(bank["bus"], bank["gen"], bank["branch"], bank["cost"], meta["asset_sha256"])
+        data = domains._confirmation_grid(
+            bank["bus"], bank["gen"], bank["branch"], bank["cost"], meta["asset_sha256"],
+            base_mva=float(meta.get("base_mva", 100.0)))
         if data.corr_heat_sha256 != meta["corr_heat_sha256"]:
             raise ValueError("OPF coordinate map changed")
     else:
@@ -1290,7 +1297,7 @@ def _scorecards(cfg, cells, stats, draws, c4, nulls, shifts, predictor, meta=Non
         return dict(protocol_version=version, binding=binding, endpoints=endpoints,
                     all_passed=all(e["passed"] for e in endpoints.values()))
 
-    amended = card("confirm_v1.1", True, C1=c1, C2=c2, C3=c3, C4=c4, C5=c5)
+    amended = card(domains.CONFIRM_VERSION, True, C1=c1, C2=c2, C3=c3, C4=c4, C5=c5)
     original = card("confirm_v1.0", False, C1=original_c1, C2=original_c2, C3=c3, C4=c4, C5=original_c5)
     return dict(protocol_version=amended["protocol_version"], endpoints=amended["endpoints"],
                 confirm_v1_1_scorecard=amended, confirm_v1_0_original_scorecard=original,
@@ -1373,6 +1380,8 @@ def _binding(args, cfg):
     return dict(execute_sealed=True, v22_summary_sha256=cfg["release_sha256"],
                 v22_original_all_passed=cfg["v22_original_all_passed"],
                 confirm_v1_0_manifest_sha256=cfg["confirm_v1_0_manifest_sha256"],
+                confirm_v1_1_manifest_sha256=cfg["confirm_v1_1_manifest_sha256"],
+                prior_failed_receipt_sha256=cfg["prior_failed_receipt_sha256"],
                 round4_ruling_delta_sha256=cfg["round4_ruling_delta_sha256"],
                 rehearsal_seeds=cfg["rehearsal_seeds"],
                 frozen_predictor_sha256=cfg["frozen_predictor_sha256"],

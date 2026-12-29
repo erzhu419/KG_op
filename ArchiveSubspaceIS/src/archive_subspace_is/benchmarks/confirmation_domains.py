@@ -16,22 +16,30 @@ from typing import NamedTuple
 from zipfile import ZipFile
 
 import numpy as np
+from scipy.linalg import expm
+from scipy.optimize import linprog
 
 from . import TaskSpec, kf49_nonlinear as kf
 from .ieee_corrective_opf import (
     CASE57_SHA256, CASE118_SHA256, Grid, IEEE118Task, IEEEExactNull,
-    Reinforcement, _grid, _table, load_pglib_case,
+    Reinforcement, _table, load_pglib_case,
 )
 
 PROJECT = Path(__file__).resolve().parents[3]
 PLAN = PROJECT / "workflow/02_plan"
-CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1.json"
-CONFIRM_MANIFEST_SHA256 = "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72"
+CONFIRM_VERSION = "confirm_v1.1a"
+CONFIRM_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1a.json"
+CONFIRM_MANIFEST_SHA256 = "3e2ea4f4df091b845c079743ae408ce68160aff4c9469a240eeb86e89c5ee9f6"
 CONFIRM_V1_0_MANIFEST = PLAN / "protocol_manifest_confirm_v1.json"
 CONFIRM_V1_0_MANIFEST_SHA256 = "3173c7f2b582980a9d47524a4a7f14f4537ad743cb3d0e9402c1ea1d7f603098"
+CONFIRM_V1_1_MANIFEST = PLAN / "protocol_manifest_confirm_v1_1.json"
+CONFIRM_V1_1_MANIFEST_SHA256 = "21838f9ef7257299807c5097f93df7d032ad1dee6dd76bc9a75bd6c6f8df7b72"
+PRIOR_FAILED_RECEIPT = (PROJECT / "workflow/03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal"
+                        / "03_failed_terminal_prepare_receipt_confirm_v1_1.json")
+PRIOR_FAILED_RECEIPT_SHA256 = "4acdf0008c3da942a7d2c8700430571cf0f97111556af9748213f45dbe3323d8"
 V22_MANIFEST_SHA256 = "bb457d5aed1a765202d8c6413aa28ef4fc80c442cd812070169fbaff0d371da9"
 ROUND4 = PROJECT / "workflow/03_diagnosis/batch_004_phase2_dev_v22_and_confirm_prep"
-RESERVATION_REGISTRY = PLAN / ".sealed_confirmation_v1_reservation.json"
+RESERVATION_REGISTRY = PLAN / ".sealed_confirmation_v1_1a_reservation.json"
 LIVE_SEEDS = dict(suite_seed=202901, stream_seed=20290101, bootstrap_seed=20290102)
 REHEARSAL_SEEDS = dict(suite_seed=20290199, stream_seed=2029019901, bootstrap_seed=2029019902)
 FEATURES = ("k_wishart_over_d", "top_eigenvalue_gap", "pilot_hit_rate", "max_sign_margin")
@@ -112,10 +120,25 @@ def confirmation_manifest():
             or original_digest != spec["supersedes_manifest"]["sha256"]
             or original["protocol_version"] != "confirm_v1.0"):
         raise PermissionError("Original confirmation manifest SHA-256 mismatch")
-    if (spec["protocol_version"] != "confirm_v1.1" or spec["confirmation_seeds"] != LIVE_SEEDS
+    addendum = spec["pre_simulation_parser_addendum"]
+    prior, prior_digest = _document_digest(CONFIRM_V1_1_MANIFEST, "confirm_v1.1 manifest")
+    if (prior_digest != CONFIRM_V1_1_MANIFEST_SHA256
+            or prior_digest != addendum["supersedes_v1_1_manifest_sha256"]
+            or prior["protocol_version"] != "confirm_v1.1"):
+        raise PermissionError("Prior confirm_v1.1 manifest SHA-256 mismatch")
+    receipt, receipt_digest = _document_digest(PRIOR_FAILED_RECEIPT, "prior failed receipt")
+    if (receipt_digest != PRIOR_FAILED_RECEIPT_SHA256
+            or receipt_digest != addendum["preserved_failed_terminal_receipt_sha256"]):
+        raise PermissionError("Prior failed receipt SHA-256 mismatch")
+    failure = receipt.get("failure")
+    if (receipt.get("confirm_manifest_sha256") != prior_digest
+            or receipt.get("state") != "failed_terminal" or receipt.get("finished") != {}
+            or not isinstance(failure, dict) or failure.get("stage") != "prepare"):
+        raise PermissionError("Expected a failed_terminal prepare receipt with no finished stages")
+    if (spec["protocol_version"] != CONFIRM_VERSION or spec["confirmation_seeds"] != LIVE_SEEDS
             or spec["rehearsal_seeds"] != REHEARSAL_SEEDS
             or not set(LIVE_SEEDS.values()).isdisjoint(REHEARSAL_SEEDS.values())):
-        raise PermissionError("Expected confirm_v1.1 with disjoint registered random streams")
+        raise PermissionError(f"Expected {CONFIRM_VERSION} with disjoint registered random streams")
     return spec
 
 
@@ -268,6 +291,8 @@ def _promotion_evidence(summary_path, predictor_path):
     _verify_v22_pins(summary, summary_sha, predictor_sha, prov)
     return model, dict(v22_summary_sha256=summary_sha, frozen_predictor_sha256=predictor_sha,
                        confirm_v1_0_manifest_sha256=CONFIRM_V1_0_MANIFEST_SHA256,
+                       confirm_v1_1_manifest_sha256=CONFIRM_V1_1_MANIFEST_SHA256,
+                       prior_failed_receipt_sha256=PRIOR_FAILED_RECEIPT_SHA256,
                        round4_ruling_delta_sha256=prov["round4_ruling_delta_sha256"],
                        v22_original_all_passed=recomputed["all_passed"])
 
@@ -412,7 +437,7 @@ def _rehearsal_controls(summary, keys, tasks):
 
 def _rehearsal_cards(summary):
     amended, original = summary["confirm_v1_1_scorecard"], summary["confirm_v1_0_original_scorecard"]
-    for card, binding, version in ((amended, True, "confirm_v1.1"), (original, False, "confirm_v1.0")):
+    for card, binding, version in ((amended, True, CONFIRM_VERSION), (original, False, "confirm_v1.0")):
         endpoints = card["endpoints"]
         if (card["binding"] is not binding or card["protocol_version"] != version
                 or set(endpoints) != {"C1", "C2", "C3", "C4", "C5"}
@@ -443,7 +468,7 @@ def rehearsal_eligible(summary, *, manifest=None):
         required = {"complete_panels", "replay_bracket", "exact_controls", "predictor_applied",
                     "mean_weight_identity", "ieee_leakage_diagnostics", "dual_scorecards_present"}
         if not (
-            cfg["protocol_version"] == summary["protocol_version"] == spec["protocol_version"] == "confirm_v1.1"
+            cfg["protocol_version"] == summary["protocol_version"] == spec["protocol_version"] == CONFIRM_VERSION
             and summary["dry_run_dev_passed"] is True and cfg["rehearsal"] is True
             and cfg["seeds"] == spec["rehearsal_seeds"] == REHEARSAL_SEEDS
             and spec["confirmation_seeds"] == LIVE_SEEDS and cfg["seeds"] != spec["confirmation_seeds"]
@@ -542,11 +567,30 @@ def _require_unlock(receipt):
         raise PermissionError("A current live unlock receipt from verify_confirmation_unlock is required")
 
 
-def load_pglib_confirmation_case(path, *, dry_run_dev=True, unlock_receipt=None) -> Grid:
+@dataclass(frozen=True)
+class ShiftedGrid(Grid):
+    """DC line flows are PTDF times net bus injections plus f_shift, in MW."""
+
+    f_shift: np.ndarray
+    base_mva: float = 100.0
+
+
+def _base_mva(source: str) -> float:
+    match = re.search(r"mpc\.baseMVA\s*=\s*([0-9.eE+-]+)\s*;", re.sub(r"%[^\n]*", "", source))
+    if match is None:
+        raise ValueError("Missing or invalid MATPOWER baseMVA")
+    base_mva = float(match[1])
+    if not math.isfinite(base_mva) or base_mva <= 0:
+        raise ValueError("Expected finite positive baseMVA")
+    return base_mva
+
+
+def load_pglib_confirmation_case(path, *, dry_run_dev=True, unlock_receipt=None) -> ShiftedGrid:
     if dry_run_dev:
         path = _asset_path(path, _DEV_CASE_NAMES)
-        # The development loader checks both authorized hashes and all dimensions.
-        return load_pglib_case(path)
+        # The authenticated development grids already enforce zero shifts.
+        grid = load_pglib_case(path)
+        return ShiftedGrid(**vars(grid), f_shift=np.zeros(len(grid.branch)), base_mva=100.0)
     path = _asset_path(path, (CASE300_PATH.name,))
     if path.resolve() != CASE300_PATH:
         raise PermissionError("Expected the registered IEEE-300 location")
@@ -557,11 +601,12 @@ def load_pglib_confirmation_case(path, *, dry_run_dev=True, unlock_receipt=None)
             raise PermissionError("Sealed IEEE-300 case failed SHA-256 verification")
         handle.seek(0)
         source = handle.read().decode("utf-8")
+    base_mva = _base_mva(source)
     bus, gen, branch, cost = (_table(source, name) for name in ("bus", "gen", "branch", "gencost"))
     gen, branch, cost = _active_power_tables(bus, gen, branch, cost)
     if (len(bus), (bus[:, 2] > 0).sum(), len(branch)) != (300, 191, 411):
         raise ValueError("Unexpected IEEE-300 bus, demand or in-service branch count")
-    return _grid(bus, gen, branch, cost, digest)
+    return _confirmation_grid(bus, gen, branch, cost, digest, base_mva=base_mva)
 
 
 def _linear_costs(cost):
@@ -577,6 +622,13 @@ def _linear_costs(cost):
     return linear
 
 
+def _validate_dc_branches(branch):
+    if np.any(branch[:, 3] == 0) or not np.isfinite(branch[:, 3]).all():
+        raise ValueError("In-service branch reactances must be finite and nonzero")
+    if not np.isfinite(branch[:, 9]).all():
+        raise ValueError("In-service branch phase shifts must be finite")
+
+
 def _active_power_tables(bus, gen, branch, cost):
     if np.count_nonzero(bus[:, 1] == 3) != 1:
         raise ValueError("Expected exactly one reference bus")
@@ -587,14 +639,55 @@ def _active_power_tables(bus, gen, branch, cost):
     _linear_costs(cost)
     active = (gen[:, 7] > 0) & (gen[:, 8] > 0)
     branch = branch[branch[:, 10] > 0]
-    if np.any(branch[:, 3] == 0) or not np.isfinite(branch[:, 3]).all():
-        raise ValueError("In-service branch reactances must be finite and nonzero")
-    if np.any(branch[:, 9] != 0):
-        raise ValueError("Nonzero phase shifts require DC shift injections, unsupported by _grid")
+    _validate_dc_branches(branch)
     return gen[active], branch, cost[active]
 
 
-def topology_agnostic_maintenance(grid: Grid) -> Grid:
+def _confirmation_grid(bus, gen, branch, gencost, digest, base_mva=100.0) -> ShiftedGrid:
+    """Build the MATPOWER DC flow map for the current in-service topology."""
+    if not math.isfinite(base_mva) or base_mva <= 0:
+        raise ValueError("Expected finite positive baseMVA")
+    _validate_dc_branches(branch)
+    if not np.isfinite(branch[:, 5]).all() or np.any(branch[:, 5] <= 0):
+        raise ValueError("Expected finite positive branch ratings (rateA)")
+    if not np.isfinite(branch[:, 8]).all():
+        raise ValueError("Expected finite transformer tap ratios")
+
+    indices = {int(key): i for i, key in enumerate(bus[:, 0])}
+    start, end = np.array([[indices[int(key)] for key in col] for col in branch[:, :2].T])
+    eye = np.eye(len(bus))
+    Cg = eye[:, [indices[int(key)] for key in gen[:, 0]]]
+    incidence = eye[start] - eye[end]
+    tap = np.where(branch[:, 8] == 0, 1.0, branch[:, 8])
+    b = 1.0 / (branch[:, 3] * tap)
+    Bf = incidence * b[:, None]
+    nonref = bus[:, 1] != 3
+    Bred = (incidence.T @ Bf)[np.ix_(nonref, nonref)]
+    PTDF = np.zeros_like(Bf)
+    PTDF[:, nonref] = np.linalg.solve(Bred, Bf[:, nonref].T).T
+
+    # makeBdc injects -pf_shift on the branches. Balancing the resulting
+    # bus injections leaves only the circulating component on the network.
+    f_shift = np.zeros(len(branch))
+    if np.any(branch[:, 9] != 0):
+        pf_shift = base_mva * b * np.deg2rad(branch[:, 9])
+        f_shift = PTDF @ (incidence.T @ pf_shift) - pf_shift
+
+    # As in the frozen development grid, parallel circuits share one graph edge.
+    adjacency = np.zeros_like(eye)
+    adjacency[start, end] = adjacency[end, start] = 1.0
+    inv = 1.0 / np.sqrt(adjacency.sum(axis=0))
+    laplacian = eye - inv[:, None] * adjacency * inv[None, :]
+    active = np.flatnonzero(bus[:, 2] > 0)
+    heat = expm(-2.5 * laplacian)[np.ix_(active, active)]
+    corr = heat / np.sqrt(np.outer(heat.diagonal(), heat.diagonal()))
+    if np.linalg.eigvalsh(corr)[0] <= 0.01:
+        raise ValueError("Heat correlation failed its strict eigenvalue floor")
+    return ShiftedGrid(bus, gen, branch, gencost, active, Cg, PTDF, corr,
+                       np.linalg.cholesky(corr), digest, f_shift, base_mva)
+
+
+def topology_agnostic_maintenance(grid: Grid) -> ShiftedGrid:
     """Maximize disjoint removed capacity, breaking ties in physical circuit order."""
     indices = {number: i for i, number in enumerate(grid.bus[:, 0])}
     ends = np.array([(indices[a], indices[b]) for a, b in grid.branch[:, :2]])
@@ -630,18 +723,53 @@ def topology_agnostic_maintenance(grid: Grid) -> Grid:
         outage = best(eligible)
     if outage is None:
         raise ValueError("No connectivity-preserving disjoint outage satisfies the degree requirement")
-    return _grid(grid.bus, grid.gen, np.delete(grid.branch, outage, axis=0),
-                 grid.gencost, grid.source_sha256)
+    return _confirmation_grid(grid.bus, grid.gen, np.delete(grid.branch, outage, axis=0),
+                              grid.gencost, grid.source_sha256, base_mva=getattr(grid, "base_mva", 100.0))
+
+
+def _day_ahead_shifted(grid: Grid, Pd: np.ndarray, cost: np.ndarray) -> np.ndarray:
+    f_shift = getattr(grid, "f_shift", np.zeros(len(grid.branch)))
+    G = grid.PTDF @ grid.Cg
+    load = grid.PTDF @ Pd - f_shift
+    cap = 0.92 * grid.rateA
+    result = linprog(
+        cost,
+        A_ub=np.vstack((G, -G)),
+        b_ub=np.r_[cap + load, cap - load],
+        A_eq=np.ones((1, len(cost))),
+        b_eq=[Pd.sum()],
+        bounds=np.column_stack((grid.Pmin, grid.Pmax)),
+        method="highs",
+        options={"threads": 1},
+    )
+    if not result.success:
+        raise RuntimeError(f"Day-ahead dispatch failed. {result.message}")
+    return result.x
 
 
 class GeneralOPFTask(IEEE118Task):
-    """Inherit the day-ahead LP, balanced dispatch witness and corrective LP."""
+    """Use the shifted DC flows with the inherited corrective LP and triggers."""
 
-    def __init__(self, task_id, grid, Pd, cost, *, domain_name=None, **kwargs):
+    def __init__(self, task_id, grid, Pd, cost, *, domain_name=None, shift_kind="aligned",
+                 rel_sigma=0.20, ramp_frac=0.26, sev_thresh=0.05, near_tie=False):
         dev = grid.source_sha256 in (CASE57_SHA256, CASE118_SHA256)
         self.domain = domain_name or f"ieee{len(grid.bus)}" + ("_dryrun" if dev else "")
         self.d = len(grid.active)
-        super().__init__(task_id, grid, Pd, cost, **kwargs)
+        self.task_id = task_id
+        self.grid = grid
+        self.shift_kind = shift_kind
+        self.Pd, self.cost = Pd, cost
+        self.rel_sigma, self.ramp_frac, self.sev_thresh = rel_sigma, ramp_frac, sev_thresh
+        f_shift = getattr(grid, "f_shift", np.zeros(len(grid.branch)))
+        self.pg0 = _day_ahead_shifted(grid, Pd, cost)
+        self._G = grid.PTDF @ grid.Cg
+        # The phase shift is constant across shocks and corrective dispatches.
+        self._load = grid.PTDF @ Pd - f_shift
+        self.flow0 = self._G @ self.pg0 - self._load
+        self._shock = rel_sigma * Pd[grid.active, None] * grid.L_heat
+        self._agc_flow = self._G @ grid.Pmax / grid.Pmax.sum()
+        self.flow_slope = (self._agc_flow[:, None] - grid.PTDF[:, grid.active]) @ self._shock
+        self.policies = self._reinforcements(near_tie)
 
     def _reinforcements(self, near_tie):
         grid = self.grid
