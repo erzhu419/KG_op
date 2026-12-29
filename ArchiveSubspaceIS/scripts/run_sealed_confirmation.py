@@ -16,6 +16,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -55,6 +56,18 @@ GROUPS = ("aligned", "shift", "exact_null", "rs", "near_tie")
 BLOCKS = 8
 
 
+def _validate_incident(incident):
+    text = incident.casefold().replace("_", " ")
+    source = re.search(r"\b(?:scheduler|slurm|pbs|cluster|node\d*|host\d*|worker\d*|power|network|"
+                       r"storage|filesystem|disk|memory|oom)\b", text)
+    event = re.search(r"\b(?:crash(?:ed)?|fail(?:ure|ed)?|unavailable|outage|down|lost|loss|"
+                      r"interrupt(?:ed|ion)?|preempt(?:ed|ion)?|evict(?:ed|ion)|kill(?:ed)?|"
+                      r"sigkill|sigterm|reboot(?:ed)?|restart(?:ed)?|timeout|timed out|out of memory)\b", text)
+    if len("".join(incident.split())) < 12 or not source or not event:
+        raise PermissionError("--infrastructure-retry requires a documented infrastructure incident "
+                              "of at least 12 non-whitespace characters, e.g. 'node 42 crashed'")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--stage", choices=("prepare", "shard", "reduce"))
@@ -85,8 +98,10 @@ def parse_args(argv=None):
             raise PermissionError("The reservation registry override is restricted to isolated unit tests")
     else:
         args.reservation_registry = RESERVATION_REGISTRY
-    if args.infrastructure_retry is not None and (args.dry_run_dev or not args.infrastructure_retry.strip()):
-        raise PermissionError("--infrastructure-retry requires a documented live incident")
+    if args.infrastructure_retry is not None:
+        if args.dry_run_dev:
+            raise PermissionError("--infrastructure-retry requires a documented live incident")
+        _validate_incident(args.infrastructure_retry)
     if not args.dry_run_dev:
         if args.use_kf49_fixture:
             raise PermissionError("--use-kf49-fixture is forbidden with --execute-sealed")
@@ -855,7 +870,10 @@ def _active_record(args, cfg):
     record = domains._read_document(args.reservation_registry, "sealed reservation")
     if record.get("state") == "completed":
         raise PermissionError("The single sealed confirmation has already completed")
-    if (record.get("state") not in ("preparing", "sharding", "reducing", "interrupted_infra")
+    if record.get("state") == "failed_terminal":
+        raise PermissionError("The sealed confirmation is permanently closed (failed_terminal)")
+    if (record.get("state") not in ("preparing", "sharding", "running_prepare", "running_shard",
+                                    "running_reduce", "interrupted_infra")
             or any(record.get(k) != v for k, v in _binding(args, cfg).items())):
         raise PermissionError("Incompatible sealed confirmation reservation")
     return record
@@ -890,49 +908,61 @@ def _stage(args, cfg, stage, output):
         return
     registry = args.reservation_registry
     lock = registry.with_suffix(".lock")
-    state = {"prepare": "preparing", "reduce": "reducing"}.get(stage, "sharding")
+    ready = "preparing" if stage == "prepare" else "sharding"
+    running = "running_shard" if stage.startswith("shard_") else f"running_{stage}"
     with dev.locked(lock):
         record = _active_record(args, cfg)
-        current = record.get("resume_state", record["state"])
-        if record["state"] == "interrupted_infra" and stage not in record["pending"]:
-            raise PermissionError("Retry the interrupted stage before starting new work")
-        if stage in record["finished"] or (current != state and not (
-                state == "reducing" and current == "sharding")):
+        current = record["state"]
+        if current == "interrupted_infra":
+            if stage not in record["pending"]:
+                raise PermissionError("Retry the interrupted stage before starting new work")
+            current = record.get("resume_state")
+        if stage in record["finished"] or current not in (ready, running):
             raise PermissionError(f"Invalid or completed sealed stage {stage}")
         if stage == "reduce" and (record["pending"] not in ([], ["reduce"]) or
                 any(f"shard_{i:04d}" not in record["finished"] for i in range(args.num_shards))):
             raise PermissionError("All reserved shards must finish before reduction")
+        # A killed process may leave its stage pending in the running phase
+        # without ever reaching the interrupted_infra handler.
         if stage in record["pending"]:
-            if not args.infrastructure_retry:
+            if current != running or not args.infrastructure_retry:
                 raise PermissionError("Incomplete live stage requires --infrastructure-retry INCIDENT")
+            _validate_incident(args.infrastructure_retry)
+            record["incidents"].append(dict(stage=stage, incident=args.infrastructure_retry))
+            args.infrastructure_retry = None
+        elif args.infrastructure_retry:
+            raise PermissionError("Cannot retry an unstarted sealed stage")
         elif output.exists():
             raise PermissionError("Unexpected output for an unstarted sealed stage")
         else:
             record["pending"].append(stage)
-        if args.infrastructure_retry:
-            record["incidents"].append(dict(stage=stage, incident=args.infrastructure_retry))
-            args.infrastructure_retry = None
         record.pop("resume_state", None)
-        record["state"] = state
+        record["state"] = running
         dev.write_json(registry, record)
     try:
         yield
         digest = dev.file_sha256(output)
-    except OSError as exc:
-        if not isinstance(exc, PermissionError):
-            with dev.locked(lock):
-                record = _active_record(args, cfg)
-                record.update(state="interrupted_infra", resume_state=state)
-                dev.write_json(registry, record)
+    except BaseException as exc:
+        with dev.locked(lock):
+            record = _active_record(args, cfg)
+            # TimeoutError is an OSError, as is the terminal PermissionError.
+            if isinstance(exc, (OSError, MemoryError, KeyboardInterrupt)) and not isinstance(exc, PermissionError):
+                record.update(state="interrupted_infra", resume_state=running)
+            else:
+                record["pending"].remove(stage)
+                record.pop("resume_state", None)
+                record.update(state="failed_terminal", failure=dict(
+                    stage=stage, exception=type(exc).__name__, message=str(exc)))
+            dev.write_json(registry, record)
         raise
     with dev.locked(lock):
         record = _active_record(args, cfg)
         record["pending"].remove(stage)
         record["finished"][stage] = digest
-        if stage == "prepare":
-            record["state"] = "sharding"
-        elif stage == "reduce":
+        if stage == "reduce":
             record["state"] = "completed"
+        elif not record["pending"]:
+            record["state"] = "sharding"
         dev.write_json(registry, record)
 
 
@@ -1003,7 +1033,7 @@ def main(argv=None):
                     read_shard(path, batch, index, keys, cfg, meta)
         if args.stage == "shard":
             return
-    with dev.locked(folder / ".reduce.lock"):
+    with dev.locked(folder / ".reduce.lock"), _stage(args, cfg, "reduce", output):
         items = {}
         for index, path in enumerate(paths):
             items.update(read_shard(path, batch, index, work[index::args.num_shards], cfg, meta))
@@ -1012,16 +1042,15 @@ def main(argv=None):
             finished = _active_record(args, cfg)["finished"]
             if any(finished.get(p.stem) != hashes[p.name] for p in paths):
                 raise ValueError("Sealed shard differs from reservation")
-        with _stage(args, cfg, "reduce", output):
-            if output.exists():
-                previous = dev.read_json(output)
-                if previous["batch"] != batch or previous["shard_sha256"] != hashes:
-                    raise ValueError("Incompatible summary or changed shards")
-                return
-            with np.load(folder / f"{OPF}.npz", allow_pickle=False) as grid_bank, \
-                    np.load(folder / f"{KF}.npz", allow_pickle=False) as desk_bank:
-                summary = reduce_results(cfg, meta, items, {OPF: grid_bank, KF: desk_bank})
-            dev.write_json(output, dict(summary, batch=batch, shard_sha256=hashes))
+        if output.exists():
+            previous = dev.read_json(output)
+            if previous["batch"] != batch or previous["shard_sha256"] != hashes:
+                raise ValueError("Incompatible summary or changed shards")
+            return
+        with np.load(folder / f"{OPF}.npz", allow_pickle=False) as grid_bank, \
+                np.load(folder / f"{KF}.npz", allow_pickle=False) as desk_bank:
+            summary = reduce_results(cfg, meta, items, {OPF: grid_bank, KF: desk_bank})
+        dev.write_json(output, dict(summary, batch=batch, shard_sha256=hashes))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Custody, development physics and end-to-end checks for the two-domain protocol."""
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -17,9 +18,10 @@ from scipy.special import expit
 PROJECT = Path(__file__).resolve().parents[1]
 RUNNER = PROJECT / "scripts" / "run_sealed_confirmation.py"
 CASE57 = PROJECT / "data" / "pglib_opf_case57_ieee.m"
-sys.path[:0] = [str(PROJECT / "src"), str(RUNNER.parent)]
+sys.path[:0] = [str(PROJECT / "src"), str(RUNNER.parent), str(PROJECT / "tests")]
 import run_phase2_v22_study as study
 import run_sealed_confirmation as runner
+from test_v22_protocol import passing_evidence
 from archive_subspace_is.benchmarks import confirmation_domains as domains
 from archive_subspace_is.benchmarks import ieee_corrective_opf as opf, kf49_nonlinear as books
 from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE57_SHA256
@@ -29,23 +31,99 @@ from archive_subspace_is.benchmarks.ieee_corrective_opf import CASE57_SHA256
 def unlock_files(tmp_path):
     summary = tmp_path / "v22.json"
     predictor = tmp_path / "frozen_transfer_predictor_v22.json"
+    evidence = passing_evidence()
+    cfg = evidence["config"]
     provenance = study.source_provenance()
+    prepared = evidence["prepared_archives"]
+    for domain, meta in prepared.items():
+        meta["npz_sha256"] = hashlib.sha256(domain.encode()).hexdigest()
+        meta["spec"] = domains._prepared_spec(cfg, domain, provenance)
+    evidence.update(study.batch_identity(cfg, prepared, provenance))
     # Put features in a different order from the dev runner to test name-based lookup.
     predictor.write_text(json.dumps({
         "source_code_sha": provenance["source_code_sha"],
+        "primary": study.PRIMARY, "protocol": "2.2", "smoke": False, "budgets": cfg["budgets"],
         "feature_names": ["max_sign_margin", "pilot_hit_rate", "k_wishart_over_d",
                           "top_eigenvalue_gap"],
         "means": [0.3, 0.25, 0.1, 1.0], "stds": [0.2, 0.3, 0.5, 4.0],
         "coef": [-0.3, 0.4, 0.8, -0.2], "intercept": 0.15, "threshold": 0.6,
     }))
-    card = dict(all_passed=True, full_dev_design=True, primary_arm=study.PRIMARY)
-    card.update({f"G{i}": dict(passed=True) for i in range(1, 6)})
-    summary.write_text(json.dumps(dict(
-        config=dict(protocol_version="2.2", smoke=False), provenance=provenance,
-        v2_2_promotion_scorecard=card,
-        release_digests=dict(frozen_predictor_sha256=study.file_sha256(predictor)),
-    )))
+    evidence["release_digests"] = dict(
+        shard_sha256={f"shard_{i:04d}.json": hashlib.sha256(f"{evidence['batch']}/{i}".encode()).hexdigest()
+                      for i in range(cfg["num_shards"])},
+        frozen_predictor_sha256=study.file_sha256(predictor),
+    )
+    card = evidence["v2_2_promotion_scorecard"] = study.v2_2_promotion_scorecard(evidence)
+    assert card["full_dev_design"] is True and card["all_passed"] is True
+    study.write_json(summary, evidence)
     return summary, predictor
+
+
+@pytest.mark.parametrize("metric", ["p_cv", "cvar_99"])
+def test_unlock_recomputes_ieee_g2_despite_stored_pass(unlock_files, metric):
+    summary, predictor = unlock_files
+    evidence = study.read_json(summary)
+    cell = evidence["aligned_results"]["ieee118"]["256"][study.PRIMARY][metric]
+    cell["equal_task_harmonic_vrf_vs_" + study.OMC] = 2.0
+    assert evidence["v2_2_promotion_scorecard"]["all_passed"] is True
+    assert study.v2_2_promotion_scorecard(evidence)["G2"]["passed"] is False
+    study.write_json(summary, evidence)
+    with pytest.raises(PermissionError, match="scorecard"):
+        domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+
+
+def test_unlock_rejects_inconsistent_gate_details_and_partial_design(unlock_files):
+    summary, predictor = unlock_files
+    evidence = study.read_json(summary)
+    card = evidence["v2_2_promotion_scorecard"]
+    for gate in ("G1", "G2", "G3", "G4", "G5"):
+        changed = dict(card, **{gate: dict(card[gate], checks={})})
+        study.write_json(summary, dict(evidence, v2_2_promotion_scorecard=changed))
+        with pytest.raises(PermissionError, match="scorecard"):
+            domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+    cfg = dict(evidence["config"], dev_replays=4)
+    evidence.update(study.batch_identity(cfg, evidence["prepared_archives"], study.source_provenance()))
+    study.write_json(summary, evidence)
+    with pytest.raises(PermissionError, match="full"):
+        domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+
+
+def test_unlock_requires_complete_batch_prepared_and_shard_provenance(unlock_files):
+    summary, predictor = unlock_files
+    evidence = study.read_json(summary)
+    release = evidence["release_digests"]
+    shards = release["shard_sha256"]
+    other_name = shards.copy()
+    other_name["unregistered.json"] = other_name.pop("shard_0000.json")
+    for invalid in ({}, other_name, dict(shards, **{"shard_0000.json": "z" * 64}),
+                    dict(list(shards.items())[1:])):
+        study.write_json(summary, dict(evidence, release_digests=dict(release, shard_sha256=invalid)))
+        with pytest.raises(PermissionError, match="shard"):
+            domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+    for section, key in ((evidence, "batch"), (release, "shard_sha256"),
+                         (evidence["provenance"], "prepared_npz_sha256"),
+                         (evidence["provenance"]["prepared_npz_sha256"], "ieee118"),
+                         (evidence["prepared_archives"]["kf49"], "spec"),
+                         (evidence["prepared_archives"]["kf49"], "npz_sha256")):
+        original = section.pop(key)
+        for replacement in (None, "0" * 64):
+            if replacement is not None:
+                section[key] = replacement
+            study.write_json(summary, evidence)
+            with pytest.raises(PermissionError):
+                domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
+        section[key] = original
+
+
+def test_unlock_rejects_contradictory_prepared_spec_even_with_rebuilt_batch(unlock_files):
+    summary, predictor = unlock_files
+    evidence = study.read_json(summary)
+    prepared = evidence["prepared_archives"]
+    prepared["kf49"]["spec"]["use_fixture"] = True
+    evidence.update(study.batch_identity(evidence["config"], prepared, study.source_provenance()))
+    study.write_json(summary, evidence)
+    with pytest.raises(PermissionError, match="prepared archive"):
+        domains.verify_confirmation_unlock(summary, predictor, require_live_release=False)
 
 
 def test_unlock_requires_promotion_and_finite_predictor(unlock_files):
@@ -355,8 +433,27 @@ def test_sealed_returns_skip_gap_and_stop_at_first_boundary(monkeypatch, newline
 def test_sealed_returns_reject_out_of_order_and_duplicate_dates(offset):
     start = date(2018, 1, 1)
     lines = [_synthetic_day(start + timedelta(days=i)) for i in range(55)]
-    with pytest.raises(ValueError, match="strictly increasing"):
+    with pytest.raises(ValueError, match="Non-increasing date order"):
         _synthetic_kf49([*lines, lines[offset]], end="20180401")
+
+
+def test_sealed_returns_reject_interleaved_history_before_skipping():
+    start = date(2018, 1, 1)
+    lines = [_synthetic_day(start + timedelta(days=i)) for i in range(55)]
+    lines.insert(1, b"20171229,never parse this row")
+    with pytest.raises(ValueError, match="Non-increasing date order in KF49 stream"):
+        _synthetic_kf49(lines, end="20180401")
+
+
+def test_sealed_returns_require_preceding_value_weighted_title():
+    start = date(2018, 1, 1)
+    lines = [_synthetic_day(start + timedelta(days=i)) for i in range(55)]
+    title = b"Average Value Weighted Returns -- Daily"
+    for valid in (title, title.upper()):
+        assert _synthetic_kf49(lines, end="20180401", title=valid).shape == (55, 49)
+    for invalid in (b"", b"Number of Firms in Portfolios", title + b"\nNumber of Firms in Portfolios"):
+        with pytest.raises(ValueError, match="value-weighted"):
+            _synthetic_kf49(lines, end="20180401", title=invalid)
 
 
 def test_sealed_returns_require_value_weighted_block_and_complete_coverage():
@@ -497,6 +594,7 @@ def test_receipt_requires_current_reservation(tmp_path, rehearsal_file, unlock_f
     record = runner._reservation(args, cfg)
     with pytest.raises(PermissionError, match="reservation"):
         verify()
+    record["state"] = "running_prepare"
     record["pending"] = ["prepare"]
     registry.write_text(json.dumps(record))
     receipt = verify()
@@ -521,7 +619,7 @@ def test_receipt_requires_current_reservation(tmp_path, rehearsal_file, unlock_f
         domains._require_unlock(receipt)
 
 
-def test_invalid_preparation_cannot_advance_registry(tmp_path, rehearsal_file, unlock_files, monkeypatch):
+def test_prepare_value_error_is_terminal_and_blocks_retry(tmp_path, rehearsal_file, unlock_files, monkeypatch):
     folder, registry = tmp_path / "output", tmp_path / "registry.json"
     options = _live_options(unlock_files, rehearsal_file, registry, folder)
 
@@ -532,11 +630,35 @@ def test_invalid_preparation_cannot_advance_registry(tmp_path, rehearsal_file, u
     monkeypatch.setattr(domains, "load_pglib_confirmation_case", lambda *a, **kw: object())
     monkeypatch.setattr(domains, "load_kf49_confirmation", lambda **kw: object())
     monkeypatch.setattr(runner, "prepare_domain", corrupt_preparation)
-    for extra in ([], ["--infrastructure-retry", "node interruption"]):
-        with pytest.raises(ValueError, match="data SHA-256 mismatch"):
+    with pytest.raises(ValueError, match="data SHA-256 mismatch") as error:
+        runner.main([*options, "--stage", "prepare"])
+    record = json.loads(registry.read_text())
+    assert record["state"] == "failed_terminal"
+    assert record["failure"] == dict(stage="prepare", exception="ValueError", message=str(error.value))
+    assert not record["finished"] and not record["pending"] and not record["incidents"]
+    for extra in ([], ["--infrastructure-retry", "Scheduler event 123, node unavailable"]):
+        with pytest.raises(PermissionError, match="failed_terminal"):
             runner.main([*options, "--stage", "prepare", *extra])
-        record = json.loads(registry.read_text())
-        assert record["state"] == "preparing" and not record["finished"]
+        assert json.loads(registry.read_text()) == record
+
+
+@pytest.mark.parametrize("error", [PermissionError, AssertionError, KeyError, TypeError, RuntimeError,
+                                   MemoryError, TimeoutError])
+def test_prepare_failure_classification(tmp_path, rehearsal_file, unlock_files, monkeypatch, error):
+    registry = tmp_path / "registry.json"
+    options = _live_options(unlock_files, rehearsal_file, registry, tmp_path / "output")
+
+    def fail(*args, **kwargs):
+        raise error("synthetic preparation failure")
+
+    monkeypatch.setattr(domains, "load_pglib_confirmation_case", fail)
+    with pytest.raises(error, match="synthetic preparation failure"):
+        runner.main([*options, "--stage", "prepare"])
+    record = json.loads(registry.read_text())
+    if error in (MemoryError, TimeoutError):
+        assert record["state"] == "interrupted_infra" and record["pending"] == ["prepare"]
+    else:
+        assert record["state"] == "failed_terminal" and record["failure"]["exception"] == error.__name__
 
 
 def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_files, monkeypatch):
@@ -549,7 +671,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
 
     def load(*args, **kwargs):
         assert kwargs["unlock_receipt"]["live"] is True
-        assert record()["state"] == "preparing"
+        assert record()["state"] == "running_prepare"
         if not record()["incidents"]:
             raise OSError("node unavailable")
         return object()
@@ -560,13 +682,13 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
 
     def run_shard(*args):
         if len(record()["incidents"]) == 1:
-            raise KeyboardInterrupt  # Simulate a scheduler kill without a failure record.
+            raise KeyboardInterrupt
         return []
 
     decisions = []
 
     def reduce(*args):
-        assert record()["state"] == "reducing"
+        assert record()["state"] == "running_reduce"
         decisions.append(False)
         return dict(all_passed=False)
 
@@ -591,6 +713,10 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
         runner.main([*options, "--stage", "prepare"])
     interrupted = record()
     assert interrupted["state"] == "interrupted_infra"
+    for incident in ("x", "node   crash  \t", "rerun after failed G2 validation", "scheduler looks fine"):
+        with pytest.raises(PermissionError, match="incident"):
+            runner.main([*options, "--stage", "prepare", "--infrastructure-retry", incident])
+        assert record() == interrupted
     with pytest.raises(PermissionError, match="infrastructure-retry"):
         runner.main(options)
     for key in ("v22_summary_sha256", "frozen_predictor_sha256", "dry_run_summary_sha256",
@@ -602,8 +728,16 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
     runner.main([*options, "--stage", "prepare", *retry])
     assert record()["state"] == "sharding"
     assert record()["incidents"] == [dict(stage="prepare", incident=retry[-1])]
+    with pytest.raises(PermissionError, match="unstarted"):
+        runner.main([*options, "--stage", "shard", *retry])
     with pytest.raises(KeyboardInterrupt):
         runner.main([*options, "--stage", "shard"])
+    interrupted = record()
+    assert interrupted["state"] == "interrupted_infra"
+    assert interrupted["resume_state"] == "running_shard"
+    # An external kill leaves the pending shard without an exception handler update.
+    interrupted["state"] = interrupted.pop("resume_state")
+    registry.write_text(json.dumps(interrupted))
     with pytest.raises(PermissionError, match="infrastructure-retry"):
         runner.main([*options, "--stage", "shard"])
     runner.main([*options, "--stage", "shard", *retry])
@@ -612,7 +746,7 @@ def test_single_shot_registry_and_interruption(tmp_path, rehearsal_file, unlock_
         runner.main([*options, "--stage", "shard", *retry])
     with pytest.raises(OSError, match="after publishing"):
         runner.main([*options, "--stage", "reduce"])
-    assert record()["state"] == "interrupted_infra" and record()["resume_state"] == "reducing"
+    assert record()["state"] == "interrupted_infra" and record()["resume_state"] == "running_reduce"
     runner.main([*options, "--stage", "reduce", *retry])
     assert decisions == [False]
     assert [event["stage"] for event in record()["incidents"]] == ["prepare", "shard_0000", "reduce"]

@@ -6,6 +6,8 @@ import hashlib
 import json
 import math
 import os
+import re
+import sys
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from itertools import combinations
@@ -145,34 +147,69 @@ def _validated_predictor(doc):
     return model
 
 
+def _prepared_spec(cfg, domain, sources):
+    """The partition-independent metadata recorded by the v2.2 bank producer."""
+    keys = ("protocol", "seed", "suite_seed", "smoke", "n_archive", "n_targets",
+            "n_archive_draws", "q0", "k_max", "n_mc", "alpha_rank")
+    spec = {key: cfg[key] for key in keys}
+    spec.update(domain=domain, n_oracle=cfg["n_oracle"][domain], **sources)
+    if domain == "kf49":
+        spec["use_fixture"] = cfg["use_kf49_fixture"]
+    return spec
+
+
 def _promotion_evidence(summary_path, predictor_path):
     summary, summary_sha = _document_digest(summary_path, "v2.2 summary")
     cfg = summary.get("config")
     if (not isinstance(cfg, dict) or cfg.get("smoke") is not False
-            or cfg.get("use_kf49_fixture", False) is not False
-            or cfg.get("protocol_version", summary.get("protocol_version")) != "2.2"
-            or summary.get("protocol_version", "2.2") != "2.2"):
-        raise PermissionError("Expected a non-smoke protocol_version '2.2' development summary")
-    card = summary.get("v2_2_promotion_scorecard")
-    if (not isinstance(card, dict) or card.get("all_passed") is not True
-            or card.get("full_dev_design") is not True or card.get("primary_arm") != _PRIMARY):
-        raise PermissionError("Require full v2.2 development promotion of the frozen primary")
-    for gate in ("G1", "G2", "G3", "G4", "G5"):
-        if not isinstance(card.get(gate), dict) or card[gate].get("passed") is not True:
-            raise PermissionError(f"Missing or failed development gate {gate}")
+            or cfg.get("use_kf49_fixture") is not False
+            or summary.get("protocol_version", "2.2") != "2.2"
+            or any(type(cfg.get(k)) is not int or cfg[k] < 1
+                   for k in ("num_shards", "ieee_replay_block_size"))):
+        raise PermissionError("Expected a full v2.2 development configuration")
 
-    provenance = summary.get("provenance")
-    if (not isinstance(provenance, dict)
-            or provenance.get("manifest_sha256") != V22_MANIFEST_SHA256
-            or _sha256(PLAN / "protocol_manifest_v2_2.json") != V22_MANIFEST_SHA256
-            or provenance.get("input_sha256") != {"ieee118": CASE118_SHA256, "kf49": kf.KF49_SHA256}
-            or not isinstance(provenance.get("source_sha256"), dict) or not provenance["source_sha256"]
-            or provenance.get("source_code_sha") != _code_sha(provenance["source_sha256"])):
-        raise PermissionError("Incomplete or inconsistent development provenance")
+    # Library callers may have only src on their import path.
+    if str(PROJECT / "scripts") not in sys.path:
+        sys.path.insert(0, str(PROJECT / "scripts"))
+    import run_phase2_v22_study as study
+
+    def valid_digest(value):
+        return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+    try:
+        if not study.full_design(cfg):
+            raise PermissionError("Require the full v2.2 development design")
+        recomputed = study.v2_2_promotion_scorecard(summary)
+        # Compare the entire card, including every gate's checks and diagnostics.
+        # JSON equality distinguishes a boolean from a numeric 0 or 1.
+        card = summary["v2_2_promotion_scorecard"]
+        if (recomputed["all_passed"] is not True or recomputed["primary_arm"] != _PRIMARY
+                or json.dumps(card, sort_keys=True, allow_nan=False)
+                != json.dumps(recomputed, sort_keys=True, allow_nan=False)):
+            raise PermissionError("Failed or inconsistent v2.2 promotion scorecard")
+
+        prepared = summary["prepared_archives"]
+        provenance = summary["provenance"]
+        sources = study.source_provenance()
+        identity = study.batch_identity(cfg, prepared, sources)
+        if (set(prepared) != set(study.DOMAINS)
+                or any(not valid_digest(meta["npz_sha256"]) or meta["spec"] != _prepared_spec(cfg, d, sources)
+                       for d, meta in prepared.items())
+                or provenance != identity["provenance"] or summary["batch"] != identity["batch"]
+                or provenance["manifest_sha256"] != V22_MANIFEST_SHA256
+                or provenance["input_sha256"] != {"ieee118": CASE118_SHA256, "kf49": kf.KF49_SHA256}):
+            raise PermissionError("Inconsistent development batch or prepared archive provenance")
+        release = summary["release_digests"]
+        shards = release["shard_sha256"]
+        if (not isinstance(shards, dict) or len(shards) != cfg["num_shards"]
+                or any(not valid_digest(shards.get(f"shard_{i:04d}.json")) for i in range(len(shards)))):
+            raise PermissionError("Incomplete or invalid development shard digests")
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError) as exc:
+        raise PermissionError(f"Incomplete or malformed development evidence: {exc}") from exc
+
     document, predictor_sha = _document_digest(predictor_path, "frozen predictor")
     model = _validated_predictor(document)
-    release = summary.get("release_digests")
-    if (not isinstance(release, dict) or release.get("frozen_predictor_sha256") != predictor_sha
+    if (release != dict(shard_sha256=shards, frozen_predictor_sha256=predictor_sha)
             or model.get("source_code_sha") != provenance["source_code_sha"]
             or model.get("smoke", False) is not False or model.get("protocol", "2.2") != "2.2"
             or model.get("primary", _PRIMARY) != _PRIMARY
@@ -237,7 +274,7 @@ class _VerifiedReceipt(dict):
 
 def _check_reservation(path, evidence):
     record, digest = _document_digest(path, "live reservation")
-    if (record.get("state") != "preparing" or record.get("execute_sealed") is not True
+    if (record.get("state") != "running_prepare" or record.get("execute_sealed") is not True
             or record.get("pending") != ["prepare"] or record.get("finished") != {}
             or not isinstance(record.get("output_dir"), str) or not Path(record["output_dir"]).is_absolute()
             or any(record.get(k) != v for k, v in evidence.items())):
@@ -509,12 +546,16 @@ def _sealed_returns(stream, start, end):
     """Skip historical records without decoding returns and stop at the first block boundary."""
     start, end = _validate_confirmation_dates(start, end, False)
     first, last = (d.strftime("%Y%m%d").encode() for d in (start, end))
+    title = b""
     for header in stream:
         if header.startswith(b","):
+            if b"average value weighted returns" not in title:
+                raise ValueError("Missing KF49 value-weighted block title")
             break
-        if header.strip().lower().replace(b"-", b" ").startswith(
-                (b"average equal weighted", b"equal weighted")):
-            raise ValueError("Missing KF49 value-weighted block")
+        if header.strip():
+            title = header.strip().lower()
+            if title.replace(b"-", b" ").startswith((b"average equal weighted", b"equal weighted")):
+                raise ValueError("Missing KF49 value-weighted block")
     else:
         raise ValueError("Missing KF49 column header")
     if tuple(header.decode("ascii").strip().split(",")[1:]) != kf._INDUSTRIES:
@@ -527,10 +568,10 @@ def _sealed_returns(stream, start, end):
         day = line[:8]
         if not day.isdigit() or day > last:
             break
+        if previous is not None and day <= previous:
+            raise ValueError("Non-increasing date order in KF49 stream")
         if day < first:
             continue
-        if previous is not None and day <= previous:
-            raise ValueError("KF49 dates must be strictly increasing")
         previous = day
         key, _ = _validate_confirmation_dates(day, day, False)
         if line[8:9] != b"," or line.count(b",") != 49:
