@@ -16,6 +16,7 @@ from typing import ClassVar, Literal
 import numpy as np
 from scipy.optimize import brentq
 from scipy.special import ndtr, roots_hermitenorm
+from scipy.stats import binom
 
 from . import TaskSuite, validate_draws, validate_rank
 
@@ -64,9 +65,9 @@ def unmet_fraction(capacity: np.ndarray, bypass: np.ndarray) -> np.ndarray:
     return np.maximum(1.0 - flow, 0.0)
 
 
-@lru_cache(maxsize=3)
-def _severe_threshold(p: float) -> float:
-    """Calibrate the binary port-closure control by Gaussian quadrature.
+@lru_cache(maxsize=4)
+def _closure_law(p: float) -> tuple[float, np.ndarray]:
+    """Calibrate the closure threshold and integrate the failed-region count.
 
     Route scores have one correlation within each region and a smaller
     correlation between regions. Given the coast and region factors, the
@@ -79,14 +80,23 @@ def _severe_threshold(p: float) -> float:
     weights /= np.sqrt(2 * np.pi)
     mean = np.sqrt(coast) * x[:, None] + np.sqrt(region - coast) * x
 
-    def probability_error(level: float) -> float:
+    def conditional_failure(level: float) -> np.ndarray:
         q = ndtr((mean - level) / np.sqrt(1.0 - region))
-        # Integrate over each regional storm before combining the five
-        # regions, which are independent only conditional on coast weather.
-        clear = ((1.0 - q**2) ** 2) @ weights
-        return 1.0 - weights @ (clear**5) - p
+        # Given coastal weather, integrate out the local storm. Both
+        # suppliers or both hubs must close for a region to fail.
+        return (q**2 * (2 - q**2)) @ weights
 
-    return brentq(probability_error, _TRIGGER, 6.0)
+    def probability_error(level: float) -> float:
+        return 1.0 - weights @ ((1.0 - conditional_failure(level))**5) - p
+
+    threshold = brentq(probability_error, _TRIGGER, 6.0, xtol=1e-14)
+    # The five regional losses are independent only conditional on coast weather.
+    counts = binom.pmf(np.arange(6)[:, None], 5, conditional_failure(threshold)) @ weights
+    return threshold, counts
+
+
+def _severe_threshold(p: float) -> float:
+    return _closure_law(p)[0]
 
 
 def _reserves(near_tie: bool) -> np.ndarray:
@@ -129,17 +139,30 @@ class SupplyTask:
     scale: np.ndarray
     near_tie: bool = False
     p_null: float | None = None
+    null_routes: np.ndarray | None = None
+    shift_threshold: float | None = None
 
     @property
     def is_exact_null(self) -> bool:
         return self.shift_kind == "exact_null"
+
+    def analytical_truth(self) -> dict | None:
+        if not self.is_exact_null:
+            return None
+        # A failed region serves 2 * (0.80 - 0.34) of its 100 units,
+        # even when both tiers fail. Minimize RU at the discrete loss atoms.
+        _, counts = _closure_law(self.p_null)
+        atoms = 8.0 * np.arange(6)
+        ru = atoms + np.maximum(atoms - atoms[:, None], 0.0) @ counts / 0.01
+        return dict(p_true=self.p_null, cvar_99_true=float(ru.min()))
 
     @property
     def active_regions(self) -> slice:
         return slice(0, 5) if self.shift_kind == "aligned" else slice(5, 10)
 
     def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
-        routes = _ROUTES[self.active_regions] * self.polarity[:, None, None]
+        routes = self.null_routes if self.null_routes is not None else _ROUTES[self.active_regions]
+        routes = routes * self.polarity[:, None, None]
         return routes.reshape(20, self.d), np.full(20, _TRIGGER)
 
     def zerosim_proxy_subspace(self, k: int) -> np.ndarray:
@@ -155,10 +178,11 @@ class SupplyTask:
         routes, _ = self.omc_halfspaces()
         scores = (validate_draws(Z, self.d) @ routes.T).reshape(-1, 5, 4)
         depth = np.clip((scores - _TRIGGER) * self.scale[:, None], 0.0, 1.0)
-        if self.p_null is not None:
+        threshold = _severe_threshold(self.p_null) if self.is_exact_null else self.shift_threshold
+        if threshold is not None:
             # Under the control capacities (0.80 each and 0.10 bypass),
             # even one closure plus an ordinary derating leaves enough flow.
-            severe = scores > _severe_threshold(self.p_null)
+            severe = scores > threshold
             return self.capacity - np.where(severe, 0.34, 0.20 * depth)
         # At least 2 * 0.77 - 0.50 > 1 survives any single disruption.
         return self.capacity - 0.50 * depth
@@ -187,12 +211,12 @@ def make_supply80_suite(
     n_targets: int = 12,
     *,
     near_tie: bool = False,
+    archive_basis: np.ndarray | None = None,
 ) -> TaskSuite:
     """Generate seasonal regimes, paired coast shifts and independent controls.
 
-    Both kinds of stress test use Gaussian coordinates disjoint from the
-    archive because the shores share neither facilities nor factors.
-    Only the calibrated binary port-closure controls enter the null tests.
+    Coastal shifts are disjoint from the population exposures. For a fitted
+    basis, embed the calibrated closure process in its realized complement.
     """
     if n_archive < 0 or n_targets < 0:
         raise ValueError("Task counts must be nonnegative")
@@ -219,17 +243,39 @@ def make_supply80_suite(
         replace(task, task_id=f"supply80-shift-{i:02d}", shift_kind="empirical_shift")
         for i, task in enumerate(targets)
     ]
-    nulls = [
-        SupplyTask(
-            task_id=f"supply80-null-{p:.3f}",
-            shift_kind="exact_null",
-            demand=np.full(5, 100.0),
-            capacity=np.full((5, 4), 0.80),
-            bypass=np.full(5, 0.10),
-            polarity=np.ones(5),
-            scale=np.full(5, 1.0 / 2.13),
-            p_null=p,
-        )
+    closure = SupplyTask(
+        task_id="supply80-closure",
+        shift_kind="empirical_shift",
+        demand=np.full(5, 100.0),
+        capacity=np.full((5, 4), 0.80),
+        bypass=np.full(5, 0.10),
+        polarity=np.ones(5),
+        scale=np.full(5, 1.0 / 2.13),
+    )
+    shifts.extend(
+        replace(closure, task_id=f"supply80-closure-{p:.3f}", shift_threshold=_severe_threshold(p))
         for p in (0.005, 0.010, 0.015)
+    )
+    if archive_basis is None:
+        # With no fitted basis, use the unused weather coordinates. The
+        # empirical closures above retain the physical opposite-coast routes.
+        unused = ~np.any(_ROUTES[:5], axis=(0, 1))
+        residual = np.eye(80)[:, unused]
+    else:
+        Q = np.asarray(archive_basis, dtype=float)
+        if (
+            Q.ndim != 2 or Q.shape[0] != 80 or Q.shape[1] > 60
+            or not np.allclose(Q.T @ Q, np.eye(Q.shape[1]), rtol=0, atol=1e-12)
+        ):
+            raise ValueError("Expected an orthonormal Supply80 basis with 20 residual dimensions")
+        residual = np.linalg.qr(Q, mode="complete")[0][:, Q.shape[1] :]
+    # Preserve the full 20-route covariance, including correlations
+    # across regions. Rowwise projection and normalization would change it.
+    D = _ROUTES[5:].reshape(20, 80)
+    routes = (np.linalg.cholesky(D @ D.T) @ residual[:, :20].T).reshape(5, 4, 80)
+    nulls = [
+        replace(closure, task_id=f"supply80-null-{p:.3f}", shift_kind="exact_null",
+                p_null=p, null_routes=routes)
+        for p in (0.005, 0.010, 0.020)
     ]
     return TaskSuite(archive, targets, shifts, nulls)

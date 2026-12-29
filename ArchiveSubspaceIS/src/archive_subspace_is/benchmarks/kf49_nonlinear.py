@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import lru_cache
-from io import BytesIO
 from itertools import combinations, product
 from math import comb
 from pathlib import Path
+from typing import BinaryIO
 from zipfile import ZipFile
 
 import numpy as np
@@ -23,6 +23,7 @@ from . import TaskSuite, validate_draws, validate_rank
 KF49_FILENAME = "49_Industry_Portfolios_daily_CSV.zip"
 KF49_SHA256 = "40f34cf571d1f6ae4aed9474ef4445adfdd06a34f6bd826b5830853d50d68353"
 _DEFAULT_DIR = "/home/erzhu419/.cache/metaprior_hedging_data"
+_DEV_START, _DEV_END = date(1999, 1, 1), date(2010, 12, 31)
 _INDUSTRIES = tuple(
     "Agric Food Soda Beer Smoke Toys Fun Books Hshld Clths Hlth MedEq Drugs Chems "
     "Rubbr Txtls BldMt Cnstr Steel FabPr Mach ElcEq Autos Aero Ships Guns Gold Mines "
@@ -63,10 +64,10 @@ class KF49Data:
     pca: np.ndarray
 
 
-def _value_weighted(raw: bytes, start: date, end: date) -> np.ndarray:
+def _value_weighted(archive: BinaryIO, start: date, end: date) -> np.ndarray:
     first, last = (d.strftime("%Y%m%d").encode() for d in (start, end))
     rows = []
-    with ZipFile(BytesIO(raw)) as zf, zf.open("49_Industry_Portfolios_Daily.csv") as stream:
+    with ZipFile(archive) as zf, zf.open("49_Industry_Portfolios_Daily.csv") as stream:
         # The value-weighted block comes first. Stop after the requested date
         # instead of loading the full time series and masking it afterwards.
         header = next(line for line in stream if line.startswith(b","))
@@ -74,9 +75,9 @@ def _value_weighted(raw: bytes, start: date, end: date) -> np.ndarray:
             raise ValueError("Unexpected KF49 column ordering")
         for line in stream:
             day = line[:8]
-            if not day.isdigit() or day > last:
+            if not day.isdigit() or day > b"20101231" or day > last:
                 break
-            if day >= first:
+            if day >= b"19990101" and day >= first:
                 row = np.fromstring(line[9:], sep=",")
                 if row.size != 49:
                     raise ValueError("Invalid daily KF49 record")
@@ -107,8 +108,8 @@ def load_kf49(
 ) -> KF49Data:
     """Load the checked ZIP, or an explicitly requested synthetic unit-test fixture."""
     start, end = (datetime.fromisoformat(str(d)).date() for d in (start_date, end_date))
-    if not allow_sealed_confirmation and max(start, end) >= date(2011, 1, 1):
-        raise PermissionError("KF49 dates from 2011-01-01 are sealed")
+    if allow_sealed_confirmation or min(start, end) < _DEV_START or max(start, end) > _DEV_END:
+        raise PermissionError("KF49 development is restricted to 1999-01-01 through 2010-12-31")
     if start > end:
         raise ValueError("start_date must precede or equal end_date")
 
@@ -118,11 +119,14 @@ def load_kf49(
         digest = None
     else:
         folder = data_dir if data_dir is not None else os.getenv("KF49_DATA_DIR", _DEFAULT_DIR)
-        raw = (Path(folder) / KF49_FILENAME).read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        if digest != KF49_SHA256:
-            raise ValueError("KF49 ZIP failed SHA-256 verification")
-        daily = _value_weighted(raw, start, end)
+        # Authenticate the compressed container on the same handle used
+        # for bounded CSV access. Never materialize a full return series.
+        with (Path(folder) / KF49_FILENAME).open("rb") as archive:
+            digest = hashlib.file_digest(archive, "sha256").hexdigest()
+            if digest != KF49_SHA256:
+                raise ValueError("KF49 ZIP failed SHA-256 verification")
+            archive.seek(0)
+            daily = _value_weighted(archive, start, end)
 
     covariance = np.cov(daily, rowvar=False)
     L_std = np.linalg.cholesky(covariance)
@@ -131,31 +135,41 @@ def load_kf49(
     V = -np.stack([_spread(*legs) for legs in _BOOKS]) @ L_std
     V /= np.linalg.norm(V, axis=1, keepdims=True)
     rotated = -np.stack([_spread(*legs) for legs in _ROTATED_BOOKS]) @ L_std
-    # Only the control uses orthogonalization. Its four rows are independent
-    # standard normals in the Gaussian complement of all archive exposures.
+    # These empirical stresses are disjoint from the population exposures.
+    # Fitted-basis controls below have a separate, realized complement.
     V_adv = np.linalg.qr(np.vstack((V, rotated)).T)[0][:, 4:].T
     # Right singular vectors map industry PCA scores into standard-normal space.
     pca = np.linalg.svd(L_std, full_matrices=False)[2].T
     return KF49Data(daily, _INDUSTRIES, digest, covariance, L_std, V, V_adv, pca)
 
 
-def _independent_probability(vol: float) -> float:
-    """Integrate the liquidation probability of four independent N(0, vol²) books.
+def _independent_tail(vol: float, cutoff: float) -> tuple[float, float]:
+    """Return P(N >= 2, S > cutoff) and E[1{N >= 2} (S - cutoff)+].
 
-    Subtract the probability inside the equity buffer from the binomial
-    probability of two or more calls. Partition by counts above the margin
-    and between strike and margin. Integrate the latter first, then all but
-    the last call by Gauss-Legendre quadrature, and the final call by its CDF.
+    N counts margin calls. S sums squared positive excesses above strike over four independent
+    normal books. Start with all paths with at least two calls, then subtract
+    paths inside the cutoff by deterministic Gaussian moment integration.
     """
+    def tail_moment(t):
+        # E[(X - strike)^2 1{X > t}] for X ~ N(0, vol^2), t >= strike.
+        pdf = np.exp(-0.5 * (t / vol) ** 2) / np.sqrt(2 * np.pi)
+        return (vol**2 + _STRIKE**2) * ndtr(-t / vol) + vol * (t - 2 * _STRIKE) * pdf
+
     p = ndtr(-_MARGIN / vol)
     risk = 6 * p**2 - 8 * p**3 + 3 * p**4
-    nodes, weights = np.polynomial.legendre.leggauss(16)
+    # A given book contributes whenever at least two of the other three call,
+    # or if exactly one other calls and this book itself calls.
+    call_moment = tail_moment(_MARGIN)
+    moment = 4 * (tail_moment(_STRIKE) * (3 * p**2 - 2 * p**3) + call_moment * 3 * p * (1 - p)**2)
+    nodes, weights = np.polynomial.legendre.leggauss(24)
     gap = _MARGIN - _STRIKE
     for calls in range(2, 5):
         for mild in range(5 - calls):
             ways = comb(4, calls) * comb(4 - calls, mild)
             mass = np.array([ways * ndtr(_STRIKE / vol) ** (4 - calls - mild)])
-            budget = np.array([_BUFFER])
+            budget = np.array([cutoff])
+            # The minimum cutoff, 1.05, exceeds four times the squared
+            # margin gap. Integrate mild excesses first, then all but one call.
             for remaining in range(mild + calls - 1, 0, -1):
                 if remaining >= calls:
                     lo, hi = 0.0, gap
@@ -167,13 +181,31 @@ def _independent_probability(vol: float) -> float:
                 pdf = np.exp(-0.5 * ((x + _STRIKE) / vol) ** 2) / (np.sqrt(2 * np.pi) * vol)
                 mass = (mass[:, None] * pdf * width * weights).ravel()
                 budget = (budget[:, None] - x**2).ravel()
-            risk -= mass @ (ndtr((_STRIKE + np.sqrt(budget)) / vol) - ndtr(_MARGIN / vol))
-    return float(risk)
+            # The final call must fall between the margin and this cap.
+            cap = _STRIKE + np.sqrt(budget)
+            clear = p - ndtr(-cap / vol)
+            risk -= mass @ clear
+            moment -= mass @ ((cutoff - budget) * clear + call_moment - tail_moment(cap))
+    return float(risk), float(moment - cutoff * risk)
+
+
+def _independent_probability(vol: float) -> float:
+    return _independent_tail(vol, _BUFFER)[0]
+
+
+@lru_cache(maxsize=4)
+def _null_volatility(p: float) -> float:
+    return brentq(lambda v: _independent_probability(v) - p, 0.8, 1.3, xtol=1e-14)
 
 
 @lru_cache(maxsize=3)
-def _null_volatility(p: float) -> float:
-    return brentq(lambda v: _independent_probability(v) - p, 0.8, 1.3, xtol=1e-14)
+def _null_cvar(p: float) -> float:
+    """The unhedged unit-scale control has a zero atom and loss 1 + S - buffer on hits."""
+    vol = _null_volatility(p)
+    if p <= 0.01:
+        return (p + _independent_tail(vol, _BUFFER)[1]) / 0.01
+    cutoff = brentq(lambda s: _independent_tail(vol, s)[0] - 0.01, _BUFFER, 8.0, xtol=1e-14)
+    return 1.0 + cutoff - _BUFFER + _independent_tail(vol, cutoff)[1] / 0.01
 
 
 @dataclass(frozen=True)
@@ -185,6 +217,7 @@ class KF49Task:
     bg_w: np.ndarray
     near_tie: bool = False
     p_null: float | None = None
+    shift_volatility: float | None = None
 
     domain = "kf49"
     d = 49
@@ -196,7 +229,14 @@ class KF49Task:
 
     @property
     def shift_kind(self) -> str:
+        if self.shift_volatility is not None:
+            return "empirical_shift"
         return "exact_null" if self.is_exact_null else "aligned"
+
+    def analytical_truth(self) -> dict | None:
+        if not self.is_exact_null:
+            return None
+        return dict(p_true=self.p_null, cvar_99_true=_null_cvar(self.p_null))
 
     @property
     def V_true(self) -> np.ndarray:
@@ -207,8 +247,8 @@ class KF49Task:
         return self.data.V_adv
 
     def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
-        directions = self.V_adv if self.is_exact_null else self.V_true
-        vol = _null_volatility(self.p_null) if self.is_exact_null else 1.0
+        directions = self.V_true if self.shift_kind == "aligned" else self.V_adv
+        vol = _null_volatility(self.p_null) if self.is_exact_null else self.shift_volatility or 1.0
         return self.signs[:, None] * directions, np.full(4, _MARGIN / vol)
 
     def zerosim_proxy_subspace(self, k: int) -> np.ndarray:
@@ -257,8 +297,9 @@ def make_kf49_suite(
     data_dir: str | os.PathLike | None = None,
     use_fixture: bool = False,
     near_tie: bool = False,
+    archive_basis: np.ndarray | None = None,
 ) -> TaskSuite:
-    """Stratify independent book polarities over their 16 possible configurations."""
+    """Use even parity for archives and odd parity for unseen targets."""
     if n_archive < 0 or n_targets < 0:
         raise ValueError("Task counts must be nonnegative")
     data = load_kf49(data_dir, use_fixture=use_fixture)
@@ -266,17 +307,19 @@ def make_kf49_suite(
 
     def regimes(label: str, count: int, stream: np.random.SeedSequence) -> list[KF49Task]:
         rng = np.random.default_rng(stream)
+        parity = 1 if label == "archive" else -1
+        patterns = _POLARITIES[_POLARITIES.prod(axis=1) == parity]
         tasks = []
         for i in range(count):
-            if i % 16 == 0:
-                patterns = rng.permutation(_POLARITIES)
+            if i % len(patterns) == 0:
+                order = rng.permutation(patterns)
             bg_w = rng.standard_normal(49)
             bg_w /= np.linalg.norm(bg_w @ data.L_std)
             tasks.append(
                 KF49Task(
                     f"kf49_{label}_{i:02d}",
                     data,
-                    patterns[i % 16],
+                    order[i % len(patterns)],
                     rng.uniform(0.5, 3.0),
                     bg_w,
                     near_tie,
@@ -284,13 +327,28 @@ def make_kf49_suite(
             )
         return tasks
 
-    nulls = [
-        KF49Task(f"kf49_null_{p:.3f}", data, np.ones(4), 1.0, np.zeros(49), p_null=p)
+    shifts = [
+        KF49Task(f"kf49_shift_{p:.3f}", data, np.ones(4), 1.0, np.zeros(49),
+                 shift_volatility=_null_volatility(p))
         for p in (0.005, 0.010, 0.018)
+    ]
+    # The population complement above need not be orthogonal to a fitted
+    # basis. Four orthonormal residuals preserve the calibrated Gaussian law.
+    Q = np.linalg.qr(data.V_true.T)[0] if archive_basis is None else np.asarray(archive_basis, float)
+    if (
+        Q.ndim != 2 or Q.shape[0] != 49 or Q.shape[1] > 45
+        or not np.allclose(Q.T @ Q, np.eye(Q.shape[1]), rtol=0, atol=1e-12)
+    ):
+        raise ValueError("Expected an orthonormal KF49 basis with four residual dimensions")
+    residual = np.linalg.qr(Q, mode="complete")[0][:, Q.shape[1] :]
+    controls = replace(data, V_adv=residual[:, :4].T)
+    nulls = [
+        KF49Task(f"kf49_null_{p:.3f}", controls, np.ones(4), 1.0, np.zeros(49), p_null=p)
+        for p in (0.005, 0.010, 0.020)
     ]
     return TaskSuite(
         regimes("archive", n_archive, archive_seed),
         regimes("target", n_targets, target_seed),
-        [],
+        shifts,
         nulls,
     )

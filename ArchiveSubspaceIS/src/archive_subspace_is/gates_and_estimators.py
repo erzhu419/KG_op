@@ -315,6 +315,7 @@ def summarize_stage2(losses, W, gamma, n_calls_used, *, abstained=False,
                      extra=None, clip_cv=True):
     """Shared integration statistics. Set clip_cv=None to disable the CV
     when P lacks absolute continuity with respect to the proposal.
+    The unnormalized weighted zero mass covers only the proposal support.
     """
     L, W = _observations(losses, W, 2)
     if n_calls_used < len(L):
@@ -328,7 +329,10 @@ def summarize_stage2(losses, W, gamma, n_calls_used, *, abstained=False,
     scaled = W / wmax if wmax else W
     ess = float(scaled.sum() ** 2 / (scaled @ scaled)) if wmax else 0.0
     details = dict(extra or {})
-    details.update(n0=n_calls_used - len(L), n2=len(L), frac_zero=float(np.mean(L == 0)),
+    zero = L == 0
+    proposal_zero = float(np.mean(zero))
+    details.update(n0=n_calls_used - len(L), n2=len(L), frac_zero=proposal_zero,
+                   proposal_frac_zero=proposal_zero, target_frac_zero_is=float(np.mean(W * zero)),
                    mean_weight=float(W.mean()), max_weight=float(wmax), eta_99=eta)
     return EstimatorOutput(raw, cv, lower, upper, ess, bool(abstained), n_calls_used, details)
 
@@ -393,6 +397,8 @@ def compute_projection_and_leakage_diagnostics(
     if U_true is not None:
         rho = np.linalg.svd(_basis(U_true).T @ U, compute_uv=False)
         angles = np.arccos(np.clip(rho, 0, 1))
+    second_moment = p * conditional if p else 0.0
+    variance_ratio = (second_moment - p**2) / (p * (1 - p)) if 0 < p < 1 else np.nan
     return dict(p=p, eps=eps, delta=delta, D=D, ceiling=ceiling, vrf_ceiling=vrf_ceiling,
-                conditional_mean_weight=conditional, second_moment=p * conditional,
-                variance_ratio=p * conditional, rho=rho, principal_angles=angles)
+                conditional_mean_weight=conditional, second_moment=second_moment,
+                variance_ratio=variance_ratio, rho=rho, principal_angles=angles)

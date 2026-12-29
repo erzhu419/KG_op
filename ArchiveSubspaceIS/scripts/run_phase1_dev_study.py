@@ -28,7 +28,9 @@ import numpy as np
 from scipy.special import ndtr
 from scipy.stats import beta, t
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+PROJECT = Path(__file__).resolve().parents[1]
+MANIFEST = PROJECT / "workflow" / "02_plan" / "protocol_manifest_v2.json"
+sys.path.insert(0, str(PROJECT / "src"))
 import archive_subspace_is as core
 from archive_subspace_is import baselines, gates_and_estimators
 from archive_subspace_is.benchmarks import make_ieee118_suite, make_kf49_suite, make_supply80_suite
@@ -51,14 +53,18 @@ V1_BASELINES = (MC, "cold_full_ce_is", "cold_projected_ce_is", "deo_murthy_ssis"
                 "naive_warm_is", "naive_warm_is_nondefensive", "zerosim_proxy_best_is",
                 AXIS, "axis_aligned_tuned_rank", "unimodal_single", "unimodal_antipodal")
 BASELINES = V1_BASELINES + (OMC, DEFENSIVE_OMC, CE, STATIC, SYMMETRIC)
-RS_ARMS = (MC, OMC, "cold_full_ce_is", "deo_murthy_ssis", CE, AXIS, STATIC, PRIMARY)
+RS_BASELINES = (MC, OMC, "cold_full_ce_is", "cold_projected_ce_is", "deo_murthy_ssis",
+                CE, "naive_warm_is", "zerosim_proxy_best_is", AXIS, "axis_aligned_tuned_rank",
+                "unimodal_single", "unimodal_antipodal", STATIC, SYMMETRIC)
+RS_ARMS = (*RS_BASELINES, PRIMARY)
 SAFETY_ARMS = (MC, SYMMETRIC, STATIC, "broad_G_C", PRIMARY, "focused_G_A", "focused_G_B", CE)
 CURVE_ARMS = (MC, OMC, STATIC, PRIMARY)
 METRICS = ("p_raw", "p_cv", "cvar_99")
 RS_BUDGET = 256
 POLICIES = 6
 BOOTSTRAPS = 1000
-REPLAY_FIELDS = (*METRICS, "cvar_upper", "ess", "abstained", "frac_zero")
+REPLAY_FIELDS = (*METRICS, "cvar_upper", "ess", "abstained", "proposal_frac_zero",
+                 "target_frac_zero_is")
 POLICY_FIELDS = ("regret", "selected", "pcs_exact", "pcs_tol")
 
 
@@ -68,6 +74,8 @@ def parse_args():
     parser.add_argument("--domains", default=",".join(DOMAINS))
     parser.add_argument("--num-shards", type=int, default=1)
     parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--ieee-replay-block-size", type=int, default=20,
+                        help="Replays per IEEE aligned, shift or response-curve work item")
     parser.add_argument("--stage", choices=("prepare", "run", "reduce", "all"), default="all")
     parser.add_argument("--kf49-data-dir", type=Path)
     parser.add_argument("--ieee-case-path", type=Path)
@@ -80,13 +88,18 @@ def parse_args():
     args.domains = [name for name in DOMAINS if name in domains]
     if not 0 <= args.shard_index < args.num_shards:
         parser.error("Require 0 <= shard-index < num-shards")
+    if args.ieee_replay_block_size < 1:
+        parser.error("Require a positive IEEE replay block size")
     return args
 
 
 def configuration(args):
     smoke = args.smoke
+    if args.use_kf49_fixture and not smoke:
+        raise ValueError("--use-kf49-fixture requires --smoke")
     return dict(
         protocol="2.0", seed=SEED, suite_seed=2026, smoke=smoke,
+        ieee_replay_block_size=args.ieee_replay_block_size,
         domains=args.domains, num_shards=args.num_shards, use_kf49_fixture=args.use_kf49_fixture,
         n_archive=2 if smoke else 12, n_targets=2 if smoke else 12,
         n_archive_draws=256 if smoke else 4096, q0=0.05,
@@ -143,8 +156,20 @@ def read_json(path):
     return json.loads(path.read_bytes())
 
 
+def file_sha256(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def source_provenance():
+    sources = [Path(__file__).resolve(), *sorted((PROJECT / "src" / "archive_subspace_is").rglob("*.py"))]
+    return dict(manifest_sha256=file_sha256(MANIFEST),
+                source_sha256={str(path.relative_to(PROJECT)): file_sha256(path)
+                               for path in sources})
+
+
 def make_suite(args, cfg, domain, *, archive=False, basis=None, near_tie=False, cost_sd=None):
-    options = dict(seed=cfg["suite_seed"], near_tie=near_tie,
+    options = dict(seed=cfg["suite_seed"], near_tie=near_tie, archive_basis=basis,
                    n_archive=cfg["n_archive"] if archive else 0,
                    n_targets=2 if near_tie else (4 if cost_sd is not None else cfg["n_targets"]))
     if domain == "ieee118":
@@ -152,7 +177,7 @@ def make_suite(args, cfg, domain, *, archive=False, basis=None, near_tie=False, 
             options["path"] = args.ieee_case_path
         if cost_sd is not None:
             options["cost_sd"] = cost_sd
-        return make_ieee118_suite(**options, archive_basis=basis)
+        return make_ieee118_suite(**options)
     if domain == "kf49":
         return make_kf49_suite(**options, data_dir=args.kf49_data_dir,
                                use_fixture=args.use_kf49_fixture)
@@ -212,8 +237,8 @@ def projection(Z, hit, model):
     # Undefined conditional estimates and vacuous bounds are not finite measurements.
     for key in ("delta", "ceiling", "vrf_ceiling"):
         diag[key] = [float(x) if np.isfinite(x) else None for x in diag[key]]
-    if not len(tail):
-        for key in ("conditional_mean_weight", "second_moment", "variance_ratio"):
+    for key in ("conditional_mean_weight", "second_moment", "variance_ratio"):
+        if not np.isfinite(diag[key]):
             diag[key] = None
     diag.update(n_hits=len(tail), proposal=STATIC, D_over_delta=diag["ceiling"],
                 rho_rms=np.sqrt(np.mean(diag["rho"] ** 2)) if rank else None)
@@ -230,6 +255,14 @@ def policy_truth(costs):
 
 def oracle(task, Z, model, group, near, save):
     """Use nominal independent rows. The RU standard error uses the fitted hinge."""
+    if (group == "exact_null") != task.is_exact_null:
+        raise ValueError("Exact-null labels disagree with the task group")
+    directions, thresholds = task.omc_halfspaces()
+    if task.is_exact_null:
+        overlap = directions @ model["U_m1"]
+        max_abs_overlap = np.max(np.abs(overlap), initial=0.0)
+        if not max_abs_overlap < 1e-10:
+            raise ValueError(f"{task.task_id} is not orthogonal to the fitted archive")
     if group == "aligned":
         costs = task.evaluate_policies(Z)
         save("policies", costs)
@@ -241,19 +274,19 @@ def oracle(task, Z, model, group, near, save):
     n = len(Z)
     p = hit.mean()
     value, eta = core.weighted_ru_cvar(losses, np.ones(n), return_eta=True)
-    directions, thresholds = task.omc_halfspaces()
     S = ndtr(-thresholds / np.linalg.norm(directions, axis=1)).sum()
-    truth = dict(task_id=task.task_id, n_oracle=n, p_bank=p, p_true=p,
+    truth = dict(task_id=task.task_id, domain=task.domain, truth_source="oracle_mc",
+                 n_oracle=n, p_bank=p, p_true=p, cvar_99_bank=value,
                  p_se=np.sqrt(p * (1 - p) / n), frac_zero=np.mean(losses == 0),
                  cvar_99_true=value, cvar_99_se=np.maximum(losses - eta, 0).std(ddof=1)
                  / (0.01 * np.sqrt(n)), omc_S_sum=S)
     if task.is_exact_null:
-        # KF49 and Supply controls are disjoint from the source exposures.
-        # Only IEEE explicitly projects out the estimated finite-sample basis.
-        overlap = np.linalg.norm(directions @ model["U_m1"])
-        truth.update(p_true=task.p_null, p_se=0.0, archive_overlap=overlap)
-        if task.domain == "ieee118" and overlap > 1e-10:
-            raise ValueError("IEEE control is not orthogonal to the fitted archive")
+        truth.update(p_true=task.p_null, p_se=0.0, archive_overlap=np.linalg.norm(overlap),
+                     max_abs_overlap=max_abs_overlap)
+        analytical = getattr(task, "analytical_truth", lambda: None)()
+        if analytical is not None:
+            truth.update(truth_source="analytical", p_true=analytical["p_true"],
+                         cvar_99_true=analytical["cvar_99_true"], cvar_99_se=0.0)
     if group == "aligned" or group.startswith("rho_"):
         truth["projection"] = projection(Z, hit, model)
     if group == "aligned":
@@ -287,7 +320,7 @@ def prepare_domain(args, cfg, domain, path):
     meta, model = fit_archive(suite, cfg, domain)
     meta["archive_wall_sec"] = time.perf_counter() - start
     U = model["U_m1"]
-    if domain == "ieee118" and U.shape[1]:
+    if U.shape[1]:
         suite = make_suite(args, cfg, domain, archive=True, basis=U)
     near = make_suite(args, cfg, domain, near_tie=True).target_tasks
     meta["truths"] = {}
@@ -313,7 +346,7 @@ def prepare_domain(args, cfg, domain, path):
     return meta
 
 
-def prepared_files(args, cfg):
+def prepared_files(args, cfg, sources):
     folder = args.output_dir / "prepared"
     prepared = {}
     for domain in args.domains:
@@ -323,7 +356,9 @@ def prepared_files(args, cfg):
         spec = {key: cfg[key] for key in ("protocol", "seed", "suite_seed", "smoke", "n_archive",
                                          "n_targets", "n_archive_draws", "q0", "k_max",
                                          "n_mc", "alpha_rank")}
-        spec.update(domain=domain, n_oracle=cfg["n_oracle"][domain])
+        spec.update(domain=domain, n_oracle=cfg["n_oracle"][domain], **sources)
+        if domain == "ieee118":
+            spec["cost_sds"] = cfg["cost_sds"]
         if domain == "kf49":
             spec["use_fixture"] = args.use_kf49_fixture
         with locked(folder / f".{domain}.lock"):
@@ -331,11 +366,14 @@ def prepared_files(args, cfg):
                 if args.stage not in ("prepare", "all"):
                     raise FileNotFoundError(f"Run --stage prepare first for {domain}")
                 meta = prepare_domain(args, cfg, domain, data)
-                write_json(info, dict(spec=spec, **meta))
+                write_json(info, dict(spec=spec, npz_sha256=file_sha256(data), **meta))
             meta = read_json(info)
             if meta["spec"] != spec:
                 raise ValueError(f"Incompatible {info}. Use a separate output directory.")
-            prepared[domain] = meta
+        # Hash outside the preparation lock so workers can verify large banks concurrently.
+        if meta.get("npz_sha256") != file_sha256(data):
+            raise ValueError(f"Prepared NPZ SHA-256 mismatch for {domain}")
+        prepared[domain] = meta
     return prepared
 
 
@@ -423,9 +461,20 @@ def integration_weights():
         baselines.summarize_stage2 = gates_and_estimators.summarize_stage2 = original
 
 
+def policy_ledger(ledger):
+    """Per replay, the scalar pilot is shared across all six policy columns."""
+    n0, n2 = ledger["n0"], ledger["n2"]
+    return dict(calls_per_policy=n0 + n2, total_calls=POLICIES * (n0 + n2),
+                allocated_calls_per_policy=n0 + n2, allocated_total_calls=POLICIES * (n0 + n2),
+                physical_policy_rows_executed=POLICIES * n2,
+                physical_rs_rows_including_shared_pilot=n0 + POLICIES * n2,
+                joint_scalar_and_policy_rows=n0 + n2 + POLICIES * n2)
+
+
 def record_policy(rows, arm, task, truth, Z, W, ledger, tie_seed):
     # Each shared pilot row is charged once to EACH policy. Only the fresh
     # integration shocks go to the six policy simulators, with common weights.
+    start = time.perf_counter()
     costs = task.evaluate_policies(Z)
     if costs.shape != (ledger["n2"], POLICIES) or len(W) != len(Z):
         raise ValueError("Policy integration rows disagree with the estimator")
@@ -445,8 +494,8 @@ def record_policy(rows, arm, task, truth, Z, W, ledger, tie_seed):
         result = core.select_policy(costs, W, values, rng, tol=truth["tol"], n0=ledger["n0"])
     if result["calls_per_policy"] != RS_BUDGET or result["total_calls"] != POLICIES * RS_BUDGET:
         raise ValueError("Invalid policy call budget")
-    row = rows.setdefault(arm, dict(ledger, calls_per_policy=result["calls_per_policy"],
-                                    total_calls=result["total_calls"]))
+    row = rows.setdefault(arm, dict(ledger, **policy_ledger(ledger), rs_wall_sec=0.0))
+    row["rs_wall_sec"] += time.perf_counter() - start
     for key in POLICY_FIELDS:
         row.setdefault(key, []).append(result[key])
 
@@ -475,7 +524,8 @@ def replay(task, arm_spec, budget, seed, rank_policies, row):
     row["wall_sec_total"] = row.get("wall_sec_total", 0.0) + elapsed
     for key in (*METRICS, "cvar_upper", "ess", "abstained"):
         row.setdefault(key, []).append(getattr(result, key))
-    row.setdefault("frac_zero", []).append(result.extra["frac_zero"])
+    for key in ("proposal_frac_zero", "target_frac_zero_is"):
+        row.setdefault(key, []).append(result.extra[key])
     return counter.last_Z, W, ledger
 
 
@@ -492,16 +542,18 @@ def design(cfg, group, domain):
     return cfg["budgets"], arms, cfg["dev_replays"]
 
 
-def run_task(cfg, task, group, index, truth, near, arms):
+def run_task(cfg, task, group, index, truth, near, arms, replay_start=0, replay_stop=None):
     domain = task.domain
     if task.task_id != truth["task_id"]:
         raise ValueError("Prepared truth and worker task disagree")
-    item = dict(domain=domain, group=group, task_idx=index, task_id=task.task_id,
-                budgets={}, rs={})
     budgets, names, replays = design(cfg, group, domain)
+    if replay_stop is None:
+        replay_stop = replays
+    item = dict(domain=domain, group=group, task_idx=index, task_id=task.task_id,
+                replay_start=replay_start, replay_stop=replay_stop, budgets={}, rs={})
     for B in budgets:
         rows = item["budgets"][str(B)] = {name: {} for name in names}
-        for r in range(replays):
+        for r in range(replay_start, replay_stop):
             # Reinitializing from the same seed couples Gaussian rows across arms.
             seed = stream(domain, 5, group_id(group), index, B, r)
             for arm in names:
@@ -517,10 +569,25 @@ def run_task(cfg, task, group, index, truth, near, arms):
     return item
 
 
+def work_plan(cfg, prepared):
+    """Use absolute, half-open replay ranges, keeping all paired arms together."""
+    for domain, meta in prepared.items():
+        for group, truths in meta["truths"].items():
+            nr = design(cfg, group, domain)[2]
+            split = domain == "ieee118" and group != "exact_null"
+            size = cfg["ieee_replay_block_size"] if split else nr
+            for i in range(len(truths)):
+                for start in range(0, nr, size):
+                    yield domain, group, i, start, min(start + size, nr)
+
+
 def run_items(args, cfg, prepared, work):
     items = []
     for domain in args.domains:
-        subset = {(g, i) for d, g, i in work if d == domain}
+        subset = {}
+        for d, group, i, start, stop in work:
+            if d == domain:
+                subset.setdefault((group, i), []).append((start, stop))
         if not subset:
             continue
         model = load_model(args.output_dir, domain)
@@ -538,7 +605,8 @@ def run_items(args, cfg, prepared, work):
                 if (group, i) in subset:
                     truth = prepared[domain]["truths"][group][i]
                     close = near[i] if group == "aligned" and i < len(near) else None
-                    items.append(run_task(cfg, task, group, i, truth, close, arms))
+                    for start, stop in subset[group, i]:
+                        items.append(run_task(cfg, task, group, i, truth, close, arms, start, stop))
     return items
 
 
@@ -567,32 +635,33 @@ def paired_upper_limits(squared, mc, counts):
 
 
 def efficiencies(names, mse):
-    """Use the same MC normalization for both sides of harmonic comparisons."""
+    """Compare paired task MSEs directly, with no filtering of zero-error tasks."""
     mc = names.index(MC)
     pooled = mse.mean(axis=1)
-    normalized = (mse / mse[mc]).mean(axis=1) if np.all(mse[mc] > 0) else None
+    # Column j is the mean of MSE_i,t / MSE_j,t. One zero denominator
+    # invalidates the entire comparison against j, independently of MC.
+    relative = [np.mean(mse / ref, axis=1) if np.all(ref > 0) else None for ref in mse]
+
+    def harmonic(i, j):
+        return None if relative[j] is None else ratio(1.0, relative[j][i])
+
     refs = [i for i, name in enumerate(names) if name in BASELINES]
     best = min(refs, key=pooled.__getitem__)
-    if normalized is not None:
-        best_h = min(refs, key=normalized.__getitem__)
+    # MC determines the harmonic baseline ranking only.
+    best_h = min(refs, key=relative[mc].__getitem__) if relative[mc] is not None else None
 
     for i in range(len(names)):
         row = dict(mse=pooled[i], mse_ratio_vs_mc=ratio(pooled[i], pooled[mc]),
                    pooled_vrf_vs_mc=ratio(pooled[mc], pooled[i]),
                    best_baseline=names[best], pooled_vrf_vs_best_baseline=ratio(pooled[best], pooled[i]),
-                   equal_task_harmonic_vrf_vs_mc=None, best_harmonic_baseline=None,
-                   equal_task_harmonic_vrf_vs_best_baseline=None)
-        if normalized is not None:
-            row.update(equal_task_harmonic_vrf_vs_mc=ratio(1, normalized[i]),
-                       best_harmonic_baseline=names[best_h],
-                       equal_task_harmonic_vrf_vs_best_baseline=ratio(normalized[best_h], normalized[i]))
-        for ref in (OMC, CE):
-            if ref in names:
-                j = names.index(ref)
+                   equal_task_harmonic_vrf_vs_mc=harmonic(i, mc),
+                   best_harmonic_baseline=names[best_h] if best_h is not None else None,
+                   equal_task_harmonic_vrf_vs_best_baseline=(
+                       harmonic(i, best_h) if best_h is not None else None))
+        for j, ref in enumerate(names):
+            if ref != MC:
                 row["pooled_vrf_vs_" + ref] = ratio(pooled[j], pooled[i])
-                row["equal_task_harmonic_vrf_vs_" + ref] = (
-                    ratio(normalized[j], normalized[i]) if normalized is not None else None
-                )
+                row["equal_task_harmonic_vrf_vs_" + ref] = harmonic(i, j)
         yield row
 
 
@@ -642,35 +711,69 @@ def summarize(rows, truths, B, *, bootstrap=None):
                 stats["mse_ratio_vs_mc_upper_95"] = upper[i]
             if metric == "cvar_99":
                 u = np.mean([r[arm]["cvar_upper"] for r in rows])
+                # Undefended IEEE OMC samples the trigger union only. The direct
+                # weighted mass then omits off-trigger zeros. All losses are
+                # nonnegative with gamma=0, so the complement still covers them.
                 stats.update(cvar_upper_mean=u, bracket_holds=stats["mean"] <= true.mean() <= u,
-                             frac_zero_mean=np.mean([r[arm]["frac_zero"] for r in rows]))
+                             proposal_frac_zero_mean=np.mean([r[arm]["proposal_frac_zero"] for r in rows]),
+                             target_frac_zero_is_mean=np.mean([r[arm]["target_frac_zero_is"] for r in rows]),
+                             target_frac_zero_is_full_support=not (
+                                 arm == OMC and any(x["domain"] == "ieee118" for x in truths)),
+                             target_frac_zero_complement_mean=1.0 - results[arm]["p_raw"]["mean"],
+                             oracle_frac_zero_mean=np.mean([x["frac_zero"] for x in truths]))
             results[arm][metric] = stats
     return results
 
 
+def check_policy_ledger(row):
+    if (any(row.get(k) != v for k, v in policy_ledger(row).items())
+            or not row.get("rs_wall_sec", -1) >= 0):
+        raise ValueError("Inconsistent policy budget or timing")
+
+
 def summarize_rs(items, regime):
-    """Student intervals use independent task means of the paired replay differences."""
+    """Pointwise Student intervals use task means of paired replay differences."""
     records = [item["rs"][regime] for item in items if regime in item["rs"]]
-    regret = {name: np.array([row[name]["regret"] for row in records]) for name in RS_ARMS}
-    best = min((name for name in RS_ARMS if name != PRIMARY), key=lambda a: regret[a].mean())
+    if not records or any(set(row) != set(RS_ARMS) for row in records):
+        raise ValueError(f"Incomplete R&S arm matrix for {regime}")
+    outcomes = {
+        name: {key: np.array([row[name][key] for row in records], dtype=float)
+               for key in ("regret", "pcs_exact", "pcs_tol")}
+        for name in RS_ARMS
+    }
+    best = min(RS_BASELINES, key=lambda a: outcomes[a]["regret"].mean())
     nt = len(records)
-    critical = t.ppf(0.975, nt - 1)
+    critical = t.ppf(0.975, nt - 1) if nt > 1 else None
+
+    def paired_stats(name, ref):
+        stats = {}
+        for key, samples in outcomes[name].items():
+            paired = (samples - outcomes[ref][key]).mean(axis=1)
+            center = paired.mean()
+            stats[key + "_diff"] = center
+            interval = None
+            if nt > 1:
+                radius = critical * paired.std(ddof=1) / np.sqrt(nt)
+                interval = [center - radius, center + radius]
+            stats[key + "_diff_ci95"] = interval
+        return stats
+
     results = {}
     for name in RS_ARMS:
         rows = [row[name] for row in records]
-        if any(row["calls_per_policy"] != RS_BUDGET or row["total_calls"] != POLICIES * RS_BUDGET
-               for row in rows):
-            raise ValueError("Inconsistent policy budget")
-        paired = (regret[name] - regret[best]).mean(axis=1)
-        center = paired.mean()
-        radius = critical * paired.std(ddof=1) / np.sqrt(nt)
+        ledger = budget_ledger(rows, RS_BUDGET)
+        for row in rows:
+            check_policy_ledger(row)
+        comparisons = {ref: paired_stats(name, ref) for ref in RS_BASELINES}
+        values = outcomes[name]
         results[name] = dict(
-            budget_ledger(rows, RS_BUDGET), calls_per_policy=RS_BUDGET,
-            total_calls=POLICIES * RS_BUDGET, n_tasks=nt, replays_per_task=regret[name].shape[1],
-            mean_cvar_regret=regret[name].mean(), best_baseline=best,
-            paired_difference=center, paired_difference_ci95=[center - radius, center + radius],
-            pcs_exact=np.mean([row["pcs_exact"] for row in rows]),
-            pcs_tol=np.mean([row["pcs_tol"] for row in rows]),
+            ledger, **policy_ledger(ledger), rs_wall_sec=sum(row["rs_wall_sec"] for row in rows),
+            n_tasks=nt, replays_per_task=values["regret"].shape[1],
+            mean_cvar_regret=values["regret"].mean(), best_baseline=best,
+            paired_vs_baselines=comparisons,
+            paired_difference=comparisons[best]["regret_diff"],
+            paired_difference_ci95=comparisons[best]["regret_diff_ci95"],
+            pcs_exact=values["pcs_exact"].mean(), pcs_tol=values["pcs_tol"].mean(),
         )
     return results
 
@@ -681,9 +784,8 @@ def passes_bias(row):
 
 def passes_safety(row, strict):
     abstain = row["clopper_pearson_lcl"] >= 0.95 if strict else row["abstention_rate"] >= 0.90
-    probability = "mse_ratio_vs_mc_upper_95" if strict else "mse_ratio_vs_mc"
-    ratios = (row["p_raw"][probability], row["p_cv"][probability],
-              row["cvar_99"]["mse_ratio_vs_mc"])
+    field = "mse_ratio_vs_mc_upper_95" if strict else "mse_ratio_vs_mc"
+    ratios = (row[metric].get(field) for metric in METRICS)
     return abstain and all(x is not None and x <= 1.25 for x in ratios)
 
 
@@ -714,12 +816,12 @@ def original_gates(summary):
                 axis = arms[AXIS][metric]["mse"]
                 checks["G3"][domain][metric] = axis > 0 and 2 * arms[PRIMARY][metric]["mse"] <= axis
         rs = summary["rs_results"][domain]["aligned"]
-        ours = rs[PRIMARY]
+        ours = rs.get(PRIMARY)
         checks["G4"][domain] = {
-            name: ref["mean_cvar_regret"] > 0
-            and 1.5 * ours["mean_cvar_regret"] <= ref["mean_cvar_regret"]
-            and ours["pcs_exact"] > ref["pcs_exact"]
-            for name, ref in rs.items() if name != PRIMARY
+            name: ours is not None and name in rs and rs[name]["mean_cvar_regret"] > 0
+            and 1.5 * ours["mean_cvar_regret"] <= rs[name]["mean_cvar_regret"]
+            and ours["pcs_exact"] > rs[name]["pcs_exact"]
+            for name in RS_BASELINES
         }
         safety = summary["exact_null_safety"][domain]
         checks["G5"][domain] = {
@@ -834,6 +936,39 @@ def item_key(item):
     return item["domain"], item["group"], item["task_idx"]
 
 
+def block_key(item):
+    return (*item_key(item), item["replay_start"], item["replay_stop"])
+
+
+def merge_replay_blocks(blocks, cfg):
+    """Reassemble verified shard rows in global replay order before any statistics."""
+    items = {}
+    for block in sorted(blocks, key=block_key):
+        key = item_key(block)
+        if key not in items:
+            if block["replay_start"] != 0:
+                raise ValueError(f"Missing initial replay block for {key}")
+            items[key] = block
+            continue
+        item = items[key]
+        if item["replay_stop"] != block["replay_start"]:
+            raise ValueError(f"Missing or overlapping replay blocks for {key}")
+        for section, fields, timer in (("budgets", REPLAY_FIELDS, "wall_sec_total"),
+                                       ("rs", POLICY_FIELDS, "rs_wall_sec")):
+            for label, arms in block[section].items():
+                for name, row in arms.items():
+                    merged = item[section][label][name]
+                    budget_ledger([merged, row], merged["n_calls_used"])
+                    for field in fields:
+                        merged[field].extend(row[field])
+                    merged[timer] += row[timer]
+        item["replay_stop"] = block["replay_stop"]
+    for (domain, group, i), item in items.items():
+        if item["replay_stop"] != design(cfg, group, domain)[2]:
+            raise ValueError(f"Incomplete replay count for {domain} {group} {i}")
+    return items
+
+
 def check_replays(rows, names, fields, nr, budget, path):
     if set(rows) != set(names):
         raise ValueError(f"Unexpected arm matrix in {path}")
@@ -843,17 +978,27 @@ def check_replays(rows, names, fields, nr, budget, path):
             raise ValueError(f"Incomplete replay data in {path}")
 
 
-def read_shard(path, batch, index, expected, cfg, prepared):
+def batch_identity(cfg, prepared, sources):
+    provenance = dict(sources, prepared_npz_sha256={
+        domain: meta["npz_sha256"] for domain, meta in prepared.items()
+    })
+    payload = json.dumps([cfg, prepared, provenance], sort_keys=True, allow_nan=False)
+    return dict(batch=hashlib.sha256(payload.encode()).hexdigest(), config=cfg,
+                provenance=provenance)
+
+
+def read_shard(path, identity, index, expected, prepared):
     shard = read_json(path)
-    if shard["batch"] != batch or shard["shard_index"] != index:
+    if shard.get("shard_index") != index or any(shard.get(k) != v for k, v in identity.items()):
         raise ValueError(f"Incompatible shard {path}. Use a separate output directory.")
     items = shard["items"]
-    if [item_key(item) for item in items] != expected:
-        raise ValueError(f"Missing, duplicate or misplaced tasks in {path}")
+    if [block_key(item) for item in items] != expected:
+        raise ValueError(f"Missing, duplicate or misplaced replay blocks in {path}")
     for item in items:
         domain, group, i = item_key(item)
         truth = prepared[domain]["truths"][group][i]
-        budgets, names, nr = design(cfg, group, domain)
+        budgets, names, _ = design(identity["config"], group, domain)
+        nr = item["replay_stop"] - item["replay_start"]
         if item["task_id"] != truth["task_id"] or set(item["budgets"]) != set(map(str, budgets)):
             raise ValueError(f"Unexpected task or budgets in {path}")
         for B in budgets:
@@ -866,6 +1011,7 @@ def read_shard(path, batch, index, expected, cfg, prepared):
         for rows in item["rs"].values():
             check_replays(rows, RS_ARMS, POLICY_FIELDS, nr, RS_BUDGET, path)
             for arm, row in rows.items():
+                check_policy_ledger(row)
                 if row["n0"] != item["budgets"][str(RS_BUDGET)][arm]["n0"]:
                     raise ValueError(f"Policy pilot differs from scalar pilot in {path}")
     return items
@@ -874,15 +1020,15 @@ def read_shard(path, batch, index, expected, cfg, prepared):
 def main():
     args = parse_args()
     cfg = configuration(args)
-    prepared = prepared_files(args, cfg)
+    sources = source_provenance()
+    prepared = prepared_files(args, cfg, sources)
     if args.stage == "prepare":
         return
 
     # Include the precise preparation in the partition identity. Incompatible
     # retries must never blend workers from different archives or protocols.
-    batch = hashlib.sha256(json.dumps([cfg, prepared], sort_keys=True, allow_nan=False).encode()).hexdigest()
-    work = [(d, group, i) for d, meta in prepared.items()
-            for group, truths in meta["truths"].items() for i in range(len(truths))]
+    identity = batch_identity(cfg, prepared, sources)
+    work = list(work_plan(cfg, prepared))
     paths = [args.output_dir / "shards" / f"shard_{i:04d}.json" for i in range(args.num_shards)]
     if args.stage in ("run", "all"):
         index = args.shard_index
@@ -890,10 +1036,10 @@ def main():
         expected = work[index::args.num_shards]
         with locked(path.with_suffix(".lock")):
             if path.exists():
-                read_shard(path, batch, index, expected, cfg, prepared)
+                read_shard(path, identity, index, expected, prepared)
             else:
                 items = run_items(args, cfg, prepared, expected)
-                write_json(path, dict(batch=batch, config=cfg, shard_index=index, items=items))
+                write_json(path, dict(identity, shard_index=index, items=items))
 
     with locked(args.output_dir / ".reduce.lock"):
         for path in paths:
@@ -901,12 +1047,17 @@ def main():
                 if args.stage == "reduce":
                     raise FileNotFoundError(f"Cannot reduce without {path}")
                 return
-        items = {}
+        blocks = []
         for index, path in enumerate(paths):
-            rows = read_shard(path, batch, index, work[index::args.num_shards], cfg, prepared)
-            items.update((item_key(row), row) for row in rows)
-        summary = reduce_results(cfg, prepared, items)
-        write_json(args.output_dir / "phase1_dev_summary.json", summary)
+            blocks.extend(read_shard(path, identity, index, work[index::args.num_shards], prepared))
+        output = args.output_dir / "phase1_dev_summary.json"
+        if output.exists():
+            previous = read_json(output)
+            if any(previous.get(k) != v for k, v in identity.items()):
+                raise ValueError(f"Incompatible summary {output}. Use a separate output directory.")
+        summary = reduce_results(cfg, prepared, merge_replay_blocks(blocks, cfg))
+        summary.update(identity)
+        write_json(output, summary)
 
 
 if __name__ == "__main__":

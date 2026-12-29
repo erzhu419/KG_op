@@ -2,6 +2,8 @@
 
 import hashlib
 import sys
+from contextlib import nullcontext
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +22,11 @@ from archive_subspace_is.benchmarks import (
     make_supply80_suite,
     verify_zero_local_gradient,
 )
+from archive_subspace_is.benchmarks import ieee_corrective_opf as grid_model
+from archive_subspace_is.benchmarks import kf49_nonlinear as books
+from archive_subspace_is.benchmarks import supply_recourse as recourse
 from archive_subspace_is.benchmarks.ieee_corrective_opf import (
+    CASE57_SHA256,
     CASE118_PATH,
     CASE118_SHA256,
     load_pglib_case,
@@ -59,22 +65,76 @@ def test_sealed_requests_fail_before_reading(monkeypatch):
         pytest.fail("A sealed request reached the file reader")
 
     monkeypatch.setattr(Path, "read_bytes", forbidden)
-    with pytest.raises(PermissionError):
-        load_pglib_case("pglib_opf_case300_ieee.m")
+    monkeypatch.setattr(Path, "open", forbidden)
+    for override in (False, True):
+        with pytest.raises(PermissionError):
+            load_pglib_case("pglib_opf_CASE300_ieee.m", allow_sealed_confirmation=override)
+        with pytest.raises(PermissionError):
+            load_kf49(end_date="20110101", allow_sealed_confirmation=override)
     for dates in (
-        {"end_date": "2011-01-01"},
+        {"start_date": "1998-12-31"},
         {"start_date": "2018-01-01"},
         {"end_date": "2025-12-31", "use_fixture": True},
     ):
         with pytest.raises(PermissionError):
             load_kf49(**dates)
+    with pytest.raises(ValueError, match="start_date"):
+        load_kf49(start_date="2009-01-02", end_date="2009-01-01")
 
 
 def test_reject_corrupt_data_before_parsing(monkeypatch):
-    monkeypatch.setattr(Path, "read_bytes", lambda path: b"bad checksum")
-    for loader in (load_pglib_case, load_kf49):
-        with pytest.raises(ValueError, match="SHA-256"):
-            loader()
+    # Invalid UTF-8 would fail immediately if the loader decoded untrusted data.
+    monkeypatch.setattr(Path, "read_bytes", lambda path: b"\xff")
+    for name in (CASE118_PATH, "renamed.m", "case57.m"):
+        with pytest.raises(PermissionError, match="SHA-256"):
+            load_pglib_case(name)
+    monkeypatch.setattr(hashlib, "file_digest", lambda *args: hashlib.sha256(b"bad checksum"))
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_kf49()
+
+
+def test_kf49_stream_stops_at_first_post_dev_key(monkeypatch):
+    def rows():
+        yield ("," + ",".join(books._INDUSTRIES) + "\n").encode()
+        yield b"19981231,invalid\n"
+        for _ in range(50):
+            yield b"20010102" + b",1" * 49 + b"\n"
+        # Simulate absence of the final business day in a synthetic stream.
+        yield b"20110101,invalid\n"
+        pytest.fail("Read past the first date outside the development split")
+
+    class SyntheticZip:
+        def open(self, name):
+            return nullcontext(rows())
+
+    monkeypatch.setattr(books, "ZipFile", lambda _: nullcontext(SyntheticZip()))
+    daily = books._value_weighted(None, date(1999, 1, 1), date(2010, 12, 31))
+    assert_array_equal(daily, np.full((50, 49), 0.01))
+
+
+def test_case57_is_authenticated_but_cannot_replace_case118():
+    path = CASE118_PATH.with_name("pglib_opf_case57_ieee.m")
+    assert load_pglib_case(path).source_sha256 == CASE57_SHA256
+    with pytest.raises(PermissionError, match="case118"):
+        make_ieee118_suite(path=path)
+
+
+def test_both_dispatch_solvers_limit_highs_to_one_thread(monkeypatch):
+    variables = set()
+
+    def checked_solver(cost, *args, **kwargs):
+        assert kwargs["method"] == "highs" and kwargs["options"] == {"threads": 1}
+        variables.add(len(cost))
+        return linprog(cost, *args, **kwargs)
+
+    monkeypatch.setattr(grid_model, "linprog", checked_solver)
+    make_ieee118_suite(n_archive=1, n_targets=0)
+    overload = grid_model._peak_overloads(
+        np.ones((1, 1)), np.ones(1), np.array([2.0]), np.array([2.0]),
+        np.zeros((1, 1)), np.array([2.0]),
+    )
+    assert_allclose(overload, [1.0])
+    assert variables == {19, 2}
 
 
 def test_ieee_provenance_and_heat_kernel(ieee):
@@ -228,7 +288,19 @@ def test_kf49_official_unpermuted_covariance(kf):
     assert np.all((4.2 <= density) & (density <= 5.1))
     assert np.linalg.norm(data.V_true @ data.V_adv.T) < 1e-14
     assert_allclose(data.V_adv @ data.V_adv.T, np.eye(4), atol=1e-14)
-    assert [task.p_null for task in kf.exact_null_tasks] == [0.005, 0.010, 0.018]
+    assert [task.p_null for task in kf.exact_null_tasks] == [0.005, 0.010, 0.020]
+
+
+def test_kf49_even_and_odd_events_are_disjoint_across_repeated_cycles():
+    suite = make_kf49_suite(n_archive=24, n_targets=24, use_fixture=True)
+    archive = {tuple(t.signs) for t in suite.archive_tasks}
+    targets = {tuple(t.signs) for t in suite.target_tasks}
+    assert len(archive) == len(targets) == 8 and archive.isdisjoint(targets)
+    assert all(np.prod(s) == 1 for s in archive)
+    assert all(np.prod(s) == -1 for s in targets)
+    for tasks in (suite.archive_tasks, suite.target_tasks):
+        for i in range(0, 24, 8):
+            assert len({tuple(t.signs) for t in tasks[i:i + 8]}) == 8
 
 
 def test_kf49_fixture_is_explicit_and_reproducible(monkeypatch):
@@ -323,6 +395,52 @@ def test_supply_multicorridor_shutdown_and_reserve_gap(supply):
         assert _relative_gap(near.evaluate_policies(Z)) < 0.05
         winners.add(_cvar99(costs).argmin())
     assert len(winners) == 2
+
+
+@pytest.mark.parametrize(
+    "factory, d, cvar",
+    [
+        (make_ieee118_suite, 99, [60.0, 120.0, 120.0 + 20.0 * np.log(2.0)]),
+        # Independent quadrature with orders 48 (books) and 96 (coastal counts).
+        (make_kf49_suite, 49, [1.042139402764337, 2.333669663354911, 3.873088631181874]),
+        (make_supply80_suite, 80, [4.112163285990238, 8.338100940816572, 9.026663472970716]),
+    ],
+)
+def test_fitted_nulls_preserve_calibrated_law_and_ignore_all_archive_scores(factory, d, cvar):
+    rng = np.random.default_rng(d)
+    Q = np.linalg.qr(rng.normal(size=(d, 8)))[0]
+    suite = factory(n_archive=1, n_targets=1, archive_basis=Q)
+    reference = factory(n_archive=1, n_targets=1)
+    assert [task.p_null for task in suite.exact_null_tasks] == [0.005, 0.010, 0.020]
+    Z = rng.normal(size=(4000, d))
+    tilted = Z + 5 * rng.normal(size=(len(Z), Q.shape[1])) @ Q.T
+    for task, base, expected in zip(suite.exact_null_tasks, reference.exact_null_tasks, cvar, strict=True):
+        D, b = task.omc_halfspaces()
+        old, old_b = base.omc_halfspaces()
+        assert np.linalg.norm(D @ Q) < 1e-12
+        # Gaussian score laws are identical, even conditional on Q.T @ Z.
+        assert_allclose(D @ D.T, old @ old.T, atol=1e-13, rtol=0)
+        assert_array_equal(b, old_b)
+        if d == 49:
+            calibrated = books._independent_probability(1.7 / b[0])
+        elif d == 80:
+            calibrated = recourse._closure_law(task.p_null)[1][1:].sum()
+        else:
+            calibrated = np.exp(-b[0]**2)
+        assert calibrated == pytest.approx(task.p_null, abs=1e-13)
+        loss = task.evaluate(Z)
+        assert np.any(loss > 0)
+        assert_allclose(task.evaluate(tilted), loss, atol=1e-11, rtol=0)
+        truth = task.analytical_truth()
+        assert truth["p_true"] == task.p_null
+        assert truth["cvar_99_true"] == pytest.approx(expected, abs=1e-10)
+    assert suite.shift_tasks
+    for shifted, original in zip(suite.shift_tasks, reference.shift_tasks, strict=True):
+        assert shifted.shift_kind == "empirical_shift" and not shifted.is_exact_null
+        assert_array_equal(shifted.omc_halfspaces()[0], original.omc_halfspaces()[0])
+    for bad in (2 * Q, np.eye(d), Q[:-1]):
+        with pytest.raises(ValueError, match="orthonormal"):
+            factory(n_archive=1, n_targets=1, archive_basis=bad)
 
 
 @pytest.mark.parametrize("fixture, dimension", [("ieee", 99), ("kf", 49), ("supply", 80)])

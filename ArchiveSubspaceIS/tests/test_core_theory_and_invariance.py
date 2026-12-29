@@ -171,6 +171,37 @@ def test_mode_selection_orientation_shrinkage_and_axes():
     assert_array_equal(core.fit_axis_aligned_subspace(Z, 2), I[:, [1, 0]])
 
 
+@pytest.mark.parametrize("max_modes", [1, 6])
+def test_antipodal_fit_does_not_split_a_ray_across_coordinate_pivots(max_modes):
+    # Flipping column 2 used to fold the two nearly identical rows in opposite
+    # directions, either splitting their cluster or shrinking it to zero.
+    Z = np.tile([[3.0, 2.99], [2.99, 3.0]], (50, 1))
+    for U in (np.eye(2), np.diag([1, -1]), np.diag([-1, 1])):
+        modes, weights = core.fit_archive_modes(Z, U, max_modes=max_modes)
+        assert_array_equal(weights, [1.0])
+        assert_allclose(modes @ U.T, [[3 / np.sqrt(2)] * 2], atol=1e-13)
+
+
+@pytest.mark.parametrize("max_modes", [1, 6])
+def test_antipodal_fit_preserves_physical_modes_under_basis_changes(max_modes):
+    rng = np.random.default_rng(SEED)
+    U = np.linalg.qr(rng.normal(size=(8, 3)))[0]
+    # Exact right angles exercise both orientation and nearest-center ties.
+    Y = np.repeat(5 * np.eye(3), [30, 40, 50], axis=0)
+    Z = np.vstack((-Y, Y, Y)) @ U.T
+    modes, weights = core.fit_archive_modes(Z, U, max_modes=max_modes)
+    assert len(modes) == min(max_modes, 3)
+    assert np.all(np.linalg.norm(modes, axis=1) > 0)
+    changes = [np.diag(1 - 2 * axis) for axis in np.eye(3)]
+    changes.extend(np.linalg.qr(rng.normal(size=(3, 3)))[0] for _ in range(12))
+    for R in changes:
+        basis = U @ R
+        fitted, masses = core.fit_archive_modes(Z, basis, max_modes=max_modes)
+        # Fixed seeding and the strict source majority also preserve order and sign.
+        assert_array_equal(masses, weights)
+        assert_allclose(fitted @ basis.T, modes @ U.T, atol=1e-13, rtol=0)
+
+
 def _within_three_se(samples, expected):
     values = np.asarray(samples)
     se = values.std(ddof=1) / np.sqrt(len(values))
@@ -309,8 +340,22 @@ def test_leakage_closed_form_for_orthogonal_halfspace():
     assert_allclose(result["principal_angles"], [np.pi / 2])
     assert result["conditional_mean_weight"] == pytest.approx(5.0, abs=1e-13)
     assert result["second_moment"] == pytest.approx(2.5, abs=1e-13)
+    assert result["variance_ratio"] == pytest.approx(9.0, abs=1e-12)
     assert np.all(result["ceiling"] >= result["p"] / result["second_moment"])
     assert np.all(result["vrf_ceiling"] >= 0.25 / (2.5 - 0.25))
+
+
+@pytest.mark.parametrize("hits", [0, 1, 4])
+def test_nominal_second_moment_and_centered_variance_ratio(hits):
+    Z = np.arange(4.)[:, None]
+    result = core.compute_projection_and_leakage_diagnostics(
+        Z, Z[:, 0] < hits, np.eye(1), [[0.0]], [1.0], scale=1.0
+    )
+    assert result["second_moment"] == hits / 4
+    if hits == 1:
+        assert result["variance_ratio"] == 1.0
+    else:
+        assert np.isnan(result["variance_ratio"])
 
 
 def test_sign_rule_posteriors_and_unequal_exposures():
@@ -476,6 +521,10 @@ def test_ssis_inverse_jacobian_on_both_nominal_and_transformed_rows():
     W = density / (0.1 * density + 0.9 * norm.pdf(X).prod(axis=1) / jac)
     assert out.extra["mean_weight"] == pytest.approx(W.mean(), abs=1e-13)
     assert out.p_raw == pytest.approx(np.mean(W * (task.Z[:, 0] > task.gamma)), abs=1e-13)
+    zero = task.Z[:, 0] <= 0
+    assert out.extra["proposal_frac_zero"] == zero.mean()
+    assert out.extra["target_frac_zero_is"] == pytest.approx(np.mean(W * zero), abs=1e-13)
+    assert not np.isclose(out.extra["proposal_frac_zero"], out.extra["target_frac_zero_is"])
 
 
 def test_matched_information_ce_gaussian_and_pilot_threshold():

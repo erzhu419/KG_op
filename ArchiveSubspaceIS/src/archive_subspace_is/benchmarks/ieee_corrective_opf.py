@@ -22,7 +22,7 @@ from . import TaskSuite, validate_draws, validate_rank
 
 CASE118_PATH = Path(__file__).resolve().parents[3] / "data" / "pglib_opf_case118_ieee.m"
 CASE118_SHA256 = "b1af0833849040c04babc3700631cff0d9afa66b79c5d3e13ae79bdf516cec78"
-_CASE300_SHA256 = "7ecf056d5942135765200ad7ae8791c28f0d35fb1dc888ba2c32dfc950f3c2f5"
+CASE57_SHA256 = "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb22"
 
 
 @dataclass(frozen=True)
@@ -101,26 +101,23 @@ def load_pglib_case(
 ) -> Grid:
     """Check the split before opening the file, then authenticate before parsing."""
     path = Path(path)
-    sealed = "case300" in path.name.lower() or "case300" in path.resolve().name.lower()
-    if sealed and not allow_sealed_confirmation:
+    if (
+        allow_sealed_confirmation
+        or "case300" in path.name.lower()
+        or "case300" in path.resolve().name.lower()
+    ):
         raise PermissionError("IEEE-300 is sealed for confirmation")
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if digest == _CASE300_SHA256 and not allow_sealed_confirmation:
-        raise PermissionError("IEEE-300 is sealed for confirmation")
-    if digest != (_CASE300_SHA256 if sealed else CASE118_SHA256):
-        raise ValueError("PGLib case SHA-256 mismatch")
+    if digest not in (CASE118_SHA256, CASE57_SHA256):
+        raise PermissionError("PGLib case SHA-256 is not authorized for development")
     source = data.decode("utf-8")
     bus, gen, branch, cost = (_table(source, name) for name in ("bus", "gen", "branch", "gencost"))
     active_gen = (gen[:, 7] > 0) & (gen[:, 8] > 0)
     branch = branch[branch[:, 10] > 0]
-    if not sealed and (len(bus), (bus[:, 2] > 0).sum(), active_gen.sum(), len(branch)) != (
-        118,
-        99,
-        19,
-        186,
-    ):
-        raise ValueError("Unexpected IEEE-118 case dimensions")
+    expected = (118, 99, 19, 186) if digest == CASE118_SHA256 else (57, 42, 4, 80)
+    if (len(bus), (bus[:, 2] > 0).sum(), active_gen.sum(), len(branch)) != expected:
+        raise ValueError("Unexpected development case dimensions")
     return _grid(bus, gen[active_gen], branch, cost[active_gen], digest)
 
 
@@ -153,6 +150,7 @@ def _day_ahead(grid: Grid, Pd: np.ndarray, cost: np.ndarray) -> np.ndarray:
         b_eq=[Pd.sum()],
         bounds=np.column_stack((grid.Pmin, grid.Pmax)),
         method="highs",
+        options={"threads": 1},
     )
     if not result.success:
         raise RuntimeError(f"Day-ahead dispatch failed. {result.message}")
@@ -222,7 +220,10 @@ def _peak_overloads(G, ratings, lower, upper, load_flows, totals):
     balance = (1.0 - cost)[None, :]
     bounds = np.vstack((np.column_stack((lower, upper)), [0.0, np.inf]))
     for i in pending:
-        result = linprog(cost, A, rhs[i], balance, totals[i : i + 1], bounds, method="highs")
+        result = linprog(
+            cost, A, rhs[i], balance, totals[i : i + 1], bounds,
+            method="highs", options={"threads": 1},
+        )
         if not result.success:
             raise RuntimeError(f"Corrective dispatch failed. {result.message}")
         values[i] = result.fun
@@ -401,6 +402,13 @@ class IEEEExactNull:
     is_exact_null = True
     shift_kind = "exact_null"
 
+    def analytical_truth(self) -> dict:
+        # Conditional on a hit the chi-square excess is exponential with
+        # mean two. For p < 1% the rest of the upper tail is an atom at zero.
+        ratio = self.p_null / 0.01
+        cvar = 120.0 * min(1.0, ratio) + 20.0 * np.log(max(1.0, ratio))
+        return dict(p_true=self.p_null, cvar_99_true=float(cvar))
+
     def evaluate(self, Z: np.ndarray) -> np.ndarray:
         residual = validate_draws(Z, self.d) @ self.V_adv.T
         excess = np.square(residual).sum(axis=1) + 2.0 * np.log(self.p_null)
@@ -460,6 +468,8 @@ def make_ieee118_suite(
     if n_archive < 0 or n_targets < 0 or not np.isfinite(cost_sd) or cost_sd < 0:
         raise ValueError("Counts and cost dispersion must be nonnegative")
     grid = load_pglib_case(path)
+    if grid.source_sha256 != CASE118_SHA256:
+        raise PermissionError("The IEEE-118 study requires the pinned case118 file")
     outage = _maintenance(grid)
     archives, targets, shifts = [], [], []
     streams = np.random.SeedSequence(seed).spawn(2)

@@ -237,42 +237,62 @@ def fit_axis_aligned_subspace(Z_tail, k):
     return np.eye(d)[:, np.argsort(-scores, kind="stable")[:k]]
 
 
-def _fit_rays(rays, max_modes, rng):
-    """Fit Lloyd clusters from successive prefixes of one k-means++ seeding."""
-    n, k = rays.shape
+def _ray_distances(Y, centers):
+    """Squared distance to the nearer of the two representatives of each ray."""
+    return np.minimum(cdist(Y, centers, "sqeuclidean"), cdist(Y, -centers, "sqeuclidean"))
+
+
+def _ray_signs(Y, assigned):
+    """Treat roundoff at exact right angles as a tie in any orthonormal basis."""
+    dots = np.einsum("ij,ij->i", Y, assigned)
+    scale = np.linalg.norm(Y, axis=1) * np.linalg.norm(assigned, axis=1)
+    return np.where(np.abs(dots) <= 16 * Y.shape[1] * np.finfo(float).eps * scale,
+                    0.0, np.sign(dots))
+
+
+def _fit_rays(Y, max_modes, rng):
+    """Fit antipodal Lloyd clusters from prefixes of one ray k-means++ seeding."""
+    n, k = Y.shape
     choices = [rng.integers(n)]
     distances = np.full(n, np.inf)
     best_score = np.inf
+    rtol = 16 * k * np.finfo(float).eps
     for j in range(1, min(max_modes, n) + 1):
-        centers = rays[choices]
-        distances = np.minimum(distances, ((rays - centers[-1]) ** 2).sum(axis=1))
+        centers = Y[choices]
+        distances = np.minimum(distances, _ray_distances(Y, centers[-1:])[:, 0])
         previous = None
         for _ in range(100):
-            labels = cdist(rays, centers, "sqeuclidean").argmin(axis=1)
+            squared = _ray_distances(Y, centers)
+            # Choose the first seed on distance ties, including roundoff after rotation.
+            labels = (squared <= (1 + rtol) * squared.min(axis=1, keepdims=True)).argmax(axis=1)
             counts = np.bincount(labels, minlength=j)
-            if not counts.all() or np.array_equal(labels, previous):
+            signs = _ray_signs(Y, centers[labels])
+            signs[signs == 0] = 1
+            assignment = signs * (labels + 1)
+            if not counts.all() or np.array_equal(assignment, previous):
                 break
             centers = np.zeros((j, k))
-            np.add.at(centers, labels, rays)
+            np.add.at(centers, labels, signs[:, None] * Y)
             centers /= counts[:, None]
-            previous = labels
+            previous = assignment
         if counts.all():
             # Classification BIC under unit spherical within-mode covariance.
-            residual = ((rays - centers[labels]) ** 2).sum()
+            residual = _ray_distances(Y, centers)[np.arange(n), labels].sum()
             score = residual - 2 * (counts @ np.log(counts / n)) + (j * k + j - 1) * np.log(n)
-            if score < best_score:
+            if score < best_score * (1 - rtol):
                 best_score = score
                 best = centers, labels, counts
-        if distances.sum() == 0 or j == max_modes:
+        mass = distances.sum()
+        if mass == 0 or j == max_modes:
             break
-        choices.append(rng.choice(n, p=distances / distances.sum()))
+        choices.append(rng.choice(n, p=distances / mass))
     return best
 
 
 def fit_archive_modes(Z_tail, U_hat, max_modes=6, seed=0):
     """Return J oriented base centers and smoothed pair masses.
 
-    Fold projected observations onto rays for clustering, then orient each
+    Cluster projected observations by antipodal distance, then orient each
     base center toward its most frequent source sign. The online proposal
     uses the base centers and their negatives as distinct arms. A zero
     center stays at the origin when shrinkage removes the entire shift.
@@ -285,9 +305,8 @@ def fit_archive_modes(Z_tail, U_hat, max_modes=6, seed=0):
         return np.empty((0, k)), np.empty(0)
     if not np.isfinite(Y).all():
         raise ValueError("Projected tail rows must be finite")
-    pivots = Y[np.arange(n), np.abs(Y).argmax(axis=1)]
-    signs = np.where(pivots < 0, -1.0, 1.0)
-    centers, labels, counts = _fit_rays(Y * signs[:, None], max_modes, np.random.default_rng(seed))
+    centers, labels, counts = _fit_rays(Y, max_modes, np.random.default_rng(seed))
+    signs = _ray_signs(Y, centers[labels])
     centers[np.bincount(labels, weights=signs) < 0] *= -1
     norm_sq = (centers**2).sum(axis=1)
     shrink = np.maximum(0.0, 1.0 - (k / counts) / np.maximum(norm_sq, 1e-12))
