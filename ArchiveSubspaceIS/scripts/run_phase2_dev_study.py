@@ -138,7 +138,7 @@ def configuration(args):
         h_schedule=h, n0_schedule=n0, k_values=list(K_VALUES),
         # The requested runner override is explicit in every batch identity.
         manifest_stratified_replays_per_k=design["null_stratified_replays_per_stratum"],
-        stratified_replays_per_k=20 if smoke else 200,
+        stratified_replays_per_k=20 if smoke else design["null_stratified_replays_per_stratum"],
         ieee_replay_block_size=args.ieee_replay_block_size,
         domains=args.domains, num_shards=args.num_shards, use_kf49_fixture=args.use_kf49_fixture,
         n_archive=2 if smoke else design["archive_tasks_per_domain"],

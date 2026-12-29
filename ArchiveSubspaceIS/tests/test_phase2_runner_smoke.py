@@ -85,7 +85,7 @@ def test_dev_config_and_arm_matrix(monkeypatch, tmp_path):
     assert cfg["h_schedule"] == {"128": 3, "256": 4, "512": 4}
     assert cfg["k_values"] == [3, 4, 5, 6]
     assert (cfg["n_archive"], cfg["n_targets"], cfg["n_archive_draws"]) == (12, 12, 4096)
-    assert (cfg["dev_replays"], cfg["null_replays"], cfg["stratified_replays_per_k"]) == (80, 200, 200)
+    assert (cfg["dev_replays"], cfg["null_replays"], cfg["stratified_replays_per_k"]) == (80, 200, 250)
     assert cfg["manifest_stratified_replays_per_k"] == 250
     assert cfg["bootstrap_draws"] == 1000
     assert set(runner.CANDIDATES) == CANDIDATES

@@ -18,6 +18,8 @@ RUNNER = Path(__file__).resolve().with_name("run_phase1_dev_study.py")
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", default="run_phase1_dev_study.py",
+                        help="Study script filename under ArchiveSubspaceIS/scripts/")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--num-shards", type=int, required=True)
     parser.add_argument("--start", type=int, required=True)
@@ -39,8 +41,9 @@ def run_one_shard(args, shard_index: int) -> tuple[int, float]:
     env["MKL_NUM_THREADS"] = "1"
     env["OPENBLAS_NUM_THREADS"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    runner = Path(__file__).resolve().with_name(args.runner)
     cmd = [
-        sys.executable, "-u", str(RUNNER),
+        sys.executable, "-u", str(runner),
         "--stage", "run",
         "--output-dir", str(args.output_dir),
         "--domains", args.domains,
@@ -52,7 +55,7 @@ def run_one_shard(args, shard_index: int) -> tuple[int, float]:
     ]
     if args.smoke:
         cmd.append("--smoke")
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=7200)
     elapsed = time.perf_counter() - t0
     if proc.returncode != 0:
         raise RuntimeError(
