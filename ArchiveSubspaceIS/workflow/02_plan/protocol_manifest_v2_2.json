@@ -53,6 +53,7 @@
     "shift_power_justification": "Prospectively sized on historical seed=2027 (B=128 hardest budget): KF49 ideal fallback needs >=204 replays for 90% power on U95<=1.25; R=320 passes full unified conjunction across all 3 metrics on both KF49 and Supply-80 with wide headroom; IEEE-118 benign shift (x_G ~ 0.10-0.53) has >99.9% power at R=80.",
     "shift_bootstrap_draws": 20000,
     "aligned_bootstrap_draws": 2000,
+    "bootstrap_percentile_convention": {"lower": "lower", "upper": "higher"},
     "null_unconditional_replays": 200,
     "null_stratified_replays_per_stratum": 250,
     "null_stratified_k_range": [3, 4, 5, 6],

@@ -7,6 +7,17 @@
     "requires_v2_2_all_passed": true,
     "requires_frozen_primary_only": "focused_G_C_sqrt",
     "requires_dry_run_dev_passed": true,
+    "release_eligible_rehearsal_requirements": {
+      "dry_run_dev": true,
+      "smoke": false,
+      "use_kf49_fixture": false,
+      "opf_case_sha256": "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb22",
+      "kf49_window": ["1999-01-01", "2010-12-31"],
+      "rehearsal_replays_per_task": 8,
+      "rehearsal_shift_replays": 16,
+      "rehearsal_null_replays": 16
+    },
+    "canonical_reservation_registry": "ArchiveSubspaceIS/workflow/02_plan/.sealed_confirmation_v1_reservation.json",
     "requires_explicit_cli_unlock_flag": "--execute-sealed",
     "max_live_confirmation_runs": 1,
     "infrastructure_retry_policy": "Permitted ONLY for documented scheduler/node crash with identical seeds, code SHA, and zero result-dependent edits."
@@ -35,8 +46,8 @@
       "expected_dimensions": {"buses": 300, "demand_buses_d": 191, "branches": 411},
       "correlation_kernel": "Normalized unweighted graph Laplacian heat kernel exp(-2.5 * L_norm) restricted to active demand buses, strict min_eig > 0.01.",
       "physics_and_solver": "Day-ahead DC-OPF (0.92 * rateA) + real-time ramp-constrained corrective DC-OPF redispatch (HiGHS threads=1, verified balanced ramp-box feasibility witness before returning zero loss, sev_thresh=0.05).",
-      "topology_agnostic_reinforcements": "6 policies indexed by generator bus sensitivity rank quantiles (top 15%, 25%, 40%, 60%, 80% active generators by max PTDF-weighted volatility) and top-utilized corridors, identical formula across case57 dry-run and case300 sealed confirmation.",
-      "topology_agnostic_maintenance_shift": "Outage two vertex-disjoint branches of maximum combined rateA within the highest voltage class having degree >= 3 at both endpoints (fallback: highest combined rateA vertex-disjoint branches with degree >= 3).",
+      "topology_agnostic_reinforcements": "6 policies indexed by generator sensitivity score max_line(|(PTDF @ Cg)_{l,g}| * ||flow_slope_l||_2) with deterministic index tie-break (top 0%, 15%, 25%, 40%, 60%, 80% active generators) and top-utilized corridors, identical formula across case57 dry-run and case300 sealed confirmation.",
+      "topology_agnostic_maintenance_shift": "Outage two vertex-disjoint branches of maximum combined rateA that preserve full graph connectivity within the highest voltage class having degree >= 3 at both endpoints (fallback: highest combined rateA connectivity-preserving vertex-disjoint branches with degree >= 3).",
       "archive_construction": "Fresh disjoint on-grid archive (12 archive operating days x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Conditional Weighted-Wishart Interlacing Rank Test alpha_rank=0.05).",
       "target_panels": {
         "aligned_scalar_and_rs_tasks": 12,
@@ -53,7 +64,7 @@
       "asset_filename": "49_Industry_Portfolios_daily_CSV.zip",
       "expected_sha256": "40f34cf571d1f6ae4aed9474ef4445adfdd06a34f6bd826b5830853d50d68353",
       "date_window": {"start": "2018-01-01", "end": "2025-12-31"},
-      "strictly_forbidden_gap": {"start": "2011-01-01", "end": "2017-12-31", "policy": "NEVER accessed in dev or confirmation"},
+      "strictly_forbidden_gap": {"start": "2011-01-01", "end": "2017-12-31", "policy": "Single authenticated upstream Kenneth French ZIP container (SHA-256 = 40f34cf...); container authentication and sequential stream skipping past pre-2018 records without parsing floats are permitted, while ZERO numerical returns from 2011-01-01..2017-12-31 are ever parsed, materialized, or entered into any covariance/task/statistic; any date request inside 2011-2017 unconditionally raises PermissionError."},
       "dry_run_window": {"start": "1999-01-01", "end": "2010-12-31"},
       "covariance_rule": "Sample covariance of complete value-weighted daily simple returns strictly within 2018-01-01..2025-12-31, original unpermuted 49-industry Cholesky factor, same 4 spread books and 4 rotated empirical-shift books.",
       "archive_construction": "Fresh disjoint archive on the 2018-2025 covariance (12 archive tasks x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Wishart interlacing alpha_rank=0.05).",
