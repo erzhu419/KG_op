@@ -396,7 +396,7 @@ def _gated_gaussian(
 
 
 def archive_projected_ce_is(
-    task, B, rng, U_hat, Z_tail, *, archive_weights=None, **gate,
+    task, B, rng, U_hat, Z_tail, *, archive_weights=None, radius_mult=1.20, **gate,
 ) -> EstimatorOutput:
     """Fit a single projected Gaussian by weighted MLE with covariance floor I.
 
@@ -420,7 +420,7 @@ def archive_projected_ce_is(
     # Diagonalize only for simulation. This leaves the fitted subspace fixed.
     return _gated_gaussian(
         task, B, rng, U_hat @ V, mu @ V, np.sqrt(eigvals),
-        extra={"mu_ce": mu, "Sigma_ce": (V * eigvals) @ V.T}, **gate,
+        extra={"mu_ce": mu, "Sigma_ce": (V * eigvals) @ V.T}, radius_mult=radius_mult, **gate,
     )
 
 
@@ -462,7 +462,7 @@ def _tune_axis_rank(Z_tail, k_max):
 
 def axis_aligned_archive_dis(
     task, B, rng, Z_tail, k=None, *, tuned=False, k_ax=None, k_max=8,
-    max_modes=6, **gate,
+    max_modes=6, sign_rule="G_C_global_local_model_averaging", radius_mult=1.20, **gate,
 ) -> EstimatorOutput:
     """Apply the AS-DIS fit and gate to the selected coordinate axes."""
     Z_tail = np.asarray(Z_tail)
@@ -470,7 +470,8 @@ def axis_aligned_archive_dis(
         k = _tune_axis_rank(Z_tail, k_max) if k_ax is None else k_ax
     U = fit_axis_aligned_subspace(Z_tail, k)
     modes, weights = fit_archive_modes(Z_tail, U, max_modes=max_modes)
-    result = run_as_dis_estimator(task, B, rng, U, modes, weights, **gate)
+    result = run_as_dis_estimator(task, B, rng, U, modes, weights,
+                                  sign_rule=sign_rule, radius_mult=radius_mult, **gate)
     result.extra["k_ax"] = U.shape[1]
     return result
 
