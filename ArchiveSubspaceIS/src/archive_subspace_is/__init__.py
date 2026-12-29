@@ -14,6 +14,7 @@ from .subspace import (
 )
 from .gates_and_estimators import (
     EstimatorOutput,
+    default_h_min,
     draw_subspace_mixture,
     pilot_arm_weights,
     run_as_dis_estimator,
@@ -28,9 +29,12 @@ from .gates_and_estimators import (
 from .baselines import (
     crude_mc,
     omc_structural_trigger_is,
+    omc_kf49_pair_intersection,
     cold_full_ce_is,
     cold_projected_ce_is,
     deo_murthy_ssis,
+    deo_murthy_ssis_published,
+    quadratic_ssis_variant,
     archive_projected_ce_is,
     naive_warm_is,
     zerosim_proxy_best_is,
@@ -40,4 +44,9 @@ from .baselines import (
     unimodal_archive_dis,
     unimodal_archive_dis_single,
     unimodal_archive_dis_antipodal,
+)
+from .safety_certificates import (
+    probability_bounds,
+    certify_all_27_exact_nulls,
+    run_stratified_null_verification,
 )

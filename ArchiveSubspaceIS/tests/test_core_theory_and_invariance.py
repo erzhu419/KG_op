@@ -12,10 +12,14 @@ from scipy.stats import binom, norm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import archive_subspace_is as core
+from archive_subspace_is import baselines
+from archive_subspace_is.benchmarks import make_kf49_suite
+from archive_subspace_is.gates_and_estimators import summarize_stage2
 
 
 SEED = 20261229
 RULES = ("G_A_hierarchical", "G_B_pairwise", "G_C_global_local_model_averaging")
+CHALLENGERS = ("G_C_sqrt", "G_C_adapt", "G_C_adapt_alpha")
 OPERATORS = ("M1_sample_weighted_delta", "M1b_capped_task_weighted_delta",
              "M2_indep_block_symmetrized_sq_excess")
 
@@ -209,7 +213,8 @@ def _within_three_se(samples, expected):
 
 
 @pytest.mark.parametrize("k", [1, 3], ids=["halfspace", "union"])
-@pytest.mark.parametrize("method", [*RULES, "omc_structural_trigger_is", "deo_murthy_ssis",
+@pytest.mark.parametrize("method", [*RULES, *CHALLENGERS, "omc_structural_trigger_is",
+                                    "deo_murthy_ssis", "deo_murthy_ssis_published",
                                     "cold_full_ce_is", "cold_projected_ce_is",
                                     "archive_projected_ce_is"])
 def test_probability_and_weight_unbiasedness(method, k):
@@ -219,6 +224,16 @@ def test_probability_and_weight_unbiasedness(method, k):
     rng = np.random.default_rng(SEED)
     if method in RULES:
         fn, args, options = core.run_as_dis_estimator, (U, modes, b), dict(sign_rule=method)
+    elif method in CHALLENGERS:
+        b = np.arange(1., k + 1)
+        fn, args = core.run_as_dis_estimator, (U, modes, b / b.sum())
+        options = dict(sign_rule=method, h_min=None)
+        if k > 1:
+            # One unrepresented score produces high-weight hits, so the fitted
+            # slope is sometimes positive and p_cv exercises the correction.
+            task.U[:, -1] = np.eye(task.d)[:, -1]
+        if method == "G_C_adapt_alpha":
+            options.update(sign_rule="G_C_adapt", alpha_rule="adaptive_h", n0=8 if k == 1 else 16)
     else:
         fn = getattr(core, method)
         args = (U, Z_tail) if method == "archive_projected_ce_is" else ()
@@ -227,6 +242,8 @@ def test_probability_and_weight_unbiasedness(method, k):
     assert sum(task.calls) == len(runs) * 256
     assert all(r.n_calls_used == 256 and 0 < r.extra["max_weight"] <= 10 for r in runs)
     assert sum(not r.abstained for r in runs) > 20
+    if method in CHALLENGERS and k > 1:
+        assert any(r.p_cv != r.p_raw for r in runs)
     _within_three_se([r.extra["mean_weight"] for r in runs], 1)
     _within_three_se([r.p_raw for r in runs], task.p)
     _within_three_se([r.p_cv for r in runs], task.p)
@@ -245,6 +262,7 @@ def test_budget_is_counted_at_the_simulator_for_all_methods(budget):
         (core.cold_full_ce_is, (), {}, budget // 4),
         (core.cold_projected_ce_is, (), {}, budget // 3),
         (core.deo_murthy_ssis, (), {}, budget // 4),
+        (core.deo_murthy_ssis_published, (), {}, n0),
         (core.archive_projected_ce_is, (U, tail), {}, n0),
         (core.naive_warm_is, (U, modes, b), {}, 0),
         (core.naive_warm_is, (U, modes, b), dict(alpha=0), 0),
@@ -266,6 +284,11 @@ def test_budget_is_counted_at_the_simulator_for_all_methods(budget):
         assert out.extra["n0"] == pilot and out.extra["n2"] == budget - pilot
         assert 0 < out.ess <= budget - pilot + 1e-10
         assert 0 <= out.extra["frac_zero"] <= 1
+        assert 0 <= out.extra["eff_tail_obs"] <= budget - pilot + 1e-10
+        assert 0 <= out.extra["pos_loss_max_weight"] <= out.extra["max_weight"]
+        assert out.extra["tail_underfilled"] is (
+            out.extra["eta_99"] <= 1e-12 and out.extra["tail_fill_frac"] < 1.0
+        )
         assert np.isfinite([out.p_raw, out.p_cv, out.cvar_99, out.cvar_upper]).all()
     assert out.abstained and out.ess == budget - n0
 
@@ -382,6 +405,55 @@ def test_sign_rule_posteriors_and_unequal_exposures():
     assert_array_equal(ga[3:], np.zeros(3))
 
 
+def test_gc_pair_mass_challengers_retain_signs_and_normalize_exposure():
+    # Equal hit counts but six versus two probes. The third pair was unprobed.
+    counts = ([1, 0, 0], [0, 1, 0], [4, 1, 0], [2, 1, 0])
+    b = np.array([0.5, 0.3, 0.2])
+    u = core.pilot_arm_weights(*counts, b, RULES[2])[:3] / b
+    assert u[2] == 0.5
+    rates = np.array([1.5 / 7, 1.5 / 3])
+    adapted = np.r_[0.8 * rates / rates.sum(), 0.2]
+    for rule, mass in [("G_C_sqrt", np.sqrt(b) / np.sqrt(b).sum()),
+                       ("G_C_adapt", 0.5 * (adapted + b))]:
+        pi = core.pilot_arm_weights(*counts, b, rule)
+        assert_allclose(pi, np.r_[mass * u, mass * (1 - u)])
+        assert pi.sum() == pytest.approx(1.0)
+    zero = np.zeros(3)
+    assert_allclose(core.pilot_arm_weights(zero, zero, zero, zero, b, "G_C_adapt"),
+                    np.r_[b, b] / 2)
+
+
+@pytest.mark.parametrize("hits,expected", [(3, 1.), (4, 0.25), (5, 0.25), (6, 0.10)])
+def test_adaptive_defense_uses_the_same_frozen_mixture_for_draws_and_weights(hits, expected):
+    class ForcedPilot(GaussianTask):
+        def evaluate(self, Z):
+            if len(Z) == 24:
+                return np.where(np.arange(24) < hits, self.gamma + 1, 0)
+            self.Z = Z
+            return super().evaluate(Z)
+
+    assert [core.default_h_min(B) for B in (128, 129, 256, 512)] == [3, 4, 4, 4]
+    task = ForcedPilot(k=2)
+    U, modes, b = task.proposal()
+    out = core.run_as_dis_estimator(task, 256, np.random.default_rng(SEED), U, modes, b,
+                                    h_min=None, alpha_rule="adaptive_h", alpha=0.4)
+    assert out.abstained == (hits < 4)
+    assert out.extra["alpha_eff"] == expected
+    replay = np.random.default_rng(SEED)
+    replay.standard_normal((24, task.d))
+    Z, W = core.draw_subspace_mixture(U, np.vstack((modes, -modes)),
+                                      out.extra["proposal_weights"], 232, replay, alpha=expected)
+    assert_array_equal(task.Z, Z)
+    event = (Z @ task.U).max(axis=1) > task.gamma
+    assert out.p_raw == np.mean(W * event)
+    assert out.p_cv == core.crossfit_prob_cv(event, W)
+    if hits == 3:
+        legacy = core.run_as_dis_estimator(task, 256, np.random.default_rng(SEED), U, modes, b)
+        assert not legacy.abstained and legacy.extra["alpha_eff"] == 0.10
+        with pytest.raises(ValueError):
+            core.run_as_dis_estimator(task, 256, replay, U, modes, b, alpha_rule="invalid")
+
+
 @pytest.mark.parametrize("geometry", ["broad", "focused"])
 @pytest.mark.parametrize("rule", RULES)
 def test_pilot_geometry_priority_and_discard(geometry, rule):
@@ -463,6 +535,22 @@ def test_unnormalized_ru_minimum_upper_bracket_and_policy_ties():
         assert d["calls_per_policy"] == 8 and d["total_calls"] == 24
 
 
+@pytest.mark.parametrize("scale,fill,underfilled,alloc", [
+    (1., 2., False, [0.2, 0.8]), (0.25, 0.5, True, [0.05, 0.45]),
+])
+def test_tail_diagnostics_allocate_only_available_positive_mass(scale, fill, underfilled, alloc):
+    # The largest importance weight lies at zero. Only part of the second
+    # positive row is needed when the available mass exceeds m = 0.05.
+    L = np.array([0., -1., 3., 0., 7.])
+    W = scale * np.array([8., 1., 0.09, 1., 0.01])
+    out = summarize_stage2(L, W, gamma=4., n_calls_used=5)
+    assert out.extra["tail_fill_frac"] == pytest.approx(fill)
+    assert out.extra["tail_underfilled"] is underfilled
+    assert out.extra["pos_loss_max_weight"] == scale * 0.09
+    assert out.extra["eff_tail_obs"] == pytest.approx(sum(alloc)**2 / np.dot(alloc, alloc))
+    assert out.cvar_99 == pytest.approx(np.dot(alloc, [7., 3.]))
+
+
 def test_omc_proved_cover_overlap_and_nominal_fallbacks():
     class TriggerTask(GaussianTask):
         def evaluate(self, Z):
@@ -494,7 +582,99 @@ def test_omc_proved_cover_overlap_and_nominal_fallbacks():
         )
 
 
+@pytest.mark.parametrize("alpha", [0., 0.10])
+def test_pair_omc_correlated_signed_triggers_overlap_and_orthogonal_noise(alpha):
+    rho = -0.4
+
+    class BookTask:
+        d, gamma = 5, 0.
+        trigger_normals = np.eye(4, 5)
+        trigger_normals[1, :2] = [rho, -np.sqrt(1 - rho**2)]
+        trigger_thresholds = np.array([0., 0., 0.5, 1.3])
+
+        def evaluate(self, Z):
+            self.calls = Z @ self.trigger_normals.T > self.trigger_thresholds
+            self.event = self.calls[:, 0] & self.calls[:, 1] & (Z[:, 4] > 0)
+            return self.event.astype(float)
+
+    task = BookTask()
+    out = core.omc_kf49_pair_intersection(task, 20000, np.random.default_rng(SEED), alpha=alpha)
+    # Only the first two signed projections are dependent. Their orthant
+    # probability is known, and the fifth coordinate remains independent.
+    p01 = 0.25 + np.arcsin(rho) / (2 * np.pi)
+    p2, p3 = ndtr(-task.trigger_thresholds[2:])
+    mass = p01 + p2 + p3 + p2 * p3
+    assert_allclose(out.extra["pair_probs"], [p01, p2 / 2, p3 / 2, p2 / 2, p3 / 2, p2 * p3],
+                    atol=1e-13, rtol=0)
+    counts = task.calls.sum(axis=1)
+    overlap = counts * (counts - 1) / 2
+    assert overlap.max() == 6 and overlap.min() == (0 if alpha else 1)
+    W = mass / (alpha * mass + (1 - alpha) * overlap)
+    assert out.extra["mean_weight"] == pytest.approx(W.mean(), abs=1e-12)
+    assert out.p_raw == pytest.approx(np.mean(W * task.event), abs=1e-12)
+    cv = core.crossfit_prob_cv(task.event, W) if alpha else out.p_raw
+    assert out.p_cv == pytest.approx(cv, abs=1e-12)
+    _within_three_se(W * task.event, p01 / 2)
+
+
+def test_pair_omc_unbiasedness_and_variance_reduction_on_kf49_fixture():
+    task = make_kf49_suite(n_archive=0, n_targets=0, use_fixture=True).exact_null_tasks[1]
+    rng = np.random.default_rng(SEED)
+    pair = [core.omc_kf49_pair_intersection(task, 256, rng) for _ in range(160)]
+    cover = [core.omc_structural_trigger_is(task, 256, rng) for _ in range(160)]
+    assert all(r.n_calls_used == r.extra["n2"] == 256 for r in pair)
+    for field in ("p_raw", "p_cv", "cvar_99"):
+        estimates = [getattr(r, field) for r in pair]
+        if field != "cvar_99":
+            _within_three_se(estimates, task.p_null)
+        assert np.var([getattr(r, field) for r in cover]) > 2 * np.var(estimates)
+
+
+def test_published_ssis_power_inverse_and_log_jacobian():
+    X = np.array([[-4., -0.4, 0., 0.1], [1., -1.5, 2.3, 4.]])
+    coeff = np.array([0., 0.1, 0.5, 1.])
+    Z = baselines._ssis_power_transform(X, coeff)
+    recovered, log_det = baselines._ssis_power_inverse(Z, coeff)
+    assert_allclose(recovered, X, rtol=0, atol=1e-13)
+    # Evaluate the central difference away from the power law's origin.
+    step = 1e-5 * np.eye(4)
+    plus = baselines._ssis_power_inverse(Z[1] + step, coeff)[0]
+    minus = baselines._ssis_power_inverse(Z[1] - step, coeff)[0]
+    numerical = np.linalg.det((plus - minus) / (2e-5))
+    assert abs(np.log(numerical) - log_det[1]) < 1e-7
+
+
+def test_published_ssis_density_on_every_integration_row():
+    class RecordingTask(GaussianTask):
+        def evaluate(self, Z):
+            self.Z = Z
+            return super().evaluate(Z)
+
+    task = RecordingTask(d=3, p=0.1)
+    out = core.deo_murthy_ssis_published(task, 512, np.random.default_rng(SEED), n0=64, alpha=0.3)
+    assert not out.abstained and task.calls == [64, 448]
+    coeff, eta = out.extra["coeff"], out.extra["eta"]
+    assert np.any(coeff > 0) and 0 < eta <= 1
+    rng = np.random.default_rng(SEED)
+    rng.standard_normal((64, task.d))
+    base = rng.standard_normal((448, task.d))
+    tilted = rng.random(448) >= 0.3
+    assert_array_equal(task.Z[~tilted], base[~tilted])
+    assert_allclose(task.Z[tilted], base[tilted] * (1 + coeff * np.abs(base[tilted])**eta))
+    X, _ = baselines._ssis_power_inverse(task.Z, coeff, eta)
+    assert_allclose(X[tilted], base[tilted], rtol=0, atol=1e-13)
+    jac = (1 + (1 + eta) * coeff * np.abs(X)**eta).prod(axis=1)
+    nominal = norm.pdf(task.Z).prod(axis=1)
+    W = nominal / (0.3 * nominal + 0.7 * norm.pdf(X).prod(axis=1) / jac)
+    hit = task.Z[:, 0] > task.gamma
+    assert out.extra["mean_weight"] == pytest.approx(W.mean(), abs=1e-13)
+    assert out.p_raw == pytest.approx(np.mean(W * hit), abs=1e-13)
+    assert out.p_cv == pytest.approx(core.crossfit_prob_cv(hit, W), abs=1e-13)
+
+
 def test_ssis_inverse_jacobian_on_both_nominal_and_transformed_rows():
+    assert core.deo_murthy_ssis is core.quadratic_ssis_variant
+
     class RecordingTask(GaussianTask):
         def evaluate(self, Z):
             self.Z = Z
@@ -546,6 +726,7 @@ def test_matched_information_ce_gaussian_and_pilot_threshold():
 
 
 @pytest.mark.parametrize("method,n1", [("cold_full_ce_is", 64), ("cold_projected_ce_is", 85),
+                                      ("deo_murthy_ssis_published", 24),
                                       ("deo_murthy_ssis", 64), ("zerosim_proxy_best_is", 64)])
 def test_zero_loss_pilots_are_charged_and_discarded(method, n1):
     class EmptyTask(GaussianTask):
@@ -559,6 +740,8 @@ def test_zero_loss_pilots_are_charged_and_discarded(method, n1):
     assert out.abstained and out.ess == 256 - n1
     assert out.p_raw == out.p_cv == out.cvar_99 == out.cvar_upper == 0
     assert out.extra["frac_zero"] == out.extra["mean_weight"] == 1
+    assert out.extra["tail_underfilled"] is True
+    assert out.extra["eff_tail_obs"] == out.extra["pos_loss_max_weight"] == 0
 
 
 def test_empty_archive_fallbacks_and_no_pilot_arm_masses():

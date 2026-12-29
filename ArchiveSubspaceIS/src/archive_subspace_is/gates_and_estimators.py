@@ -103,6 +103,11 @@ def pilot_size(B, n0=None):
     return n0
 
 
+def default_h_min(B: int) -> int:
+    """Return the Phase 2 activation threshold for the total budget."""
+    return 3 if B <= 128 else 4
+
+
 def _probe_arms(weights, n0, rng):
     """Balance signs within pairs. Give incomplete rounds to larger pairs."""
     J = len(weights)
@@ -130,12 +135,15 @@ def _draw_pilot(U, centers, n0, rng, pilot, comp_scale, radius_mult, pilot_width
     return Z + (centers + (width - 1.0) * (Z @ U)) @ U.T
 
 
+_G_C_RULES = ("G_C_global_local_model_averaging", "G_C_sqrt", "G_C_adapt")
+
+
 def pilot_arm_weights(hp, hm, np_, nm, weights, sign_rule):
     """Return proposal weights in (+1,...,+J,-1,...,-J) order.
 
     The binomial evidence uses actual exposures, including failed probes.
-    When the pilot cannot reach every pair, reserve the original mass of
-    each unprobed pair and split it equally under every rule.
+    Unprobed pairs split their mass equally between signs. Only G_C_sqrt
+    changes the total mass of an unprobed pair.
     """
     hp, hm, np_, nm, b = (np.asarray(x, dtype=float) for x in (hp, hm, np_, nm, weights))
     if (b.ndim != 1 or any(x.shape != b.shape for x in (hp, hm, np_, nm))
@@ -164,70 +172,98 @@ def pilot_arm_weights(hp, hm, np_, nm, weights, sign_rule):
     if sign_rule == "G_B_pairwise":
         evidence = np.where(np_ == nm, hp - hm, logodds)
         u = 0.5 + 0.45 * np.sign(evidence)
-    elif sign_rule == "G_C_global_local_model_averaging":
+    elif sign_rule in _G_C_RULES:
         total = logodds.sum()
         lp_global = np.logaddexp(0, total) - np.log(2)
         lp_local = (np.logaddexp(0, logodds) - np.log(2)).sum()
         w_global = expit(lp_global - lp_local)
         u = 0.01 + 0.98 * (w_global * expit(total) + (1 - w_global) * expit(logodds))
+        if sign_rule == "G_C_sqrt":
+            roots = np.sqrt(b)
+            b = roots / max(roots.sum(), 1e-12)
+        elif sign_rule == "G_C_adapt" and probed.any():
+            rates = (hp + hm + 0.5) / (np_ + nm + 1.0)
+            a = np.where(probed, b[probed].sum() * rates / max(rates[probed].sum(), 1e-12), b)
+            b = 0.5 * b + 0.5 * a
     else:
         raise ValueError(f"Unknown sign rule {sign_rule!r}")
     u = np.where(probed, u, 0.5)
     return np.r_[b * u, b * (1 - u)]
 
 
+def _effective_alpha(H, alpha, alpha_rule, abstained):
+    if alpha_rule not in ("fixed", "adaptive_h"):
+        raise ValueError(f"Unknown alpha rule {alpha_rule!r}")
+    if abstained:
+        return 1.0
+    if alpha_rule == "adaptive_h":
+        return 0.25 if H <= 5 else 0.10
+    return alpha
+
+
+def _pilot_proposal(arms, hit, b, sign_rule, h_min, alpha, alpha_rule):
+    """Freeze the same proposal for observed and conditional null pilot histories."""
+    J = len(b)
+    counts = np.bincount(arms, minlength=2 * J)
+    hits = np.bincount(arms[hit] if J else arms, minlength=2 * J)
+    np_, nm = counts[:J], counts[J:]
+    hp, hm = hits[:J], hits[J:]
+    H = int(hits.sum())
+    abstained = not J or H < h_min
+    pi = np.empty(0) if abstained else pilot_arm_weights(hp, hm, np_, nm, b, sign_rule)
+    alpha_eff = _effective_alpha(H, alpha, alpha_rule, abstained)
+    return abstained, dict(np_=np_, nm=nm, hp=hp, hm=hm, H=H,
+                           proposal_weights=pi, alpha_eff=alpha_eff)
+
+
 def run_as_dis_estimator(
     task, B, rng, U_hat, modes, weights, *, pilot="focused",
     sign_rule="G_C_global_local_model_averaging", n0=None, h_min=3, alpha=0.10,
-    comp_scale=1.15, radius_mult=1.20, pilot_width=0.35, clip_cv=True,
+    alpha_rule="fixed", comp_scale=1.15, radius_mult=1.20, pilot_width=0.35, clip_cv=True,
 ):
     """Probe both signs, freeze the proposal, and integrate on fresh rows.
 
     Modes are J base centers in projected coordinates. The two no-pilot
     sign rules use the entire budget for integration. Rank zero spends the
-    scheduled pilot on nominal draws and abstains unconditionally.
+    scheduled pilot on nominal draws and abstains unconditionally. Pass
+    h_min=None for the Phase 2 schedule. With adaptive_h the defensive
+    mass depends only on the number of pilot hits (zero without a pilot).
     """
     U = _basis(U_hat)
     d, k = U.shape
     if d != task.d:
         raise ValueError("Subspace and task dimensions do not agree")
+    if h_min is None:
+        h_min = default_h_min(B)
     if not 0 <= alpha <= 1 or h_min < 0:
         raise ValueError("Invalid mixture or pilot settings")
+    if alpha_rule not in ("fixed", "adaptive_h"):
+        raise ValueError(f"Unknown alpha rule {alpha_rule!r}")
     static = sign_rule in ("rot_static_dis_nopilot", "as_dis_sym0_nopilot")
-    if not static and sign_rule not in (
-        "G_A_hierarchical", "G_B_pairwise", "G_C_global_local_model_averaging"
-    ):
+    if not static and sign_rule not in ("G_A_hierarchical", "G_B_pairwise", *_G_C_RULES):
         raise ValueError(f"Unknown sign rule {sign_rule!r}")
     n0 = pilot_size(B, 0 if static else n0)
     if k:
         modes, b = _centers(modes, weights, k)
     else:
         modes, b = np.empty((0, 0)), np.empty(0)
-    J = len(b)
     centers = np.vstack((modes, -modes))
-    info = {"pilot": None if static else pilot, "sign_rule": sign_rule}
-    abstained = not k
     if static:
+        abstained = not k
         if sign_rule == "rot_static_dis_nopilot":
             centers, pi = modes, b
         else:
             pi = np.r_[b, b] / 2
+        info = dict(proposal_weights=pi, alpha_eff=_effective_alpha(0, alpha, alpha_rule, abstained))
     else:
         arms = _probe_arms(b, n0, rng) if k else np.empty(0, dtype=int)
         Z0 = _draw_pilot(U, centers[arms], n0, rng, pilot, comp_scale, radius_mult, pilot_width)
         hit = np.asarray(task.evaluate(Z0)) > task.gamma if n0 else np.empty(0, bool)
-        counts = np.bincount(arms, minlength=2 * J)
-        hits = np.bincount(arms[hit] if k else arms, minlength=2 * J)
-        np_, nm = counts[:J], counts[J:]
-        hp, hm = hits[:J], hits[J:]
-        H = int(hits.sum())
-        info.update(np_=np_, nm=nm, hp=hp, hm=hm, H=H)
-        abstained = not k or H < h_min
-        pi = np.empty(0) if abstained else pilot_arm_weights(hp, hm, np_, nm, b, sign_rule)
+        abstained, info = _pilot_proposal(arms, hit, b, sign_rule, h_min, alpha, alpha_rule)
 
-    info["proposal_weights"] = pi
+    info.update(pilot=None if static else pilot, sign_rule=sign_rule, alpha_rule=alpha_rule)
     Z, W = draw_subspace_mixture(
-        U, centers, pi, B - n0, rng, comp_scale, 1.0 if abstained else alpha
+        U, centers, info["proposal_weights"], B - n0, rng, comp_scale, info["alpha_eff"]
     )
     return summarize_stage2(task.evaluate(Z), W, task.gamma, B, abstained=abstained,
                             extra=info, clip_cv=clip_cv)
@@ -275,13 +311,25 @@ def crossfit_prob_cv(hit, W, *, clip=True, ridge=1e-6):
     return float(y.mean() - correction / len(y))
 
 
-def _ru_eta(L, W, tail_prob):
-    """Find a subgradient crossing of the unnormalized RU objective."""
+def _ru_eta(L, W, tail_prob, *, return_allocation=False):
+    """Find the RU crossing and optionally its allocation to positive losses."""
     if not 0 < tail_prob <= 1:
         raise ValueError("tail_prob must be in (0, 1]")
     order = np.argsort(-L)
-    idx = np.searchsorted(np.cumsum(W[order]), len(L) * tail_prob)
-    return max(0.0, L[order[idx]]) if idx < len(L) else 0.0
+    m = len(L) * tail_prob
+    cumulative = np.cumsum(W[order])
+    idx = np.searchsorted(cumulative, m)
+    eta = max(0.0, L[order[idx]]) if idx < len(L) else 0.0
+    if not return_allocation:
+        return eta
+    # Only the crossing row can be partially allocated. A deficit assigned
+    # to zero loss contributes no observed tail mass.
+    top = order[:idx + 1]
+    allocation = W[top]
+    if idx < len(L):
+        previous = cumulative[idx - 1] if idx else 0.0
+        allocation[-1] = min(allocation[-1], max(0.0, m - previous))
+    return eta, allocation[L[top] > 0] / m
 
 
 def _ru_objective(L, W, eta, tail_prob):
@@ -311,6 +359,14 @@ def cvar_upper_bracket(losses, W, tail_prob=0.01):
     return (m * first + (len(L) - m) * second) / len(L)
 
 
+def _effective_sample_size(weights):
+    wmax = weights.max(initial=0.0)
+    if not wmax:
+        return 0.0
+    scaled = weights / wmax
+    return float(scaled.sum() ** 2 / (scaled @ scaled))
+
+
 def summarize_stage2(losses, W, gamma, n_calls_used, *, abstained=False,
                      extra=None, clip_cv=True):
     """Shared integration statistics. Set clip_cv=None to disable the CV
@@ -323,17 +379,22 @@ def summarize_stage2(losses, W, gamma, n_calls_used, *, abstained=False,
     hit = L > gamma
     raw = float(np.mean(W * hit))
     cv = raw if clip_cv is None else crossfit_prob_cv(hit, W, clip=clip_cv)
-    lower, eta = weighted_ru_cvar(L, W, return_eta=True)
+    eta, allocation = _ru_eta(L, W, 0.01, return_allocation=True)
+    lower = _ru_objective(L, W, eta, 0.01)
     upper = cvar_upper_bracket(L, W)
-    wmax = W.max()
-    scaled = W / wmax if wmax else W
-    ess = float(scaled.sum() ** 2 / (scaled @ scaled)) if wmax else 0.0
+    ess = _effective_sample_size(W)
+    positive_weights = W[L > 0]
+    tail_fill_frac = float(positive_weights.sum() / (len(L) * 0.01))
     details = dict(extra or {})
     zero = L == 0
     proposal_zero = float(np.mean(zero))
     details.update(n0=n_calls_used - len(L), n2=len(L), frac_zero=proposal_zero,
                    proposal_frac_zero=proposal_zero, target_frac_zero_is=float(np.mean(W * zero)),
-                   mean_weight=float(W.mean()), max_weight=float(wmax), eta_99=eta)
+                   mean_weight=float(W.mean()), max_weight=float(W.max()), eta_99=float(eta),
+                   tail_fill_frac=tail_fill_frac,
+                   tail_underfilled=bool(eta <= 1e-12 and tail_fill_frac < 1.0),
+                   pos_loss_max_weight=float(positive_weights.max(initial=0.0)),
+                   eff_tail_obs=_effective_sample_size(allocation))
     return EstimatorOutput(raw, cv, lower, upper, ess, bool(abstained), n_calls_used, details)
 
 
