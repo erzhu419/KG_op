@@ -1,0 +1,921 @@
+#!/usr/bin/env python3
+"""Prepare, shard and reduce the two-domain confirmation experiment.
+
+Omitting --stage runs all three steps locally. Use the same flags and output
+directory across stages. Sealed execution requires a completed development
+rehearsal (--dry-run-summary), a promoted v2.2 summary and its frozen predictor.
+The release directory holds a single reservation for the live run. No stage
+reopens the raw assets after preparation. Inference conditions on one fitted
+archive per domain. A scientific failure is a result, never a retry signal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import inspect
+import json
+import os
+import sys
+from pathlib import Path
+
+for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[variable] = "1"
+
+import numpy as np
+from scipy.special import expit
+from scipy.stats import beta, rankdata, t
+
+PROJECT = Path(__file__).resolve().parents[1]
+MANIFEST = PROJECT / "workflow/02_plan/protocol_manifest_confirm_v1.json"
+sys.path[:0] = [str(PROJECT / "src"), str(PROJECT / "scripts")]
+
+import run_phase2_dev_study as dev
+import archive_subspace_is as core
+from archive_subspace_is import baselines, gates_and_estimators as gates, safety_certificates as safety
+from archive_subspace_is.benchmarks import confirmation_domains as domains
+from archive_subspace_is.benchmarks import ieee_corrective_opf as opf, kf49_nonlinear as kf
+
+PRIMARY = "focused_G_C_sqrt"
+ADAPT = "focused_G_C_adapt"
+MC, CE, AXIS, OMC = dev.MC, dev.CE, dev.AXIS, dev.OMC
+STATIC, SYM, PAIR = dev.STATIC, dev.SYMMETRIC, dev.PAIR_OMC
+METRICS = ("p_raw", "p_cv", "cvar_99")
+BUDGETS = (128, 256, 512)
+N0 = {128: 16, 256: 24, 512: 24}
+H_MIN = {128: 3, 256: 4, 512: 4}
+SEEDS = dict(suite_seed=202901, stream_seed=20290101, bootstrap_seed=20290102)
+FEATURES = ("k_wishart_over_d", "top_eigenvalue_gap", "pilot_hit_rate", "max_sign_margin")
+CASE57 = PROJECT / "data/pglib_opf_case57_ieee.m"
+OPF, KF = "ieee300", "kf49_2018_2025"
+GROUPS = ("aligned", "shift", "exact_null", "rs", "near_tie")
+BLOCKS = 8
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--stage", choices=("prepare", "shard", "reduce"))
+    parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run-dev", dest="dry_run_dev", action="store_true", default=True)
+    mode.add_argument("--execute-sealed", dest="dry_run_dev", action="store_false")
+    parser.add_argument("--dry-run-opf-case", type=Path)
+    parser.add_argument("--use-kf49-fixture", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--v22-summary", type=Path)
+    parser.add_argument("--frozen-predictor", type=Path)
+    parser.add_argument("--dry-run-summary", type=Path)
+    parser.add_argument("--infrastructure-retry", metavar="INCIDENT",
+                        help="Document a scheduler or node crash interrupting this sealed stage")
+    args = parser.parse_args(argv)
+    if not args.dry_run_dev:
+        if args.use_kf49_fixture:
+            raise PermissionError("--use-kf49-fixture is forbidden with --execute-sealed")
+        if args.smoke or args.dry_run_opf_case:
+            raise PermissionError("Smoke and development cases cannot be used for sealed execution")
+        if not args.v22_summary or not args.frozen_predictor:
+            raise PermissionError("--execute-sealed requires --v22-summary and --frozen-predictor")
+    else:
+        args.dry_run_opf_case = args.dry_run_opf_case or CASE57
+        if "case300" in str(args.dry_run_opf_case).lower():
+            raise PermissionError("case300 is sealed")
+    if not 0 <= args.shard_index < args.num_shards:
+        parser.error("Require 0 <= shard-index < num-shards")
+    if args.stage is None and args.num_shards != 1:
+        parser.error("Specify --stage for a multi-shard run")
+    return args
+
+
+def _predictor(args):
+    if not args.dry_run_dev:
+        receipt = domains.verify_confirmation_unlock(args.v22_summary, args.frozen_predictor)
+        model = receipt["frozen_predictor"]
+    else:
+        receipt = None
+        model = domains.load_frozen_predictor(args.frozen_predictor) if args.frozen_predictor else None
+    if model and set(model["feature_names"]) - set(FEATURES):
+        raise PermissionError("Unknown frozen predictor features")
+    return model, receipt
+
+
+def configuration(args, predictor):
+    manifest = dev.read_json(MANIFEST)
+    frozen = manifest["frozen_algorithm_under_test"]
+    expected = dict(primary_arm=PRIMARY, pair_mass_rule="sqrt_archive_b",
+                    sign_rule="G_C_global_local_model_averaging", pilot="focused",
+                    pilot_radius_mult=1.45, pilot_radius_cap=4.0, pilot_width=0.35,
+                    comp_scale=1.15, alpha=0.10, clip_cv=True,
+                    pilot_sizes={str(b): N0[b] for b in BUDGETS},
+                    activation_h_min_schedule={str(b): H_MIN[b] for b in BUDGETS})
+    spec = manifest["sealed_domains"]
+    if (manifest["protocol_version"] != "confirm_v1.0" or manifest["budgets"] != list(BUDGETS)
+            or manifest["confirmation_seeds"] != SEEDS or set(spec) != {OPF, KF}
+            or spec[OPF]["expected_sha256"] != domains.CASE300_SHA256
+            or spec[KF]["expected_sha256"] != kf.KF49_SHA256
+            or any(frozen[k] != v for k, v in expected.items())):
+        raise ValueError("Runner disagrees with the frozen confirmation manifest")
+    smoke = args.smoke
+    design = {}
+    for domain, settings in spec.items():
+        panels = settings["target_panels"]
+        scalar = 2 if smoke else panels.get("aligned_scalar_tasks", panels.get("aligned_scalar_and_rs_tasks"))
+        design[domain] = dict(
+            counts=dict(aligned=scalar, exact_null=panels["exact_null_tasks"],
+                        shift=2 if smoke and domain == OPF else panels["empirical_shift_tasks"],
+                        near_tie=panels["near_tie_diagnostic_tasks"],
+                        rs=0 if domain == OPF else (8 if smoke else panels["rs_aligned_balanced_tasks"])),
+            n_oracle=800 if smoke else settings["n_oracle"],
+            dev_replays=3 if smoke else settings["dev_replays"],
+            shift_replays=4 if smoke else settings["shift_replays"],
+            null_replays=8 if smoke else settings["null_replays"],
+            comparators=[s.split()[0] for s in manifest["confirmation_comparators"]
+                         if " (" not in s or s.endswith(f"({domain})")],
+        )
+    sources = [Path(__file__), Path(dev.__file__)]
+    sources.extend(p for p in sorted((PROJECT / "src").rglob("*.py")) if p.name != "supply_recourse.py")
+    return dict(
+        protocol_version=manifest["protocol_version"], dry_run_dev=args.dry_run_dev,
+        smoke=smoke, use_kf49_fixture=args.use_kf49_fixture, num_shards=args.num_shards,
+        case=str(args.dry_run_opf_case.resolve()) if args.dry_run_dev else None,
+        design=design, budgets=list(BUDGETS), algorithm=expected, seeds=SEEDS,
+        n_archive=2 if smoke else 12, n_archive_draws=2048 if smoke else 4096,
+        q0=0.05, k_max=8, n_mc=400, alpha_rank=0.05, stratified_replays=4 if smoke else 250,
+        aligned_bootstraps=128 if smoke else 2000, shift_bootstraps=20000,
+        predictor=predictor, manifest_sha256=dev.file_sha256(MANIFEST),
+        source_sha256={str(p.resolve().relative_to(PROJECT)): dev.file_sha256(p) for p in sources},
+        release_sha256=None if args.dry_run_dev else dev.file_sha256(args.v22_summary),
+    )
+
+
+def seed(domain, *indices, bootstrap=False):
+    root = SEEDS["bootstrap_seed" if bootstrap else "stream_seed"]
+    return np.random.SeedSequence([root, (OPF, KF).index(domain), *indices])
+
+
+def _options(function, **options):
+    """Track 1 exposes pilot arguments either explicitly or through **gate."""
+    params = inspect.signature(function).parameters
+    if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        missing = set(options) - set(params)
+        if missing:
+            raise TypeError(f"{function.__name__} cannot implement frozen options {missing}")
+    return options
+
+
+def arm_matrix(domain, model, B):
+    U, modes, weights, tail = (model[k] for k in ("U", "modes", "weights", "tail"))
+    fit, projected = (U, modes, weights), (U, tail)
+    focused = dict(pilot="focused", n0=N0[B], h_min=H_MIN[B])
+    defense = dict(alpha=0.10, clip_cv=True)
+    primary = dict(focused, **defense, sign_rule="G_C_sqrt", alpha_rule="fixed",
+                   radius_mult=1.45, comp_scale=1.15, pilot_width=0.35)
+    estimator = gates.run_as_dis_estimator
+    axis = baselines.axis_aligned_archive_dis
+    ce = baselines.archive_projected_ce_is
+
+    def projected_ce(radius):
+        return ce, projected, _options(ce, **focused, **defense, radius_mult=radius, pilot_width=0.35)
+
+    arms = {
+        MC: (baselines.crude_mc, (), {}),
+        PRIMARY: (estimator, fit, primary),
+        ADAPT: (estimator, fit, dict(primary, sign_rule="G_C_adapt")),
+        SYM: (estimator, fit, dict(sign_rule=SYM)),
+        STATIC: (estimator, fit, dict(sign_rule=STATIC)),
+        CE: projected_ce(1.20),
+        CE + "_r145": projected_ce(1.45),
+        AXIS: (axis, (tail,), _options(axis, k=U.shape[1], **primary)),
+        "axis_aligned_tuned_rank": (axis, (tail,), _options(
+            axis, tuned=True, k_ax=int(model["k_axis"]), **primary)),
+        "unimodal_antipodal": (baselines.unimodal_archive_dis_antipodal, projected, focused),
+        "zerosim_proxy_best_is": (baselines.zerosim_proxy_best_is, (), {}),
+        "cold_projected_ce_is": (baselines.cold_projected_ce_is, (), {}),
+        "cold_full_ce_is": (baselines.cold_full_ce_is, (), {}),
+        "deo_murthy_ssis_published": (baselines.deo_murthy_ssis_published, (), defense),
+        "quadratic_ssis_variant": (baselines.quadratic_ssis_variant, (), dict(alpha=0.10)),
+        OMC: (baselines.omc_structural_trigger_is, (), dict(defensive_alpha=0.0 if domain == OPF else 0.10)),
+    }
+    if domain == OPF:
+        arms[dev.DEFENSIVE_OMC] = (baselines.omc_structural_trigger_is, (), dict(defensive_alpha=0.10))
+    else:
+        arms[PAIR] = (baselines.omc_kf49_pair_intersection, (), defense)
+    return arms
+
+
+def make_panels(cfg, domain, data, basis=None):
+    n = cfg["design"][domain]["counts"]
+    options = dict(seed=SEEDS["suite_seed"], n_archive=cfg["n_archive"], archive_basis=basis)
+    if domain == OPF:
+        name = {opf.CASE57_SHA256: "ieee57_dryrun", opf.CASE118_SHA256: "ieee118_dryrun",
+                domains.CASE300_SHA256: OPF}[data.source_sha256]
+        suite = domains.make_opf_confirmation_suite(
+            data, domain_name=name, n_targets=n["aligned"], n_shift=n["shift"], **options)
+        rs = []
+    else:
+        suite = domains.make_kf49_confirmation_suite(
+            data, n_scalar_targets=n["aligned"], n_rs_targets=n["rs"], **options)
+        rs = suite.rs_target_tasks
+        patterns, counts = np.unique([task.signs for task in rs], axis=0, return_counts=True)
+        if len(patterns) != 8 or np.any(patterns.prod(axis=1) != -1) or np.ptp(counts):
+            raise ValueError("Unbalanced KF49 decision panel")
+    panels = dict(aligned=suite.target_tasks, exact_null=suite.exact_null_tasks, shift=suite.shift_tasks,
+                  rs=rs, near_tie=suite.near_tie_tasks)
+    if {k: len(v) for k, v in panels.items()} != n:
+        raise ValueError("Incomplete confirmation task panel")
+    return suite.archive_tasks, panels
+
+
+def fit_archive(cfg, domain, tasks):
+    blocks = core.collect_antithetic_archive(tasks, cfg["n_archive_draws"], seed(domain, 0))
+    op = core.M1_sample_weighted_delta(blocks, q0=cfg["q0"])
+    rank = core.select_rank_wishart_interlacing(
+        op, rng=seed(domain, 1), **{k: cfg[k] for k in ("k_max", "n_mc", "alpha_rank")})
+    U = core.leading_subspace(op, rank)
+    modes, weights = core.fit_archive_modes(op.tail_Z, U)
+    k_axis = baselines._tune_axis_rank(op.tail_Z, cfg["k_max"])
+    spectrum = np.linalg.eigvalsh(op.matrix)[::-1]
+    meta = dict(d=len(U), k_wishart=rank, k_axis_tuned=k_axis,
+                top_eigenvalue_gap=spectrum[0] - spectrum[1], n_tail=op.n_tail,
+                archive_calls=sum(len(block[1]) for block in blocks))
+    if meta["archive_calls"] != cfg["n_archive"] * cfg["n_archive_draws"]:
+        raise ValueError("Incorrect archive budget")
+    return meta, dict(U=U, modes=modes, weights=weights, tail=op.tail_Z, k_axis=k_axis)
+
+
+def _policy_panel(domain, group):
+    return group in ("rs", "near_tie") or (domain == OPF and group == "aligned")
+
+
+def oracle(domain, group, i, task, n, U, arrays):
+    """Use disjoint streams for references and replays. Keep shared policy banks."""
+    truth = dict(task_id=task.task_id)
+    if group == "exact_null":
+        overlap = np.linalg.norm(task.omc_halfspaces()[0] @ U)
+        if not overlap <= 1e-10:
+            raise ValueError("Null is not orthogonal to the fitted archive")
+        return dict(truth, **task.analytical_truth(), orthogonality_frob=overlap, source="analytical")
+    if group == "shift" and domain == KF:
+        p = (0.005, 0.010, 0.018)[i]
+        if not np.isclose(task.shift_volatility, kf._null_volatility(p)):
+            raise ValueError("Inconsistent independent-book calibration")
+        return dict(truth, p_true=p, cvar_99_true=kf._null_cvar(p), source="analytical")
+    rng = np.random.default_rng(seed(domain, 2, GROUPS.index(group), i))
+    Z = rng.standard_normal((n, task.d))
+    key = f"{group}_{i}"
+    if _policy_panel(domain, group):
+        costs = arrays[key + "_costs"] = task.evaluate_policies(Z)
+        truth.update(dev.policy_truth(costs))
+        if group != "aligned":
+            return truth
+        loss = costs[:, 0]
+    else:
+        loss = task.evaluate(Z)
+    arrays[key + "_loss"] = loss
+    p = np.mean(loss > task.gamma)
+    L, eta = core.weighted_ru_cvar(loss, np.ones(n), return_eta=True)
+    units = np.ones(n // BLOCKS)
+    blocks = np.split(loss, BLOCKS)
+    return dict(truth, source="oracle", p_true=p, p_se=np.sqrt(p * (1-p) / n),
+                cvar_99_true=L, cvar_se=np.maximum(loss-eta, 0).std(ddof=1) / (0.01*np.sqrt(n)),
+                lower=[core.weighted_ru_cvar(x, units) for x in blocks],
+                upper=[core.cvar_upper_bracket(x, units) for x in blocks])
+
+
+def prepare_domain(cfg, domain, data, path):
+    tasks, _ = make_panels(cfg, domain, data)
+    meta, arrays = fit_archive(cfg, domain, tasks)
+    _, panels = make_panels(cfg, domain, data, arrays["U"])
+    # Workers need the checked physical model, never the historical return rows.
+    if domain == OPF:
+        arrays.update(bus=data.bus, gen=data.gen, branch=data.branch, cost=data.gencost)
+        meta.update(asset_sha256=data.source_sha256, name=tasks[0].domain,
+                    corr_heat_sha256=data.corr_heat_sha256)
+    else:
+        arrays.update({k: getattr(data, k) for k in ("covariance", "L_std", "V_true", "V_adv", "pca")})
+        meta.update(asset_sha256=data.sha256, name="kf49_dryrun" if cfg["dry_run_dev"] else KF,
+                    observations=len(data.returns))
+    n = cfg["design"][domain]["n_oracle"]
+    meta["truths"] = {
+        group: [oracle(domain, group, i, task, n, arrays["U"], arrays) for i, task in enumerate(tasks)]
+        for group, tasks in panels.items()
+    }
+    with dev.atomic_file(path) as handle:
+        np.savez(handle, **arrays)
+    return dict(meta, sha256=dev.file_sha256(path))
+
+
+def restore(cfg, domain, meta, bank):
+    model = {name: bank[name] for name in ("U", "modes", "weights", "tail", "k_axis")}
+    if domain == OPF:
+        data = opf._grid(bank["bus"], bank["gen"], bank["branch"], bank["cost"], meta["asset_sha256"])
+        if data.corr_heat_sha256 != meta["corr_heat_sha256"]:
+            raise ValueError("OPF coordinate map changed")
+    else:
+        data = kf.KF49Data(np.empty((0, 49)), kf._INDUSTRIES, meta["asset_sha256"],
+                           bank["covariance"], bank["L_std"], bank["V_true"], bank["V_adv"], bank["pca"])
+    _, panels = make_panels(cfg, domain, data, model["U"])
+    return model, panels
+
+
+class _LawTask:
+    """Dispatch shared premium accounting and null quadrature by loss law.
+
+    Only the old helpers see the law identifier. They simulate the actual task
+    with its original coordinate map, policies, dimension and fitted complement.
+    """
+
+    def __init__(self, task, domain):
+        self.task = task
+        self.domain = "ieee118" if domain == OPF else "kf49"
+
+    def __getattr__(self, key):
+        return getattr(self.task, key)
+
+
+def null_verification(task, B, i, domain, fit, cfg):
+    options = dict(sign_rule="G_C_sqrt", n0=N0[B], h_min=H_MIN[B], alpha=0.10, alpha_rule="fixed")
+    view = _LawTask(task, domain)
+    law = safety._law(view.domain, task.p_null, safety._SIZES)
+    cell = safety._certificate_cell(task.domain, task.p_null, B, N0[B], H_MIN[B], 0.10, law)
+    report = safety.run_stratified_null_verification(
+        view, B, np.random.default_rng(seed(domain, 4, i, B)), *fit,
+        k_values=(3, 4, 5, 6), replays_per_k=cfg["stratified_replays"], **options)
+    report["domain"] = task.domain
+    return dict(certificate=cell, stratified=report)
+
+
+def pilot_invariance(task, B, fit, seeds):
+    """Replay the full probe sampler. Exercise an active history separately."""
+    U, modes, b = fit
+    n, h = N0[B], H_MIN[B]
+    centers = np.vstack((modes, -modes))
+    if len(b):
+        _, b = gates._centers(modes, b, U.shape[1])
+
+    def probe(stream, radius, force):
+        rng = np.random.default_rng(stream)
+        arms = gates._probe_arms(b, n, rng) if len(b) else np.empty(0, int)
+        Z = gates._draw_pilot(U, centers[arms], n, rng, "focused", 1.15, radius, 0.35)
+        if force:
+            # Place h points far into the triggering region of the independent
+            # residual factors. No targeted history enters unconditional counts.
+            V = task.V_adv
+            Z[:h] += (8.0 - Z[:h] @ V.T) @ V
+        hits = task.evaluate(Z) > task.gamma
+        abstain, info = gates._pilot_proposal(arms, hits, b, "G_C_sqrt", h, 0.1, "fixed")
+        return hits, abstain, info["proposal_weights"], info["alpha_eff"]
+
+    def matches(stream, force=False):
+        left, right = [probe(stream, radius, force) for radius in (1.20, 1.45)]
+        return (np.array_equal(left[0], right[0]) and left[1] == right[1]
+                and np.array_equal(left[2], right[2]) and left[3] == right[3]
+                and (not force or not left[1]))
+
+    failures = sum(not matches(s) for s in seeds)
+    active = matches(seeds[0], force=True) if len(b) else None
+    return dict(replays=len(seeds), mismatches=failures, active_history=active,
+                rank_zero=not len(b), passed=failures == 0 and active is not False)
+
+
+def design(cfg, domain, group):
+    d = cfg["design"][domain]
+    if group == "exact_null":
+        return BUDGETS, (MC, PRIMARY), d["null_replays"]
+    if group == "shift":
+        return BUDGETS, (MC, PRIMARY, STATIC, SYM), d["shift_replays"]
+    return (BUDGETS if group == "aligned" else (256,)), d["comparators"], d["dev_replays"]
+
+
+def run_item(cfg, domain, group, i, task, truth, arms):
+    if task.task_id != truth["task_id"]:
+        raise ValueError("Reconstructed task differs from prepared oracle")
+    budgets, names, nr = design(cfg, domain, group)
+    item = dict(task_id=task.task_id, budgets={}, rs={})
+    for B in budgets:
+        rows = item["budgets"][str(B)] = {name: {} for name in names}
+        seeds = [seed(domain, 3, GROUPS.index(group), i, B, r) for r in range(nr)]
+        if group == "exact_null":
+            fit = arms[B][PRIMARY][1]
+            rows[PRIMARY].update(null_verification(task, B, i, domain, fit, cfg),
+                                 pilot_invariance=pilot_invariance(task, B, fit, seeds))
+        for r, stream in enumerate(seeds):
+            for name, row in rows.items():
+                Z, W, ledger = dev.replay(task, name, arms[B][name], B, stream, row)
+                if B == 256 and _policy_panel(domain, group):
+                    dev.record_policy(item["rs"], name, _LawTask(task, domain), truth, Z, W, ledger,
+                                      seed(domain, 5, GROUPS.index(group), i, r))
+    return item
+
+
+def plan(cfg):
+    return [(domain, group, i) for domain, d in cfg["design"].items()
+            for group in GROUPS for i in range(d["counts"][group])]
+
+
+def run_shard(folder, cfg, meta, keys):
+    items = {}
+    for domain in cfg["design"]:
+        group_keys = [key for key in keys if key[0] == domain]
+        if not group_keys:
+            continue
+        with np.load(folder / f"{domain}.npz", allow_pickle=False) as bank:
+            model, panels = restore(cfg, domain, meta[domain], bank)
+        arms = {B: arm_matrix(domain, model, B) for B in BUDGETS}
+        if any(set(matrix) != set(cfg["design"][domain]["comparators"]) for matrix in arms.values()):
+            raise ValueError("Confirmation comparator matrix differs from the manifest")
+        for key in group_keys:
+            _, group, i = key
+            items[key] = run_item(cfg, *key, panels[group][i], meta[domain]["truths"][group][i], arms)
+    return [items[key] for key in keys]
+
+
+def read_shard(path, batch, index, keys, cfg, meta):
+    shard = dev.read_json(path)
+    if shard["batch"] != batch or shard["index"] != index or len(shard["items"]) != len(keys):
+        raise ValueError(f"Incompatible or incomplete shard {path}")
+    for (domain, group, i), item in zip(keys, shard["items"], strict=True):
+        budgets, names, nr = design(cfg, domain, group)
+        if (item["task_id"] != meta[domain]["truths"][group][i]["task_id"]
+                or set(item["budgets"]) != set(map(str, budgets))):
+            raise ValueError(f"Missing or misplaced task in {path}")
+        for B in budgets:
+            rows = item["budgets"][str(B)]
+            dev.check_replays(rows, names, dev.REPLAY_FIELDS, nr, B, path)
+            for arm, row in rows.items():
+                if arm in (PRIMARY, ADAPT, AXIS, "axis_aligned_tuned_rank", CE, CE + "_r145"):
+                    if row["n0"] != N0[B]:
+                        raise ValueError("Incorrect focused pilot size")
+                for field in (*METRICS, "cvar_upper", "target_frac_zero_is"):
+                    if not np.isfinite(row[field]).all():
+                        raise ValueError(f"Nonfinite {field} in {path}")
+        if _policy_panel(domain, group):
+            dev.check_replays(item["rs"], names, dev.POLICY_FIELDS, nr, 256, path)
+            for arm, record in item["rs"].items():
+                dev.check_policy_ledger(record)
+                if record["n0"] != item["budgets"]["256"][arm]["n0"]:
+                    raise ValueError("Policy budget disagrees with scalar ledger")
+        elif item["rs"]:
+            raise ValueError("Unexpected decision panel")
+    return dict(zip(keys, shard["items"], strict=True))
+
+
+def _z(samples, reference, se, direction=0):
+    diff = samples.mean() - np.mean(reference)
+    # The shared reference variance enters once per task.
+    error = np.sqrt(np.sum(samples.var(axis=1, ddof=1) / samples.shape[1] + np.square(se))) / len(samples)
+    if error > 0:
+        return float(diff / error)
+    tol = 1e-10 * max(1.0, abs(samples.mean()), abs(np.mean(reference)))
+    ok = direction * diff <= tol if direction else abs(diff) <= tol
+    return 0.0 if ok else None
+
+
+def integrity(rows, truths):
+    def values(field):
+        return np.array([r[PRIMARY][field] for r in rows])
+
+    p = np.array([x["p_true"] for x in truths])
+    se = [x["p_se"] for x in truths]
+    z = {m: _z(values(m), p, se) for m in METRICS[:2]}
+    z["target_zero_mass"] = _z(values("target_frac_zero_is"), 1 - p, se)
+    L, U = values("cvar_99"), values("cvar_upper")
+    violations = np.sum(L > U + 1e-10 * np.maximum(1, np.maximum(abs(L), abs(U))))
+    lower, upper = (np.array([x[key] for x in truths]) for key in ("lower", "upper"))
+    z_L = _z(L, upper.mean(axis=1), upper.std(axis=1, ddof=1) / np.sqrt(BLOCKS), 1)
+    z_U = _z(U, lower.mean(axis=1), lower.std(axis=1, ddof=1) / np.sqrt(BLOCKS), -1)
+    full, errors = ([x[key] for x in truths] for key in ("cvar_99_true", "cvar_se"))
+    passed = (not violations and all(dev.passes_z(v) for v in z.values())
+              and z_L is not None and z_U is not None and z_L <= 2 and z_U >= -2)
+    return dict(passed=passed, oracle_blocks=BLOCKS, replay_violations=violations, z=z, z_L=z_L, z_U=z_U,
+                mean_block_gap=np.mean(upper - lower), full_bank_z_L=_z(L, full, errors, 1),
+                full_bank_z_U=_z(U, full, errors, -1))
+
+
+def _bank_draws(x, multiplicity):
+    """Recompute RU on resampled equal-sized blocks, sharing counts across policies.
+
+    Find each draw's top 1% cutoff by binary search in the original sorted
+    rows. Cumulative block counts and sums avoid expanding thousands of banks.
+    """
+    n = len(x)
+    order = np.argsort(x)[::-1]
+    block = np.eye(BLOCKS)[order // (n // BLOCKS)]
+    counts = block.cumsum(axis=0)
+    sums = (block * x[order, None]).cumsum(axis=0)
+    tail = n * 0.01
+    lo = np.zeros(len(multiplicity), dtype=int)
+    hi = lo + n - 1
+    while np.any(lo < hi):
+        mid = (lo + hi) // 2
+        enough = (counts[mid] * multiplicity).sum(axis=1) >= tail
+        lo, hi = np.where(enough, lo, mid + 1), np.where(enough, mid, hi)
+    excess = (counts[lo] * multiplicity).sum(axis=1) - tail
+    return ((sums[lo] * multiplicity).sum(axis=1) - x[order[lo]] * excess) / tail
+
+
+def _reference(truth, bank, key, multiplicity):
+    if truth["source"] == "analytical":
+        return np.tile([truth["p_true"], truth["p_true"], truth["cvar_99_true"]], (len(multiplicity), 1))
+    loss = bank[key + "_loss"]
+    hit = (loss > 0).reshape(BLOCKS, -1).sum(axis=1)
+    p = multiplicity @ hit / len(loss)
+    return np.column_stack((p, p, _bank_draws(loss, multiplicity)))
+
+
+def _mse(rows, truths, arm, metric):
+    key = "cvar_99_true" if metric == "cvar_99" else "p_true"
+    return np.array([np.mean(np.square(np.array(r[arm][metric]) - x[key]))
+                     for r, x in zip(rows, truths, strict=True)])
+
+
+def _harmonic(a, b):
+    if np.any(b <= 0):
+        return None
+    return dev.ratio(1.0, (a / b).mean())
+
+
+def scalar_results(rows, truths):
+    stats = {}
+    for m in METRICS:
+        errors = {a: _mse(rows, truths, a, m) for a in rows[0]}
+        for arm, e in errors.items():
+            stats.setdefault(arm, {})[m] = dict(mse=e.mean(), vrf_vs_mc=_harmonic(e, errors[MC]),
+                                                 primary_vrf_vs_arm=_harmonic(errors[PRIMARY], e))
+    for arm, values in stats.items():
+        values["ledger"] = dev.budget_ledger([r[arm] for r in rows], rows[0][arm]["n_calls_used"])
+        values["abstention_rate"] = np.mean([r[arm]["abstained"] for r in rows])
+    return stats
+
+
+def _resample_mse(rng, estimates, references):
+    """Resample entire replay vectors together, holding a common oracle per draw."""
+    nr = len(estimates)
+    result = np.empty((len(references), *estimates.shape[1:]))
+    for start in range(0, len(result), 256):
+        part = slice(start, start + 256)
+        idx = rng.integers(nr, size=(len(references[part]), nr))
+        diff = estimates[idx] - references[part, None, None, :]
+        result[part] = np.mean(diff**2, axis=1)
+    return result
+
+
+def _multiplicity(rng, size):
+    return rng.multinomial(BLOCKS, np.full(BLOCKS, 1/BLOCKS), size=size)
+
+
+def aligned_draws(rows, truths, domain, bank, draws):
+    """Paired harmonic CVaR comparisons. Sample tasks within domain."""
+    rng = np.random.default_rng(seed(domain, 0, bootstrap=True))
+    refs = (MC, CE, SYM)
+    n = len(rows)
+    indices = rng.integers(n, size=(draws, n))
+    ratios = np.zeros((draws, len(refs)))
+    for i, (row, truth) in enumerate(zip(rows, truths, strict=True)):
+        reference = _reference(truth, bank, f"aligned_{i}", _multiplicity(rng, draws))
+        draw_idx = np.where(indices == i)[0]
+        values = np.stack([row[a]["cvar_99"] for a in (PRIMARY, *refs)], axis=1)
+        mse = _resample_mse(rng, values[:, :, None], reference[draw_idx, 2:])[:, :, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            np.add.at(ratios, draw_idx, mse[:, :1] / mse[:, 1:])
+        invalid = np.mean((values[:, 1:] - truth["cvar_99_true"])**2, axis=0) <= 0
+        ratios[:, invalid] = np.nan
+    return dict(zip(refs, (ratios / n).T, strict=True))
+
+
+def _lcl(scale):
+    if not np.isfinite(scale).all() or np.any(scale <= 0):
+        return None
+    return float(np.quantile(1 / scale, 0.05, method="lower"))
+
+
+def estimation(stats, draws):
+    bounds, rotation = {}, {}
+    for domain in (OPF, KF):
+        for ref in (MC, CE):
+            bounds[f"{domain}/{ref}"] = _lcl(draws[domain][ref])
+        for m in METRICS:
+            rotation[f"{domain}/{m}"] = stats[domain]["256"][AXIS][m]["primary_vrf_vs_arm"]
+    bounds[f"equal_weight/{SYM}"] = _lcl((draws[OPF][SYM] + draws[KF][SYM]) / 2)
+    omc = {m: stats[OPF]["256"][OMC][m]["primary_vrf_vs_arm"] for m in METRICS[1:]}
+    c2 = dict(lcl95=bounds, opf_vs_omc=omc,
+              passed=all(v is not None and v > 1 for v in bounds.values())
+              and all(v is not None and v >= 2 for v in omc.values()))
+    c3 = dict(harmonic_vrf=rotation, passed=all(v is not None and v >= 2 for v in rotation.values()))
+    return c2, c3
+
+
+def _interval(x, q):
+    radius = t.ppf(q, len(x) - 1) * np.std(x, ddof=1) / np.sqrt(len(x))
+    return [x.mean() - radius, x.mean() + radius]
+
+
+def decisions(cfg, items, banks):
+    results, regrets, sensitivity = {}, {}, {}
+    for domain in (OPF, KF):
+        results[domain] = {}
+        main = "aligned" if domain == OPF else "rs"
+        for group in (main, "near_tie"):
+            n = cfg["design"][domain]["counts"][group]
+            rows = [items[domain, group, i]["rs"] for i in range(n)]
+            panel = results[domain][group] = {}
+            for name in rows[0]:
+                panel[name] = dict(n_tasks=n, calls_per_policy=256, total_calls=6 * 256,
+                                   **{"mean_" + key: np.mean([r[name][key] for r in rows])
+                                      for key in ("regret", "tie_aware_regret", "pcs_exact", "pcs_tol")})
+            if group == "near_tie":
+                continue
+            regrets[domain] = {a: np.array([np.mean(r[a]["regret"]) for r in rows]) for a in rows[0]}
+            # Sensitivity to finite policy banks. Preserve common shocks across
+            # policies and rankings, including changes in the oracle-best policy.
+            rng = np.random.default_rng(seed(domain, 1, bootstrap=True))
+            draws = cfg["aligned_bootstraps"]
+            names = (PRIMARY, MC, OMC) if domain == OPF else (PRIMARY, MC, OMC, PAIR)
+            means = np.zeros((draws, len(names)))
+            for i, row in enumerate(rows):
+                mult = _multiplicity(rng, draws)
+                costs = banks[domain][f"{group}_{i}_costs"]
+                values = np.column_stack([_bank_draws(col, mult) for col in costs.T])
+                freq = np.array([np.bincount(row[a]["selected"], minlength=6) for a in names])
+                means += (values - values.min(axis=1, keepdims=True)) @ (freq / freq.sum(axis=1)[:, None]).T / n
+            contrasts = {a: means[:, 0] - means[:, j] for j, a in enumerate(names) if j}
+            if domain == KF:
+                for sign in (-1, 1):
+                    contrasts[f"{sign}D-0.15M"] = sign * contrasts[OMC] - 0.15 * means[:, 1]
+            sensitivity[domain] = {a: np.quantile(x, [0.025, 0.975]) for a, x in contrasts.items()}
+
+    op = regrets[OPF]
+    ci = {a: _interval(op[PRIMARY] - op[a], 0.975) for a in (MC, OMC)}
+    desk = regrets[KF]
+    D, M = desk[PRIMARY] - desk[OMC], desk[MC]
+    tost = dict(n_tasks=len(D), mean_difference=D.mean(), mean_mc=M.mean(),
+                upper_plus=_interval(D - 0.15 * M, 0.95)[1],
+                upper_minus=_interval(-D - 0.15 * M, 0.95)[1])
+    passed = (len(D) == 48 and len(op[PRIMARY]) == 12 and all(x[1] < 0 for x in ci.values())
+              and tost["upper_plus"] < 0 and tost["upper_minus"] < 0)
+    return dict(passed=passed, opf_ci95=ci, kf49_tost=tost, omc_kf49_pair_intersection=results[KF]["rs"][PAIR],
+                policy_bank_sensitivity_ci95=sensitivity, panels=results)
+
+
+def null_result(row, truth, B, cfg, rank):
+    cert, strat = row["certificate"], row["stratified"]
+    n, count = len(row["abstained"]), sum(row["abstained"])
+    lcl = beta.ppf(0.05, count, n - count + 1) if count else 0.0
+    overlap = truth["orthogonality_frob"]
+    invariant = row["pilot_invariance"]
+    expected_k = list(range(H_MIN[B], 7)) if rank else []
+    valid = (cert["passed"] and strat["within_analytical_bounds"]
+             and cert["domain"] == strat["domain"]
+             and cert["p"] == strat["p"] == truth["p_true"]
+             and cert["B"] == strat["B"] == B and cert["n0"] == strat["n0"] == N0[B]
+             and cert["h_min"] == strat["h_min"] == H_MIN[B]
+             and strat["alpha"] == 0.10 and strat["alpha_rule"] == "fixed"
+             and strat["sign_rule"] == "G_C_sqrt"
+             and strat["replays_per_k"] == cfg["stratified_replays"]
+             and [s["k"] for s in strat["strata"]] == expected_k
+             and all(s["alpha_eff"] == 0.10 for s in strat["strata"])
+             and all(0 < cert[m + "_upper"] < 1.25 and 0 <= strat["ratios"][m] < 1.25
+                     and strat["ratios"][m] <= strat["analytical_upper"][m] + 1e-12 for m in METRICS))
+    return dict(passed=valid and n == 200 and lcl >= 0.95 and invariant["passed"]
+                and invariant["mismatches"] == 0 and (not rank or invariant["active_history"] is True)
+                and invariant["replays"] == n and max(overlap, strat["orthogonality_frob"]) <= 1e-10,
+                n_replays=n, n_abstain=count, clopper_pearson_lcl=lcl, orthogonality_frob=overlap,
+                certificate=cert, stratified=strat, pilot_invariance=invariant)
+
+
+def shift_result(rows, truths, domain, B, bank, draws):
+    rng = np.random.default_rng(seed(domain, 2, B, bootstrap=True))
+    arms = (PRIMARY, STATIC, SYM, MC)
+    ratios = np.zeros((draws, 3, 3))
+    point = []
+    for i, (row, truth) in enumerate(zip(rows, truths, strict=True)):
+        values = np.array([[row[a][m] for m in METRICS] for a in arms]).transpose(2, 0, 1)
+        target = [truth["p_true"], truth["p_true"], truth["cvar_99_true"]]
+        empirical = np.mean((values - target)**2, axis=0)
+        ref = _reference(truth, bank, f"shift_{i}", _multiplicity(rng, draws))
+        mse = _resample_mse(rng, values, ref)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            point.append(empirical[:3] / empirical[3])
+            ratios += (mse[:, :3] / mse[:, 3:]) / len(rows)
+    metrics = {}
+    for j, name in enumerate(METRICS):
+        task_ratios = np.array(point)[:, :, j]
+        g, s, y = ratios[:, :, j].T
+        if not np.isfinite(task_ratios).all() or not np.isfinite(ratios[:, :, j]).all():
+            metrics[name] = dict(passed=False, error="Undefined MC denominator")
+            continue
+        cap = np.quantile(g, 0.95, method="higher")
+        benefit, static, sym = np.quantile([g - 1, g - s, g - y], 0.975, axis=1, method="higher")
+        metrics[name] = dict(
+            passed=cap <= 1.25 and (benefit < 0 or (static < 0 and sym < 0)),
+            x=dict(zip(arms[:3], task_ratios.mean(axis=0))), u95_g=cap,
+            u975_g_minus_one=benefit, u975_g_minus_static=static, u975_g_minus_sym=sym,
+            worst_task=truths[np.argmax(task_ratios[:, 0])]["task_id"], worst_ratio=task_ratios[:, 0].max())
+    return dict(passed=all(m["passed"] for m in metrics.values()), metrics=metrics, bootstraps=draws,
+                pilot_overhead=N0[B]/B, abstention_rate=np.mean([r[PRIMARY]["abstained"] for r in rows]))
+
+
+def _accuracy(obs):
+    valid = [x for x in obs if x["beats_mc"] is not None]
+    result = dict(n_tasks=len(obs), n_undefined=len(obs) - len(valid), accuracy=None,
+                  baseline_accuracy=None, auc=None, baseline_auc=None)
+    if not valid:
+        return result
+    y = np.array([x["beats_mc"] for x in valid])
+    n = y.sum()
+    for prefix in ("", "baseline_"):
+        scores = np.array([x[prefix + "score"] for x in valid])
+        predicted = np.array([x[prefix + "positive"] for x in valid])
+        result[prefix + "accuracy"] = np.mean(predicted == y)
+        result[prefix + "auc"] = dev.ratio(rankdata(scores)[y].sum() - n*(n+1)/2, n*(len(y)-n))
+    return result
+
+
+def transfer_predictor(model, meta, items, B):
+    if model is None:
+        return dict(evaluated=False, refit=False, reason="No frozen predictor supplied for rehearsal")
+    predictions = []
+    for domain, archive in meta.items():
+        for group in ("aligned", "shift", "exact_null"):
+            for i, truth in enumerate(archive["truths"][group]):
+                rows = items[domain, group, i]["budgets"][str(B)]
+                row = rows[PRIMARY]
+                features = dict(k_wishart_over_d=archive["k_wishart"] / archive["d"],
+                                top_eigenvalue_gap=archive["top_eigenvalue_gap"],
+                                pilot_hit_rate=row["pilot_hit_rate"][0], max_sign_margin=row["max_sign_margin"][0])
+                x = np.array([features[k] for k in model["feature_names"]])
+                score = expit(model["intercept"] + ((x - model["means"]) / model["stds"]) @ model["coef"])
+                H = round(features["pilot_hit_rate"] * N0[B])
+                errors = [np.mean((np.array(rows[a]["cvar_99"][1:]) - truth["cvar_99_true"])**2)
+                          for a in (MC, PRIMARY)]
+                vrf = dev.ratio(*errors)
+                predictions.append(dict(
+                    task_id=truth["task_id"], domain=domain, group=group, features=features,
+                    feature_replay_index=0, label_replay_range=[1, len(row["cvar_99"])],
+                    vrf=vrf, beats_mc=None if vrf is None else vrf > 1, score=score,
+                    positive=score >= model["threshold"], H=H, h_min=H_MIN[B],
+                    baseline_positive=H >= H_MIN[B], baseline_score=int(H >= H_MIN[B])))
+    return dict(evaluated=True, refit=False, threshold=model["threshold"], predictions=predictions,
+                excluding_exact_null=_accuracy([x for x in predictions if x["group"] != "exact_null"]),
+                **_accuracy(predictions))
+
+
+def reduce_results(cfg, meta, items, banks):
+    cells, stats, draws, nulls, shifts = {}, {}, {}, {}, {}
+    for domain, archive in meta.items():
+        truths = archive["truths"]
+        stats[domain] = {}
+        for B in BUDGETS:
+            def panel(group):
+                return [items[domain, group, i]["budgets"][str(B)] for i in range(len(truths[group]))]
+
+            key = f"{domain}/{B}"
+            rows = panel("aligned")
+            cells[key] = integrity(rows, truths["aligned"])
+            stats[domain][str(B)] = scalar_results(rows, truths["aligned"])
+            if B == 256:
+                draws[domain] = aligned_draws(rows, truths["aligned"], domain, banks[domain],
+                                              cfg["aligned_bootstraps"])
+            for r, x in zip(panel("exact_null"), truths["exact_null"], strict=True):
+                nulls[key + "/" + x["task_id"]] = null_result(r[PRIMARY], x, B, cfg, archive["k_wishart"])
+            shifts[key] = shift_result(panel("shift"), truths["shift"], domain, B, banks[domain],
+                                       cfg["shift_bootstraps"])
+    predictor = {str(B): transfer_predictor(cfg["predictor"], meta, items, B) for B in BUDGETS}
+    c1 = dict(cells=cells, passed=len(cells) == 6 and all(c["passed"] for c in cells.values()))
+    c2, c3 = estimation(stats, draws)
+    c4 = decisions(cfg, items, banks)
+    c5 = dict(passed=len(nulls) == 18 and len(shifts) == 6 and all(c["passed"] for c in nulls.values())
+              and all(c["passed"] for c in shifts.values())
+              and all(p["evaluated"] and not p["n_undefined"] for p in predictor.values()),
+              exact_null=nulls, empirical_shift=shifts, transfer_predictor=predictor)
+    endpoints = dict(C1=c1, C2=c2, C3=c3, C4=c4, C5=c5)
+    # A rehearsal tests the pipeline and its deterministic invariants. In
+    # particular eight smoke replays cannot certify a 95% abstention floor.
+    rehearsal = dict(
+        complete_panels=len(cells) == 6 and len(nulls) == 18 and len(shifts) == 6,
+        replay_bracket=all(c["replay_violations"] == 0 for c in cells.values()),
+        exact_controls=all(x["orthogonality_frob"] <= 1e-10 and x["certificate"]["passed"]
+                           and x["pilot_invariance"]["passed"] for x in nulls.values()),
+        predictor_applied=all(p["evaluated"] and not p["refit"] for p in predictor.values()),
+    )
+    return dict(
+        config=cfg, prepared_archives=meta, aligned_results=stats, endpoints=endpoints,
+        primary_arm=PRIMARY, all_passed=not cfg["dry_run_dev"] and all(e["passed"] for e in endpoints.values()),
+        dry_run_dev_passed=cfg["dry_run_dev"] and all(rehearsal.values()),
+        rehearsal_checks=rehearsal if cfg["dry_run_dev"] else None,
+        inference="Conditional on the fitted archive. Paired task and replay bootstrap for aligned CVaR, "
+                  "fixed tasks for shifts. Oracle resampling uses eight shared blocks per task. "
+                  "Lower and upper percentiles round outwards. Decision tests use paired task means.",
+    )
+
+
+def _digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _reservation(args, cfg):
+    """Anchor the one live batch at the promoted release, independent of output path."""
+    proof = args.dry_run_summary or args.v22_summary.parent / "confirmation_summary.json"
+    rehearsal = domains._read_document(proof, "development rehearsal")
+    previous = rehearsal.get("config", {})
+    checks = rehearsal.get("rehearsal_checks")
+    if (rehearsal.get("dry_run_dev_passed") is not True or not isinstance(previous, dict)
+            or previous.get("dry_run_dev") is not True
+            or not isinstance(checks, dict) or not all(checks.get(key) is True for key in
+                ("complete_panels", "replay_bracket", "exact_controls", "predictor_applied"))
+            or any(previous.get(k) != cfg[k] for k in ("source_sha256", "manifest_sha256", "predictor"))
+            or set(rehearsal.get("endpoints", {})) != {"C1", "C2", "C3", "C4", "C5"}):
+        raise PermissionError("Require a completed --dry-run-summary for this code and predictor")
+    prepared = args.output_dir / "prepared.json"
+    if prepared.exists() and dev.read_json(prepared).get("config") != cfg:
+        raise PermissionError("Use a dedicated output directory for the single sealed run")
+    path = args.v22_summary.resolve().parent / ".sealed_confirmation_v1.json"
+    record = dict(output_dir=str(args.output_dir.resolve()), config_sha256=_digest(cfg),
+                  dry_run_sha256=dev.file_sha256(proof))
+    with dev.locked(path.with_suffix(".lock")):
+        if path.exists():
+            if dev.read_json(path) != record:
+                raise PermissionError("This release already has a sealed confirmation reservation")
+        elif args.stage in (None, "prepare"):
+            dev.write_json(path, record)
+        else:
+            raise PermissionError("No sealed preparation reservation")
+
+
+def _begin(args, stage, batch):
+    """Refuse unrecorded retries of incomplete live work, including preparation."""
+    if args.dry_run_dev:
+        return
+    path = args.output_dir / f".{stage}.started.json"
+    if path.exists():
+        previous = dev.read_json(path)
+        if previous["batch"] != batch or not (args.infrastructure_retry or "").strip():
+            raise PermissionError("Incomplete live stage requires identical inputs and --infrastructure-retry INCIDENT")
+        previous["incidents"].append(args.infrastructure_retry)
+        dev.write_json(path, previous)
+    else:
+        dev.write_json(path, dict(batch=batch, incidents=[]))
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    predictor, receipt = _predictor(args)
+    cfg = configuration(args, predictor)
+    folder = args.output_dir
+    info = folder / "prepared.json"
+    output = folder / "confirmation_summary.json"
+    if not args.dry_run_dev:
+        _reservation(args, cfg)
+    with dev.locked(folder / ".prepare.lock"):
+        if not info.exists():
+            if args.stage not in (None, "prepare"):
+                raise FileNotFoundError("Run --stage prepare first")
+            _begin(args, "prepare", _digest(cfg))
+            options = dict(dry_run_dev=args.dry_run_dev, unlock_receipt=receipt)
+            grid = domains.load_pglib_confirmation_case(args.dry_run_opf_case or domains.CASE300_PATH, **options)
+            data = domains.load_kf49_confirmation(use_fixture=args.use_kf49_fixture, **options)
+            meta = {d: prepare_domain(cfg, d, x, folder / f"{d}.npz") for d, x in ((OPF, grid), (KF, data))}
+            dev.write_json(info, dict(config=cfg, domains=meta))
+        prepared = dev.read_json(info)
+        if prepared["config"] != cfg:
+            raise ValueError("Incompatible preparation, code, settings or predictor")
+    meta, batch = prepared["domains"], _digest(prepared)
+    for d in (OPF, KF):
+        if dev.file_sha256(folder / f"{d}.npz") != meta[d]["sha256"]:
+            raise ValueError(f"Prepared data SHA-256 mismatch for {d}")
+    if args.stage == "prepare":
+        return
+    work = plan(cfg)
+    paths = [folder / f"shard_{i:04d}.json" for i in range(args.num_shards)]
+    if args.stage in (None, "shard"):
+        index = args.shard_index
+        path = paths[index]
+        keys = work[index::args.num_shards]
+        with dev.locked(path.with_suffix(".lock")):
+            if not path.exists():
+                _begin(args, path.stem, batch)
+                items = run_shard(folder, cfg, meta, keys)
+                dev.write_json(path, dict(index=index, batch=batch, items=items))
+            read_shard(path, batch, index, keys, cfg, meta)
+        if args.stage == "shard":
+            return
+    with dev.locked(folder / ".reduce.lock"):
+        items = {}
+        for index, path in enumerate(paths):
+            items.update(read_shard(path, batch, index, work[index::args.num_shards], cfg, meta))
+        hashes = {p.name: dev.file_sha256(p) for p in paths}
+        if output.exists():
+            previous = dev.read_json(output)
+            if previous["batch"] != batch or previous["shard_sha256"] != hashes:
+                raise ValueError("Incompatible summary or changed shards")
+            return
+        _begin(args, "reduce", batch)
+        with np.load(folder / f"{OPF}.npz", allow_pickle=False) as grid_bank, \
+                np.load(folder / f"{KF}.npz", allow_pickle=False) as desk_bank:
+            summary = reduce_results(cfg, meta, items, {OPF: grid_bank, KF: desk_bank})
+        dev.write_json(output, dict(summary, batch=batch, shard_sha256=hashes))
+
+
+if __name__ == "__main__":
+    main()
