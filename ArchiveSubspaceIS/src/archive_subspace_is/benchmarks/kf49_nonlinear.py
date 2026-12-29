@@ -115,7 +115,14 @@ def load_kf49(
     use_fixture: bool = False,
 ) -> KF49Data:
     """Load the checked ZIP, or an explicitly requested synthetic unit-test fixture."""
-    start, end = (datetime.fromisoformat(str(d)).date() for d in (start_date, end_date))
+    def parse_date(value):
+        # Python 3.10's fromisoformat accepts dashed dates only.
+        text = str(value)
+        if len(text) == 8 and text.isdigit():
+            return datetime.strptime(text, "%Y%m%d").date()
+        return datetime.fromisoformat(text).date()
+
+    start, end = parse_date(start_date), parse_date(end_date)
     if allow_sealed_confirmation or min(start, end) < _DEV_START or max(start, end) > _DEV_END:
         raise PermissionError("KF49 development is restricted to 1999-01-01 through 2010-12-31")
     if start > end:
@@ -254,10 +261,34 @@ class KF49Task:
     def V_adv(self) -> np.ndarray:
         return self.data.V_adv
 
-    def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
-        directions = self.V_true if self.shift_kind == "aligned" else self.V_adv
+    @property
+    def call_threshold(self) -> float:
         vol = _null_volatility(self.p_null) if self.is_exact_null else self.shift_volatility or 1.0
-        return self.signs[:, None] * directions, np.full(4, _MARGIN / vol)
+        return float(_MARGIN / vol)
+
+    @property
+    def book_normals(self) -> np.ndarray:
+        """Unsigned unit normals in standard Gaussian coordinates."""
+        normals = (self.V_true if self.shift_kind == "aligned" else self.V_adv).view()
+        normals.flags.writeable = False
+        return normals
+
+    @property
+    def book_signs(self) -> np.ndarray:
+        signs = self.signs.view()
+        signs.flags.writeable = False
+        return signs
+
+    @property
+    def trigger_normals(self) -> np.ndarray:
+        return self.book_signs[:, None] * self.book_normals
+
+    @property
+    def trigger_thresholds(self) -> np.ndarray:
+        return np.full(4, self.call_threshold)
+
+    def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.trigger_normals, self.trigger_thresholds
 
     def zerosim_proxy_subspace(self, k: int) -> np.ndarray:
         return self.data.pca[:, : validate_rank(k, self.d)].copy()

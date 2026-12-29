@@ -107,8 +107,13 @@ def load_pglib_case(
         or "case300" in path.resolve().name.lower()
     ):
         raise PermissionError("IEEE-300 is sealed for confirmation")
-    data = path.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
+    hasher = hashlib.sha256()
+    data = bytearray()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+            data.extend(chunk)
+    digest = hasher.hexdigest()
     if digest not in (CASE118_SHA256, CASE57_SHA256):
         raise PermissionError("PGLib case SHA-256 is not authorized for development")
     source = data.decode("utf-8")
@@ -168,16 +173,22 @@ def _unresolved(G, rhs, lower, upper, totals):
     zero. All remaining rows go to the LP solver regardless of progress.
     """
     span = upper - lower
-    if not span.any():
-        return np.arange(len(totals))
-    pg = lower + (totals - lower.sum())[:, None] * (span / span.sum())
+    fractions = span / span.sum() if span.any() else span
+    pg = lower + (totals - lower.sum())[:, None] * fractions
+    # Clipping removes roundoff at a binding generator limit. Check power
+    # balance again after clipping, allowing only summation roundoff in MW.
+    tolerance = len(lower) * np.finfo(float).eps * np.abs(upper).sum()
+    unresolved = np.ones(len(totals), dtype=bool)
     pending = np.arange(len(totals))
     for _ in range(16):
+        np.clip(pg, lower, upper, out=pg)
+        balanced = np.abs(pg.sum(axis=1) - totals[pending]) <= tolerance
         excess = pg @ G.T - rhs[pending]
-        worst = excess.max(axis=1)
+        worst = excess.max(axis=1, initial=-np.inf)
         active = worst > 0.0
+        unresolved[pending] = active | ~balanced
         pending = pending[active]
-        if not len(pending):
+        if not len(pending) or not span.any():
             break
         pg = pg[active]
         factors = G[excess[active].argmax(axis=1)]
@@ -190,7 +201,7 @@ def _unresolved(G, rhs, lower, upper, totals):
         transfer = np.minimum(room, step)
         pg[i, down] -= transfer
         pg[i, up] += transfer
-    return pending
+    return np.flatnonzero(unresolved)
 
 
 def _peak_overloads(G, ratings, lower, upper, load_flows, totals):
@@ -205,8 +216,6 @@ def _peak_overloads(G, ratings, lower, upper, load_flows, totals):
     pos = center + width >= ratings + load_flows.min(axis=0)
     neg = -center + width >= ratings - load_flows.max(axis=0)
     values = np.zeros(len(totals))
-    if not (pos.any() or neg.any()):
-        return values
     signed = np.vstack((G[pos], -G[neg]))
     rhs = np.column_stack((ratings[pos] + load_flows[:, pos], ratings[neg] - load_flows[:, neg]))
     pending = _unresolved(signed, rhs, lower, upper, totals)
@@ -247,6 +256,7 @@ class IEEE118Task:
     d = 99
     gamma = 0.0
     is_exact_null = False
+    omc_trigger_covers_aggregate_bounds = True
 
     def __init__(
         self,
@@ -314,12 +324,53 @@ class IEEE118Task:
         return tuple(policies)
 
     def omc_halfspaces(self) -> tuple[np.ndarray, np.ndarray]:
+        """Cover positive losses of every policy using the tightest ramp box.
+
+        Keep both signed AGC triggers first. AGC can violate generator limits
+        even when demand is in the box. For each sign of the demand change,
+        interpolate from pg0 to the corresponding box endpoint. A positive
+        thermal loss requires this feasible dispatch to exceed (1 + severity)
+        times a rating. Outside the AGC union this also requires a discrepancy
+        exceeding severity times that rating. Either necessary condition covers
+        the line, so use the one with smaller Gaussian mass. The last two rows
+        cover aggregate demand above and below the ramp box.
+        """
+        change = self._shock.sum(axis=0)
+        sigma = np.linalg.norm(change)
+        if sigma == 0:
+            return np.empty((0, self.d)), np.empty(0)
+        demand = change / sigma
+        policy = self.policies[0]
+        ratings = policy.ratings
         norms = np.linalg.norm(self.flow_slope, axis=1)
-        directions = self.flow_slope / norms[:, None]
-        return (
-            np.vstack((directions, -directions)),
-            np.r_[(self.grid.rateA - self.flow0) / norms, (self.grid.rateA + self.flow0) / norms],
-        )
+        agc = self.flow_slope / norms[:, None]
+        directions = [agc, -agc]
+        thresholds = [(ratings - self.flow0) / norms, (ratings + self.flow0) / norms]
+        aggregate = []
+        gap = self.sev_thresh * ratings
+        for sign, bound in ((1, policy.upper), (-1, policy.lower)):
+            room = sign * (bound.sum() - self.Pd.sum())
+            aggregate.append(room / sigma)
+            if room <= 0:
+                continue
+            slope_diff = self._G @ (sign * (bound - self.pg0) / room) - self._agc_flow
+            possible = room * np.abs(slope_diff) > gap
+            diff = slope_diff[possible]
+            side = np.sign(sign * diff)
+            slope = self.flow_slope[possible] + diff[:, None] * change
+            sd = np.linalg.norm(slope, axis=1)
+            margin = (ratings + gap)[possible] - side * self.flow0[possible]
+            thermal = np.divide(margin, sd, out=np.full_like(sd, np.inf), where=sd > 0)
+            discrepancy = gap[possible] / (np.abs(diff) * sigma)
+            use_demand = discrepancy > thermal
+            if use_demand.any():
+                # All discrepancy halfspaces here have the same normal.
+                directions.append(sign * demand)
+                thresholds.append([discrepancy[use_demand].min()])
+            use_line = ~use_demand & (sd > 0)
+            directions.append(slope[use_line] * (side[use_line] / sd[use_line])[:, None])
+            thresholds.append(thermal[use_line])
+        return np.vstack([*directions, demand, -demand]), np.concatenate([*thresholds, aggregate])
 
     def _margin_sensitivities(self):
         return self.flow_slope / (self.grid.rateA - np.abs(self.flow0))[:, None]
@@ -328,17 +379,12 @@ class IEEE118Task:
         k = validate_rank(k, self.d)
         return np.linalg.svd(self._margin_sensitivities(), full_matrices=False)[2][:k].T
 
-    def _blackout(self, policy, raw, load_flows, totals):
-        loss = np.zeros(len(totals))
-        violated = np.any(np.abs(raw) > policy.ratings, axis=1)
-        if not violated.any():
-            return loss
-        # With no feasible power balance, the LP has no finite optimum.
-        # Charge the threshold plus the imbalance as a fraction of base load.
-        deficit = np.maximum(policy.lower.sum() - totals, totals - policy.upper.sum())
-        failed = violated & (deficit > 0)
-        loss[failed] = 100.0 + 1000.0 * (self.sev_thresh + deficit[failed] / self.Pd.sum())
-        solve = violated & ~failed
+    def _blackout(self, policy, load_flows, totals):
+        # AGC is a sampling trigger only. Every balanced row goes through
+        # the batched feasible-witness check and, if needed, the corrective LP.
+        shed = np.maximum(totals - policy.upper.sum(), 0) + np.maximum(policy.lower.sum() - totals, 0)
+        loss = 100.0 + 20.0 * shed
+        solve = shed == 0
         if solve.any():
             t = _peak_overloads(
                 self._G,
@@ -361,14 +407,13 @@ class IEEE118Task:
             total_change = delta.sum(axis=1)
             totals = self.Pd.sum() + total_change
             load = self._load + delta @ self.grid.PTDF[:, self.grid.active].T
-            raw = self._G @ self.pg0 + total_change[:, None] * self._agc_flow - load
-            base = self._blackout(policies[0], raw, load, totals)
-            losses[chunk, 0] = base
+            base = self._blackout(policies[0], load, totals)
+            losses[chunk, 0] = policies[0].cost + base
             if len(policies) > 1:
-                # Expansions only enlarge the feasible region and tighten no
-                # triggers. Every base-case success is therefore a CRN success.
+                # Every expansion contains the base dispatch box and weakly
+                # increases ratings. Its optimal t cannot exceed the base t.
                 at_risk = base > 0
-                scenarios = raw[at_risk], load[at_risk], totals[at_risk]
+                scenarios = load[at_risk], totals[at_risk]
                 for j, policy in enumerate(policies[1:], 1):
                     column = losses[chunk, j]
                     column.fill(policy.cost)
