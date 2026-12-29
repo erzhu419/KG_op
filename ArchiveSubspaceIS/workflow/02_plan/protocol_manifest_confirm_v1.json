@@ -1,0 +1,107 @@
+{
+  "protocol_version": "confirm_v1.0",
+  "project": "ArchiveSubspaceIS",
+  "branch": "paper8/archive-subspace-is",
+  "purpose": "Single-shot sealed confirmation protocol on two genuinely external held-out domains (PGLib IEEE-300 and Kenneth French 2018-2025). Supply-80 is development-only and excluded from confirmation.",
+  "unlock_preconditions": {
+    "requires_v2_2_all_passed": true,
+    "requires_frozen_primary_only": "focused_G_C_sqrt",
+    "requires_dry_run_dev_passed": true,
+    "requires_explicit_cli_unlock_flag": "--execute-sealed",
+    "max_live_confirmation_runs": 1,
+    "infrastructure_retry_policy": "Permitted ONLY for documented scheduler/node crash with identical seeds, code SHA, and zero result-dependent edits."
+  },
+  "frozen_algorithm_under_test": {
+    "primary_arm": "focused_G_C_sqrt",
+    "pair_mass_rule": "sqrt_archive_b",
+    "sign_rule": "G_C_global_local_model_averaging",
+    "pilot": "focused",
+    "pilot_radius_mult": 1.45,
+    "pilot_radius_cap": 4.0,
+    "pilot_width": 0.35,
+    "comp_scale": 1.15,
+    "pilot_sizes": {"128": 16, "256": 24, "512": 24},
+    "activation_h_min_schedule": {"128": 3, "256": 4, "512": 4},
+    "alpha": 0.10,
+    "clip_cv": true,
+    "transfer_predictor_policy": "Apply frozen normalization, coefficients, and threshold from frozen_transfer_predictor_v22.json with ZERO refitting on confirmation labels."
+  },
+  "sealed_domains": {
+    "ieee300": {
+      "asset_path": "ArchiveSubspaceIS/data/pglib_opf_case300_ieee.m",
+      "expected_sha256": "7ecf056d5942135765200ad7ae8791c28f0d35fb1dc888ba2c32dfc950f3c2f5",
+      "dry_run_fixture_path": "ArchiveSubspaceIS/data/pglib_opf_case57_ieee.m",
+      "dry_run_fixture_sha256": "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb22",
+      "expected_dimensions": {"buses": 300, "demand_buses_d": 191, "branches": 411},
+      "correlation_kernel": "Normalized unweighted graph Laplacian heat kernel exp(-2.5 * L_norm) restricted to active demand buses, strict min_eig > 0.01.",
+      "physics_and_solver": "Day-ahead DC-OPF (0.92 * rateA) + real-time ramp-constrained corrective DC-OPF redispatch (HiGHS threads=1, verified balanced ramp-box feasibility witness before returning zero loss, sev_thresh=0.05).",
+      "topology_agnostic_reinforcements": "6 policies indexed by generator bus sensitivity rank quantiles (top 15%, 25%, 40%, 60%, 80% active generators by max PTDF-weighted volatility) and top-utilized corridors, identical formula across case57 dry-run and case300 sealed confirmation.",
+      "topology_agnostic_maintenance_shift": "Outage two vertex-disjoint branches of maximum combined rateA within the highest voltage class having degree >= 3 at both endpoints (fallback: highest combined rateA vertex-disjoint branches with degree >= 3).",
+      "archive_construction": "Fresh disjoint on-grid archive (12 archive operating days x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Conditional Weighted-Wishart Interlacing Rank Test alpha_rank=0.05).",
+      "target_panels": {
+        "aligned_scalar_and_rs_tasks": 12,
+        "near_tie_diagnostic_tasks": 2,
+        "empirical_shift_tasks": 12,
+        "exact_null_tasks": 3
+      },
+      "n_oracle": 20000,
+      "dev_replays": 80,
+      "shift_replays": 80,
+      "null_replays": 200
+    },
+    "kf49_2018_2025": {
+      "asset_filename": "49_Industry_Portfolios_daily_CSV.zip",
+      "expected_sha256": "40f34cf571d1f6ae4aed9474ef4445adfdd06a34f6bd826b5830853d50d68353",
+      "date_window": {"start": "2018-01-01", "end": "2025-12-31"},
+      "strictly_forbidden_gap": {"start": "2011-01-01", "end": "2017-12-31", "policy": "NEVER accessed in dev or confirmation"},
+      "dry_run_window": {"start": "1999-01-01", "end": "2010-12-31"},
+      "covariance_rule": "Sample covariance of complete value-weighted daily simple returns strictly within 2018-01-01..2025-12-31, original unpermuted 49-industry Cholesky factor, same 4 spread books and 4 rotated empirical-shift books.",
+      "archive_construction": "Fresh disjoint archive on the 2018-2025 covariance (12 archive tasks x 4096 antithetic draws = 49,152 calls, q0=0.05, k_max=8, Wishart interlacing alpha_rank=0.05).",
+      "target_panels": {
+        "aligned_scalar_tasks": 12,
+        "rs_aligned_balanced_tasks": 48,
+        "near_tie_diagnostic_tasks": 2,
+        "empirical_shift_tasks": 3,
+        "exact_null_tasks": 3
+      },
+      "n_oracle": 80000,
+      "dev_replays": 80,
+      "shift_replays": 320,
+      "null_replays": 200
+    }
+  },
+  "confirmation_seeds": {
+    "suite_seed": 202901,
+    "stream_seed": 20290101,
+    "bootstrap_seed": 20290102
+  },
+  "budgets": [128, 256, 512],
+  "confirmation_comparators": [
+    "crude_mc",
+    "focused_G_C_sqrt",
+    "focused_G_C_adapt",
+    "as_dis_sym0_nopilot",
+    "rot_static_dis_nopilot",
+    "archive_projected_ce_is",
+    "archive_projected_ce_is_r145",
+    "axis_aligned_matched_rank",
+    "axis_aligned_tuned_rank",
+    "unimodal_antipodal",
+    "zerosim_proxy_best_is",
+    "cold_projected_ce_is",
+    "cold_full_ce_is",
+    "deo_murthy_ssis_published",
+    "quadratic_ssis_variant",
+    "omc_structural_trigger_is",
+    "omc_structural_trigger_defensive (ieee300)",
+    "omc_kf49_pair_intersection (kf49_2018_2025)"
+  ],
+  "confirmatory_endpoints_C1_to_C5": {
+    "C1_integrity": "All 6 domain-budget cells pass |z|<=2.58 for p_raw/p_cv/target_zero_mass, replay-level L<=U+1e-10*max(1,|L|,|U|), and 8-block RU bracket z_L<=2.0, z_U>=-2.0.",
+    "C2_estimation": "At B=256, focused_G_C_sqrt clears paired LCL95 > 1.0 vs crude_mc and archive_projected_ce_is on BOTH IEEE-300 and KF49-2018-2025; beats omc_structural_trigger_is on IEEE-300 (>=2.0x on p_cv and cvar_99); beats as_dis_sym0 across the two-domain equal-weight aggregate (LCL95 > 1.0).",
+    "C3_rotation": "At B=256, focused_G_C_sqrt achieves harmonic VRF >= 2.0x vs radius/sqrt-matched axis_aligned_matched_rank on p_raw, p_cv, and cvar_99 on BOTH IEEE-300 and KF49-2018-2025.",
+    "C4_decisions": "At B=256, IEEE-300 aligned R&S paired 95% regret CI < 0 vs crude_mc and omc_structural_trigger_is; KF49-2018-2025 balanced 48-task R&S passes relative 15% TOST (U95(D-0.15M)<0 and U95(-D-0.15M)<0) vs omc_structural_trigger_is, while reporting omc_kf49_pair_intersection prominently.",
+    "C5_safety_and_predictor": "All 18 confirmation exact-null cells (2 domains x 3 nulls x 3 budgets) pass orthogonality, CP-LCL95 >= 0.95, recertified Theorem 5 / stratified < 1.25, and common-noise pilot invariance; all 6 domain-budget empirical-shift cells pass the unified G5 rule (U95(x_G)<=1.25 and [U97.5(x_G-1)<0 or both U97.5(x_G-x_S)<0, U97.5(x_G-x_Y)<0]); frozen v2.2 transfer predictor evaluated zero-shot without refitting."
+  },
+  "failure_reporting_policy": "Report all C1-C5 outcomes honestly without post-hoc re-running, seed changing, or method switching. Any failure becomes an honest scientific boundary result in the Operations Research manuscript."
+}

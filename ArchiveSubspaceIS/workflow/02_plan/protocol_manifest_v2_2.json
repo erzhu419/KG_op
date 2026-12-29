@@ -1,0 +1,149 @@
+{
+  "protocol_version": "2.2",
+  "project": "ArchiveSubspaceIS",
+  "branch": "paper8/archive-subspace-is",
+  "working_title": "When Should a Simulation Archive Guide Rare-Event Sampling? Projection Error and Transfer Tests under Small Budgets",
+  "historical_dev_runs_preserved": {
+    "phase1_v2_0": {
+      "batch": "50d1912e3229473ae6f333de7327f7844817e8320ea71b90a6bcaff76e22cede",
+      "code_sha": "343f1f58b407a5af2ae3838728d718c8a821e12e",
+      "suite_seed": 2026,
+      "status": "FAIL_PRESERVED"
+    },
+    "phase2_v2_1": {
+      "batch": "c6033cf424ddf81a",
+      "code_sha": "e4e410bdacdde3bc27279b340cf004e4ef458a64",
+      "dossier_sha": "579fc59da0a485388aca8d5e2b29df913b66772b",
+      "suite_seed": 2027,
+      "status": "FAIL_PRESERVED",
+      "preserved_runner": "scripts/run_phase2_dev_study.py"
+    }
+  },
+  "prospective_v2_2_dev_design": {
+    "fresh_dev_suite_seed": 2028,
+    "fresh_dev_stream_seed": 20261231,
+    "bootstrap_seed": 2026123101,
+    "archive_tasks_per_domain": 12,
+    "scalar_target_tasks_per_domain": 12,
+    "rs_aligned_tasks_by_domain": {
+      "ieee118": 12,
+      "kf49": 48,
+      "supply80": 12
+    },
+    "rs_kf49_balance_rule": "48 balanced tasks (6 per each of 8 odd 4-book sign patterns), separate from the 12-task scalar panel; prospectively powered on seed=2027 to 100.0% at both observed D=+0.00387 and D=0.",
+    "rs_near_tie_tasks_per_domain": 2,
+    "n_archive_draws": 4096,
+    "q0": 0.05,
+    "k_max": 8,
+    "n_mc_wishart": 400,
+    "alpha_rank": 0.05,
+    "n_oracle": {
+      "ieee118": 40000,
+      "kf49": 80000,
+      "supply80": 80000
+    },
+    "budgets": [128, 256, 512],
+    "dev_replays": 80,
+    "rs_replays": 80,
+    "shift_replays_by_domain": {
+      "ieee118": 80,
+      "kf49": 320,
+      "supply80": 320
+    },
+    "shift_power_justification": "Prospectively sized on historical seed=2027 (B=128 hardest budget): KF49 ideal fallback needs >=204 replays for 90% power on U95<=1.25; R=320 passes full unified conjunction across all 3 metrics on both KF49 and Supply-80 with wide headroom; IEEE-118 benign shift (x_G ~ 0.10-0.53) has >99.9% power at R=80.",
+    "shift_bootstrap_draws": 20000,
+    "aligned_bootstrap_draws": 2000,
+    "null_unconditional_replays": 200,
+    "null_stratified_replays_per_stratum": 250,
+    "null_stratified_k_range": [3, 4, 5, 6],
+    "domains": ["ieee118", "kf49", "supply80"],
+    "sealed_confirmation_strictly_locked": true,
+    "forbidden_dev_assets": ["pglib_opf_case300_ieee.m", "KF49 dates >= 2011-01-01"]
+  },
+  "frozen_primary_estimator": {
+    "primary_arm": "focused_G_C_sqrt",
+    "pair_mass_rule": "sqrt_archive_b",
+    "sign_rule": "G_C_global_local_model_averaging",
+    "pilot": "focused",
+    "pilot_radius_mult": 1.45,
+    "pilot_radius_cap": 4.0,
+    "pilot_width": 0.35,
+    "comp_scale": 1.15,
+    "pilot_sizes": {"128": 16, "256": 24, "512": 24},
+    "activation_h_min_schedule": {"128": 3, "256": 4, "512": 4},
+    "alpha_rule": "fixed",
+    "alpha": 0.10,
+    "clip_cv": true,
+    "automatic_challenger_promotion": false,
+    "pruned_variants": ["focused_G_C_adapt_alpha"],
+    "labeled_ablations_only": [
+      "focused_G_C_adapt",
+      "focused_G_C_sqrt_p1_q75",
+      "focused_G_C_h344_r120",
+      "M1b_focused_G_C_sqrt",
+      "focused_G_A_h344",
+      "focused_G_B_h344"
+    ]
+  },
+  "comparator_fairness_rules": {
+    "axis_aligned_matched_rank": "Uses its own axis basis/fit/masses with IDENTICAL G_C_sqrt pair-mass transformation, pilot_radius_mult=1.45, pilot_radius_cap=4.0, pilot_width=0.35, n0=(16,24,24), h=(3,4,4), fixed alpha=0.10, and clipped CV code.",
+    "axis_aligned_tuned_rank": "Uses its own tuned axis basis/fit/masses with IDENTICAL G_C_sqrt + 1.45 pilot geometry, cap, width, schedule, defense, and CV code.",
+    "archive_projected_ce_is": "Registered comparator retained at original pilot radius 1.20; radius-matched archive_projected_ce_is_r145 reported as sensitivity ablation.",
+    "omc_kf49_pair_intersection": "Retained prominently in KF49 scalar and R&S tables alongside union omc_structural_trigger_is.",
+    "deo_murthy_ssis_published": "Literal Algorithm 1 from arXiv:2106.10236 retained alongside quadratic_ssis_variant."
+  },
+  "prospective_v2_2_promotion_gates": {
+    "evaluated_solely_on": "focused_G_C_sqrt",
+    "G1_probability_and_ru_integrity": {
+      "p_raw_abs_z_max": 2.58,
+      "p_cv_abs_z_max": 2.58,
+      "target_zero_mass_abs_z_max": 2.58,
+      "deterministic_replay_inequality": "L <= U + 1e-10 * max(1, |L|, |U|) on every single replay across all 9 cells",
+      "ru_bracket_primary_rule": "8-block independent oracle reference: z_L <= 2.0 and z_U >= -2.0 with separate replay+oracle SEs (full-bank naive z-scores also reported as sensitivity)",
+      "all_nine_domain_budget_cells": true
+    },
+    "G2_estimation_dominance": {
+      "budget": 256,
+      "per_domain_cvar_harmonic_vs_mc_lcl95_gt": 1.0,
+      "per_domain_cvar_harmonic_vs_archive_ce_lcl95_gt": 1.0,
+      "cross_domain_cvar_harmonic_vs_sym0_lcl95_gt": 1.0,
+      "ieee118_vs_omc_p_cv_and_cvar_gt": 2.0,
+      "kf49_vs_omc_directional_interaction_reported": true,
+      "paired_resampling_direct_comparison": true
+    },
+    "G3_rotation_dominance": {
+      "budget": 256,
+      "domains": ["ieee118", "kf49"],
+      "comparator": "axis_aligned_matched_rank (matched sqrt + 1.45 pilot)",
+      "min_harmonic_vrf_on_p_raw_p_cv_cvar99": 2.0
+    },
+    "G4_rs_decision_quality": {
+      "budget": 256,
+      "ieee118_and_supply80_aligned_12tasks": "Paired 95% regret difference CI upper < 0 vs both crude_mc and omc_structural_trigger_is",
+      "kf49_aligned_48tasks_relative_tost": "Operational relative 15% margin: U_95(D - 0.15*M) < 0 AND U_95(-D - 0.15*M) < 0 using paired t_{0.95, 47} across the balanced 48-task panel",
+      "near_tie_2tasks_per_domain": "Diagnostic only (tie-aware regret and PCS_tol reported)"
+    },
+    "G5_certified_exact_null_and_empirical_shift_safety": {
+      "exact_null": {
+        "threshold": 1.25,
+        "all_27_analytical_thm5_passed": true,
+        "fitted_subspace_orthogonality_max_frob": 1e-10,
+        "unconditional_abstention_cp_lcl95_min": 0.95,
+        "all_27_stratified_H_k_within_thm5_and_below_1_25": true,
+        "common_noise_pilot_invariance_1_20_vs_1_45_verified": true
+      },
+      "empirical_shift_unified_rule": {
+        "scale": "equal_task_mc_ratio x_a = (1/T) sum_t MSE_{a,t} / MSE_{MC,t} for a in {G, S, Y}",
+        "bootstrap_draws": 20000,
+        "bootstrap_unit": "paired whole replay vectors within task across methods",
+        "cap_rule": "U_95(x_G) <= 1.25",
+        "dominance_or_benefit_rule": "U_97.5(x_G - 1) < 0 OR (U_97.5(x_G - x_S) < 0 AND U_97.5(x_G - x_Y) < 0)",
+        "required_on": "all 9 domain x budget cells x 3 metrics (p_raw, p_cv, cvar_99)"
+      }
+    }
+  },
+  "additional_p1_diagnostics": {
+    "frozen_transfer_predictor": "Fit on v2.2 dev Replay 0 -> Replays 1..(R-1), compare against simple H >= h_min baseline, report sensitivity excluding exact-null controls, and export frozen coefficients/normalization/threshold to frozen_transfer_predictor_v22.json.",
+    "partial_overlap_sensitivity": "Sweep controlled orthogonal-to-aligned subspace overlap angles and compare empirical activation probability shift against Gaussian TV upper bound 2*Phi(D/2) - 1."
+  }
+}
