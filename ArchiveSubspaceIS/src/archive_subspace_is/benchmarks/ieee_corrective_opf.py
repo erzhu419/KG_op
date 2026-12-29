@@ -365,7 +365,9 @@ class IEEE118Task:
         gap = self.sev_thresh * ratings
         for sign, bound in ((1, policy.upper), (-1, policy.lower)):
             room = sign * (bound.sum() - self.Pd.sum())
-            aggregate.append(room / sigma)
+            # Small conservative cushion prevents floating-point rounding misses
+            # at the exact aggregate ramp-box boundary in undefended OMC.
+            aggregate.append(room / sigma - 1e-9)
             if room <= 0:
                 continue
             slope_diff = self._G @ (sign * (bound - self.pg0) / room) - self._agc_flow
