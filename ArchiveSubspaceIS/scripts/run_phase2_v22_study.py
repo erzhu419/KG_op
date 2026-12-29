@@ -150,7 +150,7 @@ def configuration(args):
     smoke = args.smoke
     # Smoke runs exercise all schedules and all 48 distinct KF49 decisions.
     return dict(
-        protocol="2.2", seed=SEED, suite_seed=SUITE_SEED, bootstrap_seed=BOOTSTRAP_SEED,
+        protocol="2.2", protocol_version="2.2", seed=SEED, suite_seed=SUITE_SEED, bootstrap_seed=BOOTSTRAP_SEED,
         smoke=smoke, h_schedule=h, n0_schedule=n0, k_values=list(K_VALUES),
         primary=PRIMARY, ablations=list(ABLATIONS), domains=args.domains, num_shards=args.num_shards,
         stratified_replays_per_k=3 if smoke else design["null_stratified_replays_per_stratum"],
@@ -1600,10 +1600,10 @@ def v2_2_promotion_scorecard(summary):
     try:
         gates = dict(estimation_gates(summary), G4=decision_gate(summary), G5=safety_gate(summary))
     except (KeyError, TypeError, IndexError, ValueError, OverflowError) as exc:
-        return dict(primary=PRIMARY, all_passed=False, full_dev_design=full,
+        return dict(primary=PRIMARY, primary_arm=PRIMARY, all_passed=False, full_dev_design=full,
                     sealed_confirmation_locked=True, incomplete_evidence=str(exc))
     passed = full and all(result["passed"] for result in gates.values())
-    return dict(primary=PRIMARY, **gates, all_passed=passed, full_dev_design=full,
+    return dict(primary=PRIMARY, primary_arm=PRIMARY, **gates, all_passed=passed, full_dev_design=full,
                 selected_rule=PRIMARY if passed else None, sealed_confirmation_locked=True,
                 automatic_challenger_promotion=False, diagnostic_regimes=["near_tie"])
 
