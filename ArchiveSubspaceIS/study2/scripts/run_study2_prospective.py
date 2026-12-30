@@ -8,6 +8,7 @@ custody receipts depend on output path, block size and shard count.
 """
 import argparse
 from datetime import datetime
+import errno
 import hashlib
 import heapq
 import json
@@ -77,11 +78,16 @@ def publish(path, doc):
             os.link(tmp.name, path)
         finally:
             os.unlink(tmp.name)
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.EBADF, errno.ENOSYS,
+                             getattr(errno, "EOPNOTSUPP", errno.EINVAL)):
+            raise
     return sha(data)
 
 

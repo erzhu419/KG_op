@@ -9,7 +9,7 @@ from scipy.stats import norm
 
 from . import gates_and_estimators as gates
 
-DENOM_ZERO_TOL = 1e-24
+DENOM_ZERO_TOL = 1e-20
 
 RARE, COMMON, SUPPLY = REGIMES = ("2A_rare", "2A_common", "2B_supply120_nl")
 R, A = "v22_focused_G_C_sqrt_R", "axis_aligned_tuned_rank_A"

@@ -1041,14 +1041,15 @@ def test_sparse_reference_bank_zero_mc_mse_fails_safety():
 
 
 @pytest.mark.parametrize("index", [0, 63])
+@pytest.mark.parametrize("n_replays", [2, 80])
 @pytest.mark.parametrize("reference", [1e-12, np.inf, np.nan])
-def test_mc_denominator_floor_and_nonfinite_fail_closed(index, reference):
+def test_mc_denominator_floor_and_nonfinite_fail_closed(index, n_replays, reference):
     # With a unit reference every method has MSE ratio .25 and passes.
     arms = (scoring.MC, scoring.R, scoring.A, scoring.AUTO, scoring.JOINT, scoring.FREQ, scoring.SEVERITY)
-    panel = {arm: [_constant_replay(0. if arm == scoring.MC else .5)] * 2 for arm in arms}
+    panel = {arm: [_constant_replay(0. if arm == scoring.MC else .5)] * n_replays for arm in arms}
     truth = np.ones(65)
     route = loao.route_objectives({.1: dict(p_cv=.8, hinge=.4)})
-    assert scoring.DENOM_ZERO_TOL == 1e-24
+    assert scoring.DENOM_ZERO_TOL == 1e-20
     for value, passed in ((1., True), (reference, False)):
         truth[index] = value
         report, risks = scoring._performance([panel], [dict(cvar=truth, p=truth)], 7, 64)
