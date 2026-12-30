@@ -1,0 +1,310 @@
+{
+  "protocol_version": "study2_v3.0a",
+  "status": "PROSPECTIVELY_REGISTERED_TECHNICAL_ADDENDUM",
+  "registered_at": "2026-12-30",
+  "supersedes_draft": "ArchiveSubspaceIS/workflow/03_diagnosis/batch_006_study2_v3_prospective_plan/01_handoff.md",
+  "study1_isolation": {
+    "study1_status": "PERMANENTLY_CLOSED",
+    "study1_release_commit": "14ac04dc8908cfb9348d144880ae72bc534d6a69",
+    "frozen_v22_source_code_sha": "1b7fd67c690b9f9c161508efeff1f22d8c8d340c1c4891cbde00aa4dae0ac360",
+    "frozen_study1_confirm_code_sha": "ba6e4ccf1d2d2663f28964502cab05622fc3417438b71a7938732644e49d9480",
+    "frozen_paper4_v1_tree_sha": "4c433236fa766b60d63370aa56afa02a8ca8219b",
+    "study1_completed_receipt_sha256": "5487ed5cc7c92892970412a2e4fc8fe97cbd6d6d60ef79b7a2a07e6e30f25c1d",
+    "isolated_package_root": "ArchiveSubspaceIS/study2",
+    "forbidden_assets": [
+      "pglib_opf_case300_ieee.m",
+      "49_Industry_Portfolios_daily_CSV.zip (2011-2017 and 2018-2025)"
+    ]
+  },
+  "algorithm_v3": {
+    "loao_basis_selector_B2": {
+      "candidates": [
+        "R_wishart",
+        "A_axis_tuned"
+      ],
+      "surrogate_proposal": "q_sym_sqrt",
+      "pair_masses": "sqrt_b_normalized_symmetric_pm",
+      "comp_scale": 1.15,
+      "alpha_selector": 0.1,
+      "reference_budget": 256,
+      "n_archive_tasks": 12,
+      "n_archive_draws_per_task": 4096,
+      "antithetic_pair_split": [
+        1024,
+        1024
+      ],
+      "variance_estimator": "independent_pair_u_statistic_pooled_directions",
+      "switch_to_A_ratio_threshold": 0.9,
+      "switch_to_A_min_task_wins": 7,
+      "require_all_matched_tasks": true,
+      "unresolved_fallback": "R_wishart_marked_unsupported",
+      "free_sensitivity_diagnostics": [
+        "extreme_sign_64_vertex_envelope",
+        "half_split_signed_surrogate",
+        "pair_contribution_ess",
+        "archive_leverage_effective_count_and_Cm"
+      ]
+    },
+    "objective_decoupling_B1": {
+      "adaptive_cv_slope_rule": "opposite_fold_ridge_clipped_to_[0, min(1, X_bar_other)]",
+      "exact_null_h_schedule": {
+        "128": 3,
+        "256": 4,
+        "512": 4
+      },
+      "pilot_n0_schedule": {
+        "128": 16,
+        "256": 24,
+        "512": 24
+      },
+      "pilot_radius_mult": 1.45,
+      "pilot_radius_cap": 4.0,
+      "pilot_width": 0.35,
+      "decoupled_frequency_rule": "full_B_zero_pilot_mc_unless_loao_R_p_cv_at_0.10_strictly_below_1.0",
+      "joint_alpha_grid": [
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        "mc_full"
+      ],
+      "joint_p_cv_screen_ceiling": 1.15,
+      "joint_objective": "min_loao_R_hinge_subject_to_R_p_cv_le_1.15_ties_toward_larger_alpha",
+      "separate_vs_joint_budget_accounting": "explicit_separate_2B_vs_joint_1B_disclosure"
+    }
+  },
+  "domains_and_regimes": {
+    "2A_case200_activ": {
+      "source_url": "https://raw.githubusercontent.com/power-grid-lib/pglib-opf/v23.07/pglib_opf_case200_activ.m",
+      "pglib_version": "v23.07",
+      "asset_sha256": "676e6f54a3b6726b199b531e7758ad8bf75ba2b076ea3fee86dc3f5cf5846f6b",
+      "acquisition_receipt": {
+        "required_for_live": true,
+        "required_fields": [
+          "source_url",
+          "pglib_version",
+          "asset_sha256",
+          "byte_size",
+          "acquired_at"
+        ],
+        "verification": "match_registered_source_and_release_and_verify_size_and_sha256_before_reservation_and_parsing"
+      },
+      "physics": "real_time_ramp_constrained_corrective_dc_opf_with_exact_makeBdc_f_shift",
+      "all_policies_evaluated_every_rs_and_policy_calibration_scenario": true,
+      "solver_fallback_logging": "full_counters_and_max_residuals_fail_closed_on_unresolved",
+      "disjoint_calibration_days": 8,
+      "calibration_draws_per_day": 2048,
+      "archive_days": 12,
+      "target_days_scalar": 12,
+      "target_days_rs": 24,
+      "regimes": {
+        "2A_rare": {
+          "target_archive_rate_band": [
+            0.015,
+            0.035
+          ],
+          "sigma_bracket": [
+            0.02,
+            0.6
+          ],
+          "bisection_rule": "smallest_sigma_reaching_lower_band_on_identical_calibration_shocks_must_land_inside_band",
+          "n_policies": 6,
+          "policy_design": "six_distinct_regional_reserve_and_penalty_allocations_verified_distinct_winners_on_calibration_days",
+          "n2_shift": "topology_only_deterministic_n2_line_outage",
+          "exact_null_ps": [
+            0.005,
+            0.01,
+            0.02
+          ]
+        },
+        "2A_common": {
+          "target_archive_rate_band": [
+            0.25,
+            0.35
+          ],
+          "sigma_bracket": [
+            0.05,
+            0.9
+          ],
+          "bisection_rule": "smallest_sigma_reaching_lower_band_on_identical_calibration_shocks_must_land_inside_band",
+          "exact_null_ps": [
+            0.005,
+            0.01,
+            0.02
+          ]
+        }
+      },
+      "rehearsal_fixture": "pglib_opf_case57_ieee.m",
+      "acquisition_receipt_sha256": "dc47da76af865646c4bd3896c18389cbb65522fbf00aa20a585ded77de1f378b"
+    },
+    "2B_supply120_nl": {
+      "d": 120,
+      "topology": "2_coasts_x_6_regions_x_10_correlated_nodes_with_oblique_coastal_regional_corridor_factors",
+      "recourse_model": "convex_piecewise_linear_epigraph_lp_with_nondecreasing_emergency_expediting_slopes_complete_recourse",
+      "zero_loss_region": "L = max(C_recourse - c0, 0) with c0 calibrated on disjoint calibration tasks",
+      "target_archive_rate_band": [
+        0.015,
+        0.035
+      ],
+      "disjoint_calibration_tasks": 8,
+      "calibration_draws_per_day": 16384,
+      "archive_tasks": 12,
+      "target_tasks_scalar": 12,
+      "target_tasks_rs": 48,
+      "n_policies": 6,
+      "empirical_shift": "coast_reversal_changing_target_exposure_with_fixed_archive",
+      "exact_null_ps": [
+        0.005,
+        0.01,
+        0.02
+      ],
+      "structural_information_note": "no_tractable_exact_trigger_supplied_to_black_box_arms"
+    },
+    "2C_continuous_angle_sweep": {
+      "host_family": "2B_supply120_nl",
+      "transformation": "augmented_gaussian_information_loss_rotation_X_theta = (I - S S^T) Z + S (cos(theta) S^T Z + sin(theta) xi)",
+      "channel_S": "orthonormal_basis_of_span(U_R union U_A)",
+      "angles_deg": [
+        0,
+        15,
+        30,
+        45,
+        60,
+        75,
+        90
+      ],
+      "n_independent_base_tasks": 32,
+      "budgets": [
+        128,
+        256,
+        512
+      ],
+      "deployment_predictor_score": "H_over_n0_at_B256_replay0_excluding_theta",
+      "secondary_predictors": [
+        "binary_H_ge_h",
+        "frozen_v22_ridge_if_applicable"
+      ]
+    }
+  },
+  "comparators": [
+    "crude_mc",
+    "antithetic_mc",
+    "v22_focused_G_C_sqrt_R",
+    "axis_aligned_tuned_rank_A",
+    "axis_aligned_matched_rank",
+    "fixed_50_50_ra_mixture",
+    "v3_auto",
+    "v3_decoupled",
+    "v3_joint",
+    "archive_projected_ce_is",
+    "coord_projected_ce_is",
+    "as_dis_sym0_nopilot",
+    "rot_static_dis_nopilot",
+    "cold_projected_ce_is",
+    "cold_full_ce_is",
+    "deo_murthy_ssis_published",
+    "zerosim_proxy_best_is",
+    "archive_only_policy_selection"
+  ],
+  "budgets": [
+    128,
+    256,
+    512
+  ],
+  "primary_performance_budget": 256,
+  "replays": {
+    "live_scalar": 80,
+    "live_rs": 80,
+    "live_angle": 40,
+    "live_exact_null_uncond": 200,
+    "live_exact_null_strat_per_k": 250,
+    "live_reference_bank": 20000,
+    "rehearsal_scalar": 8,
+    "rehearsal_rs": 8,
+    "rehearsal_angle": 6,
+    "rehearsal_exact_null_uncond": 40,
+    "rehearsal_exact_null_strat_per_k": 40,
+    "rehearsal_reference_bank": 2000
+  },
+  "seeds": {
+    "live_master_seed": 203001,
+    "live_calibration_seed": 20300101,
+    "live_archive_seed": 20300102,
+    "live_target_seed": 20300103,
+    "live_angle_seed": 20300104,
+    "rehearsal_master_seed": 203099,
+    "rehearsal_calibration_seed": 20309901,
+    "rehearsal_archive_seed": 20309902,
+    "rehearsal_target_seed": 20309903,
+    "rehearsal_angle_seed": 20309904
+  },
+  "binding_gates": {
+    "S2_1_integrity": {
+      "holm_alpha": 0.05,
+      "ru_violations_allowed": 0,
+      "weight_identity_tol": 1e-12,
+      "verify_adaptive_cv_all_routes_and_alphas": true
+    },
+    "S2_2_basis_selection": {
+      "regimes": [
+        "2A_rare",
+        "2A_common",
+        "2B_supply120_nl"
+      ],
+      "budget": 256,
+      "paired_lcl95_V_auto_over_V_R_min": 0.9,
+      "paired_lcl95_V_auto_over_V_A_min": 0.9,
+      "paired_lcl95_V_auto_vs_mc_min": 1.5,
+      "family_weights": {
+        "2A_rare": 0.25,
+        "2A_common": 0.25,
+        "2B_supply120_nl": 0.5
+      },
+      "inference_scope": "conditional_on_fitted_archives_unless_multi_archive_blocks_registered"
+    },
+    "S2_3_objectives": {
+      "budget": 256,
+      "2A_common": {
+        "v3_decoupled_p_vrf_lcl95_min": 0.95,
+        "v3_joint_p_cv_vrf_lcl95_min": 0.8,
+        "v3_joint_cvar_vrf_lcl95_min": 3.0
+      },
+      "2A_rare_and_2B": {
+        "v3_joint_p_cv_vrf_lcl95_min": 1.2,
+        "v3_joint_cvar_vrf_lcl95_min": 2.5
+      }
+    },
+    "S2_4_decisions": {
+      "panels": [
+        "2A_rare",
+        "2B_supply120_nl"
+      ],
+      "budget": 256,
+      "paired_ci95_regret_diff_vs_mc_upper_lt_0": true,
+      "normalized_comparator_dominance_scale": "predeclared_calibration_2pct_loss_tolerance"
+    },
+    "S2_5_safety_and_within_regime_discrimination": {
+      "exact_null_cp_lcl95_min": 0.95,
+      "exact_null_cert_upper_lt": 1.25,
+      "exact_null_strat_ratio_le": 1.25,
+      "shift_and_90deg_ucl95_mse_ratio_le": 1.25,
+      "intermediate_angles_deg": [
+        15,
+        30,
+        45,
+        60,
+        75
+      ],
+      "pooled_intermediate_auc_min": 0.8,
+      "within_angle_equal_avg_concordance_lcl95_gt": 0.5
+    }
+  },
+  "supersedes_manifest": {
+    "path": "ArchiveSubspaceIS/study2/manifests/protocol_manifest_study2_v3.json",
+    "sha256": "2d701d8750d3f7f57d533bd5c0533df79ceb3c3354cfb244603d117ea600bd82",
+    "prior_failed_prepare_receipt": "ArchiveSubspaceIS/workflow/03_diagnosis/batch_007_study2_v3_build_audit_and_run/03b_failed_terminal_prepare_receipt_study2_v3_0.json",
+    "prior_failed_prepare_receipt_sha256": "938e6eaabdbfdbbad4a78e7cd83c5a0545447d84079dfbea3e5b8c0f716bdcda",
+    "prior_failed_reservation_sha256": "8c499d801e9bd4f9d94cbcecb7514b84fae317ed4596799c1dc508aab21cec9e",
+    "reason": "Pre-target technical calibration sample-size increase for 2B_supply120_nl (4096 -> 16384 draws/day) to halve simultaneous 15-contrast 99%-CVaR CI width after v3.0 prepare stopped at calibration_validation with 0 shards and 0 target evaluations executed. Zero changes to algorithms, policies, seeds, gates, or 2A settings."
+  }
+}

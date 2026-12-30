@@ -29,8 +29,8 @@ import numpy as np
 from study2_is import MANIFEST_SHA, study2_source_provenance
 from study2_is import adaptive_cv, angle_sweep, domains, loao_v3, scoring_v3 as score
 
-MANIFEST = ROOT / "manifests" / "protocol_manifest_study2_v3.json"
-RESERVATION = MANIFEST.parent / ".study2_v3_live_reservation.json"
+MANIFEST = ROOT / "manifests" / "protocol_manifest_study2_v3_0a.json"
+RESERVATION = MANIFEST.parent / ".study2_v3_0a_live_reservation.json"
 CASE57 = ROOT.parent / "data" / "pglib_opf_case57_ieee.m"
 GROUPS = ("scalar", "rs", "shift", "angle", "null")
 PROBS = (.005, .01, .02)

@@ -1071,7 +1071,7 @@ def test_registered_calibration_resolves_distinct_winners(grid57, regime, capsys
     cfg = runner.configuration(spec, "rehearsal", False)
     assert cfg["seeds"]["calibration"] == 20309901
     draws = cfg["calibration_draws_per_day"][regime]
-    assert draws == (4096 if regime == scoring.SUPPLY else 2048)
+    assert draws == (16384 if regime == scoring.SUPPLY else 2048)
     report = domains.calibrate(regime, 20309901, grid=grid57, draws=draws)
     low, high = domains.BANDS[regime]
     assert low <= report["rate"] <= high and report["valid"] and report["eligible"]

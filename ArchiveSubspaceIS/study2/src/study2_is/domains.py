@@ -24,7 +24,7 @@ CASE57_SHA256 = "aa3b48f7cbaade2afd69cb3790ef72be981db8494dcef9277bee460f754bdb2
 BRACKETS = {"2A_rare": (.02, .60), "2A_common": (.05, .90)}
 BANDS = {"2A_rare": (.015, .035), "2A_common": (.25, .35),
          "2B_supply120_nl": (.015, .035)}
-CALIBRATION_DRAWS = {"2A_rare": 2048, "2A_common": 2048, "2B_supply120_nl": 4096}
+CALIBRATION_DRAWS = {"2A_rare": 2048, "2A_common": 2048, "2B_supply120_nl": 16384}
 
 
 def _draws(Z, d):
