@@ -1,11 +1,11 @@
 {
   "schema_version": 4,
   "loop_id": "loop_fe65ce53f7",
-  "state_version": 37,
+  "state_version": 39,
   "project_name": "ArchiveSubspaceIS",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ROADMAP.md",
-  "status": "active",
+  "status": "stopped_by_user",
   "current_round": 5,
   "rounds_since_human_ack": 5,
   "open_issues": [],
@@ -369,7 +369,7 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-30T10:04:31+0800",
+  "updated_at": "2026-12-30T10:05:38+0800",
   "last_seen_skill_name": "research-relay-workflow",
   "last_seen_skill_sha256": "3cebed49b429c86d8a23539df3e072af6e0cab7af3066cea2295e8981d45e57b",
   "active_batch": "03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal",
@@ -439,7 +439,9 @@
     "advisory_alerts": [],
     "resolved_at": "2026-12-30T07:05:56+0800"
   },
-  "last_stop_reasons": [],
+  "last_stop_reasons": [
+    "stopped_by_user: code_stage_complete: Round 5 ChatGPT Web 6.3 Astra Pro issued APPROVE_CODE_STAGE_COMPLETE; sealed confirmation permanently closed (0 post-hoc reruns); ready for paper-writing-relay."
+  ],
   "p0_escalation": {
     "triggered": false,
     "stage": "normal",
@@ -482,7 +484,7 @@
     "resume_main_loop": true
   },
   "plan_fidelity_audit": {
-    "head_sha": "b2ddbc077b3606ad697b06e61084b878f94a0a76",
+    "head_sha": "ed49e51e5624bb4d5ddafc8bc43b5900d2df0659",
     "dirty_code_lines_at_audit": 0,
     "plan_compared_ok": true,
     "no_cheating_ok": true,
@@ -490,11 +492,12 @@
     "mechanism_activations": 5760,
     "baseline_beat_ok": true,
     "primary_metric": "two_domain_sealed_harmonic_cvar99_vrf_vs_mc_B256",
-    "method_score": 6.9,
-    "best_baseline_score": 5.34,
+    "method_score": 6.9037,
+    "best_baseline_score": 6.8621,
     "lower_is_better": false,
-    "primary_metric_gain": 1.56,
+    "primary_metric_gain": 0.0416,
     "baseline_arms": [
+      "focused_G_C_adapt",
       "as_dis_sym0_nopilot",
       "omc_structural_trigger_is",
       "unimodal_antipodal",
@@ -502,6 +505,9 @@
       "archive_projected_ce_is",
       "axis_aligned_matched_rank",
       "rot_static_dis_nopilot",
+      "zerosim_proxy_best_is",
+      "quadratic_ssis_variant",
+      "cold_projected_ce_is",
       "cold_full_ce_is",
       "deo_murthy_ssis_published",
       "crude_mc"
@@ -517,10 +523,10 @@
     "trace_abs_path": null,
     "trace_sha256": null,
     "trace_bytes": null,
-    "web_reviewed": false,
+    "web_reviewed": true,
     "all_passed": true,
-    "notes": "Single-shot sealed confirmation confirm_v1.1b (IEEE-300 + KF49 2018-2025, 242/242 stages 0 failures, state=completed, incidents=[]). focused_G_C_sqrt #1 overall 2-domain harmonic CVaR_99 VRF (6.90x vs sym0 5.34x, OMC 3.41x, axis_tuned 1.87x, archive_ce 1.67x, Deo-Murthy 0.20x). Binding v1.1b scorecard honestly preserved as all_passed=False (C1 PASS, C5 PASS 18/18 exact nulls + 12/12 shifts + 100% B=128/256 / 97.78% pooled zero-shot predictor; C2/C3/C4 FAIL due to blind IEEE-300 non-rare p=34% + sparse-bus k_ax=8 vs k_wishart=3 + tie-saturated R&S, while KF49 2018-2025 passed C1/C3/C5, both C2 LCL95s, and 3.77x R&S regret reduction vs MC). No post-hoc confirmation re-run.",
-    "recorded_at": "2026-12-30T09:50:32+0800"
+    "notes": "Round 5 ChatGPT Web 6.3 Astra Pro (max) independently verified dossier & custody receipts and issued APPROVE_CODE_STAGE_COMPLETE (sealed_confirmation=PERMANENTLY_CLOSED, post_hoc_confirmation_reruns=0). Dual scorecards recorded honestly (confirm_v1.1b C1/C5 PASS, C2-C4 FAIL; confirm_v1.0 C1 PASS, C2-C5 FAIL); read-only archive geometry diagnostic verified on untouched cluster banks (ieee300 6.11/191=3.20% vs kf49 22.12/49=45.13%).",
+    "recorded_at": "2026-12-30T10:05:02+0800"
   },
   "codex_reviews": [
     {
@@ -528,5 +534,7 @@
       "reason": "milestone",
       "status": "due"
     }
-  ]
+  ],
+  "stop_reason": "code_stage_complete: Round 5 ChatGPT Web 6.3 Astra Pro issued APPROVE_CODE_STAGE_COMPLETE; sealed confirmation permanently closed (0 post-hoc reruns); ready for paper-writing-relay.",
+  "stopped_at": "2026-12-30T10:05:38+0800"
 }
