@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_fe65ce53f7",
-  "state_version": 42,
+  "state_version": 45,
   "project_name": "ArchiveSubspaceIS",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ROADMAP.md",
   "status": "running",
-  "current_round": 6,
-  "rounds_since_human_ack": 0,
+  "current_round": 7,
+  "rounds_since_human_ack": 1,
   "open_issues": [],
   "rounds": [
     {
@@ -271,6 +271,65 @@
       "review_kind": "milestone",
       "p0_escalation_stage": "normal",
       "perf_detour_stage": "normal"
+    },
+    {
+      "round": 6,
+      "batch": "03_diagnosis/batch_006_study2_v3_prospective_plan",
+      "verdict": "needs_targeted_fix",
+      "p0_count": 6,
+      "p1_count": 0,
+      "ledger_p0_count": 0,
+      "ledger_p1_count": 0,
+      "unresolved_prev_count": 0,
+      "resolved_ids": [],
+      "added_issues": [],
+      "new_issues_count": 0,
+      "new_direction_proposed": false,
+      "disagreement_status": "aligned",
+      "goal_achieved": null,
+      "roadmap_updated": true,
+      "strategic_fork": false,
+      "commit_sha": "10cc1013763ccf0311aaa0f68ad0dd709f6bf57c",
+      "tests_verified": null,
+      "tier1_verdict": null,
+      "tier2_verdict": "needs_targeted_fix",
+      "evidence_files": [
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_006_study2_v3_prospective_plan/03_web_diagnosis.md",
+          "name": "03_web_diagnosis.md",
+          "size_bytes": 18102,
+          "sha256": "0631ef87417afe643a22919f374d9409d54c72d45abb1278ada0ccb01677282c",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_006_study2_v3_prospective_plan/attachments/ArchiveSubspaceIS_R6_prebuild.md",
+          "name": "ArchiveSubspaceIS_R6_prebuild.md",
+          "size_bytes": 37898,
+          "sha256": "872e72f36fe58ef9a29cd5a84e261ac379a43aefdbbf0f7d803e196ef81a2ede",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        },
+        {
+          "path": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/03_diagnosis/batch_006_study2_v3_prospective_plan/04_triage_decision.md",
+          "name": "04_triage_decision.md",
+          "size_bytes": 6415,
+          "sha256": "d3975d48d8a7cbf8d69e03806a0ff25fcdf58fd7808ee871fe531d848c532750",
+          "sha256_asserted": false,
+          "in_active_batch": true,
+          "cross_batch_violation": false,
+          "verified": true
+        }
+      ],
+      "summary": "Round 6 pre-build review returned CONDITIONAL_GO_STUDY2_V3 with 6 P0 design amendments (isolated study2/ root, antithetic-pair U-stat LOAO + disjoint calibration, new adaptive-CV exact-null theorem + joint min-hinge rule, full-policy OPF evaluation, augmented Gaussian information-loss rotation theorem + 32 base tasks, added strong comparators & binding S2-1..S2-5 manifest). All 6 locked into study2/manifests/protocol_manifest_study2_v3.json before implementation.",
+      "recorded_at": "2026-12-30T11:58:00+0800",
+      "review_kind": "design",
+      "p0_escalation_stage": "normal",
+      "perf_detour_stage": "normal"
     }
   ],
   "loop_type": "code",
@@ -369,37 +428,47 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-30T11:45:53+0800",
+  "updated_at": "2026-12-30T11:58:03+0800",
   "last_seen_skill_name": "research-relay-workflow",
   "last_seen_skill_sha256": "3cebed49b429c86d8a23539df3e072af6e0cab7af3066cea2295e8981d45e57b",
-  "active_batch": "03_diagnosis/batch_006_study2_v3_prospective_plan",
+  "active_batch": "03_diagnosis/batch_007_study2_v3_build_audit_and_run",
   "codex_routing_last": {
     "selected": {
-      "alias": "zl701465",
-      "email": "zl701465@gmail.com",
-      "codex_home": "/home/erzhu419/.codex-accounts/zl701465",
+      "alias": "erzhu419-gmail",
+      "email": "erzhu419@gmail.com",
+      "codex_home": "/home/erzhu419/.codex-accounts/erzhu419-gmail",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 8.0,
+      "used_pct": 3.0,
       "reserved_pct": 0.0,
-      "remaining_pct": 92.0,
+      "remaining_pct": 97.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
-      "effective_deadline": 1799200442.0,
-      "effective_deadline_str": "01-06 09:54",
-      "resets_at": 1799200442,
-      "resets_at_str": "01-06 09:54",
+      "effective_deadline": 1799199836.0,
+      "effective_deadline_str": "01-06 09:43",
+      "resets_at": 1799199836,
+      "resets_at_str": "01-06 09:43",
       "wave_index": 0,
-      "rho_natural_per_day": 0.1329,
+      "rho_natural_per_day": 0.1404,
       "rho_voucher_chain_per_day": 0.0,
-      "score": 101.329,
+      "score": 101.4044,
       "available_vouchers": 0,
-      "credits_balance": 9967.271457,
+      "credits_balance": 34865.72968,
       "alerts": [],
-      "reason": "wave 0 NATURAL_EXPIRY (01-06 09:54), burn_rate=13.3%/d (rem 92%)",
+      "reason": "wave 0 NATURAL_EXPIRY (01-06 09:43), burn_rate=14.0%/d (rem 97%)",
       "error": null
     },
     "ranked_summary": [
+      {
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 3.0,
+        "reserved_pct": 0.0,
+        "remaining_pct": 97.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "NATURAL_EXPIRY",
+        "effective_deadline_str": "01-06 09:43"
+      },
       {
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
@@ -409,20 +478,10 @@
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
         "effective_deadline_str": "01-06 09:54"
-      },
-      {
-        "alias": "erzhu419-gmail",
-        "email": "erzhu419@gmail.com",
-        "used_pct": 2.0,
-        "reserved_pct": 15.0,
-        "remaining_pct": 83.0,
-        "tier_label": "OPTIMAL_FREE",
-        "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "01-06 09:43"
       }
     ],
-    "expected_demand_windows": 0.675,
-    "auth_epoch": 1944,
+    "expected_demand_windows": 0.45,
+    "auth_epoch": 1946,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -437,11 +496,9 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-30T11:45:53+0800"
+    "resolved_at": "2026-12-30T11:58:03+0800"
   },
-  "last_stop_reasons": [
-    "stopped_by_user: code_stage_complete: Round 5 ChatGPT Web 6.3 Astra Pro issued APPROVE_CODE_STAGE_COMPLETE; sealed confirmation permanently closed (0 post-hoc reruns); ready for paper-writing-relay."
-  ],
+  "last_stop_reasons": [],
   "p0_escalation": {
     "triggered": false,
     "stage": "normal",
@@ -449,7 +506,7 @@
     "primary_coder": "neon_harness_codex_astra_ultra",
     "max_carbon_p0_attempts": 0,
     "max_astra_p0_attempts": 2,
-    "consecutive_p0_rounds": 0,
+    "consecutive_p0_rounds": 1,
     "failed_carbon_cycles": 0,
     "astra_failed_cycles": 0,
     "triggers": [],
@@ -532,6 +589,11 @@
     {
       "round": 5,
       "reason": "milestone",
+      "status": "due"
+    },
+    {
+      "round": 6,
+      "reason": "design",
       "status": "due"
     }
   ],
