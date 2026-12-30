@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.stats import rankdata
 
+from .scoring_v3 import DENOM_ZERO_TOL, _paired_mse, _replay_indices, _summary
+
 ANGLES = (0, 15, 30, 45, 60, 75, 90)
 INTERMEDIATE = ANGLES[1:-1]
 
@@ -55,19 +57,20 @@ class AngleTask:
         return self.task.evaluate_policies(self._map(Z, self._integration))
 
 
-def prediction_row(task, angle, auto, mc, truth):
-    """Freeze replay-zero features and relabel later replays under each bank draw."""
+def prediction_row(task, angle, auto, mc, truth, *, seed=0):
+    """Freeze replay-zero features and jointly resample later replays and banks."""
     if len(auto) != len(mc) or len(mc) < 2:
         raise ValueError("Missing label replays")
     truth = np.atleast_1d(np.asarray(truth, float))
-    if truth.ndim != 1 or not len(truth) or not np.isfinite(truth).all():
+    if truth.ndim != 1 or not len(truth):
         raise ValueError("Invalid angle reference bank")
 
-    def mse(rows):
-        later = np.array([row["cvar_99"] for row in rows[1:]])
-        return np.mean((later[:, None] - truth)**2, axis=0)
-    base, model = mse(mc), mse(auto)
-    valid = (base > 0) & (model > 0) & np.isfinite(base) & np.isfinite(model)
+    # Every angle of this task uses the same later-replay indices and bank rows.
+    rng = np.random.default_rng([seed, 92, task])
+    indices = _replay_indices(rng, len(truth) - 1, len(mc) - 1)
+    later = np.array([[row["cvar_99"] for row in arm[1:]] for arm in (mc, auto)])
+    base, model = _paired_mse(later, truth, indices).T
+    valid = (base > DENOM_ZERO_TOL) & (model > 0) & np.isfinite(base) & np.isfinite(model)
     labels = np.where(valid, base > model, -1).astype(np.int8)
     n0, H = auto[0]["n0"], auto[0]["H"]
     return dict(task=task, angle=angle, H=H, n0=n0, score=H / n0 if n0 else 0.,
@@ -97,7 +100,7 @@ def _metrics(rows):
 
 
 def angle_inference(rows, seed, draws=2000):
-    """Pair whole base-task resamples with the same bank draw at every angle."""
+    """Resample intact base tasks separately from fixed-task label uncertainty."""
     rows = sorted((r for r in rows if r["angle"] in INTERMEDIATE),
                   key=lambda r: (r["task"], r["angle"]))
     tasks = sorted({r["task"] for r in rows})
@@ -105,7 +108,8 @@ def angle_inference(rows, seed, draws=2000):
             (task, a) for task in tasks for a in INTERMEDIATE]:
         raise ValueError("Expected a complete matched task by angle panel")
     if any(r["vrf"] is None or not np.isfinite(r["vrf"]) for r in rows):
-        return dict(status="inconclusive", reason="undefined VRF", passed=False, within_lcl95=None)
+        return dict(status="inconclusive", reason="undefined VRF", passed=False,
+                    within_lcl95=None, pooled_lcl95=None)
     if any(np.shape(r.get("bank_labels")) != (draws,) for r in rows):
         raise ValueError("Incomplete bank labels for angle inference")
     report = _metrics(rows)
@@ -117,19 +121,25 @@ def angle_inference(rows, seed, draws=2000):
     # The same cluster counts multiply both sides of every pairwise comparison.
     counts = np.random.default_rng(seed).multinomial(
         len(tasks), np.full(len(tasks), 1 / len(tasks)), size=draws)
+    counts = np.vstack((np.ones(len(tasks), dtype=int), counts))
 
     def bootstrap(panel):
         scores = np.array([r["score"] for r in panel])
-        labels = np.array([r["bank_labels"] for r in panel]).T
+        labels = np.vstack(([r["label"] for r in panel],
+                            np.array([r["bank_labels"] for r in panel]).T))
         left, right = scores[:, None], scores[None, :]
         wins = (left > right).astype(float) + .5 * (left == right)
         weights = np.repeat(counts, len(panel) // len(tasks), axis=1)
-        w1, w0 = weights * (labels == 1), weights * (labels == 0)
-        den = w1.sum(axis=1) * w0.sum(axis=1)
-        num = ((w1 @ wins) * w0).sum(axis=1)
-        # Undefined sampled labels and one-class replicates get the worst bound.
-        missing = (den == 0) | np.any((labels < 0) & (weights > 0), axis=1)
-        return np.divide(num, den, out=np.zeros_like(num), where=~missing), missing
+        # Cluster multiplicities apply only to the observed labels. Resampled
+        # labels always enter once per original task at each matched angle.
+        w1 = np.stack((weights * (labels[0] == 1), labels == 1))
+        w0 = np.stack((weights * (labels[0] == 0), labels == 0))
+        den = w1.sum(axis=-1) * w0.sum(axis=-1)
+        num = ((w1 @ wins) * w0).sum(axis=-1)
+        # Score one-class resamples at zero. Undefined MSEs invalidate the bound.
+        values = np.divide(num, den, out=np.zeros_like(num), where=den > 0)
+        values[1, np.any(labels < 0, axis=1)] = np.nan
+        return values, den == 0
 
     pooled, missing = bootstrap(rows)
     within = []
@@ -137,9 +147,13 @@ def angle_inference(rows, seed, draws=2000):
         values, absent = bootstrap([r for r in rows if r["angle"] == angle])
         within.append(values)
         missing |= absent
-    clustered = np.mean(within, axis=0)
-    clustered[missing] = 0.
-    lo = float(np.quantile(clustered, .05))
-    return dict(report, status="estimated", within_lcl95=lo,
-                pooled_lcl95=np.quantile(pooled, .05), degenerate_draws=int(missing.sum()),
-                passed=bool(report["pooled_auc"] >= .80 and lo > .50))
+    average = np.mean(within, axis=0)
+    average[missing & np.isfinite(average)] = 0.
+    within_summary, pooled_summary = _summary(average), _summary(pooled)
+    lo = within_summary["lcl95"]
+    return dict(report, status="estimated" if lo is not None else "inconclusive",
+                within_angle_inference=within_summary, pooled_auc_inference=pooled_summary,
+                within_lcl95=lo, pooled_lcl95=pooled_summary["lcl95"],
+                degenerate_draws=int(missing[0].sum()),
+                conditional_degenerate_draws=int(missing[1].sum()),
+                passed=bool(report["pooled_auc"] >= .80 and lo is not None and lo > .50))

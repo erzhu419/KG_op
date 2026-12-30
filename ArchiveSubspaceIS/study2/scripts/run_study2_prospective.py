@@ -221,23 +221,57 @@ def _qualified_calibration(cal, regime, cfg):
             and sorted(winners) == cal["resolved_winners"])
 
 
-def prepare_archive(regime, grid, cfg):
+def _prepare_progress():
+    return dict(regime=None, sub_stage="reservation", task_id=None, bisection_sigma=None,
+                completed_regimes=[], completed_policy_evaluations=0, calibration_ledgers={},
+                checkpoint_sha256={})
+
+
+def _prepare_checkpoint(directory, progress, cal, ledger=None):
+    """Publish calibration and archive ledgers before starting the next step."""
+    phase = "calibration" if ledger is None else "archive"
+    progress.update(sub_stage=f"{phase}_checkpoint", task_id=None, bisection_sigma=None)
+    rows = [] if ledger is None else ledger
+    record = dict(regime=cal["regime"], sub_stage=phase, calibration=cal,
+                  policy_evaluations=cal["policy_calls"] + sum(row["policy_calls"] for row in rows),
+                  completed_policy_evaluations=progress["completed_policy_evaluations"],
+                  solver_fallbacks=cal["solver"].get("fallback_attempts", 0) + sum(
+                      row["solver"].get("fallback_attempts", 0) for row in rows),
+                  sigma=cal.get("rel_sigma"), c0=cal.get("c0"), resolved_winners=cal["resolved_winners"])
+    if ledger is not None:
+        record["ledger"] = ledger
+    name = f"{cal['regime']}.{phase}.json"
+    progress["checkpoint_sha256"][name] = publish(directory / name, record)
+
+
+def prepare_archive(regime, grid, cfg, *, directory=None, progress=None):
+    if progress is None:
+        progress = _prepare_progress()
+    progress.update(regime=regime, sub_stage="calibration", task_id=None, bisection_sigma=None)
     seeds = cfg["seeds"]
     mini = cfg["mini"]
     cal = domains.calibrate(regime, seeds["calibration"], grid=grid, n_days=2 if mini else 8,
-                            draws=32 if mini else cfg["calibration_draws_per_day"][regime], smoke=mini)
+                            draws=32 if mini else cfg["calibration_draws_per_day"][regime], smoke=mini,
+                            progress=progress)
+    if directory is not None:
+        _prepare_checkpoint(directory, progress, cal)
+    progress.update(sub_stage="calibration_validation")
     if not mini and not _qualified_calibration(cal, regime, cfg):
         raise RuntimeError(f"Unqualified calibration for {regime}")
     archive, costs, premiums, ledger = [], [], [], []
     pairs = 16 if mini else 2048
     domain = score.REGIMES.index(regime)
     for i in range(2 if mini else 12):
+        progress.update(sub_stage="archive_dispatch",
+                        task_id=domains.task_identifier(regime, seeds["archive"], i))
         task = domains.make_task(regime, seeds["archive"], i, cal, grid=grid)
+        progress.update(sub_stage="archive_shocks")
         rng = np.random.default_rng([seeds["archive"], 30, domain, i])
         half = rng.standard_normal((pairs, task.d))
         z = np.vstack((half, -half))
         ids = (domain * 12 + i) * pairs + np.tile(np.arange(pairs), 2)
-        policies = task.evaluate_policies(z)
+        progress.update(sub_stage="archive_policies")
+        policies = domains.evaluate_for_prepare(task, z, task.evaluate_policies, progress)
         archive.append((z, policies[:, 0], ids))
         premiums.append(task.premiums)
         costs.append(policies)
@@ -245,14 +279,19 @@ def prepare_archive(regime, grid, cfg):
         ledger.append(dict(task_id=task.task_id, rate=rate.mean(), se=rate.std(ddof=1) / np.sqrt(pairs),
                            group_range=[ids[0], ids[-1]], shock_sha256=sha(half.astype("<f8").tobytes()),
                            policy_calls=6 * len(z), solver=task.solver))
+    if directory is not None:
+        _prepare_checkpoint(directory, progress, cal, ledger)
+    progress.update(sub_stage="archive_fit", task_id=None)
     fit = loao_v3.fit_loao(archive, seed=[seeds["archive"], 31, domain], mini=mini)
     model = {}
     for name in ("R", "A", "matched"):
         u, m, w = fit.pop(name)
         model[name] = dict(U=u, modes=m, weights=w, k=u.shape[1])
     model["tail"] = fit.pop("tail")
-    return dict(fit, model=model, calibration=cal, ledger=ledger,
-                archive_choice=loao_v3.archive_only_policy_selection(costs, premiums))
+    progress.update(sub_stage="archive_choice")
+    choice = loao_v3.archive_only_policy_selection(costs, premiums)
+    progress["completed_regimes"].append(regime)
+    return dict(fit, model=model, calibration=cal, ledger=ledger, archive_choice=choice)
 
 
 def restore(archive):
@@ -523,6 +562,10 @@ def _checkpoint(folder, reservation):
     payload = read(folder / "archives.json", receipt["archive_sha256"])
     if set(payload) != set(score.REGIMES):
         raise PermissionError("Missing fitted archive")
+    for regime in score.REGIMES:
+        for phase in ("calibration", "archive"):
+            name = f"{regime}.{phase}.json"
+            read(folder / "prepare_progress" / name, receipt["checkpoint_sha256"][name])
     return payload, sha(encode(receipt))
 
 
@@ -612,25 +655,39 @@ def main(argv=None, *, mini=False):
         folder.mkdir(parents=True, exist_ok=True)
         if any(folder.iterdir()):
             raise FileExistsError("Prepare requires a fresh directory")
-        if live:
-            publish(RESERVATION, reservation)
-        publish(folder / "reservation.json", reservation)
     elif (read(folder / "reservation.json") != reservation
           or (live and read(RESERVATION) != reservation)
           or (folder / "completed.json").exists() or any(folder.glob("*.failed.json"))):
         raise PermissionError("Wrong or terminal reservation")
     stage = f"shard_{args.shard_index:04d}" if args.stage == "shard" else args.stage
-    publish(folder / f"{stage}.claim.json", dict(stage=stage, reservation=sha(encode(reservation))))
-    progress, completed = {}, []
+    claim = dict(stage=stage, reservation=sha(encode(reservation)))
+    if args.stage != "prepare":
+        publish(folder / f"{stage}.claim.json", claim)
+    progress = _prepare_progress() if args.stage == "prepare" else {}
+    completed = []
     try:
+        if args.stage == "prepare":
+            if live:
+                publish(RESERVATION, reservation)
+            publish(folder / "reservation.json", reservation)
+            progress.update(sub_stage="prepare_claim")
+            publish(folder / "prepare.claim.json", claim)
+            progress.update(sub_stage="load_grid")
         if args.stage != "reduce":
             grid = domains.load_study2_pglib_case(args.case_path, reservation["case_sha256"])
             if len(grid.bus) != (200 if live else 57):
                 raise ValueError("Unexpected grid size")
         if args.stage == "prepare":
-            archives = {r: prepare_archive(r, grid, cfg) for r in score.REGIMES}
+            progress.update(sub_stage="prepare_progress")
+            directory = folder / "prepare_progress"
+            directory.mkdir()
+            archives = {}
+            for regime in score.REGIMES:
+                archives[regime] = prepare_archive(regime, grid, cfg, directory=directory, progress=progress)
+            progress.update(regime=None, sub_stage="publication")
             digest = publish(folder / "archives.json", archives)
-            return publish(folder / "prepared.json", dict(reservation=reservation, archive_sha256=digest))
+            return publish(folder / "prepared.json", dict(reservation=reservation, archive_sha256=digest,
+                           checkpoint_sha256=progress["checkpoint_sha256"]))
         archives, batch = _checkpoint(folder, reservation)
         if args.stage == "shard":
             i = args.shard_index
@@ -654,6 +711,21 @@ def main(argv=None, *, mini=False):
         return publish(folder / "completed.json", dict(state="completed", batch=batch, reservation=reservation,
                        shard_sha256=digests, summary_sha256=digest))
     except BaseException as exc:
+        if args.stage == "prepare":
+            # A competing preparer owns the directory if we lost the reservation.
+            if isinstance(exc, FileExistsError) and progress["sub_stage"] == "reservation":
+                raise
+            regime = progress["regime"]
+            progress.update(failing_regime=regime, failing_sub_stage=progress["sub_stage"],
+                            failing_task_id=progress["task_id"],
+                            failing_bisection_point=progress["bisection_sigma"],
+                            exception_type=type(exc).__name__, exception_message=str(exc))
+            # A non-finite calibration must not prevent publication of earlier ledgers.
+            ledgers = progress["calibration_ledgers"]
+            try:
+                encode(ledgers.get(regime))
+            except (ValueError, TypeError, OverflowError):
+                progress["invalid_calibration"] = repr(ledgers.pop(regime))
         for field in ("phase", "replay", "arm", "policy", "scenario"):
             if hasattr(exc, field):
                 progress[field] = getattr(exc, field)

@@ -730,27 +730,59 @@ def make_task(regime, seed, index, calibration=None, *, grid=None, shift=False):
     return OPFTask(grid, demand, bids, sigma, task_id, regime, critical_mix)
 
 
-def _calibrate_sigma(tasks, shocks, regime):
+def evaluate_for_prepare(task, z, evaluate, progress):
+    """Count completed policy/scenario pairs, including a partially solved batch."""
+    progress["task_id"] = task.task_id
+
+    def opf_count():
+        # These three disjoint classifications cover every resolved OPF row.
+        return (task.solver["aggregate_shortfalls"] + task.solver["witnesses"]
+                + sum(task.solver[f"corrective_{name}_accepted"] for name, *_ in _ATTEMPTS))
+
+    before = opf_count() if task.solver else 0
+    try:
+        loss = evaluate(z)
+    except BaseException as exc:
+        # Supply evaluates a full vector for each policy in order.
+        partial = opf_count() - before if task.solver else getattr(exc, "policy", 0) * len(z)
+        progress["completed_policy_evaluations"] += partial
+        raise
+    progress["completed_policy_evaluations"] += loss.size
+    return loss
+
+
+def _calibrate_sigma(tasks, shocks, regime, progress=None):
     """Upper endpoint of a bracket no wider than 1e-6 in relative sigma.
 
     Zero loss is membership in a convex projection containing base demand.
     For fixed dispatch and affine net load, each shock therefore has at
     most one transition. Never redraw a shock or clip a negative net load.
     """
+    if progress is None:
+        progress = dict(completed_policy_evaluations=0)
     left, right = BRACKETS[regime]
     target = BANDS[regime][0]
     history = []
 
     def events(sigma):
-        for task in tasks:
+        progress.update(sub_stage="calibration_bisection", bisection_sigma=sigma)
+        rows = []
+        for task, z in zip(tasks, shocks):
             task.rel_sigma = sigma
-        hits = np.array([task.evaluate(z) > 0 for task, z in zip(tasks, shocks)])
+            rows.append(evaluate_for_prepare(task, z, task.evaluate, progress) > 0)
+        progress["task_id"] = None
+        hits = np.array(rows)
         history.append(dict(sigma=sigma, rate=float(hits.mean())))
         return hits
 
+    def check_monotone(violations, where):
+        if np.any(violations):
+            day, scenario = np.argwhere(violations)[0]
+            progress.update(task_id=tasks[day].task_id, scenario=int(scenario))
+            raise RuntimeError(f"Nonmonotone load response {where}")
+
     lower, upper = events(left), events(right)
-    if np.any(lower & ~upper):
-        raise RuntimeError("Nonmonotone load response at calibration endpoints")
+    check_monotone(lower & ~upper, "at calibration endpoints")
     if lower.mean() >= target:
         right = left
         upper = lower
@@ -760,8 +792,7 @@ def _calibrate_sigma(tasks, shocks, regime):
                 break
             mid = (left + right) / 2.
             hits = events(mid)
-            if np.any(lower & ~hits) or np.any(hits & ~upper):
-                raise RuntimeError("Nonmonotone load response in calibration bracket")
+            check_monotone((lower & ~hits) | (hits & ~upper), "in calibration bracket")
             if hits.mean() >= target:
                 right, upper = mid, hits
             else:
@@ -796,32 +827,44 @@ def _policy_check(loss, premium, stream, smoke):
                 paired_simultaneous_ci95_half_width=radius, resolved=gap > radius)
 
 
-def calibrate(regime, seed, *, grid=None, n_days=8, draws=None, smoke=False):
+def calibrate(regime, seed, *, grid=None, n_days=8, draws=None, smoke=False, progress=None):
     """Freeze a disjoint eight-day calibration bank and evaluate all policies.
 
     The scale for decision contrasts is 2% of the mean daily policy-zero
     CVaR, with a one-cost-unit floor on the denominator before scaling.
     Smoke runs are always ineligible, regardless of the resulting rate.
     """
+    if progress is None:
+        progress = {}
+    progress.setdefault("completed_policy_evaluations", 0)
+    progress.update(regime=regime, sub_stage="calibration", task_id=None, bisection_sigma=None)
     expected = CALIBRATION_DRAWS[regime]
     draws = expected if draws is None else draws
     if n_days <= 0 or draws <= 0 or (not smoke and (n_days, draws) != (8, expected)):
         raise ValueError(f"The registered calibration bank has 8 days of {expected} draws")
-    tasks = [make_task(regime, seed, i, grid=grid) for i in range(n_days)]
-    shocks = [np.random.default_rng(_stream(regime, seed, i, 1)).standard_normal((draws, t.d))
-              for i, t in enumerate(tasks)]
+    tasks, shocks = [], []
+    for i in range(n_days):
+        progress.update(sub_stage="calibration_dispatch", task_id=task_identifier(regime, seed, i))
+        task = make_task(regime, seed, i, grid=grid)
+        tasks.append(task)
+        progress.update(sub_stage="calibration_shocks")
+        shocks.append(np.random.default_rng(_stream(regime, seed, i, 1)).standard_normal((draws, task.d)))
+    progress.update(task_id=None)
     report = dict(regime=regime, seed=seed, n_days=n_days, draws=draws,
                   task_ids=[t.task_id for t in tasks],
                   shock_sha256=[hashlib.sha256(z.astype("<f8").tobytes()).hexdigest()
                                 for z in shocks])
     if regime in BRACKETS:
-        fit, hits = _calibrate_sigma(tasks, shocks, regime)
+        fit, hits = _calibrate_sigma(tasks, shocks, regime, progress)
         report.update(fit, grid_sha256=grid.source_sha256)
         passes = len(fit["history"])
     else:
         # Use a fixed central quantile of baseline costs on calibration
         # rows only. Strict exceedance keeps the threshold atom at zero.
-        costs = np.array([t.recourse_cost(z) for t, z in zip(tasks, shocks)])
+        progress.update(sub_stage="calibration_threshold")
+        costs = np.array([evaluate_for_prepare(t, z, t.recourse_cost, progress)
+                          for t, z in zip(tasks, shocks)])
+        progress.update(task_id=None)
         c0 = float(np.quantile(costs, .975, method="linear"))
         for t in tasks:
             t.c0 = c0
@@ -829,11 +872,13 @@ def calibrate(regime, seed, *, grid=None, n_days=8, draws=None, smoke=False):
         report["c0"] = c0
         passes = 1
     audits = []
+    progress.update(sub_stage="calibration_policies", bisection_sigma=None)
     for i, (task, z) in enumerate(zip(tasks, shocks)):
-        loss = task.evaluate_policies(z)
+        loss = evaluate_for_prepare(task, z, task.evaluate_policies, progress)
         if not np.array_equal(loss[:, 0] > 0., hits[i]):
             raise RuntimeError("Policy-zero event changed on calibration replay")
         audits.append(_policy_check(loss, task.premiums, _stream(regime, seed, i, 2), smoke))
+    progress.update(sub_stage="calibration_validation", task_id=None)
     low, high = BANDS[regime]
     rate = float(hits.mean())
     tolerance = .02 * max(1., float(np.mean([audit["cvar_99"][0] for audit in audits])))
@@ -850,6 +895,7 @@ def calibrate(regime, seed, *, grid=None, n_days=8, draws=None, smoke=False):
                   valid=valid, eligible=valid and not smoke,
                   scenario_rows=(passes + 1) * n_days * draws,
                   policy_calls=(passes + 6) * n_days * draws)
+    progress.setdefault("calibration_ledgers", {})[regime] = report
     if not smoke and not valid:
         raise RuntimeError(f"Calibration out of band or insufficient resolved winners. {report}")
     return report

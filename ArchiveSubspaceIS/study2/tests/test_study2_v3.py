@@ -321,6 +321,25 @@ def test_mini_rehearsal_shard_equivalence_and_replay(tmp_path, monkeypatch):
                 "--opf-replay-block-size", "16" if count == 1 else "1",
                 "--out-dir", str(folder), "--stage"]
         runner.main([*args, "prepare"], mini=True)
+        progress = folder / "prepare_progress"
+        digests = runner.read(folder / "prepared.json")["checkpoint_sha256"]
+        assert len(digests) == 2 * len(scoring.REGIMES)
+        total = 0
+        for regime in scoring.REGIMES:
+            for phase in ("calibration", "archive"):
+                name = f"{regime}.{phase}.json"
+                checkpoint = runner.read(progress / name, digests[name])
+                cal = checkpoint["calibration"]
+                ledger = checkpoint.get("ledger", [])
+                assert checkpoint["sigma"] == cal.get("rel_sigma")
+                assert checkpoint["c0"] == cal.get("c0")
+                assert checkpoint["resolved_winners"] == cal["resolved_winners"]
+                calls = cal["policy_calls"] + sum(row["policy_calls"] for row in ledger)
+                assert checkpoint["policy_evaluations"] == calls
+                assert checkpoint["completed_policy_evaluations"] == total + calls
+                assert checkpoint["solver_fallbacks"] == sum(
+                    row["solver"].get("fallback_attempts", 0) for row in [cal, *ledger])
+            total += calls
         with pytest.raises(FileExistsError):
             runner.main([*args, "prepare"], mini=True)
         for j in reversed(range(count)):
@@ -418,6 +437,63 @@ def test_live_requires_independent_matching_acquisition_before_reservation(tmp_p
     verified = runner._reservation(runner.parse_args(args), cfg, manifest, folder)
     assert verified["case_sha256"] == good["asset_sha256"]
     assert verified["acquisition_receipt"]["receipt_sha256"] == runner.sha(path.read_bytes())
+
+
+@pytest.mark.parametrize("name,stage", [("reservation.json", "reservation"),
+                                        ("prepare.claim.json", "prepare_claim")])
+def test_prepare_publication_failure_before_grid_load(tmp_path, monkeypatch, name, stage):
+    publish = runner.publish
+
+    def fail_once(path, doc):
+        if path.name == name:
+            raise OSError("injected publication failure")
+        return publish(path, doc)
+
+    monkeypatch.setattr(runner, "publish", fail_once)
+    with pytest.raises(OSError, match="injected publication failure"):
+        runner.main(["--mode", "rehearsal", "--out-dir", str(tmp_path), "--stage", "prepare"], mini=True)
+    failure = runner.read(tmp_path / "prepare.failed.json")
+    assert failure["failing_regime"] is None and failure["failing_sub_stage"] == stage
+    assert failure["completed_regimes"] == [] and failure["completed_policy_evaluations"] == 0
+    assert failure["exception_type"] == "OSError"
+
+
+def test_prepare_failure_preserves_first_regime_and_bisection_coordinates(tmp_path, monkeypatch):
+    evaluate = domains.OPFTask.evaluate
+    task_id = domains.task_identifier(scoring.COMMON, 20309901, 1)
+    midpoint = (.05 + .90) / 2
+    directory = tmp_path / "prepare_progress"
+    first = scoring.RARE
+
+    def fail_at_midpoint(task, z):
+        if task.task_id == task_id and task.rel_sigma == midpoint:
+            # Both receipts must be durable before the second regime fails.
+            assert runner.read(directory / f"{first}.calibration.json")["policy_evaluations"] == 1792
+            assert runner.read(directory / f"{first}.archive.json")["policy_evaluations"] == 2176
+            raise RuntimeError("injected calibration failure")
+        return evaluate(task, z)
+
+    monkeypatch.setattr(domains.OPFTask, "evaluate", fail_at_midpoint)
+    args = ["--mode", "rehearsal", "--out-dir", str(tmp_path), "--stage"]
+    with pytest.raises(RuntimeError, match="injected calibration failure"):
+        runner.main([*args, "prepare"], mini=True)
+    failure = runner.read(tmp_path / "prepare.failed.json")
+    assert failure["completed_regimes"] == [first]
+    assert failure["failing_regime"] == scoring.COMMON
+    assert failure["failing_sub_stage"] == "calibration_bisection"
+    assert failure["failing_task_id"] == task_id
+    assert failure["failing_bisection_point"] == midpoint
+    assert failure["exception_type"] == "RuntimeError"
+    assert failure["exception_message"] == "injected calibration failure"
+    # Two endpoints on two days plus day zero at the first midpoint.
+    assert failure["completed_policy_evaluations"] == 2176 + 5 * 32
+    assert set(failure["checkpoint_sha256"]) == {f"{first}.calibration.json", f"{first}.archive.json"}
+    for name, digest in failure["checkpoint_sha256"].items():
+        checkpoint = runner.read(directory / name, digest)
+        assert failure["calibration_ledgers"] == {first: checkpoint["calibration"]}
+    assert not (tmp_path / "prepared.json").exists()
+    with pytest.raises(PermissionError, match="terminal reservation"):
+        runner.main([*args, "shard"], mini=True)
 
 
 @pytest.mark.parametrize("phase,arm,replay", [("reference", "reference_bank", None),
@@ -757,6 +833,16 @@ def test_replay_split_and_no_dropped_strata():
     mc = [dict(cvar_99=1), dict(cvar_99=3), dict(cvar_99=3)]
     row = angles.prediction_row(0, 30, auto, mc, 1.)
     assert row["score"] == .25 and row["vrf"] == 4 and row["label"]
+    # A constant bank isolates resampling of the two later paired replays.
+    # The point and first replay favor auto. Only two copies of replay two
+    # reverse the comparison. Replay zero remains the predictor throughout.
+    later_mc = [dict(cvar_99=999), dict(cvar_99=4), dict(cvar_99=1.5)]
+    paired = [angles.prediction_row(0, a, auto, later_mc, np.ones(129))
+              for a in angles.INTERMEDIATE]
+    assert all(r["label"] and r["score"] == .25 for r in paired)
+    assert set(paired[0]["bank_labels"]) == {0, 1}
+    for r in paired[1:]:
+        np.testing.assert_array_equal(r["bank_labels"], paired[0]["bank_labels"])
     panel = [dict(task=i, angle=a, score=(i % 2) / 3, predicted=i % 2 == 1,
                   label=i % 2 == 1, vrf=2. if i % 2 else .5, bank_labels=np.full(128, i % 2))
              for a in angles.INTERMEDIATE for i in range(32)]
@@ -790,8 +876,22 @@ def test_angle_bank_relabels_matched_later_replays():
     varied = infer(bank)
     assert varied["within_angle"] == varied["pooled_auc"] == 1.
     assert varied["within_lcl95"] == varied["pooled_lcl95"] == 0. and not varied["passed"]
+    for key in ("within_angle_inference", "pooled_auc_inference"):
+        interval = varied[key]
+        assert interval["cluster_lcl95"] == 1. and interval["cluster_ci95"] == [1., 1.]
+        assert interval["conditional_fixed_task_lcl95"] == 0.
+        assert interval["conditional_fixed_task_ci95"] == interval["ci95"] == [0., 1.]
+    bank[1] = 1.  # A single undefined MC denominator invalidates the bound.
+    invalid = infer(bank)
+    assert invalid["within_lcl95"] is None and not invalid["passed"]
+    assert invalid["within_angle_inference"]["conditional_fixed_task_ci95"] is None
     with pytest.raises(ValueError, match="bank labels"):
         infer(bank[:-1])
+
+
+def _constant_replay(value):
+    return dict(dict.fromkeys(scoring.METRICS, value), alpha_eff=1., n0=0, abstained=True,
+                fold_slopes=(0., 0.), zero_slope_count=2)
 
 
 def test_performance_intact_task_variance():
@@ -800,8 +900,7 @@ def test_performance_intact_task_variance():
     rng = np.random.default_rng(15)
     tasks, replays, draws = 12, 80, 512
     ref = dict(cvar=np.zeros(draws + 1), p=np.zeros(draws + 1))
-    outcomes = [dict(dict.fromkeys(scoring.METRICS, x), alpha_eff=1., n0=0, abstained=True,
-                     fold_slopes=(0., 0.), zero_slope_count=2) for x in (0., 1.)]
+    outcomes = [_constant_replay(x) for x in (0., 1.)]
     variances = []
     for panel in range(32):
         errors = rng.integers(0, 2, size=(tasks, replays))
@@ -809,9 +908,59 @@ def test_performance_intact_task_variance():
                 for task in errors]
         _, ratios = scoring._performance(rows, [ref] * tasks, panel, draws)
         values = ratios[scoring.CV][scoring.AUTO]
-        assert values[0] == pytest.approx(errors.mean())
-        variances.append(np.var(values[1:], ddof=1))
-    assert np.mean(variances) == pytest.approx(.25 / (tasks * replays), rel=.25)
+        np.testing.assert_allclose(values[:, 0], errors.mean())
+        variances.append(np.var(values[:, 1:], axis=1, ddof=1))
+    np.testing.assert_allclose(np.mean(variances, axis=0), .25 / (tasks * replays), rtol=.25)
+
+
+def test_independent_bank_and_replay_variances():
+    tasks, replays, draws = 12, 8, 1000
+    # Each of eight 100-row blocks contains one Bernoulli loss and 99 zeros.
+    # For K successes, policy 0 CVaR is K/8, including in resampled banks.
+    # Policy 1 costs one. J independent successes among the replays select
+    # policy 1 and estimate 1.5. The rest select policy 0 and estimate 1.
+    # MC selects policy 1 and estimates 2.
+    k, j = np.indices((9, replays + 1))
+    probability = binom.pmf(k, 8, .5) * binom.pmf(j, replays, .5)
+    truth, fraction = k / 8, j / replays
+    regret = (1 - fraction) * (truth - 1)
+    ratio = ((1 - fraction) * (1 - truth)**2 + fraction * (1.5 - truth)**2) / (2 - truth)**2
+    # Sum over the exact joint law of (K, J), then take the variance of
+    # the equal-weight mean of independent tasks.
+    analytical = np.array([np.sum(probability * (x - np.sum(probability * x))**2) / tasks
+                           for x in (regret, ratio)])
+
+    rng = np.random.default_rng(176)
+    outcomes = [dict(_constant_replay(.01*x), cvar_99=x, choice=choice)
+                for x, choice in ((1., 0), (1.5, 1), (2., 1))]
+    variances = []
+    for panel in range(64):
+        blocks = rng.integers(0, 2, size=(tasks, 8))
+        choices = rng.integers(0, 2, size=(tasks, replays))
+        rows = [{scoring.MC: [outcomes[2]] * replays, scoring.AUTO: [outcomes[c] for c in task]}
+                for task in choices]
+        refs = []
+        for task, values in enumerate(blocks):
+            losses = np.zeros((800, 6))
+            losses[::100, 0] = values
+            refs.append(scoring.reference_bank(losses, np.arange(6), [91, panel, task], draws))
+        _, contrasts = scoring._decisions(rows, refs, 1., draws, panel)
+        _, risks = scoring._performance(rows, refs, panel, draws)
+        samples = np.stack([contrasts[scoring.MC], risks[scoring.CV][scoring.AUTO]])
+        # Event probability is exactly .01 times CVaR. Shared replay and
+        # bank resamples must give the same MSE ratios for both metrics.
+        np.testing.assert_allclose(risks[scoring.P][scoring.AUTO], samples[1])
+        counts = (blocks.sum(axis=1), choices.sum(axis=1))
+        for pair, expected in zip(samples, (regret, ratio), strict=True):
+            np.testing.assert_allclose(pair[:, 0], expected[counts].mean())
+        variances.append(np.var(samples[:, :, 1:], axis=2, ddof=1))
+    relative = np.mean(variances, axis=0) / analytical[:, None]
+    for name, (cluster, conditional) in zip(("S2-4", "_performance"), relative, strict=True):
+        print(f"{name} variance ratios  cluster={cluster:.6f}  conditional={conditional:.6f}")
+        assert .70 <= cluster <= 1.35
+        # With no task heterogeneity, skipping either replay or bank noise
+        # would also underestimate the conditional variance in this fixture.
+        assert .70 <= conditional <= 1.25
 
 
 def test_integrity_requires_full_scalar_and_safety_family(monkeypatch):
@@ -864,7 +1013,55 @@ def test_reference_block_bootstrap_and_missing_denominators():
     assert not scoring.holm({"a": 0., "b": 4.})["passed"]
     assert not scoring.holm({"missing": None})["passed"]
     assert scoring.holm({"a": 2., "b": 0.})["passed"]
-    assert scoring._summary([1., np.nan, 1.])["lcl95"] is None
+    assert scoring._summary([[1., np.nan, 1.], [1., 1., 1.]])["lcl95"] is None
+
+
+def test_sparse_reference_bank_zero_mc_mse_fails_safety():
+    losses = np.zeros(20_000)
+    losses[0] = 120.
+    draws = 1200
+    ref = scoring.reference_bank(losses, 0., 62, draws)
+    panel = {arm: [_constant_replay(0.)] * 80 for arm in scoring.SAFETY}
+    report, risks = scoring._performance([panel], [ref], 5, draws)
+    indices = scoring._replay_indices(np.random.default_rng(5), draws, 80)
+    for field, arm, key in ((scoring.CV, scoring.AUTO, "cvar"), (scoring.P, scoring.JOINT, "p")):
+        omitted = ref[key] == 0.
+        assert not omitted[0] and omitted.sum() == 409
+        mse = scoring._paired_mse(np.zeros((1, 80)), ref[key], indices)
+        np.testing.assert_array_equal(mse[omitted], 0.)
+        cluster, conditional = risks[field][arm]
+        np.testing.assert_array_equal(cluster, 1.)
+        np.testing.assert_array_equal(np.isnan(conditional), omitted)
+        summary = report[field][arm]["mse_ratio"]
+        assert summary["estimate"] == 1. and summary["cluster_ci95"] == [1., 1.]
+        assert summary["conditional_fixed_task_ci95"] is summary["ci95"] is summary["ucl95"] is None
+    safety = scoring._safety(report)
+    assert not safety["passed"] and all(bound is None for bound in safety["upper"].values())
+    assert runner.encode(safety).count(b"null") == 2
+
+
+@pytest.mark.parametrize("index", [0, 63])
+@pytest.mark.parametrize("reference", [1e-12, np.inf, np.nan])
+def test_mc_denominator_floor_and_nonfinite_fail_closed(index, reference):
+    # With a unit reference every method has MSE ratio .25 and passes.
+    arms = (scoring.MC, scoring.R, scoring.A, scoring.AUTO, scoring.JOINT, scoring.FREQ, scoring.SEVERITY)
+    panel = {arm: [_constant_replay(0. if arm == scoring.MC else .5)] * 2 for arm in arms}
+    truth = np.ones(65)
+    route = loao.route_objectives({.1: dict(p_cv=.8, hinge=.4)})
+    assert scoring.DENOM_ZERO_TOL == 1e-24
+    for value, passed in ((1., True), (reference, False)):
+        truth[index] = value
+        report, risks = scoring._performance([panel], [dict(cvar=truth, p=truth)], 7, 64)
+        basis = scoring._basis(risks[scoring.CV], True)
+        objectives = scoring._objective_report(report, route, True)
+        safety = scoring._safety(report)
+        assert all(gate["passed"] == passed for gate in (basis, objectives, safety))
+        if not passed:
+            assert np.isnan(risks[scoring.CV][scoring.AUTO][1, index])
+            assert basis["auto"]["lcl95"] is objectives["joint_p"]["lcl95"] is None
+            assert all(bound is None for bound in safety["upper"].values())
+            assert (basis["auto"]["estimate"] is None) == (index == 0)
+            runner.encode(report)
 
 
 @pytest.mark.parametrize("regime", scoring.REGIMES)
@@ -976,7 +1173,7 @@ def test_registered_plan_and_custody_guards():
 
 def test_gate_boundaries_and_policy_bank_sensitivity():
     # S2-2 V_auto has a strict boundary. Matched-arm ratios are inclusive.
-    x = np.ones(17)
+    x = np.ones((2, 17))
     risk = {scoring.AUTO: x/1.5, scoring.R: x, scoring.A: x}
     assert not scoring._basis(risk, True)["passed"]
     risk.update({scoring.AUTO: .5*x, scoring.R: .45*x})
@@ -1004,8 +1201,12 @@ def test_gate_boundaries_and_policy_bank_sensitivity():
     assert not decision["passed"]
     mc = decision["arms"][scoring.MC]
     assert mc["fixed_bank_diagnostic_ci95"] == [-1., -1.]
+    assert mc["auto_minus_arm"]["cluster_ci95"] == [-1., -1.]
+    assert mc["auto_minus_arm"]["conditional_fixed_task_ci95"] == [-1., 2.]
     assert mc["auto_minus_arm"]["ci95"] == [-1., 2.]
     assert mc["normalized"]["ci95"] == [-2., 4.]
-    np.testing.assert_array_equal(contrasts[scoring.MC], (bank[:, 0] - bank[:, 1]) / .5)
+    cluster, conditional = contrasts[scoring.MC]
+    np.testing.assert_array_equal(cluster, -2.)
+    np.testing.assert_array_equal(conditional, (bank[:, 0] - bank[:, 1]) / .5)
     assert decision["arms"][scoring.AUTO]["pcs"] == 1
     assert decision["arms"][scoring.MC]["pcs_tol"] == 0

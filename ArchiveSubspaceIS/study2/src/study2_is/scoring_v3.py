@@ -1,14 +1,15 @@
 """Registered functionals, conditional on the three fitted archives.
 
-The leading bootstrap row is always the observed statistic. Each subsequent row
-carries intact task clusters and a common reference-bank resample across methods.
-Nonfinite ratios invalidate the corresponding claim.
+Paired statistics have shape (2, draws + 1), with the observed statistic in
+column zero. Row zero resamples intact task clusters. Row one holds the tasks
+fixed and resamples paired replays and banks. Only the bounds are combined.
 """
 import numpy as np
 from scipy.stats import norm
 
 from . import gates_and_estimators as gates
-from .angle_sweep import ANGLES, angle_inference, prediction_row
+
+DENOM_ZERO_TOL = 1e-24
 
 RARE, COMMON, SUPPLY = REGIMES = ("2A_rare", "2A_common", "2B_supply120_nl")
 R, A = "v22_focused_G_C_sqrt_R", "axis_aligned_tuned_rank_A"
@@ -61,17 +62,29 @@ def reference_bank(loss, premiums, seed, draws):
 
 
 def _divide(x, y):
-    with np.errstate(divide="ignore", invalid="ignore"):
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         return np.divide(x, y)
 
 
-def _summary(x):
-    x = np.asarray(x)
+def _interval(x):
     if not np.isfinite(x).all():
-        return dict(estimate=float(x[0]) if np.isfinite(x[0]) else None,
-                    lcl95=None, ucl95=None, ci95=None)
+        return None, None, None
     lo, lower, upper, hi = np.quantile(x[1:], [.025, .05, .95, .975])
-    return dict(estimate=x[0], lcl95=lower, ucl95=upper, ci95=[lo, hi])
+    return lower, upper, [lo, hi]
+
+
+def _summary(x):
+    """Envelope the two one-sided bounds and the two central intervals separately."""
+    cluster, conditional = x
+    cl, cu, ci = _interval(cluster)
+    fl, fu, fi = _interval(conditional)
+    valid = ci is not None and fi is not None
+    return dict(estimate=float(cluster[0]) if np.isfinite(cluster[0]) else None,
+                cluster_lcl95=cl, cluster_ucl95=cu, cluster_ci95=ci,
+                conditional_fixed_task_lcl95=fl, conditional_fixed_task_ucl95=fu,
+                conditional_fixed_task_ci95=fi,
+                lcl95=min(cl, fl) if valid else None, ucl95=max(cu, fu) if valid else None,
+                ci95=[min(ci[0], fi[0]), max(ci[1], fi[1])] if valid else None)
 
 
 def _at_least(summary, limit, strict=False):
@@ -168,43 +181,63 @@ def _integrity_gate(items, cfg):
                 passed=ledger["passed"] and _passed(brackets) and adjusted["passed"])
 
 
-def _counts(rng, draws, n):
-    return np.vstack([np.ones(n, dtype=int), rng.multinomial(n, np.full(n, 1/n), size=draws)])
+def _replay_indices(rng, draws, n):
+    indices = np.empty((draws + 1, n), dtype=int)
+    indices[0] = np.arange(n)
+    indices[1:] = rng.integers(n, size=(draws, n))
+    return indices
+
+
+def _resampling(seed, draws, nt, nr):
+    rng = np.random.default_rng(seed)
+    counts = rng.multinomial(nt, np.full(nt, 1 / nt), size=draws)
+    replays = [_replay_indices(rng, draws, nr) for _ in range(nt)]
+    return counts, replays
+
+
+def _task_draws(counts, within):
+    """Combine task x (point + bank/replay draws) x arm statistics."""
+    conditional = np.mean(within, axis=0)
+    cluster = np.empty_like(conditional)
+    cluster[0] = conditional[0]
+    # Only observed task statistics participate in the population bootstrap.
+    cluster[1:] = counts @ within[:, 0] / len(within)
+    return np.stack((cluster, conditional))
+
+
+def _paired_mse(values, truth, indices):
+    """One reference and one paired replay sample per draw, including row zero."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        return np.mean((values[:, indices] - truth[:, None])**2, axis=-1).T
 
 
 def _performance(rows, refs, seed, draws):
     """Bootstrap V = reciprocal of the equal-task mean of method/MC MSE."""
-    rng = np.random.default_rng(seed)
     names = sorted(rows[0])
     mc = names.index(MC)
     nt, nr = len(rows), len(rows[0][MC])
-    task = _counts(rng, draws, nt)
+    counts, replays = _resampling(seed, draws, nt, nr)
     result, distributions = {}, {}
     for metric in METRICS:
         x = _samples(rows, names, metric)
-        ratios, worst, oracle_fraction = [], [], []
-        for i, ref in enumerate(refs):
-            truth = np.asarray(ref["cvar" if metric == CV else "p"])
+        ratios = np.empty((nt, draws + 1, len(names)))
+        oracle_fraction = []
+        for i, (ref, indices) in enumerate(zip(refs, replays, strict=True)):
+            truth = np.asarray(ref["cvar" if metric == CV else "p"], float)
             if truth.shape != (draws + 1,):
                 raise ValueError("Incomplete paired reference bank")
-            # Center before squaring to avoid cancellation in near-deterministic arms.
-            errors = x[i] - truth[0]
-            delta = (truth - truth[0])[:, None]
-            # A selected task carries all its paired replays. Their finite-sample
-            # noise is already present in the variation between task means.
-            mse = errors.var(axis=1) + (errors.mean(axis=1) - delta)**2
-            # Zero reference denominators invalidate a draw for every paired arm.
-            rel = _divide(mse, np.where(mse[:, mc, None] > 0, mse[:, mc, None], np.nan))
-            ratios.append(rel)
-            worst.append(rel[0])
-            oracle_fraction.append(_divide(np.var(truth[1:], ddof=1), np.min(mse[0])))
-        mean = (np.stack(ratios, axis=1) * task[:, :, None]).sum(axis=1) / nt
+            mse = _paired_mse(x[i], truth, indices)
+            denom = mse[:, mc, None]
+            valid = np.isfinite(denom) & (denom > DENOM_ZERO_TOL)
+            ratios[i] = _divide(mse, np.where(valid, denom, np.nan))
+            with np.errstate(invalid="ignore", over="ignore"):
+                oracle_fraction.append(_divide(np.var(truth[1:], ddof=1), np.min(mse[0])))
+        mean = _task_draws(counts, ratios)
         result[metric], distributions[metric] = {}, {}
         for j, name in enumerate(names):
-            v = _divide(1., mean[:, j])
-            distributions[metric][name] = mean[:, j]
-            task_ratios = [r[j] if np.isfinite(r[j]) else None for r in worst]
-            result[metric][name] = dict(vrf=_summary(v), mse_ratio=_summary(mean[:, j]),
+            risk = distributions[metric][name] = mean[:, :, j]
+            task_ratios = [r if np.isfinite(r) else None for r in ratios[:, 0, j]]
+            result[metric][name] = dict(vrf=_summary(_divide(1., risk)), mse_ratio=_summary(risk),
                                         task_ratios=task_ratios,
                                         worst=max(task_ratios) if None not in task_ratios else None)
         result[metric + "_reference_variance_over_best_mse"] = [
@@ -234,45 +267,40 @@ def _basis(mse, supported):
 
 
 def _decisions(rows, refs, tolerance, draws, seed):
-    """Joint task and policy-bank bootstrap, preserving paired replay choices."""
+    """Pair replay choices and all six policy costs within each fixed task."""
     if not tolerance > 0:
         raise ValueError("Missing positive calibration scale")
     names = sorted(rows[0])
     choices = _samples(rows, names, "choice")
-    nt, na, _ = choices.shape
-    rng = np.random.default_rng(seed)
-    tc = _counts(rng, draws, nt) / nt
+    nt, na, nr = choices.shape
+    counts, replays = _resampling(seed, draws, nt, nr)
     base = np.asarray([r["policy"][0] for r in refs])
     regret = np.take_along_axis(base[:, None, :], choices, axis=2) - base.min(axis=1)[:, None, None]
-    primary = np.zeros((draws + 1, na))
-    task_regret = np.empty((nt, na))
+    within = np.empty((nt, draws + 1, na))
     gaps = np.sort(base, axis=1)[:, 1] - base.min(axis=1)
     policy_intervals = []
-    for i, ref in enumerate(refs):
+    for i, (ref, indices) in enumerate(zip(refs, replays, strict=True)):
         costs = np.asarray(ref["policy"])
         if costs.shape != (draws + 1, 6):
             raise ValueError("Incomplete paired policy bank")
         sampled = costs - costs.min(axis=1)[:, None]
-        # Each column uses the full replay distribution of that arm's choices.
-        # Row b uses one oracle across all six policies and every matched arm.
-        frequency = (choices[i, :, :, None] == np.arange(6)).mean(axis=1)
-        by_draw = sampled @ frequency.T
-        task_regret[i] = by_draw[0]
-        primary += tc[:, i, None] * by_draw
+        selected = choices[i][:, indices]
+        within[i] = sampled[np.arange(draws + 1)[:, None], selected].mean(axis=-1).T
         # Simultaneous paired uncertainty for all policy differences on a task.
         diff = costs[:, :, None] - costs[:, None, :]
         radius = np.quantile(np.abs(diff[1:] - diff[0]).max(axis=(1, 2)), .95)
         policy_intervals.append(dict(costs=costs[0], simultaneous_gap_radius=radius))
     auto = names.index(AUTO)
-    fixed = tc @ task_regret
+    primary = _task_draws(counts, within)
     diagnostics, contrasts = {}, {}
     for i, name in enumerate(names):
-        paired = primary[:, auto] - primary[:, i]
+        paired = primary[:, :, auto] - primary[:, :, i]
         contrasts[name] = paired / tolerance
-        diagnostics[name] = dict(regret=_summary(primary[:, i]), task_regrets=task_regret[:, i],
+        difference = _summary(paired)
+        diagnostics[name] = dict(regret=_summary(primary[:, :, i]), task_regrets=within[:, 0, i],
                                  pcs=np.mean(regret[:, i] == 0), pcs_tol=np.mean(regret[:, i] <= tolerance),
-                                 auto_minus_arm=_summary(paired), normalized=_summary(contrasts[name]),
-                                 fixed_bank_diagnostic_ci95=_summary(fixed[:, auto] - fixed[:, i])["ci95"])
+                                 auto_minus_arm=difference, normalized=_summary(contrasts[name]),
+                                 fixed_bank_diagnostic_ci95=difference["cluster_ci95"])
     ci = diagnostics[MC]["auto_minus_arm"]["ci95"]
     return dict(tolerance=tolerance, gaps=gaps, arms=diagnostics, policy_intervals=policy_intervals,
                 passed=ci is not None and ci[1] < 0), contrasts
@@ -343,6 +371,8 @@ def _audit_ledgers(items):
 
 def scorecard(items, archives, cfg):
     """Reduce a complete ordered plan. The runner authenticates each plan entry first."""
+    from .angle_sweep import ANGLES, angle_inference, prediction_row
+
     seed, draws = cfg["seeds"]["master"], cfg["bootstraps"]
     integrity = _integrity_gate(items, cfg)
     if not integrity["coverage"]["passed"]:
@@ -393,7 +423,7 @@ def scorecard(items, archives, cfg):
                     if group == "shift" or angle == 90:
                         safety[key] = _safety(report)
                     if group == "angle" and B == 256:
-                        predictions.extend(prediction_row(t, angle, r[AUTO], r[MC], ref["cvar"])
+                        predictions.extend(prediction_row(t, angle, r[AUTO], r[MC], ref["cvar"], seed=seed)
                                            for t, (r, ref) in enumerate(zip(rows, refs, strict=True)))
 
     angle = angle_inference(predictions, [seed, 91], draws)
