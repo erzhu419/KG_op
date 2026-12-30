@@ -1,0 +1,29 @@
+Please respond strictly in **English**.
+
+This is our **Round 6 Pre-Build Design Review on our existing `ArchiveSubspaceIS` thread** (`https://github.com/erzhu419/KG_op`, branch `paper8/archive-subspace-is`, pushed at `HEAD`).
+
+### Strict Custody Guarantee (Study 1 Remains Permanently Frozen)
+- Study 1 (`confirm_v1.1b`, release `14ac04dc8908cfb9348d144880ae72bc534d6a69`, `IEEE-300` + `KF49 2018–2025`, `C1/C5 PASS, C2–C4 FAIL`, completed receipt `5487ed5c...`) is **permanently closed and will NEVER be re-run, re-tuned, or altered** (`0 bytes diff` to `src/archive_subspace_is/*`, `scripts/run_sealed_confirmation.py`, all `protocol_manifest_confirm_v1*.json`, and `MetaPrior_FourPillars/` tree `4c433236...`).
+- We first executed your standalone read-only script `ArchiveSubspaceIS_R5_geometry.py` (`python -B -`) on the untouched cluster `confirm_v11b_live` banks; all SHA-256 digests matched (`prepared.json = c045b801...`, `code_sha = ba6e4ccf...`, both `.npz`), revealing a stark archive geometry contrast (`batch_005/07_exploratory_archive_geometry_table.md`):
+  - `ieee300` ($d=191, k=3$): effective coordinate count **`6.11` (`3.20%` of $d$)**, $C_3 = 0.5081$, $C_8 = 0.8287$ ($C_{\max} = 0.8478$), score share **`0.9412`**.
+  - `kf49_2018_2025` ($d=49, k=3$): effective coordinate count **`22.12` (`45.13%` of $d$)**, $C_3 = 0.1709$ ($C_{\max} = 0.2293$), $C_7 = 0.4616$, score share **`0.7312`**.
+
+### Why We Propose ONE Final Prospectively Pre-Registered Study 2 (`v3`: `B1 + B2 + B3`) Before Writing
+Before entering *Operations Research* manuscript drafting, the user authorized **one final strictly prospective Study 2** (strictly in NEW additive modules, on **brand-new, never-touched external domains**, ZERO reuse of `IEEE-300`, `KF49 2018–2025`, or forbidden `KF49 2011–2017`) that turns Study 1's three diagnostic discoveries into an actionable methodology derived directly from your Round 5 Exposition Lemma identity $\mathbb{E}_Q[(W_q g)^2] = \mathbb{E}_P[W_q g^2]$ on stored nominal archive draws (**zero target simulations, zero arbitrary leverage thresholds**):
+1. **`B2` (`v3_auto` — Archive-LOAO Geometry-Adaptive Basis Selection)**: Leave-One-Archive-Task-Out evaluation of $\widehat{R}_{\mathrm{cvar}}$ comparing `{Rotated Wishart R, Archive-Selected Coordinate Axes A}` strictly on the 12 offline archive tasks (10% parsimony hysteresis defaulting ties to `R`; zero target calls; exact-null invariance preserved).
+2. **`B1` (Objective-Decoupled Probability Gate + Adaptive Unbiased CV Bound + Safe Shared-Budget $\alpha^\star$)**:
+   - Adaptive unbiased other-fold cross-fitted CV slope $\hat\beta_{\mathrm{fold}} = \mathrm{clip}(\hat\beta_{\mathrm{OLS}}, 0, \min(1, \hat p_{\mathrm{other}}))$ (lifting the `0.01` hard cap safely).
+   - `v3_decoupled`: archive LOAO break-even gate $\overline{R}_{p,\mathrm{cv}}(U^\star, 0.10; B) < 1.0$ abstains to nominal MC (`1.00×`, zero pilot waste) for `p` on common-loss regimes while keeping full `CVaR_99` IS.
+   - `v3_joint`: for simultaneous single-sample `(p, CVaR_99)` estimation, picks the smallest offline $\alpha^\star \in \{0.10, 0.25, 0.50, 0.75, 1.00\}$ satisfying $\overline{R}_{p,\mathrm{cv}}(U^\star, \alpha^\star; B) \le 1.15$, automatically preserving $\alpha^\star = 0.10$ on rare domains and tightening $\alpha^\star$ on common-loss domains while strictly tightening Theorem 1 & Theorem 5 exact-null certificates.
+3. **`B3` (Three Brand-New Unseen Prospective Testbeds on HPC `node001–node006`)**:
+   - **Domain 2A**: Official `PGLib-OPF v23.07` `pglib_opf_case200_activ.m` (200-bus synthetic Illinois grid, NOT yet downloaded or inspected!), with archive-only volatility calibration yielding **`2A-Rare`** ($p_{\mathrm{arch}} \in [0.015, 0.035]$ + 6 non-tie-saturated reserve policies for R&S + N-2 shift + exact nulls) and **`2A-Common`** ($p_{\mathrm{arch}} \in [0.25, 0.35]$).
+   - **Domain 2B**: **`Supply-120-NL`** (`d = 120`, unseen oblique coupled multi-echelon network recourse LP with piecewise-convex emergency expediting — NO analytical white-box `OMC` exists; 48-task black-box R&S + coast-reversal shift + exact nulls).
+   - **Study 2C**: **Continuous Subspace-Rotation Angle Sweep** ($\theta \in \{0^\circ, 15^\circ, 30^\circ, 45^\circ, 60^\circ, 75^\circ, 90^\circ\}$ via orthogonal $Q(\theta) \in O(120)$ on `Supply-120-NL`, directly testing genuine within-regime predictor discrimination across intermediate angles $15^\circ\text{--}75^\circ$ where benchmark-membership rules fail).
+
+### Requested Round 6 Pre-Build Audit (Attached: `01_handoff.md`)
+Please answer the 5 technical vetting questions in Section 5 of the attached blueprint BEFORE we write any code or download `case200_activ`:
+1. **`B2` Archive LOAO**: Symmetric `q_sym` vs half-split sign-focused `q_signed`, and any finite-sample `W * g^2` variance traps when comparing rank $k \approx 2\text{--}5$ vs $m \approx 6\text{--}8$?
+2. **`B1` Adaptive CV & Safe $\alpha^\star$**: Any exact-null variance failure mode in $\hat\beta_{\mathrm{fold}} \in [0, \min(1, \hat p_{\mathrm{other}})]$ at $p = 0.005$ (should we cap/shrink differently?), and is $\overline{R}_{p,\mathrm{cv}}(\alpha) \le 1.15$ sound?
+3. **`2A` Archive-Only Calibration & Policy Separation**: Any leakage or operational edge cases in calibrating `rel_sigma` and verifying non-saturated policy separation strictly on archive tasks?
+4. **`2B` `Supply-120-NL` & `2C` Continuous-Angle $Q(\theta)$**: Any math bugs in orthogonal principal-angle rotation or missing black-box comparators / gate tightening for `S2-1..S2-5`?
+5. **Pre-Build Verdict & Any P0 Fixes Before Codex Implementation**: Give us concrete, surgical fixes so we build Study 2 once, pass `read-only` Codex audit + rehearsal, run single-shot prospective HPC confirmation cleanly, and immediately move to *Operations Research* manuscript drafting.

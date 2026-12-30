@@ -57,11 +57,13 @@
 
 ---
 
-## 3. Completed Milestones & Paper Handoff (`CODE_STAGE_COMPLETE`)
-- **Step 1–3C (Completed — Algorithm Permanently Frozen)**: Phase 1 (`v2.0`, `seed=2026`), Phase 2 (`v2.1`, `seed=2027`), and frozen `v2.2` (`seed=2028`, `b7c90df1`, 96/96 shards, `0 P0/P1/P2` audit) + Round 1–4 `6.3 Astra Pro` (max) audits completed.
-- **Step 4A–4B (Completed — Sealed Confirmation Permanently Closed, 0 Post-Hoc Reruns)**:
+## 3. Completed Milestones & Active Round 6 (`Study 1 Frozen -> Study 2 Prospective v3`)
+- **Step 1–3C (Completed — `v2.2` Permanently Frozen)**: Phase 1 (`v2.0`, `seed=2026`), Phase 2 (`v2.1`, `seed=2027`), and frozen `v2.2` (`seed=2028`, `b7c90df1`, 96/96 shards, `0 P0/P1/P2` audit) + Round 1–4 `6.3 Astra Pro` (max) audits completed.
+- **Step 4A–4B (Completed — Study 1 Sealed Confirmation `confirm_v1.1b` Permanently Closed, 0 Bytes Diff Forever)**:
   - `confirm_v1.1b` (`14ac04dc`, `330/330` tests, `0 P0` audit) passed qualifying cluster rehearsal (`rehearsal_eligible_for_live_unlock == True`) and single-shot live sealed confirmation (`IEEE-300` + `KF49 2018–2025`, `242/242` stages, 0 failures, `5487ed5c...`).
   - Read-only exploratory archive geometry diagnostic verified on untouched cluster banks (`batch_005/07_exploratory_archive_geometry_table.md`: `6.11/191 = 3.20%` vs `22.12/49 = 45.13%`).
-  - Round 5 `6.3 Astra Pro` (max) sign-off (`03_web_diagnosis.md`, `ArchiveSubspaceIS_R5_handoff.md`) & Neon triage (`04_triage_decision.md`) closed Code Loop (`code_stage_complete = true`).
-- **Step 5 (Next — `paper-writing-relay` for *Operations Research* LaTeX Manuscript)**:
-  - Draft full anonymous *Operations Research* manuscript (`tier_s`, English LaTeX) organized around the unified projection/mismatch exposition lemma, raw probability break-even criterion, objective-split evidence, representation geometry contrast, decision regret boundaries, and transparent custody/confounding disclosures.
+  - Round 5 `6.3 Astra Pro` (max) sign-off (`03_web_diagnosis.md`, `ArchiveSubspaceIS_R5_handoff.md`) & Neon triage (`04_triage_decision.md`) permanently closed Study 1 (`post_hoc_confirmation_reruns = 0`).
+- **Step 5 (Active — Round 6: Prospective Study 2 `v3` (`B1 + B2 + B3`) on Brand-New Unseen External Domains)**:
+  - Strictly additive modules (`0 bytes diff` to frozen Study 1 `14ac04dc`, frozen `v2.2`, and `MetaPrior_FourPillars/` `4c433236...`).
+  - Operationalizes Round 5 Exposition Lemma via offline Archive LOAO $\mathbb{E}_P[W g^2]$: **`B2`** geometry-adaptive basis selection (`{R, A}` with zero target calls & zero ad-hoc leverage threshold), **`B1`** objective-decoupled `p` gate + adaptive unbiased cross-fitted CV + single-sample safe defensive weight $\alpha^\star$, and **`B3`** prospective validation on brand-new unseen external domains (`PGLib-OPF v23.07 case200_activ` Rare + Common + non-saturated R&S, `Supply-120-NL` black-box coupled recourse LP without white-box OMC, and continuous subspace-rotation angle sweep $\theta \in [0^\circ, 90^\circ]$).
+  - Pre-build blueprint submitted at `batch_006_study2_v3_prospective_plan/01_handoff.md` -> `6.3 Astra Pro` vetting -> Codex `gpt-6.3-astra @ ultra` build + `read-only` audit -> HPC single-shot prospective execution -> `paper-writing-relay` (*Operations Research* LaTeX).

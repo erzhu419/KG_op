@@ -1,13 +1,13 @@
 {
   "schema_version": 4,
   "loop_id": "loop_fe65ce53f7",
-  "state_version": 39,
+  "state_version": 42,
   "project_name": "ArchiveSubspaceIS",
   "wsl_project_root": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS",
   "roadmap_md": "/home/erzhu419/.local/state/kg-op/paper8-archive-subspace-is/ArchiveSubspaceIS/workflow/ROADMAP.md",
-  "status": "stopped_by_user",
-  "current_round": 5,
-  "rounds_since_human_ack": 5,
+  "status": "running",
+  "current_round": 6,
+  "rounds_since_human_ack": 0,
   "open_issues": [],
   "rounds": [
     {
@@ -369,10 +369,10 @@
     "roadmap_anchor": "workflow/ROADMAP.md",
     "note": "Antigravity (Gemini) drives breakthroughs & owns final decisions; GPT (Codex Tier-1 + ChatGPT 6.3 Astra Pro Tier-2) guards rigor against cheating, leakage, and shortcuts. Concrete P0 bugs/leaks/ledger mismatches MUST be fixed; overly conservative scope cuts may be overruled with written rationale. Every round cross-checks workflow/ROADMAP.md and may explicitly propose a ROADMAP_UPDATE if an initial framing proved too vague or flawed."
   },
-  "updated_at": "2026-12-30T10:05:38+0800",
+  "updated_at": "2026-12-30T11:45:53+0800",
   "last_seen_skill_name": "research-relay-workflow",
   "last_seen_skill_sha256": "3cebed49b429c86d8a23539df3e072af6e0cab7af3066cea2295e8981d45e57b",
-  "active_batch": "03_diagnosis/batch_005_confirm_v11_amendment_and_rehearsal",
+  "active_batch": "03_diagnosis/batch_006_study2_v3_prospective_plan",
   "codex_routing_last": {
     "selected": {
       "alias": "zl701465",
@@ -380,49 +380,49 @@
       "codex_home": "/home/erzhu419/.codex-accounts/zl701465",
       "tier": 1,
       "tier_label": "OPTIMAL_FREE",
-      "used_pct": 59.0,
+      "used_pct": 8.0,
       "reserved_pct": 0.0,
-      "remaining_pct": 41.0,
+      "remaining_pct": 92.0,
       "is_cold": false,
       "bucket_type": "NATURAL_EXPIRY",
-      "effective_deadline": 1799105759.0,
-      "effective_deadline_str": "01-05 07:35",
-      "resets_at": 1799105759,
-      "resets_at_str": "01-05 07:35",
+      "effective_deadline": 1799200442.0,
+      "effective_deadline_str": "01-06 09:54",
+      "resets_at": 1799200442,
+      "resets_at_str": "01-06 09:54",
       "wave_index": 0,
-      "rho_natural_per_day": 0.0681,
+      "rho_natural_per_day": 0.1329,
       "rho_voucher_chain_per_day": 0.0,
-      "score": 100.681,
+      "score": 101.329,
       "available_vouchers": 0,
       "credits_balance": 9967.271457,
       "alerts": [],
-      "reason": "wave 0 NATURAL_EXPIRY (01-05 07:35), burn_rate=6.8%/d (rem 41%)",
+      "reason": "wave 0 NATURAL_EXPIRY (01-06 09:54), burn_rate=13.3%/d (rem 92%)",
       "error": null
     },
     "ranked_summary": [
       {
-        "alias": "erzhu419-gmail",
-        "email": "erzhu419@gmail.com",
-        "used_pct": 54.0,
-        "reserved_pct": 0.0,
-        "remaining_pct": 46.0,
-        "tier_label": "OPTIMAL_FREE",
-        "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "01-05 07:50"
-      },
-      {
         "alias": "zl701465",
         "email": "zl701465@gmail.com",
-        "used_pct": 59.0,
+        "used_pct": 8.0,
         "reserved_pct": 0.0,
-        "remaining_pct": 41.0,
+        "remaining_pct": 92.0,
         "tier_label": "OPTIMAL_FREE",
         "bucket_type": "NATURAL_EXPIRY",
-        "effective_deadline_str": "01-05 07:35"
+        "effective_deadline_str": "01-06 09:54"
+      },
+      {
+        "alias": "erzhu419-gmail",
+        "email": "erzhu419@gmail.com",
+        "used_pct": 2.0,
+        "reserved_pct": 15.0,
+        "remaining_pct": 83.0,
+        "tier_label": "OPTIMAL_FREE",
+        "bucket_type": "NATURAL_EXPIRY",
+        "effective_deadline_str": "01-06 09:43"
       }
     ],
-    "expected_demand_windows": 0.9,
-    "auth_epoch": 1919,
+    "expected_demand_windows": 0.675,
+    "auth_epoch": 1944,
     "backup_auto_redeem_policy": {
       "enabled": true,
       "min_all_natural_reset_hours": 24.0,
@@ -437,7 +437,7 @@
     },
     "backup_auto_redeem_event": null,
     "advisory_alerts": [],
-    "resolved_at": "2026-12-30T07:05:56+0800"
+    "resolved_at": "2026-12-30T11:45:53+0800"
   },
   "last_stop_reasons": [
     "stopped_by_user: code_stage_complete: Round 5 ChatGPT Web 6.3 Astra Pro issued APPROVE_CODE_STAGE_COMPLETE; sealed confirmation permanently closed (0 post-hoc reruns); ready for paper-writing-relay."
@@ -536,5 +536,6 @@
     }
   ],
   "stop_reason": "code_stage_complete: Round 5 ChatGPT Web 6.3 Astra Pro issued APPROVE_CODE_STAGE_COMPLETE; sealed confirmation permanently closed (0 post-hoc reruns); ready for paper-writing-relay.",
-  "stopped_at": "2026-12-30T10:05:38+0800"
+  "stopped_at": "2026-12-30T10:05:38+0800",
+  "last_human_ack_at": "2026-12-30T11:45:51+0800"
 }
